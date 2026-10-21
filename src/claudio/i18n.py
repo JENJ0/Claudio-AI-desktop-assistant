@@ -214,6 +214,19 @@ EN: dict[str, str] = {
         "Piper voice '{voice}' missing in {folder}. Run: uv run python scripts/download_models.py"
     ),
     "TTS (%s): %s": "TTS (%s): %s",
+    "Voice non disponibile (%s): uso %s": "Voice not available (%s): using %s",
+    "worker Voice non avviabile: {error}": "Voice worker cannot start: {error}",
+    "worker Voice: {error}": "Voice worker: {error}",
+    "worker Voice: nessuna risposta in {seconds} s": "Voice worker: no answer in {seconds} s",
+    "worker Voice terminato": "Voice worker ended",
+    "Worker Voice pronto in %.1f s (VRAM GPU %d MB)": (
+        "Voice worker ready in %.1f s (GPU VRAM %d MB)"
+    ),
+    "Worker Voice: protocollo rotto (%s)": "Voice worker: broken protocol (%s)",
+    "Voice non ha risposto (%s): uso la voce di ripiego": (
+        "Voice did not answer (%s): using the fallback voice"
+    ),
+    "Riavvio del worker Voice fallito: %s": "Voice worker restart failed: %s",
     # wake word
     "Modello wake word '{model}' non trovato in {folder}. Se lo hai addestrato tu, "
     "copialo lì (scripts/wakeword/README.md); altrimenti esegui: "
