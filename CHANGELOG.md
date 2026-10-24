@@ -17,7 +17,7 @@
   `--words` speaks candidate spellings of hard words.
 - the user's pick by ear (24/10, variant C): `jack_temperature = 0.7`, `jack_rvc = "auto"`.
 - `[tts.jack_words]`: respellings for words Voice said wrong ("PC" heard as "pace", English
-  words like "file" read in English): `PC = "pi-ci"`, `file = "fàil"`, ...
+  words like "file" read in English): `PC = "pì cì"`, `file = "fàiil"`, `download = "dàunlòud"` (the user's picks by ear), ...
 - Fixed: the whole-sentence RVC warm-up on silence gave a NaN pitch and a CUDA assert at worker
   startup; the pitch is now clamped (NaN = unvoiced).
 
