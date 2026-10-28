@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased] - Voice on Qwen3-TTS 1.7B
+
+### Changed
+- `[tts] jack_checkpoint` default `voices/jack/ft/1.7B/checkpoint-epoch-7`: Qwen3-TTS 1.7B
+  fine-tuned (8-bit
+  AdamW). the user's pick by ear, 28/10. First audio ~225 ms as with 0.6B; the worker loads
+  slower and uses more VRAM.
+
 ## [Unreleased] - Voice at his pace without RVC
 
 ### Added
