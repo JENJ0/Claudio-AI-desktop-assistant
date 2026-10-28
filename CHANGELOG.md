@@ -1,5 +1,28 @@
 # Changelog
 
+## [Unreleased] - Voice on Qwen3-TTS 1.7B
+
+### Changed
+- `[tts] jack_checkpoint` default `voices/jack/ft/1.7B/checkpoint-epoch-7`: Qwen3-TTS 1.7B
+  fine-tuned (8-bit
+  AdamW). the user's pick by ear, 28/10. First audio ~225 ms as with 0.6B; the worker loads
+  slower and uses more VRAM.
+
+## [Unreleased] - Voice at his pace without RVC
+
+### Added
+- `jack_speed` works with `jack_rvc = "none"` too: a streaming WSOLA time stretch in the
+  worker (`TimeStretch`) slows Qwen3's audio (0.9 = 10% slower) and keeps its pitch, chunk by
+  chunk, with no extra wait for the first audio.
+
+## [Unreleased] - Voice speaks with Qwen3 alone
+
+### Changed
+- `[tts] jack_rvc` default `"none"` (new value): Qwen3 alone, no RVC. the user's A/B (28/10,
+  `jack_variants.py` C/F/T/Q): only Q had the right stress and melody on every sentence; RVC
+  (even with `jack_pitch_fix`) brought the robotic tone and the wrong stresses. The timbre is
+  changed and `jack_speed` does not apply (RVC did the slowing) for now.
+  
 ## [Unreleased] - own voice through the speakers
 
 ### Fixed
