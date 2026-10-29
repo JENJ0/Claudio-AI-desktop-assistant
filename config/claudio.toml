@@ -103,14 +103,14 @@ effect = "none"            # none | estremo | jarvis | ultron | ultron_estremo (
 # If the worker cannot start or answer, Kokoro/Piper speaks. Paths are relative to models/;
 # set the effect to "none" with Voice. The model is not included. See README ("Voice's voice").
 # jack_python = "voices/jack/worker/env/Scripts/python.exe"
-# jack_checkpoint = "voices/jack/ft/1.7B/checkpoint-epoch-7"   # 1.7B, the user 28/10 (was ft/0.6B/checkpoint-epoch-5)
+# jack_checkpoint = "voices/jack/ft/1.7B-calmo/checkpoint-epoch-7"   # calm Voice only, the user 29/10 (was ft/1.7B/checkpoint-epoch-7)
 # jack_rvc_model = "voices/jack/rvc/Applio/logs/jack/jack_100e_2800s.pth"
 # jack_applio = "voices/jack/rvc/Applio"
 # jack_startup_timeout_s = 90
 # jack_sentence_timeout_s = 15
 # jack_first_wait_s = 30    # Claudio listens while Voice loads: a reply meanwhile waits this long for Voice (0 = fallback voice at once)
 jack_speed = 1.0           # Voice's pace: < 1 slower; 1.0 = as generated (the user 28/10: no slowing)
-jack_group_chars = 600     # a reply's sentences said together (one voice), up to this many chars; 0 = one by one
+jack_group_chars = 220     # a reply's sentences said together (one voice), up to ~11 s; 0 = one by one
 jack_temperature = 0.7     # Qwen3 sampling: lower = steadier pronunciation (the user's pick C, 24/10)
 jack_rvc = "none"          # the user 28/10. Or "blocks" (fast, more
                            # mangled words), "sentence" (clearer, waits for the

@@ -183,7 +183,7 @@ fine-tuned for Italian, passed through RVC. It needs an NVIDIA GPU (~1.2 GB VRAM
 worker process** with its own venv, so Claudio itself does not depend on torch.
 
 1. The voice model is not in the repo. Put it under `models/voices/jack/`: the Qwen3
-   checkpoint (`ft/1.7B/checkpoint-epoch-7`), Applio 3.7.0 with the RVC model
+   checkpoint (`ft/1.7B-calmo/checkpoint-epoch-7`), Applio 3.7.0 with the RVC model
    (`rvc/Applio/logs/jack/jack_100e_2800s.pth`); other paths: `jack_*` keys in `[tts]`.
 2. Build the worker venv once: `powershell -File scripts\setup_jack_worker.ps1`.
 3. Try it alone: `models\voices\jack\worker\env\Scripts\python.exe scripts\try_jack.py --play`.

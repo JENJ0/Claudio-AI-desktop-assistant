@@ -3,7 +3,14 @@
 ## [Unreleased] - Voice keeps one voice in a reply
 
 ### Changed
-- Voice says a reply's sentences together (`[tts] jack_group_chars` 600, 0 = one by one): each
+- `[tts] jack_checkpoint` default `voices/jack/ft/1.7B-calmo/checkpoint-epoch-7`: a new
+  1.7B model. With the one before, a
+   long generation could slide into
+  a high register the codec renders robotic and stay there. The new one keeps its tone:
+  
+  whole paragraphs now stay steady. the user's pick by ear, 29/10.
+- Voice says a reply's sentences together (`[tts] jack_group_chars` 220, about 11 s
+  at most; past it the tone fades. 0 = one by one): each
   sentence generated on its own drew a slightly different Voice, so the tone changed between
   sentences (the user 28/10). Measured on 3 long paragraphs x 2 seeds (`jack_tone.py`): same-voice
   score 0.69 whole vs 0.63 sentence by sentence, pitch spread 3.2 vs 5.5 semitones; talker
