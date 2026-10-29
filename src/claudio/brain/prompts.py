@@ -196,7 +196,7 @@ Claudio's commands (id: what the user says):
 {commands}
 
 Answer with:
-- why: at most 8 words, in English: what the sounds and the evidence point to.
+- why: at most 4 words, in English.
 - command: the id of the command the user most likely asked Claudio for; "" when it was not \
 for Claudio or not one of these commands.
 - said: that command as the user would say it, one of its phrases as listed, with the number \
