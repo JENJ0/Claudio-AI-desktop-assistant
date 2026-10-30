@@ -234,9 +234,22 @@ EN: dict[str, str] = {
     "Interrotto a voce: %r": "Interrupted by voice: %r",
     "Risposta interrotta": "Reply interrupted",
     "Controllo voce Voice fallito: %s": "Voice voice check failed: %s",
-    "Voce Voice %s: f0 %.0f Hz, melodia %.1f st, salti %d, tremolii %d%s - %s": (
-        "Voice voice %s: f0 %.0f Hz, melody %.1f st, jumps %d, flicker %d%s - %s"
+    "Voce Voice %s: f0 %s, melodia %s, salti %d, tremolii %d, %.1f LUFS, "
+    "picco %.1f dBFS (take %.1f LUFS)%s - %s": (
+        "Voice voice %s: f0 %s, melody %s, jumps %d, flicker %d, %.1f LUFS, "
+        "peak %.1f dBFS (take %.1f LUFS)%s - %s"
     ),
+    "Take di Voice scartata (seme %s): %s - %s": "Voice take dropped (seed %s): %s - %s",
+    "Take di Voice suonata anche se non buona (%s) - %s": (
+        "Voice take played although not good (%s) - %s"
+    ),
+    "Tabella delle take di Voice illeggibile (%s): riparto da zero": (
+        "Voice takes table unreadable (%s): starting from scratch"
+    ),
+    "Take salvata di Voice illeggibile (%s): la genero": (
+        "Saved Voice take unreadable (%s): generating it"
+    ),
+    "Tabella delle take di Voice non salvata: %s": "Voice takes table not saved: %s",
     "Interrotto da una nuova richiesta: %r": "Interrupted by a new request: %r",
     "Riprendo la risposta interrotta: %r": "Resuming the interrupted reply: %r",
     "Frase lasciata a metà, ascolto il resto: %r": "Phrase left halfway, waiting for the rest: %r",
