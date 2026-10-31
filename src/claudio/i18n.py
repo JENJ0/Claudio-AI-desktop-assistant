@@ -337,6 +337,15 @@ EN: dict[str, str] = {
         "Voice did not answer (%s): using the fallback voice"
     ),
     "Riavvio del worker Voice fallito: %s": "Voice worker restart failed: %s",
+    "Accenti di Voice spenti: lessico non leggibile (%s)": (
+        "Voice's written accents off: lexicon not readable (%s)"
+    ),
+    "Voice: parola sconosciuta %r, candidata per [tts.jack_words]": (
+        "Voice: unknown word %r, a candidate for [tts.jack_words]"
+    ),
+    "Voice: parola sconosciuta %r (proposta: %r), candidata per [tts.jack_words]": (
+        "Voice: unknown word %r (proposal: %r), a candidate for [tts.jack_words]"
+    ),
     # wake word
     "Modello wake word '{model}' non trovato in {folder}. Se lo hai addestrato tu, "
     "copialo lì (scripts/wakeword/README.md); altrimenti esegui: "
