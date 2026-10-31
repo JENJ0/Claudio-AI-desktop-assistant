@@ -296,8 +296,11 @@ EN: dict[str, str] = {
     "Accenti di Voice spenti: lessico non leggibile (%s)": (
         "Voice's written accents off: lexicon not readable (%s)"
     ),
-    "Voice: parola sconosciuta %r%s, candidata per [tts.jack_words]": (
-        "Voice: unknown word %r%s, a candidate for [tts.jack_words]"
+    "Voice: parola sconosciuta %r, candidata per [tts.jack_words]": (
+        "Voice: unknown word %r, a candidate for [tts.jack_words]"
+    ),
+    "Voice: parola sconosciuta %r (proposta: %r), candidata per [tts.jack_words]": (
+        "Voice: unknown word %r (proposal: %r), a candidate for [tts.jack_words]"
     ),
     # wake word
     "Modello wake word '{model}' non trovato in {folder}. Se lo hai addestrato tu, "
