@@ -1266,9 +1266,9 @@ class Assistant:
         return False
 
     async def _closed_list(self, audio: np.ndarray, text: str, inter: Interaction) -> str:
-        """The first of Whisper's n-best transcriptions that a command understands, when the
-        best one is not understood; `text` when none is (or there is nothing to fix)."""
-        understands = self.responder.understands
+        """The first of Whisper's n-best transcriptions that a command understands with the
+        verb heard, when the best one is not understood; `text` when none is (or there is
+        nothing to fix): "chiudi chrome" never becomes "apri chrome", Claude gets it as heard."""
         if self.closed_list is None or not self.intake.wants_closed_list(text, self.responder):
             return text
         start = self.clock()
@@ -1279,12 +1279,25 @@ class Assistant:
             return text
         self._candidates = candidates
         inter.info["closed_list_ms"] = round((self.clock() - start) * 1000)
-        found = next((c for c in candidates if c != text and understands(c)), None)
+        found = next((c for c in candidates if c != text and self._corrects(text, c)), None)
         if found is None:
             return text
         log.info("Lista chiusa: %r -> %r", self._kept(text), found)
         inter.info["closed_list_from"] = self._kept(text)
         return found
+
+    def _corrects(self, text: str, candidate: str) -> bool:
+        """`candidate` is understood and keeps the verb of `text`."""
+        if not self.responder.understands(candidate):
+            return False
+        if self.responder.keeps_verb(text, candidate):
+            return True
+        log.info(
+            "Lista chiusa: %r scartata, il verbo non è in %r",
+            self._kept(candidate),
+            self._kept(text),
+        )
+        return False
 
     async def _tell_hearing(
         self,

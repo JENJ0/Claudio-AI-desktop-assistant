@@ -81,6 +81,11 @@ class Responder(Protocol):
         """A local command matches `text` (memory=True: or a memory request)."""
         ...
 
+    def keeps_verb(self, heard: str, candidate: str) -> bool:
+        """`candidate`, a closed list correction of `heard`, keeps the verb heard: it is not
+        a command, or its command's verb is in `heard`."""
+        ...
+
     def is_stop(self, text: str) -> bool:
         """`text` is only "basta" / "stop", or ends a phrase to Claudio with it: said while
         CLAUDIO speaks, it interrupts."""

@@ -7,7 +7,10 @@ from tests.unit.test_app import FakeResponder, FakeStt, build, run_frames
 
 class Understanding(FakeResponder):
     def understands(self, text: str, memory: bool = True) -> bool:
-        return "chrome" in text
+        return "chrome" in text and "chiudi" not in text  # no command closes Chrome
+
+    def keeps_verb(self, heard: str, candidate: str) -> bool:
+        return not ("chiudi" in heard and "apri" in candidate)
 
 
 def setup(fake_vad, vad_settings, text: str, candidates: list[str] | None = None):
@@ -66,6 +69,17 @@ async def test_closed_list_picks_the_known_command(fake_vad, vad_settings, make_
     assert responder.seen == ["apri chrome"] and speaker.spoken == ["Apro Chrome."]
     row = assistant.history[-1]
     assert row["closed_list_from"] == "Claudio, a prick roam" and "closed_list_ms" in row
+
+
+async def test_closed_list_keeps_the_true_transcript_when_the_verb_differs(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    heard = "Claudio, chiudi chrome"
+    assistant, _, responder, calls = setup(fake_vad, vad_settings, heard, [heard, "apri chrome"])
+    await run_frames(assistant, request(make_frames))
+    assert calls == ["run"]
+    assert responder.seen == [heard]  # the transcript as heard: no local command, Claude's
+    assert "closed_list_from" not in assistant.history[-1]
 
 
 async def test_a_failing_closed_list_keeps_the_transcribed_request(

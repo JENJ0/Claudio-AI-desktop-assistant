@@ -498,3 +498,12 @@ async def test_the_question_said_again_unheard_names_the_same_window(
     assert rec.closed == []
     assert await say(r, "sì") == "Fatto."
     assert rec.closed == [7]
+
+
+# --- G5 A Task 2: the closed list never changes the verb ------------------------------------
+
+
+def test_a_correction_never_swaps_the_verb(matcher: CommandMatcher) -> None:
+    r = local(matcher, Recorder(), Monotonic())
+    assert not r.keeps_verb("Claudio, chiudi il blocco note.", "Claudio, apri il blocco note.")
+    assert r.keeps_verb("Claudio, a prick roam", "apri chrome")

@@ -81,6 +81,9 @@ class FakeResponder:
     def understands(self, text: str, memory: bool = True) -> bool:
         return True
 
+    def keeps_verb(self, heard: str, candidate: str) -> bool:
+        return True
+
     def is_stop(self, text: str) -> bool:
         return False
 
