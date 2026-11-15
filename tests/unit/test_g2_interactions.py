@@ -198,6 +198,130 @@ async def test_a_lone_name_then_a_request_cancels_a_waiting_claude_question(
     assert not scene.brain.awaiting
 
 
+async def test_an_exact_local_command_cancels_a_waiting_claude_question(
+    make_scene, home: Path
+) -> None:
+    desk = FakeDesktop()
+    scene = make_scene(ASK_CALL, sentence_frames=PLAY, desk=desk, home=home)
+    await scene.say(WRITE)
+    await idle(scene, poll_s=0.002)
+    assert scene.brain.awaiting
+    await scene.say("che ore sono")  # no name
+    await idle(scene, poll_s=0.002)
+    assert any("Sono le 14 e 5." in s for s in scene.speaker.spoken)
+    assert not typed_anything(desk)
+    assert not scene.brain.awaiting
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Pasta.",  # no command at all
+        "che ora sono",  # tell_time at 92: near, not exact
+        "Chiudo la finestra.",  # Claudio's own first person: close_window at 93
+    ],
+)
+async def test_a_near_word_stays_claudes_answer(make_scene, home: Path, answer: str) -> None:
+    desk = FakeDesktop()
+    scene = make_scene(ASK_CALL, sentence_frames=PLAY, desk=desk, home=home)
+    await scene.say(WRITE)
+    await idle(scene, poll_s=0.002)
+    assert scene.brain.awaiting
+    await scene.say(answer)
+    await idle(scene, poll_s=0.002)
+    assert scene.brain.awaiting  # Claude asked again
+    assert not typed_anything(desk)
+    assert scene.recorder.closed == []
+    assert not any(CANCELLED in s or "Sono le" in s for s in scene.speaker.spoken)
+
+
+async def test_a_stop_word_never_runs_claudes_action(make_scene, home: Path) -> None:
+    # "basta" is a no word: it stays Claude's answer, and Claude cancels.
+    desk = FakeDesktop()
+    scene = make_scene(ASK_CALL, sentence_frames=PLAY, desk=desk, home=home)
+    await scene.say(WRITE)
+    await idle(scene, poll_s=0.002)
+    assert scene.brain.awaiting
+    await scene.say("basta")
+    await idle(scene, poll_s=0.002)
+    assert not typed_anything(desk)
+    assert not scene.brain.awaiting
+
+
+async def test_an_exact_level_2_command_over_claudes_question_asks_its_own(
+    make_scene, home: Path
+) -> None:
+    desk = FakeDesktop()
+    scene = make_scene(ASK_CALL, sentence_frames=PLAY, desk=desk, home=home)
+    await scene.say(WRITE)
+    await idle(scene, poll_s=0.002)
+    assert scene.brain.awaiting
+    await scene.say("chiudi la finestra")  # no name, level 2
+    await idle(scene, poll_s=0.002)
+    assert not scene.brain.awaiting
+    assert scene.responder.awaiting  # its own "Chiudo ... Confermi?"
+    assert scene.recorder.closed == []
+    await scene.say("sì")
+    await idle(scene, poll_s=0.002)
+    assert scene.recorder.closed == [CLOSE]
+    assert not typed_anything(desk)
+
+
+async def test_continua_with_a_rest_waiting_cancels_a_waiting_claude_question(
+    matcher: CommandMatcher,
+) -> None:
+    asked: list[str] = []
+    armed = [True]
+
+    async def claude(text: str) -> AsyncIterator[str]:
+        asked.append(text)
+        yield "Ok."
+
+    r = local(
+        matcher,
+        Recorder(),
+        Monotonic(),
+        fallback=claude,
+        fallback_awaiting=lambda: bool(armed),
+        fallback_cancel=lambda cut: armed.clear(),
+    )
+    r.can_resume = lambda: True
+    await say(r, "continua")
+    assert not armed  # Claude's question is cancelled
+    assert asked == []  # the assistant says the rest: Claude is not asked
+
+
+async def test_an_exact_command_stays_claudes_answer_when_nothing_can_cancel_it(
+    matcher: CommandMatcher,
+) -> None:
+    asked: list[str] = []
+
+    async def claude(text: str) -> AsyncIterator[str]:
+        asked.append(text)
+        yield "Ok."
+
+    # Waiting with no fallback_cancel: a cancel could not end the wait, the request would loop.
+    r = local(matcher, Recorder(), Monotonic(), fallback=claude, fallback_awaiting=lambda: True)
+    assert await say(r, "che ore sono") == "Ok."
+    assert asked == ["che ore sono"]
+
+
+@pytest.mark.parametrize("answer", ["ripeti", "continua"])  # "continua": nothing to resume
+async def test_a_repeat_or_an_empty_resume_stays_claudes_answer(
+    make_scene, home: Path, answer: str
+) -> None:
+    desk = FakeDesktop()
+    scene = make_scene(ASK_CALL, sentence_frames=PLAY, desk=desk, home=home)
+    await scene.say(WRITE)
+    await idle(scene, poll_s=0.002)
+    assert scene.brain.awaiting
+    await scene.say(answer)
+    await idle(scene, poll_s=0.002)
+    assert scene.brain.awaiting  # Claude asked again
+    assert not typed_anything(desk)
+    assert not any(CANCELLED in s for s in scene.speaker.spoken)
+
+
 async def test_named_by_the_wake_audio_is_a_new_request_over_the_local_question(
     matcher: CommandMatcher,
 ) -> None:

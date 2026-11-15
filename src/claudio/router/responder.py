@@ -504,7 +504,10 @@ class LocalResponder:
         if self._fallback_waits():
             if self._name_over_question(text, named):
                 return self._cancel_by_name(text, "claude")
-            # The answer to Claude's "Confermi?" goes to Claude, never to a local command.
+            if self._command_over_question(text):
+                log.info("Comando locale sopra la domanda di Claude: %r", text)
+                return self._cancel_by_name(text, "claude")
+            # Anything else is the answer to Claude's "Confermi?": it goes to Claude.
             log.info("Risposta alla conferma di Claude: %r", text, extra={"route": "claude"})
             return self._ask_fallback(text)
         return None
@@ -682,6 +685,23 @@ class LocalResponder:
         return (
             parse_answer(text) is Answer.UNCLEAR
             and (heard_wake_word(text) or named)
+            and not (self.fallback_repeats is not None and self.fallback_repeats(text))
+        )
+
+    def _command_over_question(self, text: str) -> bool:
+        """Not a yes or no, but exactly a local command (its phrase or its sound, score 100),
+        and not Claude's waiting command said again: a new request, like the name ("che ore
+        sono" over "Confermi?"). A near one ("che ora sono", 92) stays Claude's answer."""
+        # Without fallback_cancel the wait never ends: _respond would come back here forever.
+        if self.fallback_cancel is None or parse_answer(text) is not Answer.UNCLEAR:
+            return False
+        match = self.matcher.match(text)
+        return (
+            match is not None
+            and match.score == 100.0
+            and match.command.action != "repeat"  # "ripeti": Claude says its question again
+            # Nothing to resume: _respond would send "continua" to Claude anyway, as a new request.
+            and not (match.command.action == "resume" and not self._has_rest())
             and not (self.fallback_repeats is not None and self.fallback_repeats(text))
         )
 
