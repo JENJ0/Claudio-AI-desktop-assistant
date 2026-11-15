@@ -100,6 +100,7 @@ class Endpointer:
         self._clipped = 0  # samples of speech at full scale
         self._wait_ms = 0  # extend(): the pause that ends the phrase until the voice comes back
         self._extended = False
+        self._resumed = False
         self._spoke_again = False
         self._lead_only = False  # the phrase is all from the lead-in: nothing said since
         self._tell_start = False
@@ -217,6 +218,7 @@ class Endpointer:
         another listener (the barge-in while CLAUDIO spoke). The next frames continue it."""
         self.reset(timeout_s=timeout_s)
         self._started = True
+        self._resumed = True
         self._chunks = [audio.astype(np.float32, copy=False)]
         self._listened = [self._chunks[0]]  # the saved WAV has the whole request
         self._utterance_len = len(audio)
@@ -235,6 +237,12 @@ class Endpointer:
         self._listened = [np.zeros(0, dtype=np.float32)]  # the saved WAV already has the start
         self._wait_ms = max(int(wait_s * 1000), 1)
         self._extended = True
+
+    @property
+    def resumed(self) -> bool:
+        """This phrase began with audio another listener heard (resume() since the last
+        reset(), extend() too): its voice is not in stats()."""
+        return self._resumed
 
     @property
     def extended(self) -> bool:

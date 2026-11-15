@@ -198,6 +198,22 @@ def test_extend_waits_for_the_rest_of_the_phrase(fake_vad, vad_settings, make_fr
     assert not ep.extended and not ep.spoke_again
 
 
+def test_a_resumed_phrase_says_its_start_was_not_judged(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    """The voice of the audio handed to resume() is not in stats(): the phrase says so."""
+    ep = Endpointer(fake_vad, vad_settings)
+    feed(ep, make_frames("speech", 800) + make_frames("silence", 480))
+    first = ep.audio()
+    assert not ep.resumed
+    ep.resume(first)
+    assert ep.resumed and ep.stats()["voice_ms"] == 0
+    ep.reset()
+    assert not ep.resumed
+    ep.extend(first, wait_s=1.0)  # a phrase left halfway goes on through resume()
+    assert ep.resumed
+
+
 def test_extend_ends_after_the_wait_when_nothing_more_is_said(
     fake_vad, vad_settings, make_frames
 ) -> None:

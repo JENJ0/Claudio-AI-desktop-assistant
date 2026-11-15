@@ -10,6 +10,7 @@ heard as words ends with the low beep, and none of them reaches Claude."""
 from __future__ import annotations
 
 import enum
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -81,11 +82,11 @@ class Decision:
 
 # The drops a misheard command can hide in: a false wake, a phrase that did not look addressed
 # to Claudio, noise Whisper was unsure of. Never the echo of Claudio's own voice, a voice far
-# from the microphone ("quiet") or silence: those are not the user talking to Claudio.
+# from the microphone ("quiet"), silence or Whisper's own prompt: not the user talking to Claudio.
 GUESSED_DROPS = frozenset({Kind.FALSE_WAKE, Kind.NOT_REQUEST, Kind.NOISE})
 # Doubt.reason of a request Whisper was unsure of and no command understands (not a drop).
 PRECALL = "precall"
-NEVER_GUESSED = frozenset({"echo", "quiet"})
+NEVER_GUESSED = frozenset({"echo", "quiet", "prompt_copy"})
 
 
 @dataclass(frozen=True)
@@ -178,6 +179,27 @@ class Heard:
     deaf_voice_ms: int = 0  # voice the window heard while deaf, before an answer (0: none)
     # dB under the request that led to the question, both before the gain; None: not known
     below_request_db: float | None = None
+    voice_ms: int | None = None  # Silero's voice in the phrase; None: not measured
+    prompt: str = ""  # Whisper's prompt for this phrase, the names on the PC included
+
+
+# Measured: copies of the prompt had 63-384 ms of voice for 5 words, said for real 928-1760 ms.
+PROMPT_COPY_MS_PER_WORD = 120
+
+
+def prompt_copy(text: str, heard: Heard) -> bool:
+    """Whisper wrote a sentence of its own prompt on near-silent audio (14/11: 0.8 s at -33 dBFS
+    became "Ehi Claudio, che ore sono?"): the voice is too short for those words. Nothing, or
+    the name alone, is never one: it still waits for the request."""
+    said = normalize(text, drop_fillers=False)
+    sentences = {normalize(s, drop_fillers=False) for s in re.split(r"[.?!]", heard.prompt)}
+    return (
+        bool(said)
+        and not only_wake_words(text)
+        and said in sentences
+        and heard.voice_ms is not None
+        and heard.voice_ms < PROMPT_COPY_MS_PER_WORD * words(text)
+    )
 
 
 def answer_close(heard: Heard, noise: NoiseSettings) -> bool:
@@ -222,6 +244,10 @@ class RequestFilter:
         listen to the wake word itself and, if the name is there, decides again with
         name_heard. While a question is open, a yes or no that carries the name ("No,
         Claudio.") is the answer, not the name alone."""
+        if prompt_copy(text, heard):  # with a question waiting, Claudio asks it again
+            if responder.awaiting:
+                return Decision(Kind.ANSWER, "", "prompt_copy")
+            return Decision(Kind.NOISE, text, "prompt_copy")
         if self._unnamed_answer(text, heard, responder):
             return Decision(Kind.FALSE_WAKE, text, "name_not_heard")
         if self._is_answer(text, responder):  # "No, Claudio." is a no, not the name alone

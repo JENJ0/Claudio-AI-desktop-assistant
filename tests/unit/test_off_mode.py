@@ -300,6 +300,34 @@ async def test_off_accenditi_heard_by_the_second_chance_alone_turns_claudio_on(
     assert speaker.beeps == ["tick"]
 
 
+async def test_a_prompt_sentence_heard_by_the_second_chance_alone_is_a_request(
+    fake_vad, vad_settings, make_frames, matcher: CommandMatcher
+) -> None:
+    """The same late wake word, a near miss with Claudio on: the endpointer resumes with the
+    second chance's audio and never judged its voice, so a sentence of Whisper's prompt there
+    is not taken for a copy of it (Task 3 of G5 A): the time is told."""
+    what_time = "Ehi Claudio, che ore sono?"
+    rec = Recorder()
+    speaker, stt = FakeSpeaker(), FakeStt([what_time])
+    stt.last_prompt = what_time
+    checks = Heard([what_time])
+    assistant = Assistant(
+        FakeWake(set(), miss_on={26}),
+        Endpointer(fake_vad, vad_settings),
+        stt,
+        LocalResponder(matcher, ActionRunner(rec.ctx(), SystemControl())),
+        speaker,
+        clock=AudioClock(),
+        second_chance=checks,
+        conversation_s=0,
+    )
+    frames = make_frames("silence", 160) + make_frames("speech", 800)
+    await run_frames(assistant, frames + make_frames("silence", 2400))
+    assert checks.calls == 1 and stt.heard
+    row = assistant.history[-1]
+    assert row["outcome"] == "ok" and row["command"] == "tell_time" and "noise" not in row
+
+
 async def test_off_noise_never_reaches_whisper(
     fake_vad, vad_settings, make_frames, matcher: CommandMatcher
 ) -> None:

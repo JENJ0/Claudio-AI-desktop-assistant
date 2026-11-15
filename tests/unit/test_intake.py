@@ -12,6 +12,8 @@ import pytest
 from claudio.config import NoiseSettings
 from claudio.intake import (
     CONVERSATION,
+    NEVER_GUESSED,
+    Decision,
     Heard,
     Kind,
     RequestFilter,
@@ -22,7 +24,7 @@ from claudio.intake import (
 )
 from claudio.safety.confirmation import Answer, parse_answer
 from claudio.session_log import purge_old_logs
-from tests.unit.test_app import FakeResponder, FakeStt, build, run_frames
+from tests.unit.test_app import FakeResponder, FakeStt, build, build_continuing, run_frames
 
 SURE = Segment(0.01, -0.2)
 UNSURE = Segment(0.7, -0.3)  # Whisper thinks there was no speech
@@ -340,6 +342,57 @@ def test_a_quiet_answer_keeps_its_own_reason() -> None:
     assert decision.reason == "quiet_answer"
 
 
+# -- a sentence of Whisper's own prompt, heard on too short a voice --
+
+# The shipped initial_prompt and the names on the PC, as Whisper gets them.
+PROMPT = (
+    "Ehi Claudio, che ore sono? Claudio, raccontami una storia breve. "
+    "Apri Chrome e la cartella Download, poi alza il volume. Cartelle: Tesi, PSS."
+)
+WHAT_TIME = "Ehi Claudio, che ore sono?"
+
+
+@pytest.mark.parametrize("voice_ms", [63, 352])  # 26/10 00:43:34 and 15/11 02:40:51
+def test_a_prompt_sentence_on_a_short_voice_is_noise(voice_ms: int) -> None:
+    decision = decide(WHAT_TIME, voice_ms=voice_ms, prompt=PROMPT)
+    assert decision == Decision(Kind.NOISE, WHAT_TIME, "prompt_copy")
+    assert decision.dropped
+
+
+def test_the_same_sentence_said_whole_is_a_request() -> None:
+    assert decide(WHAT_TIME, voice_ms=1100, prompt=PROMPT) == Decision(Kind.ANSWER, WHAT_TIME)
+
+
+def test_unmeasured_voice_is_not_judged() -> None:
+    assert decide(WHAT_TIME, voice_ms=None, prompt=PROMPT) == Decision(Kind.ANSWER, WHAT_TIME)
+
+
+def test_a_prompt_copy_in_the_answer_window_is_no_answer() -> None:
+    """Claudio asks again: the copy never confirms nor refuses the action."""
+    decision = answer_to_question(WHAT_TIME, voice_ms=63, prompt=PROMPT)
+    assert decision == Decision(Kind.ANSWER, "", "prompt_copy")
+
+
+def test_a_copied_list_of_names_is_noise() -> None:
+    decision = decide("Cartelle: Tesi, PSS.", voice_ms=200, prompt=PROMPT)
+    assert decision == Decision(Kind.NOISE, "Cartelle: Tesi, PSS.", "prompt_copy")
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [("", Kind.EMPTY), ("Claudio.", Kind.RELISTEN), ("Ehi Claudio", Kind.RELISTEN)],
+)
+def test_the_name_alone_is_never_a_prompt_copy(text: str, kind: Kind) -> None:
+    """The prompt split on its full stops ends with an empty piece, and a sentence may be only
+    the name: nothing, or the lone name, still waits for the request."""
+    decision = decide(text, voice_ms=0, prompt=f"Claudio. Ehi Claudio. {PROMPT}")
+    assert decision.kind is kind and decision.reason == ""
+
+
+def test_prompt_copy_is_never_guessed() -> None:
+    assert "prompt_copy" in NEVER_GUESSED
+
+
 # -- before decide() --
 
 
@@ -408,6 +461,40 @@ async def test_far_answer_is_not_counted(fake_vad, vad_settings, make_frames) ->
     await run_frames(assistant, request(make_frames))
     assert responder.seen == [""]
     assert assistant.history[-1]["intake"] == "quiet_answer"
+
+
+@pytest.mark.parametrize(
+    ("speech_ms", "seen", "noise"), [(192, [], "prompt_copy"), (800, [WHAT_TIME], None)]
+)
+async def test_the_assistant_judges_a_prompt_copy_on_its_voice(
+    fake_vad, vad_settings, make_frames, speech_ms: int, seen: list[str], noise: str | None
+) -> None:
+    """Silero's voice and Whisper's prompt reach decide(): 192 ms is too short for 5 words."""
+    stt = FakeStt(WHAT_TIME)
+    stt.last_prompt = PROMPT
+    assistant, _, _, _ = build(fake_vad, vad_settings, stt, {1})
+    responder = Commands()
+    assistant.responder = responder
+    frames = make_frames("silence", 80) + make_frames("speech", speech_ms)
+    await run_frames(assistant, frames + make_frames("silence", 800))
+    assert responder.seen == seen
+    assert assistant.history[-1].get("noise") == noise
+
+
+async def test_a_prompt_sentence_left_halfway_is_still_a_request(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    """Nothing more said after the "...": the same text and prompt are decided again, on an
+    endpointer that resumed the first part without judging its voice: not measured."""
+    said = "Claudio, raccontami una storia breve..."
+    stt = FakeStt(said)
+    stt.last_prompt = PROMPT
+    assistant, _speaker, responder = build_continuing(fake_vad, vad_settings, stt)
+    frames = make_frames("silence", 80) + make_frames("speech", 800) + make_frames("silence", 3200)
+    await run_frames(assistant, frames)
+    assert responder.seen == [said]
+    assert len(stt.heard) == 1  # the same audio is not transcribed twice
+    assert "noise" not in assistant.history[-1]
 
 
 # -- the transcriber's figures --

@@ -972,7 +972,12 @@ class Assistant:
         have been said after a pause, with the name only in the wake word audio. A short
         phrase no command understands gets Whisper's second opinion, then Claude's guess."""
         info = inter.info
-        speech_dbfs = self.endpointer.stats()["speech_dbfs"] if self.endpointer.started else None
+        stats = self.endpointer.stats() if self.endpointer.started else None
+        speech_dbfs = stats["speech_dbfs"] if stats is not None else None
+        voice_ms: int | None = None
+        # A resumed phrase began with audio whose voice the endpointer never counted.
+        if stats is not None and not self.endpointer.resumed:
+            voice_ms = int(stats["voice_ms"])
         heard = Heard(
             wake_word=str(info.get("wake_word", "")),
             relistened="relisten" in info,
@@ -982,6 +987,8 @@ class Assistant:
             segments=segments,
             deaf_voice_ms=self._deaf_voice_before_answer(info),
             below_request_db=self._below_request(speech_dbfs),
+            voice_ms=voice_ms,
+            prompt=inter.whisper_prompt,
         )
         if heard.below_request_db is not None:
             info["below_request_db"] = round(heard.below_request_db, 1)
