@@ -176,6 +176,16 @@ class Heard:
     segments: Sequence[Segment] = ()  # empty: Whisper's confidence is not known
     continued: bool = False  # already waited once for the rest of a phrase left halfway
     deaf_voice_ms: int = 0  # voice the window heard while deaf, before an answer (0: none)
+    # dB under the request that led to the question, both before the gain; None: not known
+    below_request_db: float | None = None
+
+
+def answer_close(heard: Heard, noise: NoiseSettings) -> bool:
+    """Said close to the microphone: not far below the request of the same conversation, else
+    (no request level) not under the fixed floor. Unmeasured counts as close."""
+    if heard.below_request_db is not None:
+        return heard.below_request_db <= noise.answer_below_request_db
+    return heard.speech_dbfs is None or heard.speech_dbfs >= noise.answer_min_dbfs
 
 
 @dataclass
@@ -277,7 +287,7 @@ class RequestFilter:
         noise = self.noise
         if noise is None or not noise.enabled:
             return Decision(Kind.ANSWER, text)
-        if heard.speech_dbfs is not None and heard.speech_dbfs < noise.answer_min_dbfs:
+        if not answer_close(heard, noise):
             return Decision(Kind.ANSWER, "", "quiet_answer")
         if heard.deaf_voice_ms >= noise.answer_deaf_voice_ms:
             return Decision(Kind.ANSWER, "", "deaf_answer")

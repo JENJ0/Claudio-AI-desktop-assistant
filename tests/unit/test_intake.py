@@ -272,6 +272,25 @@ def test_the_floor_and_the_deaf_voice_have_their_settings() -> None:
     assert NoiseSettings().answer_min_logprob is None  # off: it stopped no false yes (08/11)
     assert NoiseSettings().name_min_logprob == -0.9
     assert NoiseSettings().answer_deaf_voice_ms == 100
+    assert NoiseSettings().answer_below_request_db == 15.0
+
+
+def test_an_answer_far_below_the_request_is_passed_on_as_nothing() -> None:
+    far = answer_to_question("sì", below_request_db=15.1)
+    assert far.text == "" and far.reason == "quiet_answer"
+    assert answer_to_question("sì", below_request_db=15.0).text == "sì"
+
+
+def test_the_request_level_wins_over_the_fixed_floor() -> None:
+    # 14/11 15:13: Windows volume low, a true yes at -44 dBFS, 6.5 dB under the request.
+    assert answer_to_question("sì", speech_dbfs=-44.0, below_request_db=6.5).text == "sì"
+    far = answer_to_question("sì", speech_dbfs=-20.0, below_request_db=21.8)
+    assert far.reason == "quiet_answer"
+
+
+def test_without_the_request_level_the_fixed_floor_holds() -> None:
+    assert answer_to_question("sì", speech_dbfs=-40.0).reason == "quiet_answer"
+    assert answer_to_question("sì", speech_dbfs=-30.0).text == "sì"
 
 
 @pytest.mark.parametrize("text", ["sì", "Va bene.", "Confermo.", "Sì, Claudio."])

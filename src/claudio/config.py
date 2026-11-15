@@ -306,7 +306,10 @@ class NoiseSettings(BaseModel):
     avg_logprob: float = Field(-0.8, le=0)  # ...or below this
     min_speech_dbfs: float = Field(-45.0, le=0)  # loudest 32 ms below this: not a request
     # The answer to "Confermi?": quieter than this is the TV, not the user (treated as unclear).
-    answer_min_dbfs: float = Field(-35.0, le=0)
+    answer_min_dbfs: float = Field(-35.0, le=0)  # used only when no request level is known
+    # An answer this much quieter than the request of the same conversation is the TV or the
+    # echo, not the user (measured 15/11).
+    answer_below_request_db: float = Field(15.0, ge=0)
     # A yes whose weakest segment is below this is not run: Claudio asks once more (Task 3).
     # None: no floor.
     answer_min_logprob: float | None = Field(None, le=0)

@@ -6,8 +6,7 @@ explicit "confermo" runs it (delete, terminal, install, network).
 
 Anything that is not a clear yes cancels: a TV in the background, a cough or a wrong word
 never confirms an action. A level 2 yes also holds nothing else (_only_yes), and the
-Assistant does not count an answer said far from the microphone (intake.py,
-noise.answer_min_dbfs)."""
+Assistant does not count an answer said far from the microphone (intake.py, answer_close)."""
 
 from __future__ import annotations
 

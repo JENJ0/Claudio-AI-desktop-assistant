@@ -36,6 +36,7 @@ from claudio.intake import (
     RequestFilter,
     Segment,
     Verdict,
+    answer_close,
     content_words,
     echo_of,
     unsure,
@@ -287,6 +288,8 @@ class Assistant:
         self._takeover: tuple[np.ndarray, list[np.ndarray]] | None = None
         self._reply_parts: list[str] = []  # the reply being spoken (to recognise its echo)
         self._said = ""  # the reply before the request being handled
+        # microphone and level (before the gain) of the last request: an answer is judged by it
+        self._request_level: tuple[str | None, float] | None = None
         self._heard_echo = False  # the last phrase over the reply was CLAUDIO's own voice
         # The loudest echo of CLAUDIO's voice heard so far (None: none, e.g. headphones).
         self._echo_dbfs: float | None = None
@@ -333,6 +336,9 @@ class Assistant:
         # The microphone the request is heard on: the capture may move to another one before
         # the reply ends, and the phrase's level must not be credited to that one.
         self._heard_on: str | None = None
+        # the gain the phrase was captured at (AutoGain may move it before the phrase is decided)
+        self._heard_gain = 0.0
+        self._takeover_capture: tuple[str | None, float] = (None, 0.0)  # same, for a takeover
         self._task: asyncio.Task[None] | None = None
         self._beeps: set[asyncio.Task[None]] = set()
         # Finished interactions (for tests/benchmarks). Bounded: always-on runs last for weeks.
@@ -426,7 +432,7 @@ class Assistant:
             clock=self.clock, info={"wake_word": name, "wake_score": round(score, 3), **info}
         )
         self._interaction.mark("wake")
-        self._heard_on = self._microphone()
+        self._heard_on, self._heard_gain = self._microphone(), self._gain_db()
         log.info("Wake word rilevata: %s (%.2f)", name, score)
         if not self.system.off:
             self._beep("wake")
@@ -940,6 +946,24 @@ class Assistant:
         inter: Interaction,
         segments: Sequence[Segment],
     ) -> Decision:
+        """`_decide_phrase`, then the reference level of the answers to come. Every phrase
+        decided while no question was waiting (read before deciding: a recovered ASK opens one)
+        replaces it: with its own level if the decision is a request (ANSWER, a recovered
+        command, ASK), else with None (a window echo, noise, a barge-in, no level). A phrase
+        decided while a question waits never touches it."""
+        awaiting = self.responder.awaiting
+        decision = await self._decide_phrase(audio, text, inter, segments)
+        if not awaiting:
+            self._request_level = self._level_of_request(decision, inter.info)
+        return decision
+
+    async def _decide_phrase(
+        self,
+        audio: np.ndarray,
+        text: str,
+        inter: Interaction,
+        segments: Sequence[Segment],
+    ) -> Decision:
         """The request filter's decision. A false wake gets one more chance: the request may
         have been said after a pause, with the name only in the wake word audio. A short
         phrase no command understands gets Whisper's second opinion, then Claude's guess."""
@@ -953,7 +977,10 @@ class Assistant:
             speech_dbfs=speech_dbfs,
             segments=segments,
             deaf_voice_ms=self._deaf_voice_before_answer(info),
+            below_request_db=self._below_request(speech_dbfs),
         )
+        if heard.below_request_db is not None:
+            info["below_request_db"] = round(heard.below_request_db, 1)
         if segments:  # for tuning the noise filter on real logs
             info["stt_no_speech"] = round(max(s.no_speech_prob for s in segments), 3)
             info["stt_logprob"] = round(min(s.avg_logprob for s in segments), 3)
@@ -984,6 +1011,32 @@ class Assistant:
             if precalled is not None:
                 return replace(precalled, named=named)
         return replace(decision, named=named)
+
+    def _below_request(self, speech_dbfs: float | None) -> float | None:
+        """For an answer (a question is waiting): how far under the reference request it is,
+        both before the gain they were captured at, on the same microphone. None for any other
+        phrase, or when there is no reference (answer_close then uses the fixed floor)."""
+        if not self.responder.awaiting or self._request_level is None or speech_dbfs is None:
+            return None
+        microphone, request_dbfs = self._request_level
+        if microphone != self._heard_on:
+            return None
+        return request_dbfs - (speech_dbfs - self._heard_gain)
+
+    def _level_of_request(
+        self, decision: Decision, info: dict[str, Any]
+    ) -> tuple[str | None, float] | None:
+        """Microphone and level (before the gain) of a request; None when it is not one."""
+        if (
+            decision.kind not in (Kind.ANSWER, Kind.ASK)
+            or info.get("wake_word") == BARGE_IN
+            or not self.endpointer.started
+        ):
+            return None
+        speech_dbfs = self.endpointer.stats()["speech_dbfs"]
+        if speech_dbfs is None:
+            return None
+        return self._heard_on, speech_dbfs - self._heard_gain
 
     def _relistened_sure(self, info: dict[str, Any], heard: Heard) -> bool:
         """The name of a lone-name phrase counts over an open question only if Whisper was sure
@@ -1028,8 +1081,8 @@ class Assistant:
             decision.kind not in GUESSED_DROPS or decision.reason in NEVER_GUESSED
         ):
             return False
-        noise, dbfs = self.intake.noise, heard.speech_dbfs
-        return dbfs is None or noise is None or dbfs >= noise.answer_min_dbfs
+        noise = self.intake.noise
+        return noise is None or answer_close(heard, noise)
 
     async def _recover_command(
         self, audio: np.ndarray, text: str, inter: Interaction
@@ -1142,9 +1195,7 @@ class Assistant:
             wake_score=float(inter.info.get("wake_score", 0.0)),
             name_heard=heard.name_heard or heard_wake_word(text) or clipped_name(text),
             close=(
-                None
-                if heard.speech_dbfs is None or noise is None
-                else heard.speech_dbfs >= noise.answer_min_dbfs
+                None if heard.speech_dbfs is None or noise is None else answer_close(heard, noise)
             ),
             logprob=min((s.avg_logprob for s in heard.segments), default=None),
             said_before=self._said,
@@ -1313,7 +1364,7 @@ class Assistant:
             clock=self.clock, info={"wake_word": kind, "wake_score": 0.0}
         )
         self._interaction.mark("wake")
-        self._heard_on = self._microphone()
+        self._heard_on, self._heard_gain = self._microphone(), self._gain_db()
         self._beep("wake")  # deaf until it and the reply before it are out of the room
         self._listened = 0
         self._deaf.clear()
@@ -1676,6 +1727,7 @@ class Assistant:
         heard while Whisper listened) is the start of the next request."""
         log.info("Interrotto da una nuova richiesta: %r", self._kept(text))
         self._takeover = (audio, list(self._since_check) if rest is None else rest)
+        self._takeover_capture = (self._microphone(), self._gain_db())
         self._since_check.clear()
         self._barge_slices = []
         self._interrupted = True
@@ -1690,6 +1742,7 @@ class Assistant:
         assert self._takeover is not None
         start, frames = self._takeover
         self._takeover = None
+        self._heard_on, self._heard_gain = self._takeover_capture
         self._interaction = Interaction(
             clock=self.clock, info={"wake_word": BARGE_IN, "wake_score": 0.0}
         )

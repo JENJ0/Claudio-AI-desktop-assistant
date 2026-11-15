@@ -5,7 +5,7 @@ sound (a reply, a beep, "Sono pronto") and whichever window opens after it."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 
 import numpy as np
 import pytest
@@ -14,9 +14,11 @@ from claudio.app import Assistant, State
 from claudio.audio.own_sound import OwnSound
 from claudio.audio.vad import Endpointer
 from claudio.config import NoiseSettings
+from claudio.intake import BARGE_IN, Decision, Kind
+from claudio.metrics import Interaction
 from claudio.router.matcher import Command, CommandMatcher
 from tests.unit.test_actions import Recorder
-from tests.unit.test_app import AudioClock, FakeResponder, FakeSpeaker, FakeWake
+from tests.unit.test_app import AudioClock, FakeResponder, FakeSpeaker, FakeStt, FakeWake
 from tests.unit.test_safety import responder
 
 FRAME = 1280  # 80 ms at 16 kHz
@@ -270,6 +272,172 @@ async def test_a_yes_with_voice_lost_while_deaf_runs_nothing(
         assert speaker.spoken[1] == "Non ho capito. Chiudi la finestra: sì o no?"
         assert assistant.history[1]["asked_again"] is True
         assert assistant.history[1]["deaf_speech_ms"] == deaf_ms
+
+
+class MovingGain:
+    """A level control whose gain changes when it observes a request (as AutoGain does)."""
+
+    microphone = "mic"
+
+    def __init__(self, gain_db: float, after_observe: float) -> None:
+        self.gain_db, self._after = gain_db, after_observe
+
+    def observe(self, stats: Mapping[str, float]) -> None:
+        self.gain_db = self._after
+
+
+async def answer_after_loud_request(
+    fake_vad,
+    vad_settings,
+    matcher,
+    answer: np.ndarray,
+    *,
+    other_microphone: bool = False,
+    level: MovingGain | None = None,
+) -> tuple[Assistant, Recorder]:
+    """A loud "chiudi la finestra", then "sì" said as `answer` after the question."""
+    assistant, speaker, rec = assistant_for(
+        fake_vad,
+        vad_settings,
+        matcher,
+        FakeStt(["chiudi la finestra", "sì"]),
+        FakeWake({3}),
+        level=level,
+    )
+    assistant.intake.noise = NoiseSettings()
+
+    if other_microphone:  # the microphone changes once the request is decided
+        assistant._microphone = (  # type: ignore[method-assign]
+            lambda: "mic" if assistant._request_level is None else "another microphone"
+        )
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(tone(30000, 220.0), 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        for f in several(ECHO, 6) + several(SILENCE, 8) + several(answer, 5) + several(SILENCE, 30):
+            yield f
+
+    await play(assistant, steps())
+    return assistant, rec
+
+
+async def test_an_answer_far_below_the_request_runs_nothing(
+    fake_vad, vad_settings, matcher
+) -> None:
+    assistant, rec = await answer_after_loud_request(
+        fake_vad,
+        vad_settings,
+        matcher,
+        tone(4000, 220.0),  # 17.5 dB under the request
+    )
+    assert rec.closed == []
+    assert assistant.history[1]["intake"] == "quiet_answer"
+    assert assistant.history[1]["below_request_db"] == pytest.approx(17.5, abs=0.2)
+
+
+async def test_an_answer_close_to_the_request_runs(fake_vad, vad_settings, matcher) -> None:
+    _, rec = await answer_after_loud_request(
+        fake_vad,
+        vad_settings,
+        matcher,
+        tone(16000, 220.0),  # 5.5 dB under the request
+    )
+    assert rec.closed == [7]
+
+
+async def test_the_levels_are_compared_before_the_gain_they_were_captured_at(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """The gain moves to +6 dB when the request ends: the answer is captured at +6, so the
+    same 17.5 dB on the boosted signal is 23.5 dB before the gain (and a non-answer has none)."""
+    level = MovingGain(0.0, 6.0)
+    assistant, rec = await answer_after_loud_request(
+        fake_vad, vad_settings, matcher, tone(4000, 220.0), level=level
+    )
+    assert "below_request_db" not in assistant.history[0]
+    assert assistant.history[1]["below_request_db"] == pytest.approx(23.5, abs=0.2)
+    assert rec.closed == []
+
+
+def test_a_takeover_keeps_the_gain_it_was_captured_at(fake_vad, vad_settings, matcher) -> None:
+    level = MovingGain(0.0, -6.0)
+    assistant, _, _ = assistant_for(
+        fake_vad, vad_settings, matcher, FakeStt("sì"), FakeWake(set()), level=level
+    )
+    assistant._interaction = Interaction(clock=assistant.clock)
+    assistant._take_over(np.zeros(FRAME, dtype=np.float32), "sì", rest=[])
+    level.observe({})  # the interrupted turn ends: the gain falls to -6 dB
+    assistant._listen_to_takeover()
+    assert assistant._heard_gain == 0.0 and assistant._heard_on == "mic"
+
+
+@pytest.mark.parametrize(
+    ("kind", "info", "stored"),
+    [
+        (Kind.ANSWER, {}, True),
+        (Kind.ASK, {}, True),  # a recovered command asked about first
+        (Kind.NOT_REQUEST, {}, False),  # the window echo
+        (Kind.NOISE, {}, False),
+        (Kind.ANSWER, {"wake_word": BARGE_IN}, False),
+    ],
+)
+def test_only_a_request_has_a_level(
+    fake_vad, vad_settings, matcher, kind: Kind, info: dict, stored: bool, monkeypatch
+) -> None:
+    assistant, _, _ = assistant_for(fake_vad, vad_settings, matcher, FakeStt("x"), FakeWake(set()))
+    monkeypatch.setattr(Endpointer, "started", property(lambda self: True))
+    assistant.endpointer.stats = lambda: {"speech_dbfs": -20.0}  # type: ignore[method-assign]
+    level = assistant._level_of_request(Decision(kind, "x"), info)
+    assert level == ((None, -20.0) if stored else None)
+
+
+def test_a_takeover_answer_is_judged_at_the_gain_it_was_captured_at(
+    fake_vad, vad_settings, matcher, monkeypatch
+) -> None:
+    """The gain fell to -6 dB after the phrase was captured at 0 dB: 6 dB under, not 0."""
+    level = MovingGain(-6.0, -6.0)
+    assistant, _, _ = assistant_for(
+        fake_vad, vad_settings, matcher, FakeStt("sì"), FakeWake(set()), level=level
+    )
+    monkeypatch.setattr(type(assistant.responder), "awaiting", property(lambda self: True))
+    assistant._request_level = ("mic", -10.0)
+    assistant._heard_on, assistant._heard_gain = "mic", 0.0
+    assert assistant._below_request(-16.0) == pytest.approx(6.0)
+
+
+async def test_a_window_echo_after_a_reply_clears_the_reference(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """The echo is decided with no question waiting: it replaces the request's level with
+    None, it never becomes the reference (and the request's level does not outlive it)."""
+    stt = EchoStt(["apri chrome", "Apro Chrome."], echo="")
+    assistant, speaker, _ = assistant_for(
+        fake_vad, vad_settings, matcher, stt, FakeWake({3}), conversation_s=3.0
+    )
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: bool(speaker.spoken)):
+            yield f
+        for f in several(VOICE, 15) + several(SILENCE, 30):  # from the reply's last words
+            yield f
+
+    await play(assistant, steps())
+    assert [row["outcome"] for row in assistant.history][:2] == ["ok", "conversation_end"]
+    assert assistant._request_level is None
+
+
+async def test_a_microphone_change_falls_back_to_the_fixed_floor(
+    fake_vad, vad_settings, matcher
+) -> None:
+    assistant, rec = await answer_after_loud_request(
+        fake_vad, vad_settings, matcher, tone(4000, 220.0), other_microphone=True
+    )
+    assert rec.closed == [7]  # 17.5 dB under, but about -21 dBFS: above the fixed -35
+    assert "below_request_db" not in assistant.history[1]
 
 
 async def test_the_low_beep_after_a_dropped_phrase_does_not_wake_claudio(

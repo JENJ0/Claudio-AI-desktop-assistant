@@ -372,6 +372,37 @@ async def test_a_recovered_spegniti_is_asked_then_done_on_yes(
     assert row["recovered_from"] == "Scaniti." and row["recovery_verdict"] == "ask"
 
 
+async def test_a_recovered_ask_is_the_reference_of_its_answer(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """ "Hai detto: spegniti?" is a question opened by a request of its own: its yes is judged
+    against that phrase (said 6 dB lower than the yes), not against "che ore sono" before it."""
+    speech_calls = 0
+
+    def uneven(kind: str, n: int) -> list[np.ndarray]:
+        nonlocal speech_calls
+        frames = make_frames(kind, n)
+        if kind != "speech":
+            return frames
+        speech_calls += 1
+        if speech_calls != 2:  # 1: che ore sono, 2: Scaniti., 3: sì
+            return frames
+        return [(f * 0.5).astype(np.int16) for f in frames]
+
+    whisper = FakeWhisper("Spegniti.", {"Scaniti.": -11.7, "Spegniti.": -5.9})
+    assistant, speaker, _, _, _ = window(
+        fake_vad, vad_settings, matcher, ["che ore sono", "Scaniti.", "sì"], whisper
+    )
+    await talk(assistant, uneven, speaker, requests=3)
+    rows = list(assistant.history)
+    assert [row["outcome"] for row in rows][:3] == ["ok", "ask", "ok"]
+    assert "below_request_db" not in rows[1]  # decided with no question waiting
+    assert rows[2]["below_request_db"] == pytest.approx(
+        rows[1]["speech_dbfs"] - rows[2]["speech_dbfs"], abs=0.2
+    )
+    assert rows[2]["below_request_db"] < -4.0
+
+
 async def test_a_proposal_that_sounds_worse_goes_on_to_claudes_guess(
     fake_vad, vad_settings, make_frames, matcher
 ) -> None:
