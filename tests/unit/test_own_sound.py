@@ -286,6 +286,65 @@ class MovingGain:
         self.gain_db = self._after
 
 
+async def test_a_far_answer_twice_never_becomes_the_reference(fake_vad, vad_settings, matcher):
+    """The TV says "sì" 17.5 dB under the request, Claudio asks again, the TV says it again:
+    the second one is still judged against the request, never against the first TV "sì"."""
+    assistant, speaker, rec = assistant_for(
+        fake_vad,
+        vad_settings,
+        matcher,
+        FakeStt(["chiudi la finestra", "sì", "sì"]),
+        FakeWake({3}),
+    )
+    assistant.intake.noise = NoiseSettings()
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(tone(30000, 220.0), 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        for f in several(ECHO, 6) + several(SILENCE, 8) + several(tone(4000, 220.0), 5):
+            yield f
+        async for f in until(
+            assistant, lambda: len(speaker.spoken) >= 2 and asked(assistant, speaker)
+        ):
+            yield f
+        for f in several(ECHO, 6) + several(SILENCE, 8) + several(tone(4000, 220.0), 5):
+            yield f
+        for f in several(SILENCE, 30):
+            yield f
+
+    await play(assistant, steps())
+    rows = list(assistant.history)
+    assert rec.closed == []
+    assert [rows[1]["intake"], rows[2]["intake"]] == ["quiet_answer", "quiet_answer"]
+
+
+def test_a_question_raised_by_a_barge_in_has_no_reference(
+    fake_vad, vad_settings, matcher, monkeypatch
+) -> None:
+    assistant, _, _ = assistant_for(fake_vad, vad_settings, matcher, FakeStt("x"), FakeWake(set()))
+    monkeypatch.setattr(type(assistant.responder), "awaiting", property(lambda self: True))
+    assert assistant._request_level is None
+    assert assistant._below_request(-40.0) is None  # answer_close then uses the fixed floor
+
+
+async def test_a_barge_in_request_clears_the_previous_reference(
+    fake_vad, vad_settings, matcher, monkeypatch
+) -> None:
+    assistant, _, _ = assistant_for(fake_vad, vad_settings, matcher, FakeStt("x"), FakeWake(set()))
+
+    async def phrase(*args, **kwargs) -> Decision:
+        return Decision(Kind.ANSWER, "x")
+
+    monkeypatch.setattr(assistant, "_decide_phrase", phrase)
+    assistant._request_level = ("mic", -10.0)
+    inter = Interaction(clock=assistant.clock)
+    inter.info["wake_word"] = BARGE_IN
+    await assistant._decide(np.zeros(FRAME, np.float32), "x", inter, [])
+    assert assistant._request_level is None
+
+
 async def answer_after_loud_request(
     fake_vad,
     vad_settings,
@@ -389,8 +448,9 @@ def test_only_a_request_has_a_level(
     assistant, _, _ = assistant_for(fake_vad, vad_settings, matcher, FakeStt("x"), FakeWake(set()))
     monkeypatch.setattr(Endpointer, "started", property(lambda self: True))
     assistant.endpointer.stats = lambda: {"speech_dbfs": -20.0}  # type: ignore[method-assign]
+    assistant._heard_gain = 5.0  # captured at +5 dB: the stored level is before that gain
     level = assistant._level_of_request(Decision(kind, "x"), info)
-    assert level == ((None, -20.0) if stored else None)
+    assert level == ((None, -25.0) if stored else None)
 
 
 def test_a_takeover_answer_is_judged_at_the_gain_it_was_captured_at(
@@ -666,6 +726,7 @@ def test_starts_in_counts_what_is_queued_and_the_device(monkeypatch) -> None:
 def test_the_answer_window_has_a_shorter_tail() -> None:
     own = OwnSound(16000, tail_ms=400, answer_tail_ms=200)
     own.started()
+    assert own.in_frame(FRAME) and own.own_for_answer  # while it plays
     own.ended(queued_s=0.16)
     heard, answer = [], []
     for _ in range(8):

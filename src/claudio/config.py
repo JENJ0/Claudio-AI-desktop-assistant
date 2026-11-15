@@ -284,8 +284,9 @@ class ConversationSettings(BaseModel):
     # the windows after it (conversation, the answer to "Confermi?") ignore this much audio:
     # the room still echoes it. 0 = deaf only while the sound plays.
     echo_tail_ms: int = Field(400, ge=0, le=2000)
-    # The same for the window that listens for the answer to "Confermi?": shorter, so a quick
-    # "sì" over the end of the question is heard whole. Never longer than echo_tail_ms.
+    # The same for the window that listens for the answer to "Confermi?". 400 until the
+    # monitor's echo is measured to end before queued + 200 ms: a longer echo enters the
+    # pre-roll and is glued in front of a quick answer. Never longer than echo_tail_ms.
     answer_echo_tail_ms: int = Field(400, ge=0, le=2000)
     # A reply cut by a new request ("che ore sono?") goes on after it is answered ("Dicevo:
     # ..."), if that took less than this many seconds (0 = never; the user 25/10) and the reply

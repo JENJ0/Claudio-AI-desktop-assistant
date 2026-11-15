@@ -13,7 +13,7 @@ import pytest
 
 from claudio.app import Assistant, BargeIn, State
 from claudio.audio.vad import Endpointer, EndpointEvent
-from claudio.config import VadSettings, load_settings
+from claudio.config import ConversationSettings, VadSettings, load_settings
 from claudio.intake import Segment
 from claudio.router.actions import MEDIA_KEYS
 from claudio.router.matcher import CommandMatcher
@@ -1138,6 +1138,7 @@ def test_echo_settings_are_shipped() -> None:
     c = load_settings().conversation
     assert c.barge_in_needs_name and c.echo_similarity == 70.0 and c.echo_tail_ms == 400
     assert c.answer_echo_tail_ms == 400
+    assert ConversationSettings().answer_echo_tail_ms == 400
 
 
 async def test_once_its_echo_is_known_the_reply_stops_lowering_itself(
