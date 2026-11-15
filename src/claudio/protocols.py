@@ -83,7 +83,8 @@ class Responder(Protocol):
 
     def keeps_verb(self, heard: str, candidate: str) -> bool:
         """`candidate`, a closed list correction of `heard`, keeps the verb heard: it is not
-        a command, or its command's verb is in `heard`."""
+        a command, or its command's verb is in `heard`. While CLAUDIO is off always true: the
+        turn-on is the only candidate understood then."""
         ...
 
     def is_stop(self, text: str) -> bool:

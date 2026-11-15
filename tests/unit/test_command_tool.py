@@ -312,6 +312,20 @@ async def test_the_repeat_reaches_the_brain_through_the_router(
     assert system.off and len(client.calls) == 1
 
 
+async def test_the_waiting_command_said_exactly_is_the_yes_not_a_new_request(
+    matcher: CommandMatcher, pricing: Pricing, tools: PcTools, system: SystemControl
+) -> None:
+    """An exact local command ("spegniti") over Claude's own "Spegniti. Confermi?" says the
+    waiting command again: the yes, not a cancel followed by the local command."""
+    client = waiting(use(NAME, command="off", last=True))
+    b = acting_brain(pricing, client, tools)
+    r = routed(b, matcher, system)
+    assert await say(r, "Ehi Claudio, spenitri.") == "Spegniti. Confermi?"
+    assert await say(r, "spegniti") == OFF_REPLY
+    assert system.off and b.last_call["confirm"] == "yes"
+    assert len(client.calls) == 1
+
+
 @pytest.mark.parametrize(
     ("command", "said", "state"),
     [

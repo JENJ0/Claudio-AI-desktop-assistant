@@ -507,3 +507,6 @@ def test_a_correction_never_swaps_the_verb(matcher: CommandMatcher) -> None:
     r = local(matcher, Recorder(), Monotonic())
     assert not r.keeps_verb("Claudio, chiudi il blocco note.", "Claudio, apri il blocco note.")
     assert r.keeps_verb("Claudio, a prick roam", "apri chrome")
+    # No command matches the candidate (a memory request or Claude's): no verb to keep.
+    assert matcher.match("raccontami una barzelletta") is None
+    assert r.keeps_verb("Claudio, chiudi chrome", "raccontami una barzelletta")
