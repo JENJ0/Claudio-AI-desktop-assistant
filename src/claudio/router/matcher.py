@@ -11,6 +11,7 @@ from __future__ import annotations
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,20 @@ def _keywords(words: list[str]) -> frozenset[str]:
     return frozenset(normalize(w, drop_fillers=False) for w in words)
 
 
+def _words(norm: str) -> list[str]:
+    """The words of a normalized text, and each two neighbours joined: Whisper splits a word."""
+    words = norm.split()
+    return words + [a + b for a, b in pairwise(words)]
+
+
+# Measured 15/11: heard verbs score 71 or more ("ambasso"/"abbassa"), wrong ones 67 or less.
+VERB_MIN = 70.0
+
+
+def _close(heard: str, verb: str) -> bool:
+    return fuzz.ratio(heard, verb) >= VERB_MIN
+
+
 class CommandMatcher:
     def __init__(self, commands: list[Command], threshold: float = 85) -> None:
         self.threshold = threshold
@@ -134,8 +149,25 @@ class CommandMatcher:
             ):
                 cmd = self._by_phrase[phrase]
                 if cmd.keywords is None or words & cmd.keywords:
-                    return Match(cmd, float(score), number)
+                    return self._with_verb(text, Match(cmd, float(score), number))
         return self._match_sound(text)
+
+    def _with_verb(self, text: str, found: Match) -> Match | None:
+        """The closest command decides: without its verb the phrase goes to Claude, never to
+        the next one ("dimmi la finestra della chat" lacks close_chat's verb, and open_chat
+        has "chat" as the verb of its phrase "chat": skipping would open it)."""
+        return found if self.verb_heard(text, found.command) else None
+
+    def verb_heard(self, text: str, command: Command) -> bool:
+        """Whether `text` holds the verb of `command`, the first word of one of its phrases:
+        "chiudi la cartella download" is 86 from "apri la cartella download" without its
+        "apri". By letters or by sound, one word or two joined (Whisper's "ap ri" = apri)."""
+        verbs = {norm.split()[0] for norm in map(normalize, command.phrases) if norm}
+        if any(_close(word, verb) for word in _words(normalize(text)) for verb in verbs):
+            return True
+        sounds = {sound_key(verb) for verb in verbs}
+        heard = _words(normalize(spell_capitals(text)))
+        return any(_close(sound_key(word), sound) for word in heard for sound in sounds)
 
     def _exact(self, text: str) -> Match | None:
         """`text` is a command's phrase: that beats a fuzzy match."""
@@ -179,7 +211,7 @@ class CommandMatcher:
         ):
             cmd = self._by_sound[phrase]
             if cmd.keywords is None or heard & {sound_key(w) for w in cmd.keywords}:
-                return Match(cmd, float(score), number)
+                return self._with_verb(text, Match(cmd, float(score), number))
         return None
 
     def nearest(self, texts: Sequence[str], limit: int = 4) -> list[Near]:

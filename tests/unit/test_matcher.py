@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from claudio.router.matcher import CommandMatcher, load_commands
+from claudio.router.matcher import Command, CommandMatcher, load_commands
 
 POSITIVE = [
     # open_chrome
@@ -41,6 +41,7 @@ POSITIVE = [
     ("Apri Notepad", "open_notepad"),
     ("Avvia il blocco note", "open_notepad"),
     ("Apri il blocconote", "open_notepad"),
+    ("Claudio, apre il blocco note.", "open_notepad"),
     # open_calculator
     ("Apri la calcolatrice", "open_calculator"),
     ("Apri calcolatrice.", "open_calculator"),
@@ -62,6 +63,7 @@ POSITIVE = [
     ("Abbassa l'audio", "volume_down"),
     ("Abbassa il volume di tre", "volume_down"),
     ("Abbasso il volume", "volume_down"),
+    ("Ambasso il volume.", "volume_down"),
     # mute
     ("Togli l'audio", "mute"),
     ("Muto", "mute"),
@@ -147,6 +149,11 @@ NEGATIVE = [
     "Grazie",
     "Chiuditi di dieci",  # an exact-only command followed by a number
     "Spegniti tre volte",
+    # the command's verb was not heard: never its opposite (14-15/11)
+    "Claudio KD, Blocco note.",
+    "Claudio Chiedi, Blocco note.",
+    "Claudio, chiudi la cartella Download.",
+    "Claudio, dimmi la finestra della chat",  # not close_chat, nor the next one (open_chat)
 ]
 
 
@@ -225,3 +232,57 @@ def test_italian_loanwords_still_match(matcher: CommandMatcher, text: str, comma
 @pytest.mark.parametrize("text", ["skip", "quit"])
 def test_english_only_words_find_nothing(matcher: CommandMatcher, text: str) -> None:
     assert matcher.match(text) is None
+
+
+# Measured 15/11: the verbs to keep are at 71 or more, those to drop at 67 or less.
+@pytest.mark.parametrize(
+    ("heard", "verb", "expected"),
+    [
+        ("apre", "apri", True),
+        ("kiudi", "chiudi", True),
+        ("ambasso", "abbassa", True),
+        ("chiudere", "chiudi", True),
+        ("alzi", "alza", True),
+        ("chiedi", "apri", False),
+        ("KD", "apri", False),
+        ("chiudi", "apri", False),
+        ("alza", "abbassa", False),
+        ("accendi", "spegni", False),
+        ("chiede", "chiudi", False),
+    ],
+)
+def test_verb_min_separates_the_pairs_measured_on_15_11(
+    matcher: CommandMatcher, heard: str, verb: str, expected: bool
+) -> None:
+    command = Command(id="x", phrases=(f"{verb} la cosa",), action="noop")
+    assert matcher.verb_heard(f"Claudio, {heard} la cosa.", command) is expected
+
+
+def test_a_word_split_by_whisper_still_carries_the_verb(matcher: CommandMatcher) -> None:
+    assert matcher.verb_heard("Claudio, a prick roam", matcher.command("open_chrome"))  # sound
+    # "ap" and "ri" are 67 from "apri" each: only the two joined carry the verb
+    assert matcher.verb_heard("Claudio, ap ri chrome", matcher.command("open_chrome"))
+
+
+def test_volume_up_and_down_never_swap(matcher: CommandMatcher) -> None:
+    assert matcher.match("Volume giù.").command.id == "volume_down"
+    assert matcher.match("Volume su.").command.id == "volume_up"
+    assert matcher.match("Alza il volume.").command.id == "volume_up"
+
+
+# Fuzzy, not exact (measured 15/11: 90.9 to 94.4): the opposite pairs keep their side.
+@pytest.mark.parametrize(
+    ("text", "command_id"),
+    [
+        ("Alzo il volume.", "volume_up"),
+        ("Abbassi il volume.", "volume_down"),
+        ("Brano successiva.", "media_next"),
+        ("Brani precedente.", "media_previous"),
+        ("Canzone successivo.", "media_next"),
+        ("Canzoni precedente.", "media_previous"),
+    ],
+)
+def test_fuzzy_opposites_never_swap(matcher: CommandMatcher, text: str, command_id: str) -> None:
+    match = matcher.match(text)
+    assert match is not None and match.score < 100
+    assert match.command.id == command_id
