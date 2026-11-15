@@ -252,7 +252,11 @@ def test_recupero_goes_on_as_live(matcher) -> None:
 
     assert live("Apri Chrome.") == "Apri Chrome."  # understood at once
     closed = Stt("Chi lascia atto?", "apri la calcolatrice")
-    assert live("Pasta e fagioli", closed) == "apri la calcolatrice"  # the closed list
+    assert live("Apri la calcolata", closed) == "apri la calcolatrice"  # the closed list
+    # As live: a candidate whose verb was not heard is not taken (29/10, "Chiuditi.").
+    said = "Claudio, che dite"
+    assert bench.as_live(silence(0.1), said, Stt("Chiuditi."), matcher, None, 5) == said
+    assert live("Pasta e fagioli", closed) == "Chiudi la chat."  # no "apri": the second opinion
     assert live("Chi lascia atto?", closed) == "Chiudi la chat."  # a "?": the second opinion
     assert live("Pasta e fagioli") == "Chiudi la chat."  # nothing in the closed list
     assert live("Pasta.") == "Pasta."  # the second opinion drops its proposal: as before

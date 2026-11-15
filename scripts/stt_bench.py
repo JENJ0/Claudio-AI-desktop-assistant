@@ -286,19 +286,26 @@ def as_live(
     closed_list_max_words: int,
 ) -> str:
     """What CLAUDIO goes on with after the transcription: a command understood at once, else
-    the first command of the closed list (short phrases, no "?"), else the command Whisper's
-    second opinion proposes, asked or done (a yes would run it)."""
+    the first command of the closed list with its verb heard (short phrases, no "?"), else the
+    command Whisper's second opinion proposes, asked or done (a yes would run it)."""
     if not text or matcher.match(text) is not None:
         return text
     if intake.words(text) <= closed_list_max_words and not text.rstrip().endswith("?"):
         listed = stt.candidates(audio)
-        found = next((c for c in listed if c != text and matcher.match(c) is not None), None)
+        found = next((c for c in listed if c != text and corrects(matcher, text, c)), None)
         if found:
             return str(found)
     second = recovery(audio, text) if recovery is not None else None
     if second is None or second.verdict is intake.Verdict.DROP:
         return text
     return str(second.text)
+
+
+def corrects(matcher: CommandMatcher, text: str, candidate: str) -> bool:
+    """As the app's closed list: a command understands `candidate` and its verb is in `text`
+    ("che dite" never becomes "Chiuditi."). The bench never runs while CLAUDIO is off."""
+    match = matcher.match(candidate)
+    return match is not None and matcher.verb_heard(text, match.command)
 
 
 def parakeet(cache: dict[str, object]) -> Callable[[np.ndarray, Variant], str]:
