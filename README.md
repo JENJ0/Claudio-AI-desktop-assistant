@@ -113,7 +113,8 @@ mishears it ("Sono le 19 e 42" -> "Se non le diciamo"): the phrase is compared l
 with what was just said (`echo_similarity`). After every sound of its own (a reply, a beep,
 "Sono pronto") nothing listens until the speakers have played it out (CLAUDIO measures their
 delay) plus `echo_tail_ms` for the room: not the wake word, not the conversation window, not the
-answer to "Confermi?" (it never confirms its own question). Headphones still work best. All of it is in `[conversation]` (`window_s = 0` turns the window
+answer to "Confermi?" (it never confirms its own question); that last window has its own tail,
+`answer_echo_tail_ms`, shipped equal to `echo_tail_ms` (400) until the monitor's echo delay is measured; a shorter one would hear a quick "sì" whole. Headphones still work best. All of it is in `[conversation]` (`window_s = 0` turns the window
 off, `barge_in = false` the listening while speaking, `barge_in_mode` how it reacts).
 
 ## Claude (questions)

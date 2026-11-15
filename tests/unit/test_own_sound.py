@@ -658,3 +658,183 @@ def test_starts_in_counts_what_is_queued_and_the_device(monkeypatch) -> None:
     assert p.starts_in_s() == pytest.approx(0.35)  # 0.3 s queued, then the device
     now[0] += 1.0
     assert p.starts_in_s() == pytest.approx(0.05)
+
+
+# --- the answer window's own, shorter tail (G5 T2) ------------------------------------------
+
+
+def test_the_answer_window_has_a_shorter_tail() -> None:
+    own = OwnSound(16000, tail_ms=400, answer_tail_ms=200)
+    own.started()
+    own.ended(queued_s=0.16)
+    heard, answer = [], []
+    for _ in range(8):
+        heard.append(own.in_frame(FRAME))
+        answer.append(own.own_for_answer)
+    assert heard == [True] * 7 + [False]  # unchanged
+    assert answer == [True] * 5 + [False] * 3  # 160 + 200 ms
+
+
+def test_an_answer_tail_longer_than_the_tail_is_the_tail() -> None:
+    for own in (OwnSound(16000, 400, 600), OwnSound(16000, 400)):
+        own.started()
+        own.ended(queued_s=0.16)
+        for _ in range(9):
+            assert own.in_frame(FRAME) is own.own_for_answer
+
+
+@pytest.mark.parametrize(("answer_tail_ms", "runs"), [(400, False), (200, True)])
+async def test_a_quick_yes_is_heard_whole_with_the_short_answer_tail(
+    fake_vad, vad_settings, matcher, answer_tail_ms: int, runs: bool
+) -> None:
+    """A "sì" said over the end of the question: with the long tail its head is lost (a
+    deaf answer, asked again); with the short one it is heard whole and runs."""
+    stt = EchoStt(["chiudi la finestra", "sì"], echo="Confermi?")
+    assistant, speaker, rec = assistant_for(
+        fake_vad,
+        vad_settings,
+        matcher,
+        stt,
+        FakeWake({3}),
+        answer_echo_tail_ms=answer_tail_ms,
+        voice_meter=lambda audio: (
+            80
+            * sum(
+                float(np.abs(audio[i : i + FRAME]).max()) > 0.3 for i in range(0, len(audio), FRAME)
+            )
+        ),
+    )
+    assistant.intake.noise = NoiseSettings()
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        for f in several(SILENCE, 4) + several(VOICE, 5) + several(SILENCE, 30):
+            yield f
+
+    await play(assistant, steps())
+    assert (rec.closed == [7]) is runs
+    if not runs:
+        assert assistant.history[1]["intake"] == "deaf_answer"
+
+
+async def test_claudio_never_confirms_its_own_question_with_the_short_answer_tail(
+    fake_vad, vad_settings
+) -> None:
+    """The echo of the question now reaches Whisper, but it is far under the request: no yes."""
+    stt = EchoStt(["cancella tutto"], echo="Confermo.")
+    assistant, speaker, rec = assistant_for(
+        fake_vad,
+        vad_settings,
+        CommandMatcher([LEVEL_3]),
+        stt,
+        FakeWake({3}),
+        answer_echo_tail_ms=200,
+    )
+    assistant.intake.noise = NoiseSettings()
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(tone(30000, 220.0), 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        for f in several(tone(4000, 440.0), 10) + several(SILENCE, 60):
+            yield f
+
+    await play(assistant, steps())
+    assert rec.closed == []
+    assert "Confermo." in stt.heard  # the shorter tail lets the echo through
+    assert assistant.history[1]["intake"] == "quiet_answer"
+
+
+async def test_the_conversation_window_keeps_the_long_tail(fake_vad, vad_settings, matcher) -> None:
+    """Only the answer window is shortened: in the conversation window the echo that falls
+    after the answer tail but inside the long one never reaches Whisper."""
+    stt = EchoStt(["apri chrome"], echo="Apro Chrome.")
+    assistant, speaker, _ = assistant_for(
+        fake_vad,
+        vad_settings,
+        matcher,
+        stt,
+        FakeWake({3}),
+        conversation_s=3.0,
+        answer_echo_tail_ms=200,
+    )
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        for f in several(ECHO, 7) + several(SILENCE, 30):  # the whole long tail, then nothing
+            yield f
+
+    await play(assistant, steps())
+    assert "Apro Chrome." not in stt.heard
+
+
+def test_the_answer_tail_follows_the_current_tail() -> None:
+    own = OwnSound(16000)
+    own.tail_ms = 400  # set after construction, as a test or a caller may
+    own.started()
+    own.ended(queued_s=0.16)
+    for _ in range(9):
+        assert own.in_frame(FRAME) is own.own_for_answer
+    own = OwnSound(16000, tail_ms=400, answer_tail_ms=200)
+    own.tail_ms = 300  # the answer tail is derived from the tail at the end of the sound
+    own.answer_tail_ms = 500  # longer than the tail: it is the tail
+    own.started()
+    own.ended(queued_s=0.16)
+    for _ in range(9):
+        assert own.in_frame(FRAME) is own.own_for_answer
+
+
+async def test_a_late_echo_never_glues_to_a_quick_yes_with_the_shipped_setting(
+    fake_vad, vad_settings
+) -> None:
+    """With a shorter answer tail the question's late echo enters the pre-roll and "Confermo"
+    is glued in front of the user's "sì": the shipped tail keeps it out of Whisper."""
+    from claudio.config import load_settings
+
+    class GlueStt:
+        def __init__(self) -> None:
+            self.heard: list[str] = []
+            self.texts = iter(["cancella tutto"])
+
+        def transcribe(self, audio: np.ndarray) -> str:
+            peaks = [float(np.abs(audio[i : i + FRAME]).max()) for i in range(0, len(audio), FRAME)]
+            echoes = any(0.05 < p < ECHO_PEAK for p in peaks)  # echo level, not silence
+            voiced = any(p >= ECHO_PEAK for p in peaks)
+            if echoes and voiced:
+                text = "Confermo, sì"  # the echo glued in front of the yes
+            elif echoes:
+                text = "Confermo"
+            else:
+                text = next(self.texts, "sì")
+            self.heard.append(text)
+            return text
+
+    stt = GlueStt()
+    assistant, speaker, rec = assistant_for(
+        fake_vad,
+        vad_settings,
+        CommandMatcher([LEVEL_3]),
+        stt,  # type: ignore[arg-type]
+        FakeWake({3}),
+        answer_echo_tail_ms=load_settings().conversation.answer_echo_tail_ms,
+    )
+    assistant.intake.noise = NoiseSettings()
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        for f in several(ECHO, 6) + several(VOICE, 5) + several(SILENCE, 30):
+            yield f
+
+    await play(assistant, steps())
+    assert rec.closed == []
+    assert not any("Confermo" in text for text in stt.heard)

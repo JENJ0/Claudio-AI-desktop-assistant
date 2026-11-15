@@ -193,6 +193,7 @@ class Assistant:
         on_heard: Callable[[Hearing], None] | None = None,
         continue_s: float = 0.0,
         echo_tail_ms: int = 0,
+        answer_echo_tail_ms: int | None = None,
         guess: Callable[[Doubt], Awaitable[Recovery | None]] | None = None,
         command_recovery: CommandRecovery | None = None,
         voice_meter: Callable[[np.ndarray], int] | None = None,
@@ -295,7 +296,7 @@ class Assistant:
         self._echo_dbfs: float | None = None
         # When the microphone may be hearing CLAUDIO itself (a beep, a reply, their tail):
         # the wake word and the windows that open after CLAUDIO spoke do not listen then.
-        self.own_sound = OwnSound(endpointer.sample_rate, echo_tail_ms)
+        self.own_sound = OwnSound(endpointer.sample_rate, echo_tail_ms, answer_echo_tail_ms)
         self._wake_stale = False  # the wake word model heard CLAUDIO: reset it before use
         # A reply cut by a new request, still read to its end: resumed once that request is
         # answered. None: no reply was cut.
@@ -664,7 +665,10 @@ class Assistant:
         reply and the beep are still in the room. After a wake word the user may already be
         talking over the beep: that phrase is heard whole."""
         assert self._interaction is not None
-        if own and self._interaction.info.get("wake_word") in (CONVERSATION, FOLLOW_UP):
+        window = self._interaction.info.get("wake_word")
+        if window == FOLLOW_UP:
+            own = own and self.own_sound.own_for_answer  # the answer window has a shorter tail
+        if own and window in (CONVERSATION, FOLLOW_UP):
             if not self.endpointer.started:
                 self._deaf.append(frame)  # kept: the phrase may have begun in it
             return

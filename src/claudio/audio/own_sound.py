@@ -14,13 +14,20 @@ from __future__ import annotations
 
 class OwnSound:
     """`tail_ms`: how long the room and the microphone path keep a sound after it came out
-    of the speakers ([conversation] echo_tail_ms)."""
+    of the speakers ([conversation] echo_tail_ms). `answer_tail_ms`: the same for the window
+    that listens for the answer to a question ([conversation] answer_echo_tail_ms); None, or
+    longer than `tail_ms`, means `tail_ms`."""
 
-    def __init__(self, sample_rate: int, tail_ms: int = 0) -> None:
+    def __init__(
+        self, sample_rate: int, tail_ms: int = 0, answer_tail_ms: int | None = None
+    ) -> None:
         self.sample_rate = sample_rate
         self.tail_ms = tail_ms
+        self.answer_tail_ms = answer_tail_ms
+        self.own_for_answer = False  # set by every in_frame, for the answer window
         self._playing = 0  # sounds being played right now
         self._left = 0  # samples after the last sound that may still carry it
+        self._answer_left = 0  # the same, counted with the answer tail
 
     @property
     def playing(self) -> bool:
@@ -36,10 +43,15 @@ class OwnSound:
         self._playing = max(self._playing - 1, 0)
         tail_s = max(queued_s, 0.0) + self.tail_ms / 1000
         self._left = max(self._left, round(tail_s * self.sample_rate))
+        answer_ms = self.tail_ms if self.answer_tail_ms is None else self.answer_tail_ms
+        answer_s = max(queued_s, 0.0) + min(answer_ms, self.tail_ms) / 1000
+        self._answer_left = max(self._answer_left, round(answer_s * self.sample_rate))
 
     def in_frame(self, samples: int) -> bool:
         """One frame of `samples` from the microphone: True when CLAUDIO's own sound may be
         in it. Called once per frame in every state, so the tail runs in real time."""
         own = self._playing > 0 or self._left > 0
+        self.own_for_answer = self._playing > 0 or self._answer_left > 0
         self._left = max(self._left - samples, 0)
+        self._answer_left = max(self._answer_left - samples, 0)
         return own

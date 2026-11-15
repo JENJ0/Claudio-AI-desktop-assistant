@@ -1137,6 +1137,7 @@ async def test_the_window_starts_deaf_but_still_hears_the_next_request(
 def test_echo_settings_are_shipped() -> None:
     c = load_settings().conversation
     assert c.barge_in_needs_name and c.echo_similarity == 70.0 and c.echo_tail_ms == 400
+    assert c.answer_echo_tail_ms == 400
 
 
 async def test_once_its_echo_is_known_the_reply_stops_lowering_itself(

@@ -195,6 +195,7 @@ duck_volume = 0.3          # the reply's volume while Whisper checks what was sa
 barge_in_needs_name = true # over the reply a new request needs the name ("Claudio, ...") or a command; "basta" always works
 echo_similarity = 70.0     # 0-100: heard this close to what was just said = CLAUDIO's own echo (0 = word check only)
 echo_tail_ms = 400         # after any sound of its own (reply, beep) and its speakers' delay, the wake word and the windows after it are deaf this long
+answer_echo_tail_ms = 400  # the window that answers "Confermi?"; 200 only once the monitor echo is measured to end before queued + 200 ms: a longer echo enters the pre-roll and is glued in front of a quick answer
 only_addressed = false     # true: without the wake word only questions, "dimmi..." or the name reach Claude
 
 # Noise transcribed as words (the TV, a cough): what never reaches Claude. Local commands are
