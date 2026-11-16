@@ -224,7 +224,7 @@ async def test_command_asks_for_confermo_and_shows_the_command(
     reply = await ask(b, "quali programmi usano più memoria?")
     assert reply == (
         "Per vedere i programmi che usano più memoria: il comando è nella chat. "
-        "Per procedere dì: confermo."
+        "Dì confermo per procedere."
     )
     assert LIST not in reply  # never read aloud
     assert b.last_call["shown"] == f"PS> {LIST}" and opened == [True]
@@ -245,14 +245,14 @@ async def test_a_cut_at_the_question_keeps_the_words_and_the_action(
     stream = b.ask("quali programmi usano più memoria?")
     # Task 10: "Controllo. " was held, and goes out with the question
     first = await anext(stream)
-    assert first.startswith("Controllo. Per vedere") and first.endswith("confermo.")
+    assert first.startswith("Controllo. Per vedere") and first.endswith("per procedere.")
     # Ready by the time the voice says it: the command in the chat, the answer awaited.
     assert opened == [True] and b.awaiting
     await stream.aclose()
     question, reply = b._history[-1]
     assert question == "quali programmi usano più memoria?"
     assert reply.startswith("Controllo. Per vedere")
-    assert reply.endswith(f"confermo. {claude.CUT_NOTE}")
+    assert reply.endswith(f"per procedere. {claude.CUT_NOTE}")
     assert not [d for d in desk.done if d[0] == "command"]
 
 

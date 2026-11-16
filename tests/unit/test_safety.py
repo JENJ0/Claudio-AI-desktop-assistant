@@ -307,7 +307,7 @@ async def test_level_2_refused_or_unclear_does_nothing(matcher: CommandMatcher) 
     await say(r, "chiudi la finestra")
     assert await say(r, "no") == "Va bene, non lo faccio."
     await say(r, "chiudi la finestra")
-    assert await say(r, "apri chrome") == "Non ho capito. Chiudi la finestra: sì o no?"
+    assert await say(r, "apri chrome") == "Non ho capito. Chiudi la finestra?"
     assert await say(r, "apri chrome") == "Non ho capito: non lo faccio."  # the second time
     assert rec.closed == [] and rec.ran == []  # Chrome was not opened either
     assert r.last_route["answer"] == "unclear"
@@ -435,7 +435,7 @@ def test_a_greeting_before_the_yes_is_still_a_yes() -> None:
 def test_the_second_question_has_its_words() -> None:
     from claudio.safety.confirmation import ASK_AGAIN, ASK_AGAIN_EXPLICIT
 
-    assert ASK_AGAIN.format(what="Chiudo Chrome") == "Non ho capito. Chiudo Chrome: sì o no?"
+    assert ASK_AGAIN.format(what="Chiudo Chrome") == "Non ho capito. Chiudo Chrome?"
     assert ASK_AGAIN_EXPLICIT.format(what="Cancello tutto") == (
-        "Non ho capito. Cancello tutto. Per procedere dì: confermo."
+        "Non ho capito. Cancello tutto. Dì confermo per procedere."
     )

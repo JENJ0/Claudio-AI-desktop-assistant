@@ -403,7 +403,7 @@ async def test_the_first_question_by_name_still_allows_the_second_question(
     r = local(matcher, rec, clock)
     await say(r, "chiudi la finestra")
     await say(r, "Claudio, chiudi la finestra")
-    assert await say(r, "boh") == "Non ho capito. Chiudi la finestra: sì o no?"
+    assert await say(r, "boh") == "Non ho capito. Chiudi la finestra?"
     assert r.awaiting
 
 

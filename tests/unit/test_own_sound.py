@@ -207,7 +207,7 @@ LEVEL_3 = Command(id="delete", phrases=("cancella tutto",), action="close_window
 
 
 async def test_claudio_never_confirms_its_own_question(fake_vad, vad_settings) -> None:
-    """Level 3 ends with "Per procedere dì: confermo.": the window for the answer opened at
+    """Level 3 says "confermo" (its last word until 16/11): the window for the answer opened at
     once, and the end of the question coming out of the speakers was its own "confermo"."""
     stt = EchoStt(["cancella tutto"], echo="Confermo.")
     assistant, speaker, rec = assistant_for(
@@ -275,7 +275,7 @@ async def test_a_yes_with_voice_lost_while_deaf_runs_nothing(
     assert (rec.closed == [7]) is runs
     if not runs:
         assert assistant.history[1]["intake"] == "deaf_answer"
-        assert speaker.spoken[1] == "Non ho capito. Chiudi la finestra: sì o no?"
+        assert speaker.spoken[1] == "Non ho capito. Chiudi la finestra?"
         assert assistant.history[1]["asked_again"] is True
         assert assistant.history[1]["deaf_speech_ms"] == deaf_ms
 
@@ -859,7 +859,7 @@ def test_the_answer_tail_follows_the_current_tail() -> None:
 
 
 class GlueStt:
-    """Whisper on the answer to "Per procedere dì: confermo.": the question's echo (echo
+    """Whisper on the answer to "Dì confermo per procedere.": the question's echo (echo
     level, not silence) heard with the user's voice is glued in front of it."""
 
     def __init__(self) -> None:
@@ -1111,8 +1111,8 @@ async def test_only_the_beep_s_echo_reaches_the_answer_window_on_the_monitor(
     the question's last word ends 324 ms before the window listens (230 ms of silence closing
     the cached phrase + 120 ms "wake" beep + 200 - 226) and its echo, 100 ms at most, 224 ms
     before. With the shipped tail the word, its echo and the beep fall in the deaf part: only
-    the beep's weaker echo reaches the window, and a quick "sì" to "Per procedere dì:
-    confermo." is never heard as "Confermo, sì"."""
+    the beep's weaker echo reaches the window, and a quick "sì" to the level 3 question (then
+    ending with "confermo") is never heard as "Confermo, sì"."""
     stt = GlueStt()
     assistant, speaker, rec = assistant_for(
         fake_vad,

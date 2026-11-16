@@ -353,8 +353,8 @@ async def test_the_system_commands_leave_nothing_in_claudes_history(
 
 # --- Task 3: an answer not heard is asked once more; the name cancels --------------------
 
-CLOSE_AGAIN = "Non ho capito. Chiudi la finestra: sì o no?"
-WIPE_AGAIN = "Non ho capito. Dimentica tutto. Per procedere dì: confermo."
+CLOSE_AGAIN = "Non ho capito. Chiudi la finestra?"
+WIPE_AGAIN = "Non ho capito. Dimentica tutto. Dì confermo per procedere."
 
 
 @pytest.mark.parametrize("blank", ["", "boh, forse"])
@@ -408,7 +408,7 @@ async def test_the_second_question_waits_a_full_ttl(matcher: CommandMatcher) -> 
 async def test_level_3_asks_again_with_the_explicit_words(matcher: CommandMatcher) -> None:
     r = local(matcher, Recorder(), Monotonic())
     await say(r, "dimentica tutto")
-    assert await say(r, "") == "Non ho capito. Dimentica tutto. Per procedere dì: confermo."
+    assert await say(r, "") == "Non ho capito. Dimentica tutto. Dì confermo per procedere."
 
 
 async def test_a_clear_confermo_still_runs_after_a_second_question(

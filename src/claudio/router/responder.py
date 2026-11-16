@@ -744,7 +744,8 @@ class LocalResponder:
             self.last_route["cancelled_by_name"] = True  # the new request's route replaced it
 
     def _ask_again(self, match: Match, level: int) -> str:
-        """The second question: the command's own phrase, then yes/no (or "confermo")."""
+        """The second question: the command's own phrase as a question ("Non ho capito.
+        Chiudi la finestra?"), or at level 3 followed by "Dì confermo per procedere."."""
         phrases = match.command.phrases
         what = phrases[0][:1].upper() + phrases[0][1:]
         ask = ASK_AGAIN_EXPLICIT if level >= LEVEL_EXPLICIT else ASK_AGAIN

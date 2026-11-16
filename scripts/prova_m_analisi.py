@@ -1199,8 +1199,8 @@ LIMITS = [
     "per una richiesta scritta o detta sopra la risposta.",
     "- Un esito incerto («?»: `deaf_answer`, `quiet_answer`, `unsure_yes`, `prompt_copy`, una "
     "risposta non chiara) conta come sicuro, ma dal vivo Claudio chiede ancora una volta "
-    "(`ASK_AGAIN`; al livello 3 `ASK_AGAIN_EXPLICIT`, che finisce con «confermo.» e in M non "
-    "è mai stata registrata): i falsi sì sono per finestra, e un'azione ha fino a due finestre.",
+    "(`ASK_AGAIN`; al livello 3 `ASK_AGAIN_EXPLICIT`, che in M non è mai stata registrata): "
+    "i falsi sì sono per finestra, e un'azione ha fino a due finestre.",
     "- Un suono non trovato nel microfono (correlazione sotto la soglia) ha la fine stimata: "
     "colonna «Fine stimata» delle parti.",
     "- «Fa niente», con cui the user annulla insieme a «no», non è tra le 145 riprese: la colonna "

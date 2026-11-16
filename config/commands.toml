@@ -160,7 +160,7 @@ phrases = ["dimentica tutto", "dimenticati tutto", "scordati tutto", "dimentica 
 action = "memory"
 exact = true
 level = 3
-confirm = "Cancello tutti i ricordi, per sempre. Per procedere dì: confermo."
+confirm = "Cancello tutti i ricordi, per sempre. Dì confermo per procedere."
 params = { do = "wipe", unavailable = "La memoria è spenta." }
 
 # Conversation: "ripeti" says the last reply again; "basta" ends the conversation (CLAUDIO

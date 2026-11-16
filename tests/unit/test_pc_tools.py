@@ -3726,12 +3726,12 @@ async def test_a_confirmed_slow_tool_keeps_the_bridge_out_of_the_history_and_the
         (["Chrome usa più memoria."], "end_turn", [text("Chrome usa più memoria.")]),
     )
     b = acting_brain(pricing, client, tools)
-    assert (await ask(b, "quali programmi usano memoria")).endswith("confermo.")
+    assert (await ask(b, "quali programmi usano memoria")).endswith("per procedere.")
     said = await ask(b, "confermo")
     assert said.startswith("Eseguo.")  # said to the user
     [(_, line)] = b._history
     assert "Eseguo" not in line and "Confermi" not in line
-    assert "confermo. Chrome usa più memoria." in line
+    assert "per procedere. Chrome usa più memoria." in line
     assert not re.search(r"[.?!]\w", line)  # no sentence glued to the next
 
 
@@ -3754,7 +3754,7 @@ async def test_a_cut_after_a_yes_keeps_the_question_heard_before(
 # --- Task 3: an answer not heard is asked once more; the name cancels --------------------
 
 WINDOW_NAMED = 'Chiudo la finestra "YouTube - Google Chrome"'
-SECOND_QUESTION = f"Non ho capito. {WINDOW_NAMED}: sì o no?"
+SECOND_QUESTION = f"Non ho capito. {WINDOW_NAMED}?"
 
 
 def closing_chrome(pricing: Pricing, tools: PcTools, *later: Any) -> ClaudeBrain:
@@ -3841,7 +3841,7 @@ async def test_level_3_asks_again_with_the_explicit_words(
     monkeypatch.setattr(tools, "level", lambda c: 3)
     b = closing_chrome(pricing, tools)
     await ask(b, "chiudi chrome")
-    assert await ask(b, "") == f"Non ho capito. {WINDOW_NAMED}. Per procedere dì: confermo."
+    assert await ask(b, "") == f"Non ho capito. {WINDOW_NAMED}. Dì confermo per procedere."
 
 
 async def test_hey_claudio_si_confirms(pricing: Pricing, tools: PcTools) -> None:
