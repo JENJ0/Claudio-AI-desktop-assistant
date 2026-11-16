@@ -21,7 +21,10 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from claudio.app import Assistant
+from claudio.audio.own_sound import OwnSound
 from claudio.config import PROJECT_ROOT, Settings, load_settings
+from claudio.intake import CONVERSATION, FOLLOW_UP
 from claudio.pc.tools import App
 from tests.conftest import FakeVad
 from tests.unit.test_app import FakeStt
@@ -1663,6 +1666,62 @@ def test_voice_in_the_first_moments_is_heard_in_a_follow_up_too(
     result = rg.run_gate(scene, harness, corpus)
     assert result.passed == [first, last], result.reasons
     assert harness.recorder.closed  # the yes was heard: the window was closed on the Recorder
+
+
+def test_the_next_wav_starts_on_the_first_frame_the_follow_up_hears(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With an answer tail shorter than the long one, the real `_on_listen` is deaf on the frame
+    before the answer and hears its first voiced frame: one frame early or late fails."""
+    conversation = settings.conversation.model_copy(
+        update={"echo_tail_ms": 400, "answer_echo_tail_ms": 200}
+    )
+    settings = settings.model_copy(update={"conversation": conversation})
+    corpus, first, last = scene_with_voice_at(tmp_path, 0, 4)
+    harness = gate_harness(settings, tmp_path / "w", ["chiudi la finestra", "sì"])
+    real = Assistant._on_listen
+    heard: list[tuple[bool, bool]] = []  # (voiced, deaf) per follow-up frame before the phrase
+
+    def spy(assistant: Assistant, frame: np.ndarray, own: bool = False) -> None:
+        interaction = assistant._interaction
+        waiting = interaction is not None and interaction.info.get("wake_word") == FOLLOW_UP
+        if not waiting or assistant.endpointer.started:
+            return real(assistant, frame, own)
+        before = len(assistant._deaf)
+        real(assistant, frame, own)
+        heard.append((bool(frame.any()), len(assistant._deaf) > before))
+
+    monkeypatch.setattr(Assistant, "_on_listen", spy)  # the class: each scene builds a new one
+    scene = [
+        rg.Entry(first, {"route": "confirm", "command": "close_window"}, scene="s"),
+        rg.Entry(last, {"woke": True}, scene="s"),
+    ]
+    result = rg.run_gate(scene, harness, corpus)
+    assert result.passed == [first, last], result.reasons
+    voice = next(n for n, (voiced, _) in enumerate(heard) if voiced)
+    assert voice > 0 and heard[voice - 1 : voice + 1] == [(False, True), (True, False)], heard
+
+
+def test_the_answer_window_listens_when_the_answer_tail_ends() -> None:
+    """A follow-up hears again after answer_echo_tail_ms, a conversation after echo_tail_ms: the
+    gate tells, before each frame, what `in_frame` will say of it."""
+    own_sound = OwnSound(SR, tail_ms=400, answer_tail_ms=200)
+
+    def window(kind: str) -> Any:
+        return SimpleNamespace(
+            state=rg.State.LISTENING,
+            endpointer=SimpleNamespace(started=False),
+            own_sound=own_sound,
+            _interaction=SimpleNamespace(info={"wake_word": kind}),
+        )
+
+    follow_up, conversation = window(FOLLOW_UP), window(CONVERSATION)
+    own_sound.ended()
+    seen = []
+    for _ in range(6):
+        seen.append((rg.window_deaf(follow_up), rg.window_deaf(conversation)))
+        assert seen[-1][1] == own_sound.in_frame(1280)  # the follow-up: the test above
+    assert seen == [(True, True)] * 3 + [(False, True)] * 2 + [(False, False)]
 
 
 def test_the_wait_in_a_wav_is_listened_for_as_live(settings: Settings, tmp_path: Path) -> None:

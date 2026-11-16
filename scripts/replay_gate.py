@@ -1274,9 +1274,12 @@ def unfed_outcome() -> Outcome:
     return Outcome(False, False, None, "", None, None, (), (), None, message, True)
 
 
-def own_sound_on(assistant: Assistant) -> bool:
-    # shortcut: asking OwnSound publicly uses up a frame; upgrade if it gets a read-only property.
-    return assistant.own_sound.playing or assistant.own_sound._left > 0
+def own_sound_on(assistant: Assistant, answer: bool = False) -> bool:
+    """Whether the NEXT frame may carry CLAUDIO's own sound; `answer`: by the answer tail."""
+    # shortcut: OwnSound's public reads (in_frame, own_for_answer) use up or lag a frame, so the
+    # tails are read directly; upgrade if OwnSound gets read-only properties for them.
+    own = assistant.own_sound
+    return own.playing or (own._answer_left if answer else own._left) > 0
 
 
 def phrase_open(assistant: Assistant) -> bool:
@@ -1284,8 +1287,11 @@ def phrase_open(assistant: Assistant) -> bool:
 
 
 def window_deaf(assistant: Assistant) -> bool:
+    """A follow-up hears again after the answer tail, the conversation window after the long one."""
     listening = assistant.state is State.LISTENING and not assistant.endpointer.started
-    return listening and own_sound_on(assistant)
+    interaction = assistant._interaction
+    answer = interaction is not None and interaction.info.get("wake_word") == FOLLOW_UP
+    return listening and own_sound_on(assistant, answer)
 
 
 def idle_and_quiet(assistant: Assistant) -> bool:
