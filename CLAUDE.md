@@ -88,7 +88,7 @@ Ordine e perimetro dei lavori: `piani/ROADMAP.md`; dove un piano dice un ordine 
 
 ## Uso dei token
 
-- Non leggere file grossi (`.wav`, `models/`, `uv.lock`, log interi): usa `grep`/`tail` o le righe precise.
+- Non leggere file grossi (`models/`, `uv.lock`, log interi): usa `grep`/`tail` o le righe precise.
 - Un thread per fase di `piani/ROADMAP.md`; il contesto passa tramite i piani e la memoria.
 
 ## graphify
