@@ -98,6 +98,10 @@ Actions have a safety level (`level` in `commands.toml`). Level 1 runs at once. 
 "va bene" run it, anything else (a "no", silence, a word it does not get) cancels. A yes holds nothing else: "sì, grazie mille" counts, "si chiama Anna", "sì, ma dopo" and "Sì?" do not. At a "Confermi?" asked by Claude, repeating Claudio's own command ("Claudio, spegni") also counts.
 Level 3 reads a summary of what will happen and only "confermo" runs it. Every
 question and answer goes to the log.
+Known limit (accepted): asked a second time at level 2 (`Non ho capito. {what}?`), the question
+ends with the action read out, which can end in outside text such as a window title; a title
+ending with a yes word ("Conferma", "OK") whose echo outlasts the answer window's deaf tail could
+count as a yes.
 
 After a reply CLAUDIO keeps listening for 6 seconds without the wake word (a beep says so):
 another command needs no "Hey Claudio". The window closes on silence, on "basta", or on
@@ -329,6 +333,18 @@ under full scale instead of clipping. Windows' own microphone level is not touch
 by hand: `CLAUDIO_AUDIO__AUTO_GAIN=false` and `CLAUDIO_AUDIO__INPUT_GAIN_DB=12`. The `voce` and
 `guad` columns of `benchmark_latency.py --log` show the level and gain of every request.
 
+On Windows CLAUDIO also reads the microphone's audio effects, at start-up and whenever it opens a
+different microphone, in the background (at most 5 s, never holding up the start; a failed read
+is one line in the log). Every check writes the effects to the log. If one of those that stretch
+the echo of its own voice (noise suppression, also the advanced one, echo cancellation, automatic
+gain control, beamforming) is on, CLAUDIO also says so aloud, after "Sono pronto." and never while
+off, once per microphone and set of effects ("Attenzione: Windows ha acceso la soppressione del rumore sul
+microfono ... Spegnila in Ottimizzazione audio."); then only the log. What it said is remembered
+in `data/microphone_effects.json`: once the effects are off, Windows turning them back on is said
+again. An effect Windows does not let anyone switch off on its own (the C270 webcam's noise
+suppression) goes away with "Ottimizzazione audio: No" in the microphone's Windows settings
+(Settings, System, Sound): seen on the headset, still to be checked on the C270.
+
 Spending (ready for Phase 2, when Claude answers): `[cost]` sets the daily budget (`daily_budget`,
 in dollars: 2.58 in the shipped config, 1.0 if the line is missing). Every Claude call will be written to `data/spend.db` (SQLite) with
 its model, input and output tokens, cache writes and reads (`cache_creation_input_tokens`,
@@ -407,9 +423,9 @@ Every line also has `gpu_free_mb` and `gpu_busy_pct`, read in the background at 
 
 To tune listening, every line also has `input_dbfs` (average microphone level after the beep)
 and `vad_max` (how sure Silero was of hearing a voice, 0-1). `logs/audio/` keeps the last 8000
-WAVs (`[logging] keep_audio`, about 940 MB) of what CLAUDIO heard (1.5 s before the wake word, then
+WAVs (`[logging] keep_audio`, about 890 MB) of what CLAUDIO heard (1.5 s before the wake word, then
 everything else), named by outcome (`ok`, `timeout`, `empty`, `error`, `interrupted` and others), and
-up to 4000 more in `logs/audio/rejected/` (`keep_rejected`, about 300 MB). Beside each request's WAV
+up to 4000 more in `logs/audio/rejected/` (`keep_rejected`, about 310 MB). Beside each request's WAV
 there is a small note (`.json`) with the prompt given to Whisper and the input gain;
 that prompt lists the names of your folders, programs and open windows. A phrase heard in the
 conversation window or in the answer to "Confermi?" also gets `<name>.deaf.wav`: what the window did
@@ -417,6 +433,8 @@ not listen to before it (the beep and the reply's tail, up to about 1 s), with i
 in the note. These do not count in `keep_audio`: at most 30.8 KB each (12 frames of 80 ms), up to
 about 246 MB more beside 8000 requests. They stay on the PC and are
 never committed; `[logging] save_audio = false` turns them off.
+Known limit: turned off and on again from the tray inside the same deaf start (up to about 1 s),
+a window would save in its `.deaf.wav` what it heard while off.
 
 Attempts where the wake word did not fire are logged too (here, not in `conversazione.md`), as `near_miss` with the highest score
 reached: `benchmark_latency.py --log` lists them, to see how far to lower the threshold.

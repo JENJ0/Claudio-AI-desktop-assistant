@@ -1243,7 +1243,9 @@ async def test_only_the_beep_s_echo_reaches_the_answer_window_on_the_monitor(
     the cached phrase + 120 ms "wake" beep + 200 - 226) and its echo, 100 ms at most, 224 ms
     before. With the shipped tail the word, its echo and the beep fall in the deaf part: only
     the beep's weaker echo reaches the window, and a quick "sì" to the level 3 question (then
-    ending with "confermo") is never heard as "Confermo, sì"."""
+    ending with "confermo") is never heard as "Confermo, sì". The 230 ms are M's measure of that
+    old phrase ("Per procedere dì: confermo."); the new one ("Dì confermo per procedere.") was
+    never measured."""
     stt = GlueStt()
     assistant, speaker, rec = assistant_for(
         fake_vad,

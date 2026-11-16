@@ -144,6 +144,7 @@ class EffectsGuard:
                 friendly,
                 ms,
             )
+            self._remember(friendly, [])
         elif not on:
             log.info(
                 "Effetti del microfono che allungano l'eco spenti su «%s»: %s (%.0f ms)",

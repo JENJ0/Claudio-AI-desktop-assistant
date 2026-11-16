@@ -1702,6 +1702,33 @@ def test_the_next_wav_starts_on_the_first_frame_the_follow_up_hears(
     assert voice > 0 and heard[voice - 1 : voice + 1] == [(False, True), (True, False)], heard
 
 
+async def test_with_no_answer_tail_the_wav_starts_on_the_first_frame_after_the_beep(
+    settings: Settings, tmp_path: Path
+) -> None:
+    """The headset (answer tail 0, nothing queued): only the window's own beep holds the next
+    WAV back, so the gate reads `playing` as the real `_on_listen` does. A voiced frame is deaf
+    while the beep plays and heard right after it: one frame early or late fails."""
+    conversation = settings.conversation.model_copy(
+        update={"echo_tail_ms": 400, "answer_echo_tail_ms": 0}
+    )
+    settings = settings.model_copy(update={"conversation": conversation})
+    assistant = gate_harness(settings, tmp_path / "w").assistant
+    voice = np.full(1280, 0.3, np.float32)
+
+    async def deaf_to(frame: np.ndarray) -> bool:
+        before = len(assistant._deaf)
+        await assistant.handle_frame(frame)
+        return len(assistant._deaf) > before
+
+    assistant._listen_for_answer()  # the window opens: its beep starts, still playing
+    assert assistant.own_sound.answer_ms == 0
+    assert rg.window_deaf(assistant)
+    assert await deaf_to(voice)
+    await rg.settle(assistant)  # the beep is over, nothing queued: no tail at all
+    assert not rg.window_deaf(assistant)
+    assert not await deaf_to(voice)
+
+
 def test_the_answer_window_listens_when_the_answer_tail_ends() -> None:
     """A follow-up hears again after answer_echo_tail_ms, a conversation after echo_tail_ms: the
     gate tells, before each frame, what `in_frame` will say of it."""

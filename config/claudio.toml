@@ -201,6 +201,8 @@ echo_tail_ms = 400         # after any sound of its own (reply, beep) and its sp
 # the cached phrase + 120 ms "wake" beep + 200 - 226) before the window opens: 324 ms at level 3
 # (230 ms of silence), 224 ms for "Confermi?" (130 ms); its echo 224 / 124 ms before. Only the
 # beep's weak tail reaches the window. Headset (PULSE 3D): no echo at all.
+# The 230 ms are M's measure of the OLD level 3 phrase ("Per procedere dì: confermo."); the new
+# one ("Dì confermo per procedere.") was never measured.
 answer_echo_tail_ms = 200  # the monitor and any output not listed below (never measured: Bluetooth may lag more)
 answer_echo_tail_by_output = { "Wireless Stereo Headset" = 0 }  # part of the output's name (any case) = ms
 only_addressed = false     # true: without the wake word only questions, "dimmi..." or the name reach Claude
@@ -341,6 +343,6 @@ learn = true                   # Claude saves lasting preferences you tell it, w
 level = "INFO"
 save_audio = true          # keep a WAV of what CLAUDIO heard after each wake word (logs/audio/)
 save_voice = true          # keep every piece Voice says (logs/sessions/<run>/jack/NNN.wav) and flag robotic / too high takes in the log
-keep_audio = 8000          # how many to keep: about 670 MB at 84 KB each
-keep_rejected = 4000       # WAVs of what the second chance rejected and of what was heard over a reply (logs/audio/rejected/), about 340 MB; 0 = none
+keep_audio = 8000          # how many to keep: about 890 MB at 111 KB each (mean of 410, 16/11)
+keep_rejected = 4000       # WAVs of what the second chance rejected and of what was heard over a reply (logs/audio/rejected/), about 310 MB at 78 KB each; 0 = none
 retention_days = 30        # the chat (data/claudio.db), logs/sessions/, logs/audio/ (rejected/ too), the JSON logs (claudio.log.jsonl, chat-window.log.jsonl, rotated too) and metrics.jsonl forget what is older (at startup)

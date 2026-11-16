@@ -100,6 +100,19 @@ async def test_a_changed_set_of_effects_is_told_again(tmp_path) -> None:
     ]
 
 
+@pytest.mark.parametrize("between", [[Effect(NS, False)], []], ids=["turned off", "none declared"])
+async def test_the_same_effect_back_on_is_told_again(tmp_path, between) -> None:
+    """Told, then off (or no effect declared at all), then Windows turns the same one back on."""
+    said: list[str] = []
+    read = FakeReader([Effect(NS, True)])
+    await make_guard(tmp_path, read, said).run(HEADSET)
+    read.effects = between
+    await make_guard(tmp_path, read, said).run(HEADSET)
+    read.effects = [Effect(NS, True)]
+    await make_guard(tmp_path, read, said).run(HEADSET)
+    assert said == [TOLD_NS, TOLD_NS]
+
+
 async def test_effects_off_are_only_logged(tmp_path, caplog) -> None:
     said: list[str] = []
     with caplog.at_level(logging.INFO):
@@ -374,6 +387,22 @@ async def test_a_notice_found_while_running_waits_for_sono_pronto() -> None:
     ready.set_result(None)
     await task
     assert assistant.said == ["Attenzione."]
+
+
+async def test_a_warning_is_told_even_if_sono_pronto_failed(tmp_path) -> None:
+    """announce_ready raised (Voice's start, in a thread): the check still tells its warning and
+    ends cleanly, with no exception left unread in its task."""
+    from claudio.__main__ import announce_after
+
+    assistant = Announcer()
+    ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    ready.set_exception(RuntimeError("Voice non è partito"))
+    say = announce_after(ready, assistant)
+    await EffectsGuard(say, tmp_path / STATE, FakeReader([Effect(NS, True)])).run(HEADSET)
+    assert assistant.said == [TOLD_NS]
+    assert json.loads((tmp_path / STATE).read_text(encoding="utf-8")) == {
+        HEADSET: ["soppressione del rumore"]
+    }
 
 
 async def test_closing_before_sono_pronto_says_nothing_and_remembers_nothing(tmp_path) -> None:
