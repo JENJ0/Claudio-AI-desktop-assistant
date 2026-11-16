@@ -120,6 +120,53 @@ def test_the_microphone_opened_is_told_by_its_own_name(fake_sd, monkeypatch) -> 
     assert mic.gain > 3.9  # the gain it set is the one the frames get
 
 
+def test_the_microphone_opened_is_told_by_its_full_name_too(fake_sd, monkeypatch) -> None:
+    """EffectsGuard.check: Windows' endpoint is found by the whole name, "2-" included."""
+    fake_sd(failures=0)
+    monkeypatch.setattr(
+        capture,
+        "describe_device",
+        lambda index, kind: "Microfono (2- Wireless Stereo Headset) (Windows WASAPI)",
+    )
+    mic = capture.AudioCapture(16000, 4, device="C270")
+    keys: list[str] = []
+    names: list[str] = []
+    mic.on_device = keys.append
+    mic.on_device_name = names.append
+    asyncio.run(take(1, mic))
+    assert keys == ["Microfono (2- Wireless Stereo H"]  # AutoGain's key, cut as MME cuts it
+    assert names == ["Microfono (2- Wireless Stereo Headset)"]
+
+
+async def test_the_microphone_opened_has_its_windows_effects_checked(
+    fake_sd, monkeypatch, tmp_path
+) -> None:
+    """run_assistant's wiring, with a fake reader: the stream opens, EffectsGuard checks it."""
+    from claudio.audio.effects import Effect, EffectsGuard
+    from tests.unit.test_effects import HEADSET, NS, TOLD_NS, FakeReader
+
+    fake_sd(failures=0)
+    monkeypatch.setattr(
+        capture, "describe_device", lambda index, kind: f"{HEADSET} (Windows WASAPI)"
+    )
+    said: list[str] = []
+
+    async def say(text: str) -> bool:
+        said.append(text)
+        return True
+
+    read = FakeReader([Effect(NS, True)])
+    mic = capture.AudioCapture(16000, 4, device="C270")
+    mic.on_device_name = EffectsGuard(say, tmp_path / "effects.json", read).check
+    await take(1, mic)
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        if said:
+            break
+    assert read.asked == [HEADSET]
+    assert said == [TOLD_NS]
+
+
 def test_working_microphone_logs_no_warning(fake_sd, caplog: pytest.LogCaptureFixture) -> None:
     fake_sd(failures=0)
     with caplog.at_level(logging.INFO, logger=capture.__name__):

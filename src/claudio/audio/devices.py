@@ -164,12 +164,16 @@ def describe_device(device: int | None, kind: str) -> str:
     return f"{info['name']} ({sd.query_hostapis(info['hostapi'])['name']})"
 
 
+def device_name(description: str) -> str:
+    """The device's name in a describe_device() text, without the host API."""
+    return description.rsplit(" (", 1)[0] if description.endswith(")") else description
+
+
 def microphone_key(description: str) -> str:
     """The microphone's own name in a describe_device() text, the same under every host API:
     "Microfono (Wireless Stereo Headset) (Windows WASAPI)" and MME's cut "Microfono (Wireless
     Stereo Head (MME)" are one microphone."""
-    name = description.rsplit(" (", 1)[0] if description.endswith(")") else description
-    return name[:MME_NAME_LENGTH]
+    return device_name(description)[:MME_NAME_LENGTH]
 
 
 def stream_settings(device: int | None) -> Any:

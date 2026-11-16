@@ -16,6 +16,7 @@ from claudio.audio.devices import (
     choose_input,
     default_device,
     describe_device,
+    device_name,
     microphone_key,
     pick_device,
     probe_inputs,
@@ -71,6 +72,9 @@ class AudioCapture:
         # Told the name of every microphone the stream opens on (AutoGain.use: each one has
         # its own gain). None: nobody needs it.
         self.on_device: Callable[[str], None] | None = None
+        # Told the same, by the whole name (not cut like on_device's): EffectsGuard.check
+        # finds the microphone's Windows endpoint by it. None: nobody needs it.
+        self.on_device_name: Callable[[str], None] | None = None
         # With no device configured: the microphone Windows uses, followed while running
         # (checked every FOLLOW_S; a change reopens the stream on the new one).
         self.windows_default = (windows_default or WindowsDefaultInput()) if device == "" else None
@@ -128,6 +132,8 @@ class AudioCapture:
         description = describe_device(index, "input")
         if self.on_device is not None:
             self.on_device(microphone_key(description))  # may change the gain
+        if self.on_device_name is not None:
+            self.on_device_name(device_name(description))
         log.info(
             "Microfono: %s%s",
             description,

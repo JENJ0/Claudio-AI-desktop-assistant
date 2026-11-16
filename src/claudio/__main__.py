@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -421,6 +422,21 @@ def announcer(assistant: Any, loop: asyncio.AbstractEventLoop) -> Callable[[str]
         loop.call_soon_threadsafe(schedule, text)
 
     return notify
+
+
+def announce_after(ready: asyncio.Future[None], assistant: Any) -> Callable[[str], Awaitable[bool]]:
+    """A `say` for a notice found while Claudio runs: never ahead of "Sono pronto." (`ready`
+    is announce_ready's task), and like it between two requests and never while off. True
+    once heard; closing before "Sono pronto." cancels it, so it is not taken as said."""
+
+    async def say(text: str) -> bool:
+        with contextlib.suppress(Exception):  # "Sono pronto." failed: this one is said anyway
+            await asyncio.shield(ready)  # shielded: cancelling this never cancels "Sono pronto."
+        await assistant.announce(text)
+        # "Chiuditi" came while it waited: the closing may have cut it short.
+        return not assistant.system.stopping
+
+    return say
 
 
 def build_base_synth(settings: Settings) -> tuple[Any, str]:
@@ -880,6 +896,14 @@ async def run_assistant(
             credit_notice=startup_credit_notice(speaker.synth),
         )
     )
+    if sys.platform == "win32":  # Windows' own effects on every microphone the capture opens
+        from claudio.audio.effects import EffectsGuard
+
+        effects = EffectsGuard(
+            announce_after(ready, assistant),
+            settings.resolve(settings.data_dir) / "microphone_effects.json",
+        )
+        capture.on_device_name = effects.check
     run = asyncio.create_task(assistant.run(capture.frames()))
     closer = asyncio.create_task(close_when_idle(assistant, system, run))
     try:

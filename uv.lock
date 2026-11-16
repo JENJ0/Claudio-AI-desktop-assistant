@@ -170,6 +170,7 @@ source = { editable = "." }
 default-groups = ["dev", "gpu"]
 dependencies = [
     { name = "anthropic" },
+    { name = "comtypes" },
     { name = "fastapi" },
     { name = "faster-whisper" },
     { name = "httpx2" },
@@ -211,6 +212,7 @@ gpu = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=1.15,<2" },
+    { name = "comtypes", marker = "sys_platform == 'win32'", specifier = "==1.4.17" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "faster-whisper", specifier = ">=1.1.1" },
     { name = "httpx2", specifier = "==2.14.0" },

@@ -95,6 +95,7 @@ comtypes==1.4.17 ; sys_platform == 'win32' \
     --hash=sha256:3d9c1e92ad8daf7600d371e76ee16161a627a5fb70c3144f6e52e78af6034363 \
     --hash=sha256:4e0a221dde2c589b82977bed802efd71cd5eb67a380347b732e02735e597f586
     # via
+    #   claudio
     #   pycaw
     #   pywinauto
 ctranslate2==4.8.3 ; sys_platform == 'win32' \
