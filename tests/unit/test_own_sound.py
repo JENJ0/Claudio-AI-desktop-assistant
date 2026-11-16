@@ -5,6 +5,7 @@ sound (a reply, a beep, "Sono pronto") and whichever window opens after it."""
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Mapping
 
 import numpy as np
@@ -17,6 +18,7 @@ from claudio.config import NoiseSettings
 from claudio.intake import BARGE_IN, Decision, Kind
 from claudio.metrics import Interaction
 from claudio.router.matcher import Command, CommandMatcher
+from claudio.tts.speaker import StreamingSpeaker
 from tests.unit.test_actions import Recorder
 from tests.unit.test_app import AudioClock, FakeResponder, FakeSpeaker, FakeStt, FakeWake
 from tests.unit.test_safety import responder
@@ -78,6 +80,10 @@ class Stream:
     def start(self) -> None: ...
 
     def write(self, data: np.ndarray) -> None: ...
+
+    def stop(self) -> None: ...
+
+    def close(self) -> None: ...
 
 
 def test_the_player_knows_how_long_its_sound_still_lasts(monkeypatch) -> None:
@@ -852,31 +858,52 @@ def test_the_answer_tail_follows_the_current_tail() -> None:
         assert own.in_frame(FRAME) is own.own_for_answer
 
 
-async def test_a_late_echo_never_glues_to_a_quick_yes_with_the_shipped_setting(
-    fake_vad, vad_settings
+class GlueStt:
+    """Whisper on the answer to "Per procedere dì: confermo.": the question's echo (echo
+    level, not silence) heard with the user's voice is glued in front of it."""
+
+    def __init__(self) -> None:
+        self.heard: list[str] = []
+        self.texts = iter(["cancella tutto"])
+        self.loudest_not_voice: list[float] = []  # per phrase: what came besides the user
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        peaks = [float(np.abs(audio[i : i + FRAME]).max()) for i in range(0, len(audio), FRAME)]
+        self.loudest_not_voice.append(max((p for p in peaks if p < ECHO_PEAK), default=0.0))
+        echoes = any(0.05 < p < ECHO_PEAK for p in peaks)
+        voiced = any(p >= ECHO_PEAK for p in peaks)
+        if echoes and voiced:
+            text = "Confermo, sì"  # the echo glued in front of the yes
+        elif echoes:
+            text = "Confermo"
+        else:
+            text = next(self.texts, "sì")
+        self.heard.append(text)
+        return text
+
+
+@pytest.mark.parametrize(
+    "answer_tail_ms",
+    [
+        400,
+        pytest.param(
+            200,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason="known limit: an echo longer than its tail (Windows effects on) "
+                "confirms level 3; guard: Task 4",
+            ),
+        ),
+    ],
+)
+async def test_an_echo_longer_than_the_answer_tail_never_glues_to_a_quick_yes(
+    fake_vad, vad_settings, answer_tail_ms: int
 ) -> None:
-    """With a shorter answer tail the question's late echo enters the pre-roll and "Confermo"
-    is glued in front of the user's "sì": the shipped tail keeps it out of Whisper."""
-    from claudio.config import load_settings
-
-    class GlueStt:
-        def __init__(self) -> None:
-            self.heard: list[str] = []
-            self.texts = iter(["cancella tutto"])
-
-        def transcribe(self, audio: np.ndarray) -> str:
-            peaks = [float(np.abs(audio[i : i + FRAME]).max()) for i in range(0, len(audio), FRAME)]
-            echoes = any(0.05 < p < ECHO_PEAK for p in peaks)  # echo level, not silence
-            voiced = any(p >= ECHO_PEAK for p in peaks)
-            if echoes and voiced:
-                text = "Confermo, sì"  # the echo glued in front of the yes
-            elif echoes:
-                text = "Confermo"
-            else:
-                text = next(self.texts, "sì")
-            self.heard.append(text)
-            return text
-
+    """Why the answer window has a tail: an echo that outlasts it (480 ms after the hand-over
+    here) enters the pre-roll, "Confermo" is glued in front of the user's "sì" and confirms the
+    level 3 action. 400 covers it; 200 does not (the known limit above). An output never
+    measured gets the monitor's tail, not the headset's 0."""
     stt = GlueStt()
     assistant, speaker, rec = assistant_for(
         fake_vad,
@@ -884,7 +911,7 @@ async def test_a_late_echo_never_glues_to_a_quick_yes_with_the_shipped_setting(
         CommandMatcher([LEVEL_3]),
         stt,  # type: ignore[arg-type]
         FakeWake({3}),
-        answer_echo_tail_ms=load_settings().conversation.answer_echo_tail_ms,
+        answer_echo_tail_ms=answer_tail_ms,
     )
     assistant.intake.noise = NoiseSettings()
 
@@ -897,5 +924,227 @@ async def test_a_late_echo_never_glues_to_a_quick_yes_with_the_shipped_setting(
             yield f
 
     await play(assistant, steps())
-    assert rec.closed == []
     assert not any("Confermo" in text for text in stt.heard)
+    assert rec.closed == []
+
+
+# --- the answer tail by output (G5 D T2: prova M, 16/11) --------------------------------------
+
+MONITOR = "Odyssey G80SD (NVIDIA High Definition Audio) (Windows WASAPI)"
+HEADSET = "Altoparlanti (Wireless Stereo Headset) (Windows WASAPI)"  # the PULSE 3D
+BEEP = tone(1200, 880.0)  # the "wake" beep as the microphone hears it: no word in it
+BEEP_TAIL = tone(300, 880.0)  # its echo, weaker
+
+
+def shipped_answer_tails() -> dict[str, object]:
+    """The answer window's tails as claudio.toml ships them."""
+    from claudio.config import load_settings
+
+    c = load_settings().conversation
+    return {
+        "answer_echo_tail_ms": c.answer_echo_tail_ms,
+        "answer_echo_tail_by_output": c.answer_echo_tail_by_output,
+    }
+
+
+async def answer_window(assistant: Assistant, deaf: list[bool]) -> AsyncIterator[np.ndarray]:
+    """Eight silent frames of the answer window, noting for each whether it was deaf."""
+    for _ in range(8):
+        yield SILENCE
+        deaf.append(assistant.own_sound.own_for_answer)
+
+
+def test_the_speaker_names_the_output_the_player_really_plays_on(monkeypatch) -> None:
+    """Windows' default output as it moves; while the new default cannot be opened (plugged in
+    after start-up) the sound stays on the old one, and so does the name."""
+    import sounddevice as sd
+
+    import claudio.audio.player as player_module
+
+    indexes = {"Odyssey G80SD": 1, "Wireless Stereo Headset": 2}
+    monkeypatch.setattr(sd, "OutputStream", Stream)
+    monkeypatch.setattr(player_module, "stream_settings", lambda index: None)
+    monkeypatch.setattr(player_module, "match_endpoint", lambda name, kind: indexes.get(name))
+    monkeypatch.setattr(player_module, "pick_output", lambda device, name: indexes[name])
+    monkeypatch.setattr(
+        player_module, "describe_device", lambda index, kind: {1: MONITOR, 2: HEADSET}[index]
+    )
+    default = ["Odyssey G80SD"]
+    player = player_module.AudioPlayer(16000, windows_default=lambda: default[0])
+    speaker = StreamingSpeaker(object(), player)
+    assert speaker.output_name == ""  # nothing opened yet: an unknown output
+    played = []
+    for name in ("Odyssey G80SD", "Wireless Stereo Headset", "Cuffie Bluetooth"):
+        default[0] = name
+        player.write(np.zeros(160, np.int16))
+        played.append(speaker.output_name)
+    assert played == [MONITOR, HEADSET, HEADSET]
+
+
+@pytest.mark.parametrize("broken", ["raises", "None"])
+async def test_an_output_whose_name_cannot_be_read_never_leaves_claudio_deaf(
+    fake_vad, vad_settings, broken: str
+) -> None:
+    """The sound still ends, with the tail of an output never measured."""
+
+    class Nameless(FakeSpeaker):
+        @property
+        def output_name(self) -> str:
+            if broken == "None":
+                return None  # type: ignore[return-value]
+            raise RuntimeError("device gone")
+
+        @output_name.setter
+        def output_name(self, value: str) -> None: ...
+
+    wake = FakeWake(set())
+    assistant = Assistant(
+        wake,
+        Endpointer(fake_vad, vad_settings),
+        EchoStt([], ""),
+        FakeResponder(),
+        Nameless(),
+        clock=AudioClock(),
+        echo_tail_ms=400,
+        answer_echo_tail_ms=200,
+        answer_echo_tail_by_output={"Wireless Stereo Headset": 0},
+    )
+    await assistant.announce("Sono pronto.")
+    for _ in range(6):
+        await assistant.handle_frame(SILENCE)
+    assert wake.calls == 1  # 400 ms of tail, then it listens again
+    assert assistant.own_sound.answer_ms == 200
+
+
+def window_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("Finestra della risposta")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("output", "tail_ms", "deaf"),
+    [
+        (MONITOR, 200, 5),  # the 160 ms still queued, then 200
+        (HEADSET, 0, 2),  # no echo reaches the headset's microphone
+        (HEADSET.lower(), 0, 2),  # however Windows writes the name
+        ("Cuffie (JBL Tune 760NC) (Windows WASAPI)", 200, 5),  # never measured: as the monitor
+        ("Altoparlanti (Wireless Stereo H (MME)", 200, 5),  # MME cuts it at 31: the safe side
+    ],
+)
+async def test_the_answer_tail_is_the_one_of_the_output_the_question_played_on(
+    fake_vad, vad_settings, matcher, caplog, output: str, tail_ms: int, deaf: int
+) -> None:
+    caplog.set_level(logging.INFO, logger="claudio")
+    stt = EchoStt(["chiudi la finestra"], echo="Confermi?")
+    assistant, speaker, _ = assistant_for(
+        fake_vad, vad_settings, matcher, stt, FakeWake({3}), **shipped_answer_tails()
+    )
+    speaker.output_name = output
+    heard: list[bool] = []
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        async for f in answer_window(assistant, heard):
+            yield f
+
+    await play(assistant, steps())
+    assert heard == [True] * deaf + [False] * (8 - deaf)
+    assert window_lines(caplog) == [f"Finestra della risposta: uscita {output}, coda {tail_ms} ms"]
+
+
+async def test_the_answer_tail_follows_a_change_of_output_between_two_questions(
+    fake_vad, vad_settings, matcher, caplog
+) -> None:
+    """Windows moves the output to the headset while CLAUDIO waits for the answer: the
+    question asked again plays there, and its window has the headset's tail."""
+    caplog.set_level(logging.INFO, logger="claudio")
+    assistant, speaker, rec = assistant_for(
+        fake_vad,
+        vad_settings,
+        matcher,
+        FakeStt(["chiudi la finestra", "sì"]),
+        FakeWake({3}),
+        **shipped_answer_tails(),
+    )
+    assistant.intake.noise = NoiseSettings()
+    speaker.output_name = MONITOR
+    first: list[bool] = []
+    second: list[bool] = []
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(tone(30000, 220.0), 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        async for f in answer_window(assistant, first):
+            yield f
+        speaker.output_name = HEADSET
+        for f in several(tone(4000, 220.0), 5):  # the TV's "sì": asked again
+            yield f
+        async for f in until(
+            assistant, lambda: len(speaker.spoken) >= 2 and asked(assistant, speaker)
+        ):
+            yield f
+        async for f in answer_window(assistant, second):
+            yield f
+
+    await play(assistant, steps())
+    assert first == [True] * 5 + [False] * 3
+    assert second == [True] * 2 + [False] * 6
+    assert rec.closed == []
+    assert window_lines(caplog) == [
+        f"Finestra della risposta: uscita {MONITOR}, coda 200 ms",
+        f"Finestra della risposta: uscita {HEADSET}, coda 0 ms",
+    ]
+
+
+async def test_only_the_beep_s_echo_reaches_the_answer_window_on_the_monitor(
+    fake_vad, vad_settings
+) -> None:
+    """Prova M (16/11), monitor, level 3, the slowest sound measured (226 ms after queued_s):
+    the question's last word ends 324 ms before the window listens (230 ms of silence closing
+    the cached phrase + 120 ms "wake" beep + 200 - 226) and its echo, 100 ms at most, 224 ms
+    before. With the shipped tail the word, its echo and the beep fall in the deaf part: only
+    the beep's weaker echo reaches the window, and a quick "sì" to "Per procedere dì:
+    confermo." is never heard as "Confermo, sì"."""
+    stt = GlueStt()
+    assistant, speaker, rec = assistant_for(
+        fake_vad,
+        vad_settings,
+        CommandMatcher([LEVEL_3]),
+        stt,  # type: ignore[arg-type]
+        FakeWake({3}),
+        **shipped_answer_tails(),
+    )
+    assistant.intake.noise = NoiseSettings()
+    speaker.output_name = MONITOR
+    # 80 ms frames from the beep's hand-over, and whether the window must still be deaf (it
+    # listens from 360 ms: 160 still queued + 200): the word's end and its echo (to 136 ms), a
+    # pause, the beep as the microphone hears it (266-386 ms), then its echo (to 486 ms).
+    room = [ECHO, ECHO, SILENCE, BEEP, BEEP, BEEP_TAIL, BEEP_TAIL]
+    must_be_deaf = [True] * 5 + [False] * 2
+    deaf: list[bool] = []
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        for f in room:
+            yield f
+            deaf.append(assistant.own_sound.own_for_answer)
+        for f in several(VOICE, 5) + several(SILENCE, 30):
+            yield f
+
+    await play(assistant, steps())
+    assert deaf == must_be_deaf
+    assert stt.heard == ["cancella tutto", "sì"]  # the yes heard whole, nothing glued to it
+    beep_echo = float(np.abs(BEEP_TAIL).max()) / 32768
+    assert stt.loudest_not_voice[-1] <= beep_echo + 1e-6  # nothing louder came with the yes
+    assert rec.closed == []  # a level 3 action wants "confermo"

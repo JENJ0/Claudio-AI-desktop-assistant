@@ -28,6 +28,7 @@ class FakeSynth:
 
 class FakePlayer:
     sample_rate = 22050
+    output_name = ""
 
     def __init__(self) -> None:
         self.played: list[tuple[int, float]] = []

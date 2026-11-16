@@ -331,6 +331,7 @@ def test_endpointer_timeout_can_be_changed_per_phrase(fake_vad, vad_settings) ->
 
 class SlowPlayer:
     sample_rate = 22050
+    output_name = ""
 
     def __init__(self) -> None:
         self.played = 0
@@ -1135,10 +1136,21 @@ async def test_the_window_starts_deaf_but_still_hears_the_next_request(
 
 
 def test_echo_settings_are_shipped() -> None:
+    """The answer tail as the user chose it on prova M (16/11): 200 ms with the monitor and with
+    any output never measured, 0 with the PULSE 3D headset."""
     c = load_settings().conversation
     assert c.barge_in_needs_name and c.echo_similarity == 70.0 and c.echo_tail_ms == 400
-    assert c.answer_echo_tail_ms == 400
-    assert ConversationSettings().answer_echo_tail_ms == 400
+    assert c.answer_echo_tail_ms == 200
+    assert c.answer_echo_tail_by_output == {"Wireless Stereo Headset": 0}
+    default = ConversationSettings()
+    assert default.answer_echo_tail_ms == 200 and default.answer_echo_tail_by_output == {}
+
+
+@pytest.mark.parametrize("tails", [{" ": 0}, {"Headset": -1}, {"Headset": 2001}])
+def test_an_answer_tail_by_output_is_checked(tails: dict[str, int]) -> None:
+    """A blank name would match every output; a tail is 0-2000 ms like answer_echo_tail_ms."""
+    with pytest.raises(ValueError, match="answer_echo_tail_by_output"):
+        ConversationSettings(answer_echo_tail_by_output=tails)
 
 
 async def test_once_its_echo_is_known_the_reply_stops_lowering_itself(

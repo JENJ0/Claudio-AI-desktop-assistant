@@ -169,6 +169,11 @@ class Speaker(Protocol):
         (they return once the audio is queued)."""
         ...
 
+    @property
+    def output_name(self) -> str:
+        """The output device the sound comes out of ("" when not known)."""
+        ...
+
     def interrupt(self) -> None:
         """Stop the reply being spoken."""
         ...

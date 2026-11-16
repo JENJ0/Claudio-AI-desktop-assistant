@@ -165,3 +165,9 @@ async def test_a_stream_cancelled_without_an_await_does_not_hang_the_speaker(
     assert speaker.played == ["Uno."]
     await asyncio.sleep(0)
     assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+async def test_names_the_output_it_plays_on(speaker: Speaker) -> None:
+    """The answer window's tail is chosen by it ("" is an output never measured)."""
+    await run(speaker, text("Uno."))
+    assert isinstance(speaker.output_name, str)

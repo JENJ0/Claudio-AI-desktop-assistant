@@ -58,6 +58,7 @@ class AudioPlayer:
         self._stream: Any = None
         self._index: int | None = None
         self._default_name: str | None = None
+        self._output_name = ""  # describe_device() of the last device opened
         # Volume of what is played, read at every slice (lowered while a voice may be
         # interrupting). Only replies sent with `cancel` are sliced, so beeps keep their level.
         self.gain = 1.0
@@ -97,11 +98,14 @@ class AudioPlayer:
         stream.start()
         self._stream, self._index = stream, index
         self._latency_s = float(getattr(stream, "latency", 0.0) or 0.0)
-        log.info(
-            "Uscita audio: %s (latenza %.0f ms)",
-            describe_device(index, "output"),
-            self._latency_s * 1000,
-        )
+        self._output_name = describe_device(index, "output")
+        log.info("Uscita audio: %s (latenza %.0f ms)", self._output_name, self._latency_s * 1000)
+
+    @property
+    def output_name(self) -> str:
+        """The device the sound comes out of, as describe_device() names it ("" before the
+        first one is opened). Following Windows, it changes only when the stream moves."""
+        return self._output_name
 
     def _follow_default(self) -> None:
         """Move to Windows' default output if it changed since the last sentence."""

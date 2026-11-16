@@ -149,6 +149,10 @@ class StreamingSpeaker:
         """Seconds until what was played has come out of the speakers."""
         return self.player.queued_s()
 
+    @property
+    def output_name(self) -> str:
+        return self.player.output_name
+
     async def speak(
         self,
         text_stream: AsyncIterator[str],

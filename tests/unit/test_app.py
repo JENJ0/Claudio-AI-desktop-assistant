@@ -119,6 +119,7 @@ class FakeSpeaker:
         self.ducks: list[float | None] = []
         self.played: list[str] = []
         self.queued = 0.0  # seconds still coming out of the speakers after a sound
+        self.output_name = ""  # the output it plays on: one never measured
         self.first_sound_delay_s = 0.0
         self._cancel = threading.Event()  # set by interrupt(): the reply stops at once
         self._wake: Callable[[], None] | None = None  # wakes speak() waiting for text

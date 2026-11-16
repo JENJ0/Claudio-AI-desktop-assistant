@@ -711,6 +711,7 @@ def build_assistant(
         continue_s=settings.vad.continue_s,
         echo_tail_ms=settings.conversation.echo_tail_ms,
         answer_echo_tail_ms=settings.conversation.answer_echo_tail_ms,
+        answer_echo_tail_by_output=settings.conversation.answer_echo_tail_by_output,
         guess=responder.guess if responder.fallback_guess else None,
         command_recovery=build_recovery(settings, transcriber, responder.matcher),
         # At the endpointer's "not silence" level: a name clipped by the headset's gate

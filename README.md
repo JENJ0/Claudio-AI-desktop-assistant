@@ -114,7 +114,9 @@ with what was just said (`echo_similarity`). After every sound of its own (a rep
 "Sono pronto") nothing listens until the speakers have played it out (CLAUDIO measures their
 delay) plus `echo_tail_ms` for the room: not the wake word, not the conversation window, not the
 answer to "Confermi?" (it never confirms its own question); that last window has its own tail,
-`answer_echo_tail_ms`, shipped equal to `echo_tail_ms` (400) until the monitor's echo delay is measured; a shorter one would hear a quick "sì" whole. Headphones still work best. All of it is in `[conversation]` (`window_s = 0` turns the window
+`answer_echo_tail_ms`, chosen by output (prova M): 200 ms with the monitor and any output not
+listed, 0 with the headset in `answer_echo_tail_by_output` (part of the output's name = ms), so a
+quick "sì" is heard whole. Headphones still work best. All of it is in `[conversation]` (`window_s = 0` turns the window
 off, `barge_in = false` the listening while speaking, `barge_in_mode` how it reacts).
 
 ## Claude (questions)

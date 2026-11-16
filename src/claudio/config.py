@@ -284,10 +284,12 @@ class ConversationSettings(BaseModel):
     # the windows after it (conversation, the answer to "Confermi?") ignore this much audio:
     # the room still echoes it. 0 = deaf only while the sound plays.
     echo_tail_ms: int = Field(400, ge=0, le=2000)
-    # The same for the window that listens for the answer to "Confermi?". 400 until the
-    # monitor's echo is measured to end before queued + 200 ms: a longer echo enters the
-    # pre-roll and is glued in front of a quick answer. Never longer than echo_tail_ms.
-    answer_echo_tail_ms: int = Field(400, ge=0, le=2000)
+    # The same for the window that listens for the answer to "Confermi?", on an output not in
+    # answer_echo_tail_by_output. Never longer than echo_tail_ms. 200: prova M (16/11), see
+    # claudio.toml.
+    answer_echo_tail_ms: int = Field(200, ge=0, le=2000)
+    # The answer tail of an output by its name: the first key found in it, any case, wins.
+    answer_echo_tail_by_output: dict[str, int] = Field(default_factory=dict)
     # A reply cut by a new request ("che ore sono?") goes on after it is answered ("Dicevo:
     # ..."), if that took less than this many seconds (0 = never; the user 25/10) and the reply
     # had at least resume_min_chars: a story or an explanation, never an answer or a question.
@@ -296,6 +298,15 @@ class ConversationSettings(BaseModel):
     # true: in the window only questions, "dimmi..." or the name reach Claude (the TV costs
     # nothing). false: everything is answered until "basta" or silence.
     only_addressed: bool = False
+
+    @field_validator("answer_echo_tail_by_output")
+    @classmethod
+    def _answer_tails(cls, value: dict[str, int]) -> dict[str, int]:
+        if any(not name.strip() for name in value):
+            raise ValueError("answer_echo_tail_by_output: un nome vuoto varrebbe per ogni uscita")
+        if any(not 0 <= ms <= 2000 for ms in value.values()):
+            raise ValueError("answer_echo_tail_by_output: ogni coda va da 0 a 2000 ms")
+        return value
 
 
 class NoiseSettings(BaseModel):

@@ -33,6 +33,13 @@ class OwnSound:
     def playing(self) -> bool:
         return self._playing > 0
 
+    @property
+    def answer_ms(self) -> int:
+        """The answer window's tail in use: answer_tail_ms, never longer than tail_ms."""
+        if self.answer_tail_ms is None:
+            return self.tail_ms
+        return min(self.answer_tail_ms, self.tail_ms)
+
     def started(self) -> None:
         """A sound of CLAUDIO's own begins."""
         self._playing += 1
@@ -43,8 +50,7 @@ class OwnSound:
         self._playing = max(self._playing - 1, 0)
         tail_s = max(queued_s, 0.0) + self.tail_ms / 1000
         self._left = max(self._left, round(tail_s * self.sample_rate))
-        answer_ms = self.tail_ms if self.answer_tail_ms is None else self.answer_tail_ms
-        answer_s = max(queued_s, 0.0) + min(answer_ms, self.tail_ms) / 1000
+        answer_s = max(queued_s, 0.0) + self.answer_ms / 1000
         self._answer_left = max(self._answer_left, round(answer_s * self.sample_rate))
 
     def in_frame(self, samples: int) -> bool:

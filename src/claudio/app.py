@@ -8,7 +8,7 @@ import enum
 import logging
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -194,6 +194,7 @@ class Assistant:
         continue_s: float = 0.0,
         echo_tail_ms: int = 0,
         answer_echo_tail_ms: int | None = None,
+        answer_echo_tail_by_output: Mapping[str, int] | None = None,
         guess: Callable[[Doubt], Awaitable[Recovery | None]] | None = None,
         command_recovery: CommandRecovery | None = None,
         voice_meter: Callable[[np.ndarray], int] | None = None,
@@ -297,6 +298,12 @@ class Assistant:
         # When the microphone may be hearing CLAUDIO itself (a beep, a reply, their tail):
         # the wake word and the windows that open after CLAUDIO spoke do not listen then.
         self.own_sound = OwnSound(endpointer.sample_rate, echo_tail_ms, answer_echo_tail_ms)
+        # The answer window's tail by the output a sound came out of (prova M: none with the
+        # headset); any other output gets answer_echo_tail_ms.
+        self._answer_tail_default = answer_echo_tail_ms
+        tails = answer_echo_tail_by_output or {}
+        self._answer_tails = {name.casefold(): ms for name, ms in tails.items()}
+        self._sound_output = ""  # the output the last sound came out of ("": not known)
         self._wake_stale = False  # the wake word model heard CLAUDIO: reset it before use
         # A reply cut by a new request, still read to its end: resumed once that request is
         # answered. None: no reply was cut.
@@ -1384,6 +1391,12 @@ class Assistant:
         """Listen again at once, no wake word needed: the answer to the question just asked,
         or (`conversation`) another request within conversation_s of the reply."""
         kind = CONVERSATION if conversation else FOLLOW_UP
+        if kind == FOLLOW_UP:  # the output and tail the question's own end just set
+            log.info(
+                "Finestra della risposta: uscita %s, coda %d ms",
+                self._sound_output or "sconosciuta",
+                self.own_sound.answer_ms,
+            )
         self._interaction = Interaction(
             clock=self.clock, info={"wake_word": kind, "wake_score": 0.0}
         )
@@ -2271,7 +2284,24 @@ class Assistant:
         except Exception:  # a sound that never ends would leave CLAUDIO deaf for good
             log.exception("Durata dell'audio ancora in uscita non disponibile")
             queued = 0.0
+        try:
+            output = self.speaker.output_name
+            tail = self._answer_tail_on(output)
+        except Exception:  # the same: the sound must end, with an unknown output's tail
+            log.exception("Nome dell'uscita audio non disponibile: coda della risposta di base")
+            output, tail = "", self._answer_tail_default
+        self._sound_output = output
+        self.own_sound.answer_tail_ms = tail
         self.own_sound.ended(queued)
+
+    def _answer_tail_on(self, output: str) -> int | None:
+        """The answer tail of the output a sound came out of: the first key of
+        answer_echo_tail_by_output in its name, else answer_echo_tail_ms."""
+        name = output.casefold()
+        return next(
+            (ms for key, ms in self._answer_tails.items() if key in name),
+            self._answer_tail_default,
+        )
 
     def _beep(self, kind: str) -> None:
         """A beep played alongside: the sound starts now, before its task runs. While off

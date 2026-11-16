@@ -377,7 +377,7 @@ def test_run_part_plays_the_wake_beep_on_the_named_microphone(
 
     class Player:
         sample_rate = 24000
-        _index = 7
+        output_name = "Odyssey G80SD (finto)"
 
         def __init__(self, rate: int, device: str | int) -> None:
             seen["player"] = (rate, device)
@@ -416,6 +416,8 @@ def test_run_part_plays_the_wake_beep_on_the_named_microphone(
     assert np.array_equal(seen["beep"], wake)
     assert seen["capture"] == ("Wireless Stereo Headset", 0)  # by name, no gain
     assert seen["player"] == (settings.audio.output_sample_rate, settings.audio.output_device)
+    saved = json.loads((tmp_path / "out" / "eco-monitor.json").read_text(encoding="utf-8"))
+    assert saved["output"] == "Odyssey G80SD (finto)"  # the device the player really opened
 
 
 def test_load_question_from_the_cache_or_stop(tmp_path: Path) -> None:

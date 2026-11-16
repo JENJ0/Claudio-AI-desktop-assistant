@@ -362,7 +362,7 @@ def run_part(settings: Settings, part: str, out: Path, limit: int | None) -> int
     player = AudioPlayer(audio.output_sample_rate, audio.output_device)
     player.start()  # open before recording, as Claudio's is from start-up
     try:
-        output_name = describe_device(player._index, "output")  # AudioPlayer keeps it private
+        output_name = player.output_name
         beep = make_earcons(player.sample_rate, audio.beep_volume)["wake"]
         print(f"Parte «{part}»: registro...")
         plays = asyncio.run(record(capture, mic, player, beep, turns, questions, GAP_S[part]))
