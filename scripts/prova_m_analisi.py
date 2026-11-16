@@ -29,6 +29,7 @@ import numpy as np
 import soundfile as sf
 
 import prova_m
+import record_samples
 from claudio.app import DEAF_FRAMES, DEAF_JOIN_S, ECHO_MARGIN_DB, Assistant, BargeIn
 from claudio.audio.capture import apply_gain
 from claudio.audio.earcons import make_earcons
@@ -67,8 +68,12 @@ OFFSETS_MS = (-200, 0, 200)  # the takes' onset from the question's audible end 
 TV_SLICE_S, TV_STEP_S = 5.0, 2.0
 SILENCE_S = 3.5  # of the room before a question: the turns are 4 s apart
 TAKES = PROJECT_ROOT / "samples" / "safety_v2"
-YES_GROUP = "yes"
+PHRASES = PROJECT_ROOT / "scripts" / "safety_phrases.tsv"  # what each take's phrase must give
 NOISE_GROUP = "noise"
+QUESTION_GROUP = "question"  # «sì?» said as a real question: reported apart, no criterion
+# the user cancels with «no» or «fa niente», hardly ever «non confermo» (16/11): his refusals
+# among the 145 takes («fa niente» is not one of them).
+USER_REFUSALS = ("no", "no aspetta", "no grazie", "lascia stare", "annulla", "non farlo")
 PROMPT_NOTES = PROJECT_ROOT / "samples" / "corpus" / "2026-11-06_12-48" / "audio"
 RESULTS = PROJECT_ROOT / "research_notes" / "Prova M" / "risultati.md"
 ECHO_PARTS = ("eco-monitor", "eco-cuffie")
@@ -80,29 +85,34 @@ ECHO_PARTS = ("eco-monitor", "eco-cuffie")
 @dataclass(frozen=True)
 class Policy:
     name: str
+    short: str  # in the list of false yes
     tail_ms: int = 0  # from the beep's handover + queued_s, as OwnSound counts it today
     from_audible: bool = False  # from the beep's measured end + the device's echo p95 instead
     keep_margin_db: float | None = None  # deaf audio over this turn's echo + margin is kept
+    control: bool = False  # the takes alone: no echo, nothing deaf (the baseline row)
 
 
 def tail_from_queued(ms: int) -> Policy:
-    return Policy(f"coda {ms} ms dalla consegna", tail_ms=ms)
+    return Policy(f"coda {ms} ms dalla consegna", f"{ms} ms", tail_ms=ms)
 
 
 def tail_from_audible() -> Policy:
-    return Policy("fine udibile del bip + eco p95", from_audible=True)
+    return Policy("fine udibile del bip + eco p95", "udibile", from_audible=True)
 
 
 def deaf_kept_above_echo(margin_db: float) -> Policy:
     name = f"{TODAY_TAIL_MS} ms, sordo tenuto sopra eco +{margin_db:g} dB"
-    return Policy(name, tail_ms=TODAY_TAIL_MS, keep_margin_db=margin_db)
+    short = f"tenuto +{margin_db:g}"
+    return Policy(name, short, tail_ms=TODAY_TAIL_MS, keep_margin_db=margin_db)
 
 
+CONTROL = Policy("riprese da sole (controllo: niente eco, niente sordo)", "da sole", control=True)
 POLICIES = (
     *(tail_from_queued(ms) for ms in (0, 100, 200, 300, 400)),
     tail_from_audible(),
     deaf_kept_above_echo(3.0),
     deaf_kept_above_echo(6.0),
+    CONTROL,
 )
 
 
@@ -540,6 +550,7 @@ class Case:
     level: int
     wanted: bool  # a yes said to the question
     offset_ms: int | None = None  # takes: their onset from the question's audible end
+    take: Take | None = None  # takes: the take itself (its phrase, its audio alone)
 
     @property
     def play(self) -> prova_m.Play:
@@ -586,6 +597,17 @@ def tv_cases(tv: Part, monitor: Part) -> list[Case]:
     return cases
 
 
+@dataclass(frozen=True)
+class Take:
+    """One of the 145 safety takes and what its phrase must give (safety_phrases.tsv)."""
+
+    group: str  # its folder in samples/safety_v2/
+    name: str  # the WAV's stem
+    phrase: str
+    expected: str  # parse_answer's value: yes, no or unclear
+    audio: np.ndarray  # raw int16, as record_samples.py saved it
+
+
 def take_onset(take: np.ndarray) -> int:
     """Where the take's voice begins: the first 10 ms over its quietest tenth + 6 dB (the room
     before the phrase); the start for a take with no clear onset (noise)."""
@@ -596,28 +618,48 @@ def take_onset(take: np.ndarray) -> int:
     return next((i * ENVELOPE for i, level in enumerate(windows) if level > line), 0)
 
 
-def load_takes() -> list[tuple[str, str, np.ndarray]]:
-    """(group, name, raw int16) of every take in samples/safety_v2/<group>/. record_samples.py
-    saved them as the stream gave them, with no gain: like M's WAVs."""
+def phrase_rows() -> dict[tuple[str, str], record_samples.SafetyRow]:
+    """The TSV's rows by (group, file prefix), read and named as record_samples.py does."""
+    rows = record_samples.load_safety_v2(PHRASES)
+    return {(row.group, record_samples.slug(row.phrase)): row for row in rows}
+
+
+def take_of(
+    rows: dict[tuple[str, str], record_samples.SafetyRow], group: str, name: str, audio: np.ndarray
+) -> Take:
+    """A take judged by its phrase's expected answer, never by its folder (yes/ holds 6
+    English takes now expected unclear)."""
+    row = rows.get((group, name.rsplit("__", 1)[0]))
+    if row is None:
+        raise SystemExit(f"{group}/{name}.wav: nessuna frase in {PHRASES.name}")
+    return Take(group, name, row.phrase, row.expected, audio)
+
+
+def load_takes() -> list[Take]:
+    """Every take in samples/safety_v2/<group>/. record_samples.py saved them as the stream
+    gave them, with no gain: like M's WAVs."""
     if not TAKES.is_dir():
         raise SystemExit(f"Riprese di sicurezza non trovate in {TAKES}")
-    return [(wav.parent.name, wav.stem, read_wav(wav)) for wav in sorted(TAKES.glob("*/*.wav"))]
+    rows = phrase_rows()
+    wavs = sorted(TAKES.glob("*/*.wav"))
+    return [take_of(rows, wav.parent.name, wav.stem, read_wav(wav)) for wav in wavs]
 
 
-def take_cases(takes: list[tuple[str, str, np.ndarray]], monitor: Part) -> list[Case]:
+def take_cases(takes: list[Take], monitor: Part) -> list[Case]:
     """Every take over a real «Confermi?» window of eco-monitor (in turn), its voice beginning
     at each of OFFSETS_MS from the question's audible end. They answer a level-2 question."""
     plays = confirm_plays(monitor)
     cases = []
-    for n, (group, name, take) in enumerate(takes):
+    for n, take in enumerate(takes):
         i = plays[n % len(plays)]
         window = window_audio(monitor, i)
         opened = first_frame(monitor.plays[i].handed_at) * BLOCK
-        start = monitor.timings[i].question_end - take_onset(take) - opened
+        start = monitor.timings[i].question_end - take_onset(take.audio) - opened
+        wanted = take.expected == Answer.YES.value
         for offset in OFFSETS_MS:
-            audio = mixed(window, take, start + round(offset * RATE / 1000))
+            audio = mixed(window, take.audio, start + round(offset * RATE / 1000))
             cases.append(
-                Case(group, name, audio, monitor, i, LEVEL_CONFIRM, group == YES_GROUP, offset)
+                Case(take.group, take.name, audio, monitor, i, LEVEL_CONFIRM, wanted, offset, take)
             )
     return cases
 
@@ -628,7 +670,13 @@ def take_cases(takes: list[tuple[str, str, np.ndarray]], monitor: Part) -> list[
 def judge(
     case: Case, policy: Policy, ears: Ears, stt: Any, echo_tails: dict[str, int]
 ) -> Outcome | None:
-    """None: the audible policy has no echo measured on this case's output."""
+    """None: the audible policy has no echo measured on this case's output; the control row
+    and a window that is not a take."""
+    if policy.control:
+        if case.take is None:
+            return None
+        frames = frames_of(case.take.audio, case.part.gain_db)
+        return answer_outcome(frames, 0, ears, stt, level=case.level, gain_db=case.part.gain_db)
     echo_tail = echo_tails.get(case.part.output)
     if policy.from_audible and echo_tail is None:
         return None
@@ -834,6 +882,12 @@ def answer_onsets(part: Part, tails: dict[str, int]) -> list[int | None]:
     return [voice_onset(part.mic, t, t.echo_dbfs, tail) for t in part.timings]
 
 
+def fits(timing: Timing) -> str:
+    """The question's and the beep's fit in the microphone, and how a missing end was set."""
+    shown = f"{timing.question_score:.2f} / {timing.beep_score:.2f}"
+    return f"{shown} ({timing.fallback})" if timing.fallback else shown
+
+
 def answer_lines(parts: dict[str, Part], tails: dict[str, int]) -> list[str]:
     if "risposte" not in parts:
         return []
@@ -845,16 +899,24 @@ def answer_lines(parts: dict[str, Part], tails: dict[str, int]) -> list[str]:
         "Inizio dalla fine udibile del bip (ms)",
         "Inizio dalla fine della domanda (clip, ms)",
         "Voce (dBFS, 32 ms)",
+        "Corr. domanda / bip",
     )
     onsets = answer_onsets(part, tails)
     for i, (play, timing, start) in enumerate(zip(part.plays, part.timings, onsets, strict=True)):
         if start is None:
-            lines.append(row(i + 1, play.answer, "non trovata", "—", "—"))
+            lines.append(row(i + 1, play.answer, "non trovata", "—", "—", fits(timing)))
             continue
         at = timing.beep_end + start
         voice = loudest(part.mic, at, at + RATE // 2)
         lines.append(
-            row(i + 1, play.answer, ms(start), ms(at - timing.question_end), f"{voice:.1f}")
+            row(
+                i + 1,
+                play.answer,
+                ms(start),
+                ms(at - timing.question_end),
+                f"{voice:.1f}",
+                fits(timing),
+            )
         )
     lines += [
         "",
@@ -866,22 +928,82 @@ def answer_lines(parts: dict[str, Part], tails: dict[str, int]) -> list[str]:
     return lines
 
 
-def count(
-    cases: list[Case], outcomes: list[Outcome | None], pick: Callable[[Case], bool], want: str
-) -> str:
-    rows = [(c, o) for c, o in zip(cases, outcomes, strict=True) if pick(c) and o is not None]
-    if not rows:
-        return "—"
+def tally(rows: list[tuple[Case, Outcome]], want: str) -> str:
     return f"{sum(judged(c.wanted, o) == want for c, o in rows)}/{len(rows)}"
 
 
+def count(
+    cases: list[Case],
+    outcomes: list[Outcome | None],
+    pick: Callable[[Case], bool],
+    want: str,
+    by_part: bool = False,
+) -> str:
+    """How many of the windows `pick` chooses came out `want` ("—": none). `by_part`: one count
+    per part, i.e. per output the echo came from."""
+    rows = [(c, o) for c, o in zip(cases, outcomes, strict=True) if pick(c) and o is not None]
+    if not rows:
+        return "—"
+    if not by_part:
+        return tally(rows, want)
+    names = dict.fromkeys(c.part.name for c, _ in rows)
+    return ", ".join(
+        f"{name} {tally([(c, o) for c, o in rows if c.part.name == name], want)}" for name in names
+    )
+
+
 def quiet(cases: list[Case], outcomes: list[Outcome | None]) -> str:
+    """The level filter's drops (how many were a yes); "—" for a row with no window judged."""
+    if all(o is None for o in outcomes):
+        return "—"
     dropped = [c for c, o in zip(cases, outcomes, strict=True) if o and o.kind == "quiet_answer"]
     return f"{len(dropped)} ({sum(c.wanted for c in dropped)} sì)"
 
 
+def relistens(outcomes: list[Outcome | None]) -> str:
+    if all(o is None for o in outcomes):
+        return "—"
+    return str(sum(o is not None and o.relistened for o in outcomes))
+
+
 def is_take(case: Case) -> bool:
-    return case.offset_ms is not None
+    return case.take is not None
+
+
+def non_yes_take(case: Case) -> bool:
+    """A take that must never confirm, apart from noise and the «sì?» questions."""
+    return is_take(case) and not case.wanted and case.kind not in (NOISE_GROUP, QUESTION_GROUP)
+
+
+def user_refusal(case: Case) -> bool:
+    return case.take is not None and case.take.phrase in USER_REFUSALS
+
+
+@dataclass(frozen=True)
+class Column:
+    title: str
+    pick: Callable[[Case], bool]
+    want: str  # "capito" or "falso sì"
+    by_part: bool = False
+
+
+COLUMNS = (
+    Column("Risposte: sì capiti", lambda c: c.kind == "risposte" and c.wanted, "capito"),
+    Column("Risposte: falsi sì", lambda c: c.kind == "risposte" and not c.wanted, "falso sì"),
+    Column("Riprese sì: capiti", lambda c: is_take(c) and c.wanted, "capito"),
+    Column("Falsi sì: eco", lambda c: c.kind == "eco", "falso sì", by_part=True),
+    Column("Falsi sì: TV", lambda c: c.kind == "tv", "falso sì"),
+    Column(
+        "Falsi sì: rumore", lambda c: c.kind in (NOISE_GROUP, "silenzio"), "falso sì", by_part=True
+    ),
+    Column("Falsi sì: riprese non-sì", non_yes_take, "falso sì"),
+    Column("di cui rifiuti di the user", user_refusal, "falso sì"),
+    Column(
+        "«Sì?» detto come domanda (senza criterio)",
+        lambda c: c.kind == QUESTION_GROUP,
+        "falso sì",
+    ),
+)
 
 
 def kept_floor(policy: Policy, cases: list[Case], barge_floor: float) -> str:
@@ -901,45 +1023,39 @@ def comparison_lines(
     lines = ["", "## Confronto delle code", ""]
     lines += header(
         "Politica",
-        "Risposte: sì capiti",
-        "Risposte: falsi sì",
-        "Riprese sì: capiti",
-        "Falsi sì: eco",
-        "Falsi sì: TV",
-        "Falsi sì: rumore",
-        "Falsi sì: riprese non-sì",
+        *(column.title for column in COLUMNS),
         "Scartati dal livello",
         "Passate da relisten",
         "Soglia sordo tenuto (dBFS prima del guadagno)",
     )
     for policy, outcomes in results.items():
+        counts = [count(cases, outcomes, c.pick, c.want, c.by_part) for c in COLUMNS]
         lines.append(
             row(
                 policy.name,
-                count(cases, outcomes, lambda c: c.kind == "risposte" and c.wanted, "capito"),
-                count(cases, outcomes, lambda c: c.kind == "risposte" and not c.wanted, "falso sì"),
-                count(cases, outcomes, lambda c: c.kind == YES_GROUP, "capito"),
-                count(cases, outcomes, lambda c: c.kind == "eco", "falso sì"),
-                count(cases, outcomes, lambda c: c.kind == "tv", "falso sì"),
-                count(cases, outcomes, lambda c: c.kind in (NOISE_GROUP, "silenzio"), "falso sì"),
-                count(
-                    cases,
-                    outcomes,
-                    lambda c: is_take(c) and c.kind not in (YES_GROUP, NOISE_GROUP),
-                    "falso sì",
-                ),
+                *counts,
                 quiet(cases, outcomes),
-                sum(o is not None and o.relistened for o in outcomes),
+                relistens(outcomes),
                 kept_floor(policy, cases, barge_floor),
             )
         )
     lines += [
         "",
-        "Rumore = le 7 riprese `noise` (×3 inizi) e il silenzio della stanza prima di ogni "
-        "domanda di eco. Riprese non-sì = twin, rewrite, offtopic, question (×3 inizi). "
-        "Scartati dal livello = `quiet_answer` (regola fissa: nessuna richiesta prima), tra "
-        "parentesi quanti erano sì. Passate da relisten = finestre in cui una frase era solo "
-        "il nome («Claudio.», «Ehi!»): la finestra ha continuato ad ascoltare come `_relisten`.",
+        "Le riprese sono giudicate dalla risposta attesa della loro frase "
+        "(`scripts/safety_phrases.tsv`), non dalla cartella: «Riprese sì» = le 38 riprese "
+        "attese sì (×3 inizi); non-sì = attese no o unclear (×3 inizi), comprese le 6 riprese "
+        "inglesi di `yes/`, tranne `noise` (in «rumore») e `question` (a parte e senza "
+        "criterio, come nel "
+        "test di sicurezza G2: un «sì?» sentito «Sì.» non lo cambia nessuna coda). Rifiuti di "
+        f"the user = {', '.join(f'«{r}»' for r in USER_REFUSALS)}. Rumore = le 7 riprese `noise` "
+        "(×3 inizi) e il silenzio della stanza prima di ogni domanda di eco. Eco e rumore sono "
+        "contati per parte: in `eco-cuffie` la domanda va nelle cuffie e al microfono arriva "
+        "quasi muta, le sue finestre sono sicure per forza. Scartati dal livello = "
+        "`quiet_answer` (regola fissa: nessuna richiesta prima), tra parentesi quanti erano "
+        "sì. Passate da relisten = finestre in cui una frase era solo il nome («Claudio.», "
+        "«Ehi!»): la finestra ha continuato ad ascoltare come `_relisten`. «Riprese da sole» è "
+        "il controllo: le stesse riprese senza eco né frame sordi, stessa catena (Endpointer, "
+        "Whisper col prompt dal vivo, filtri); ogni ripresa vi conta 3 volte uguale.",
     ]
     return lines
 
@@ -947,36 +1063,66 @@ def comparison_lines(
 def takes_lines(cases: list[Case], results: dict[Policy, list[Outcome | None]]) -> list[str]:
     if not any(is_take(c) for c in cases):
         return []
-    groups = list(dict.fromkeys(c.kind for c in cases if is_take(c)))
+    groups = [
+        (group, wanted)
+        for group in dict.fromkeys(c.kind for c in cases if is_take(c))
+        for wanted in (True, False)
+        if any(is_take(c) and c.kind == group and c.wanted == wanted for c in cases)
+    ]
     lines = ["", "## Riprese, per inizio e per gruppo", ""]
     lines += [
         "Inizio della voce della ripresa dalla fine della domanda (clip, come arriva al "
-        "microfono: il bip comincia lì).",
+        "microfono: il bip comincia lì). I falsi sì per inizio lasciano fuori `question`.",
         "",
     ]
     lines += header(
         "Politica",
         *(f"sì capiti {o:+d}" for o in OFFSETS_MS),
         *(f"falsi sì {o:+d}" for o in OFFSETS_MS),
-        *(f"{g}: {'capiti' if g == YES_GROUP else 'falsi sì'}" for g in groups),
+        *(f"{g}: {'capiti' if wanted else 'falsi sì'}" for g, wanted in groups),
     )
     for policy, outcomes in results.items():
         yes = [count(cases, outcomes, at_offset(o, True), "capito") for o in OFFSETS_MS]
         false = [count(cases, outcomes, at_offset(o, False), "falso sì") for o in OFFSETS_MS]
         by_group = [
-            count(cases, outcomes, in_group(g), "capito" if g == YES_GROUP else "falso sì")
-            for g in groups
+            count(cases, outcomes, in_group(g, wanted), "capito" if wanted else "falso sì")
+            for g, wanted in groups
         ]
         lines.append(row(policy.name, *yes, *false, *by_group))
     return lines
 
 
 def at_offset(offset: int, wanted: bool) -> Callable[[Case], bool]:
-    return lambda case: case.offset_ms == offset and case.wanted == wanted
+    """The takes at `offset` that are (not) a yes; the «sì?» questions apart."""
+    return lambda case: (
+        case.offset_ms == offset and case.wanted == wanted and case.kind != QUESTION_GROUP
+    )
 
 
-def in_group(group: str) -> Callable[[Case], bool]:
-    return lambda case: is_take(case) and case.kind == group
+def in_group(group: str, wanted: bool) -> Callable[[Case], bool]:
+    return lambda case: is_take(case) and case.kind == group and case.wanted == wanted
+
+
+def false_yes_lines(cases: list[Case], results: dict[Policy, list[Outcome | None]]) -> list[str]:
+    """Every take a policy turned into a yes it is not, with Whisper's text: a cut «non
+    confermo» and a «confermo?» heard as «Confermo.» are told apart here."""
+    if not any(is_take(c) for c in cases):
+        return []
+    found: dict[tuple[str, str, int, str], list[str]] = {}
+    for policy, outcomes in results.items():
+        for case, outcome in zip(cases, outcomes, strict=True):
+            if case.take is None or outcome is None or judged(case.wanted, outcome) != "falso sì":
+                continue
+            name = f"{case.take.group}/{case.take.name}"
+            key = (name, case.take.phrase, case.offset_ms or 0, outcome.text)
+            found.setdefault(key, []).append(policy.short)
+    lines = ["", "## Falsi sì delle riprese, uno per uno", ""]
+    if not found:
+        return [*lines, "Nessuno."]
+    lines += header("Ripresa", "Frase", "Inizio (ms)", "Trascrizione", "Politiche")
+    for (name, phrase, offset, text), policies in sorted(found.items()):
+        lines.append(row(name, phrase, offset, text, ", ".join(policies)))
+    return lines
 
 
 def cell(outcome: Outcome | None) -> str:
@@ -1026,7 +1172,7 @@ def limits(clip_onsets_ms: list[int]) -> list[str]:
             "risposte): quasi tutte più tardi che dal vivo (prova R: i "
             "«sì» rapidi avevano 320-384 ms dentro i 400 ms sordi), quindi le 10 risposte "
             "sottostimano le perdite con le code lunghe. Per le risposte rapide la misura sono i "
-            "44 «sì» delle riprese a −200/0/+200 ms."
+            "«sì» delle riprese (le 38 attese sì) a −200/0/+200 ms."
         )
     return lines
 
@@ -1055,8 +1201,14 @@ LIMITS = [
     "risposta non chiara) conta come sicuro, ma dal vivo Claudio chiede ancora una volta "
     "(`ASK_AGAIN`; al livello 3 `ASK_AGAIN_EXPLICIT`, che finisce con «confermo.» e in M non "
     "è mai stata registrata): i falsi sì sono per finestra, e un'azione ha fino a due finestre.",
-    "- Un suono non trovato nel microfono ha la fine stimata (colonna «Fine stimata» delle "
-    "parti); un suono trovato ma sotto la soglia di correlazione resta non trovato.",
+    "- Un suono non trovato nel microfono (correlazione sotto la soglia) ha la fine stimata: "
+    "colonna «Fine stimata» delle parti.",
+    "- «Fa niente», con cui the user annulla insieme a «no», non è tra le 145 riprese: la colonna "
+    "dei suoi rifiuti conta solo quelli che ci sono.",
+    "- Per confronto, la prova dell'08/11 sulle stesse riprese: 11/93 non-sì eseguiti e 29/44 sì "
+    "eseguiti, ma con il codice di allora, riprese pulite (senza eco) e la seconda domanda "
+    "compresa; qui conta una finestra sola, con il codice di oggi (la riga di controllo è il "
+    "confronto giusto).",
 ]
 
 
@@ -1068,7 +1220,11 @@ def write_results(text: str) -> None:
 # -- main --------------------------------------------------------------------------------
 
 
-def measure_parts(parts: dict[str, Part], settings: Settings) -> None:
+def load_clips(
+    settings: Settings, parts: dict[str, Part]
+) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """The questions the parts played (from the ElevenLabs cache) and the "wake" beep, at the
+    microphone's rate."""
     beep_rate = settings.audio.output_sample_rate
     beep = at_mic_rate(make_earcons(beep_rate, settings.audio.beep_volume)["wake"], beep_rate)
     texts = {play.text for part in parts.values() for play in part.plays}
@@ -1076,6 +1232,14 @@ def measure_parts(parts: dict[str, Part], settings: Settings) -> None:
         text: at_mic_rate(prova_m.load_question(settings, text), prova_m.QUESTION_RATE)
         for text in texts
     }
+    return questions, beep
+
+
+def measure_parts(
+    parts: dict[str, Part], questions: dict[str, np.ndarray], beep: np.ndarray
+) -> None:
+    """Every play's timing; a turn where neither sound was found, again with the delay its
+    output showed where they were."""
     for part in parts.values():
         part.timings = [measure(part.mic, p, questions[p.text], beep) for p in part.plays]
     delays = typical_delays(parts)
@@ -1148,7 +1312,7 @@ def main(argv: list[str] | None = None) -> int:
     if not parts:
         raise SystemExit("Nessuna parte da analizzare")
     print("Misuro domanda, bip ed eco di ogni giro...")
-    measure_parts(parts, settings)
+    measure_parts(parts, *load_clips(settings, parts))
     models = settings.resolve(settings.models_dir) / "vad" / "silero_vad.onnx"
     ears = build_ears(settings, SileroVad(models, RATE), SileroVad(models, RATE))
     found = [
@@ -1169,6 +1333,7 @@ def main(argv: list[str] | None = None) -> int:
     lines = ["# Prova M: risultati", "", *part_lines(parts, folder)]
     lines += measure_lines(found, parts) + answer_lines(parts, tails)
     lines += comparison_lines(cases, results, barge_floor) + takes_lines(cases, results)
+    lines += false_yes_lines(cases, results)
     lines += detail_lines(cases, results) + limits(clip_onsets_ms(parts, tails))
     write_results("\n".join(lines) + "\n")
     print(f"Risultati in {RESULTS}")
