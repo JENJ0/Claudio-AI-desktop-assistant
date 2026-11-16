@@ -5,22 +5,33 @@ sound (a reply, a beep, "Sono pronto") and whichever window opens after it."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
 
 import numpy as np
 import pytest
+import soundfile as sf
 
-from claudio.app import Assistant, State
+from claudio.app import DEAF_FRAMES, Assistant, State
 from claudio.audio.own_sound import OwnSound
+from claudio.audio.recorder import UtteranceRecorder
 from claudio.audio.vad import Endpointer
 from claudio.config import NoiseSettings
-from claudio.intake import BARGE_IN, Decision, Kind
+from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP, Decision, Kind
 from claudio.metrics import Interaction
 from claudio.router.matcher import Command, CommandMatcher
 from claudio.tts.speaker import StreamingSpeaker
 from tests.unit.test_actions import Recorder
-from tests.unit.test_app import AudioClock, FakeResponder, FakeSpeaker, FakeStt, FakeWake
+from tests.unit.test_app import (
+    AudioClock,
+    FakeResponder,
+    FakeSpeaker,
+    FakeStt,
+    FakeWake,
+    NotingSink,
+)
 from tests.unit.test_safety import responder
 
 FRAME = 1280  # 80 ms at 16 kHz
@@ -278,6 +289,126 @@ async def test_a_yes_with_voice_lost_while_deaf_runs_nothing(
         assert speaker.spoken[1] == "Non ho capito. Chiudi la finestra?"
         assert assistant.history[1]["asked_again"] is True
         assert assistant.history[1]["deaf_speech_ms"] == deaf_ms
+
+
+# --- the deaf start kept beside the request's WAV (D, task 5) ----------------------------
+
+
+def answer_on_disk(
+    fake_vad, vad_settings, matcher, disk: Path
+) -> tuple[Assistant, FakeSpeaker, Recorder]:
+    """the user says "chiudi la finestra", then "sì" to "Confermi?": WAVs and notes in `disk`."""
+    stt = EchoStt(["chiudi la finestra", "sì"], echo="Confermi?")
+    sink = UtteranceRecorder(disk)
+    return assistant_for(fake_vad, vad_settings, matcher, stt, FakeWake({3}), audio_sink=sink)
+
+
+def the_answer(assistant: Assistant, speaker: FakeSpeaker, then=lambda: None):
+    """The request, the question, `then()` as the answer window opens, its echo, the "sì"."""
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        then()
+        for f in several(ECHO, 6) + several(SILENCE, 6) + several(VOICE, 5) + several(SILENCE, 30):
+            yield f
+
+    return steps()
+
+
+def note_of(disk: Path, wav: str) -> dict:
+    return json.loads((disk / wav).with_suffix(".json").read_text(encoding="utf-8"))
+
+
+async def test_the_deaf_start_of_an_answer_is_saved_beside_its_wav(
+    fake_vad, vad_settings, matcher, tmp_path: Path
+) -> None:
+    """What the answer window did not listen to (here the question's echo) lies beside the
+    answer's WAV as <name>.deaf.wav, and the WAV's note says how long it is."""
+    assistant, speaker, rec = answer_on_disk(fake_vad, vad_settings, matcher, tmp_path)
+    await play(assistant, the_answer(assistant, speaker))
+    assert rec.closed == [7]  # the "sì" ran
+    request, answer = assistant.history
+    assert answer["wake_word"] == FOLLOW_UP
+    deaf_file = tmp_path / answer["audio_file"].replace(".wav", ".deaf.wav")
+    assert [p.name for p in tmp_path.glob("*.deaf.wav")] == [deaf_file.name]
+    deaf, sr = sf.read(deaf_file, dtype="float32")
+    assert 0 < len(deaf) <= DEAF_FRAMES * FRAME and len(deaf) % FRAME == 0
+    assert 0.1 < float(np.abs(deaf).max()) < ECHO_PEAK  # the echo, not silence
+    assert note_of(tmp_path, answer["audio_file"])["deaf_ms"] == round(len(deaf) * 1000 / sr)
+    assert "deaf_ms" not in note_of(tmp_path, request["audio_file"])  # the wake word's: none
+
+
+async def test_while_off_the_deaf_start_is_not_saved(
+    fake_vad, vad_settings, matcher, tmp_path: Path
+) -> None:
+    """Case 5: turned off from the tray as the answer window opens. The phrase in it was heard
+    while off: neither its WAV nor its deaf start stays."""
+    assistant, speaker, rec = answer_on_disk(fake_vad, vad_settings, matcher, tmp_path)
+    await play(assistant, the_answer(assistant, speaker, lambda: assistant.system.apply("off")))
+    assert rec.closed == []
+    request, answer = assistant.history
+    assert answer["wake_word"] == FOLLOW_UP and "audio_file" not in answer
+    assert [p.name for p in tmp_path.glob("*.wav")] == [request["audio_file"]]
+
+
+class DeafSink(NotingSink):
+    """NotingSink that also keeps the deaf starts, like UtteranceRecorder."""
+
+    def __init__(self, deaf_error: bool = False) -> None:
+        super().__init__()
+        self.deaf_error, self.deaf = deaf_error, []
+
+    def save_deaf(self, name: str, audio: np.ndarray) -> None:
+        if self.deaf_error:
+            raise OSError("disk full")
+        self.deaf.append((name, len(audio)))
+
+
+def finish_after_deaf(
+    fake_vad, vad_settings, matcher, sink: DeafSink, wake_word: str, deaf_frames: int
+) -> Assistant:
+    """A phrase ends after `deaf_frames` frames its window did not listen to. Every real window
+    has some (its own beep): none is only reached from here."""
+    assistant, _, _ = assistant_for(
+        fake_vad, vad_settings, matcher, EchoStt([], echo=""), FakeWake(set()), audio_sink=sink
+    )
+    assistant._interaction = Interaction(clock=assistant.clock, info={"wake_word": wake_word})
+    assistant._deaf.extend(several(ECHO, deaf_frames))
+    assistant._finish("ok")
+    return assistant
+
+
+@pytest.mark.parametrize(
+    ("wake_word", "deaf_frames", "saved"),
+    [
+        (FOLLOW_UP, 3, True),
+        (CONVERSATION, 3, True),
+        (FOLLOW_UP, 0, False),  # no deaf frames: nothing to save
+        ("hey_claudio", 3, False),  # not a window's phrase
+    ],
+)
+def test_only_a_windows_phrase_with_deaf_frames_saves_a_deaf_start(
+    fake_vad, vad_settings, matcher, wake_word: str, deaf_frames: int, saved: bool
+) -> None:
+    sink = DeafSink()
+    finish_after_deaf(fake_vad, vad_settings, matcher, sink, wake_word, deaf_frames)
+    assert sink.deaf == ([("ok.wav", 3 * FRAME)] if saved else [])
+    ((name, meta),) = sink.notes
+    assert name == "ok.wav" and meta.get("deaf_ms") == (240 if saved else None)
+
+
+def test_a_deaf_start_that_cannot_be_written_keeps_the_request(
+    fake_vad, vad_settings, matcher, caplog
+) -> None:
+    sink = DeafSink(deaf_error=True)
+    with caplog.at_level("ERROR"):
+        assistant = finish_after_deaf(fake_vad, vad_settings, matcher, sink, FOLLOW_UP, 3)
+    assert assistant.history[-1]["audio_file"] == "ok.wav"
+    assert sink.notes == [("ok.wav", {"whisper_prompt": "", "gain_db": 0.0})]  # no deaf_ms
+    assert "Impossibile salvare l'audio sordo" in caplog.text
 
 
 class MovingGain:

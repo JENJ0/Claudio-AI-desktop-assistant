@@ -41,6 +41,7 @@ def make_logs(tmp_path: Path) -> Path:
         (folder / "jack" / "001.wav").write_bytes(b"jack")
     write_wav(logs / "audio" / "20261105-170500-100_ok.wav")
     (logs / "audio" / "20261105-170500-100_ok.json").write_text("{}", encoding="utf-8")
+    write_wav(logs / "audio" / "20261105-170500-100_ok.deaf.wav")  # its window's deaf start
     write_wav(logs / "audio" / "rejected" / "20261105-175900-000_no_voice.wav")
     write_wav(logs / "audio" / "20261105-180100-000_ok.wav")  # next session's
     write_wav(logs / "audio" / "20261105-165000-000_ok.wav")  # before this one
@@ -67,6 +68,7 @@ def test_import_session_takes_only_its_own_wavs_and_never_overwrites(tmp_path: P
     assert lw.import_session(logs, corpus, "2026-11-05_17-00") == 2
     folder = corpus / "2026-11-05_17-00"
     assert sorted(p.name for p in (folder / "audio").glob("*")) == [
+        "20261105-170500-100_ok.deaf.wav",  # beside its WAV, not counted as a request
         "20261105-170500-100_ok.json",
         "20261105-170500-100_ok.wav",
         "rejected",
@@ -105,6 +107,7 @@ def session_with_wavs(tmp_path: Path, count: int = 3, proposals: bool = True) ->
 
 def test_pending_skips_what_is_labelled(tmp_path: Path) -> None:
     folder, labels = session_with_wavs(tmp_path), tmp_path / "labels.jsonl"
+    write_wav(folder / "audio" / "20261105-170500-000_ok.deaf.wav")  # no request to label
     todo = lw.pending(folder, labels)
     assert len(todo) == 4
     assert todo[0].name == "20261105-170400-000_no_voice.wav"  # sorted by name, both folders

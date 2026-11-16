@@ -973,6 +973,44 @@ async def test_a_phrase_heard_after_the_tray_switched_claudio_off_leaves_nothing
     assert [row.get("text") for row in rows(disk)] == ["che ore sono", None]
 
 
+async def test_the_turn_on_in_the_window_keeps_nothing_of_its_deaf_start(
+    disk, fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """Off from the tray at the window's beep, then "Claudio, accenditi." in the window: its WAV
+    stays, the deaf start before it was heard while off and does not (no file, no deaf_ms)."""
+
+    class TrayOffInTheWindow(FakeSpeaker):
+        async def beep(self, kind: str = "wake") -> None:
+            await super().beep(kind)
+            if len(self.beeps) == 2:
+                assistant.system.apply("off")
+
+    speaker = TrayOffInTheWindow()
+    assistant = on_disk(
+        disk,
+        fake_vad,
+        vad_settings,
+        matcher,
+        ["che ore sono", TURNS_ON],
+        wake=FakeWake({3}),
+        speaker=speaker,
+    )
+    assistant.conversation_s = 1.0
+    await talk(assistant, make_frames, speaker, requests=2)
+    assert not assistant.system.off
+    (turn_on,) = [row for row in assistant.history if row.get("text") == TURNS_ON]
+    assert turn_on["wake_word"] == "conversation"
+    wav = disk / "audio" / turn_on["audio_file"]
+    assert wav.is_file() and not wav.with_suffix(".deaf.wav").exists()
+    assert "deaf_ms" not in json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))
+    # the window after it was heard while on: that deaf start may stay
+    assert {path.name for path in disk.rglob("*.deaf.wav")} <= {
+        row["audio_file"].replace(".wav", ".deaf.wav")
+        for row in assistant.history
+        if row.get("audio_file") and row is not turn_on
+    }
+
+
 async def test_what_whisper_heard_before_the_tray_turned_claudio_on_does_not_stay(
     disk, fake_vad, vad_settings, make_frames, matcher
 ) -> None:

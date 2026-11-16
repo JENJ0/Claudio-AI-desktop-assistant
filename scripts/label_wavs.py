@@ -25,6 +25,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from claudio.audio.recorder import DEAF_SUFFIX
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOGS = PROJECT_ROOT / "logs"
 CORPUS = PROJECT_ROOT / "samples" / "corpus"
@@ -51,6 +53,12 @@ def wav_time(path: Path) -> datetime | None:
         return datetime.strptime(path.name[:15], WAV_FORMAT)
     except ValueError:
         return None
+
+
+def request_wavs(audio: Path) -> list[Path]:
+    """The WAVs in audio/ and audio/rejected/, without the deaf starts beside them."""
+    wavs = [*audio.glob("*.wav"), *audio.glob("rejected/*.wav")]
+    return [wav for wav in wavs if not wav.name.endswith(DEAF_SUFFIX)]
 
 
 def copy_new(src: Path, dst: Path) -> bool:
@@ -82,8 +90,9 @@ def session_window(logs: Path, name: str) -> tuple[datetime, datetime | None]:
 
 
 def import_session(logs: Path, corpus: Path, name: str) -> int:
-    """Copy the session's console, conversation, Voice, WAVs (with notes) and metrics rows
-    into corpus/<name>/. Returns how many WAVs were copied; existing files are kept."""
+    """Copy the session's console, conversation, Voice, WAVs (with notes and deaf starts) and
+    metrics rows into corpus/<name>/. Returns how many WAVs were copied; existing files are
+    kept."""
     source = logs / "sessions" / name
     session_start(name)  # a malformed name stops here, before looking for the folder
     if not source.is_dir():
@@ -95,15 +104,16 @@ def import_session(logs: Path, corpus: Path, name: str) -> int:
             copy_new(item, dest / item.relative_to(source))
     copied = 0
     audio = logs / "audio"
-    for wav in sorted([*audio.glob("*.wav"), *audio.glob("rejected/*.wav")]):
+    for wav in sorted(request_wavs(audio)):
         when = wav_time(wav)
         if when is None or when < start or (end is not None and when >= end):
             continue
         target = dest / "audio" / wav.relative_to(audio)
         copied += copy_new(wav, target)
-        note = wav.with_suffix(".json")
-        if note.is_file():
-            copy_new(note, target.with_suffix(".json"))
+        for beside in (".json", DEAF_SUFFIX):
+            extra = wav.with_suffix(beside)
+            if extra.is_file():
+                copy_new(extra, target.with_suffix(beside))
     _import_metrics(logs, dest / "metrics.jsonl", start, end)
     return copied
 
@@ -172,7 +182,7 @@ def pending(session_dir: Path, labels_path: Path) -> list[Path]:
     """The session's WAVs (audio/ and audio/rejected/, by name) with no label yet."""
     done = labelled_keys(session_dir.name, labels_path)
     audio = session_dir / "audio"
-    wavs = sorted([*audio.glob("*.wav"), *audio.glob("rejected/*.wav")], key=lambda p: p.name)
+    wavs = sorted(request_wavs(audio), key=lambda p: p.name)
     return [w for w in wavs if wav_key(session_dir, w) not in done]
 
 

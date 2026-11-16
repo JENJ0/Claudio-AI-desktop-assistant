@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from claudio.audio.recorder import DEAF_SUFFIX
 from claudio.config import load_settings
 from claudio.metrics import summarize
 
@@ -90,7 +91,7 @@ def offline(wav_dir: Path, model_names: list[str], device: str) -> None:
 
     settings = load_settings()
     models = settings.resolve(settings.models_dir)
-    wavs = sorted(wav_dir.glob("*.wav"))
+    wavs = [w for w in sorted(wav_dir.glob("*.wav")) if not w.name.endswith(DEAF_SUFFIX)]
     if not wavs:
         raise SystemExit(f"Nessun WAV in {wav_dir}: registra con scripts/record_samples.py")
     responder = build_responder(settings, ActionContext())

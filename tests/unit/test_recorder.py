@@ -35,3 +35,26 @@ def test_rotation_removes_the_note_with_its_wav(tmp_path) -> None:
     assert len(list(tmp_path.glob("*.wav"))) == 2
     assert len(list(tmp_path.glob("*.json"))) == 2
     assert {p.stem for p in tmp_path.glob("*.json")} == {p.stem for p in tmp_path.glob("*.wav")}
+
+
+def test_the_deaf_start_lies_beside_its_wav(tmp_path) -> None:
+    rec = UtteranceRecorder(tmp_path, keep=2)
+    name = str(rec(np.full(1600, 0.5, dtype=np.float32), "done"))
+    rec.save_deaf(name, np.full(960, 0.25, dtype=np.float32))
+    data, sr = sf.read(tmp_path / name.replace(".wav", ".deaf.wav"), dtype="int16")
+    assert sr == 16000 and len(data) == 960 and data[0] == 8191
+    assert len(sf.read(tmp_path / name, dtype="int16")[0]) == 1600  # the request's own WAV
+
+
+def test_rotation_counts_only_the_requests_and_takes_their_deaf_start(tmp_path) -> None:
+    """A deaf start is no request: `keep` requests stay, and each goes with its deaf start."""
+    rec = UtteranceRecorder(tmp_path, keep=2)
+    names = []
+    for i in range(3):
+        name = str(rec(np.full(1600, 0.5, dtype=np.float32), f"ok{i}"))
+        rec.save_deaf(name, np.full(160, 0.5, dtype=np.float32))
+        names.append(name)
+    kept = names[1:]
+    assert sorted(p.name for p in tmp_path.glob("*.wav")) == sorted(
+        kept + [n.replace(".wav", ".deaf.wav") for n in kept]
+    )

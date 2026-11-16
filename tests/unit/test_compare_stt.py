@@ -38,6 +38,7 @@ def write_log(tmp_path: Path) -> tuple[Path, Path]:
             {"audio_file": name, "prewake_ms": prewake, "outcome": outcome, "text": f"t{i}"}
         )
     rows.append({"audio_file": "gone.wav", "prewake_ms": 1500, "outcome": "ok"})  # deleted WAV
+    sf.write(audio_dir / "req0.deaf.wav", np.zeros(SR, np.float32), SR)  # a deaf start: no request
     rows.append({"outcome": "ok"})  # no audio saved
     log = tmp_path / "metrics.jsonl"
     log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")

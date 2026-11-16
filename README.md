@@ -411,7 +411,11 @@ WAVs (`[logging] keep_audio`, about 940 MB) of what CLAUDIO heard (1.5 s before 
 everything else), named by outcome (`ok`, `timeout`, `empty`, `error`, `interrupted` and others), and
 up to 4000 more in `logs/audio/rejected/` (`keep_rejected`, about 300 MB). Beside each request's WAV
 there is a small note (`.json`) with the prompt given to Whisper and the input gain;
-that prompt lists the names of your folders, programs and open windows. They stay on the PC and are
+that prompt lists the names of your folders, programs and open windows. A phrase heard in the
+conversation window or in the answer to "Confermi?" also gets `<name>.deaf.wav`: what the window did
+not listen to before it (the beep and the reply's tail, up to about 1 s), with its length as `deaf_ms`
+in the note. These do not count in `keep_audio`: at most 30.8 KB each (12 frames of 80 ms), up to
+about 246 MB more beside 8000 requests. They stay on the PC and are
 never committed; `[logging] save_audio = false` turns them off.
 
 Attempts where the wake word did not fire are logged too (here, not in `conversazione.md`), as `near_miss` with the highest score

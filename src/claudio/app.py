@@ -2131,13 +2131,16 @@ class Assistant:
         if inter is not None:
             inter.mark("done")
             inter.info["outcome"] = outcome
-            before_the_name = self._prewake[:0] if inter.off else self._prewake  # said while off
+            said_off = inter.off
+            before_the_name = self._prewake[:0] if said_off else self._prewake  # said while off
             inter.off = inter.off and self.system.off  # on again: it was the turn-on, kept
             stats = self.endpointer.stats()
             inter.info.update(stats)
             if self.level is not None:
                 inter.info["gain_db"] = self.level.gain_db
-            self._measure_deaf(inter)
+            deaf = self._measure_deaf(inter)
+            if said_off:
+                deaf = deaf[:0]  # the window's deaf start before the turn-on: heard while off too
             # Not a phrase said over the reply: louder than usual, with the reply's echo in it
             # (the user 25/10: the gain fell to +0 dB after one and the next requests were -42 dBFS).
             if self.endpointer.started and inter.info.get("wake_word") != BARGE_IN:
@@ -2160,7 +2163,7 @@ class Assistant:
                 except Exception:
                     log.exception("Impossibile salvare l'audio della richiesta")
                 else:
-                    self._note_request_wav(inter)
+                    self._note_request_wav(inter, deaf)
             row = self.metrics.write(inter) if self.metrics else inter.summary()
             self.history.append(row)
         self._interaction = None
@@ -2169,15 +2172,34 @@ class Assistant:
         self.wake.reset()
         self._set_state(State.IDLE)
 
-    def _note_request_wav(self, inter: Interaction) -> None:
+    def _note_request_wav(self, inter: Interaction, deaf: np.ndarray) -> None:
         """Beside the request's WAV: Whisper's prompt and the gain it was captured with (read
-        from inter.info: AutoGain has already moved on, for the next request)."""
-        self._note_wav(
-            self.audio_sink,
-            inter.info.get("audio_file"),
-            whisper_prompt=inter.whisper_prompt,
-            gain_db=inter.info.get("gain_db", self.input_gain_db),
-        )
+        from inter.info: AutoGain has already moved on, for the next request), and the deaf
+        start of a window's phrase with its length."""
+        meta: dict[str, Any] = {
+            "whisper_prompt": inter.whisper_prompt,
+            "gain_db": inter.info.get("gain_db", self.input_gain_db),
+        }
+        deaf_ms = self._save_deaf(inter, deaf)
+        if deaf_ms is not None:
+            meta["deaf_ms"] = deaf_ms
+        self._note_wav(self.audio_sink, inter.info.get("audio_file"), **meta)
+
+    def _save_deaf(self, inter: Interaction, deaf: np.ndarray) -> int | None:
+        """What a window did not listen to before its phrase began, beside the phrase's WAV:
+        the user can hear what the deafness hid. Its length in ms (None: nothing saved). Never
+        stops the request."""
+        save = getattr(self.audio_sink, "save_deaf", None)
+        name = inter.info.get("audio_file")
+        in_a_window = inter.info.get("wake_word") in (CONVERSATION, FOLLOW_UP)
+        if save is None or name is None or not deaf.size or not in_a_window:
+            return None
+        try:
+            save(name, deaf)
+        except Exception:
+            log.exception("Impossibile salvare l'audio sordo accanto al WAV %s", name)
+            return None
+        return round(len(deaf) * 1000 / self.endpointer.sample_rate)
 
     def _note_wav(self, sink: object, name: str | None, **meta: Any) -> None:
         """A note beside a saved WAV, if the sink writes them. Never stops the request."""
@@ -2192,9 +2214,7 @@ class Assistant:
     def _deaf_voice_ms(self) -> int | None:
         """How much voice the window's deaf start held (None: not measured). Only for windows
         that opened deaf. Does not clear what was heard: `_measure_deaf` does, at the end."""
-        deaf = self._deaf_heard
-        if not deaf.size and self._deaf:
-            deaf = np.concatenate(self._deaf).astype(np.float32) / 32768.0
+        deaf = self._deaf_audio()
         if not deaf.size or self.voice_meter is None:
             return None
         try:
@@ -2211,14 +2231,23 @@ class Assistant:
             return 0
         return self._deaf_voice_ms() or 0
 
-    def _measure_deaf(self, inter: Interaction) -> None:
+    def _deaf_audio(self) -> np.ndarray:
+        """What the window heard while deaf (float32): taken when the phrase began, else the
+        frames still held."""
+        if self._deaf_heard.size or not self._deaf:
+            return self._deaf_heard
+        return np.concatenate(self._deaf).astype(np.float32) / 32768.0
+
+    def _measure_deaf(self, inter: Interaction) -> np.ndarray:
         """Writes deaf_speech_ms: a "sì" said over the beep's tail used to be lost without a
-        trace."""
+        trace. Returns the deaf audio it clears, to be saved beside the WAV."""
+        deaf = self._deaf_audio()
         voice = self._deaf_voice_ms()
         self._deaf.clear()
         self._deaf_heard = np.zeros(0, dtype=np.float32)
         if voice is not None:
             inter.info["deaf_speech_ms"] = voice
+        return deaf
 
     def _microphone(self) -> str | None:
         """The microphone AutoGain is following now (None: no automatic gain)."""
