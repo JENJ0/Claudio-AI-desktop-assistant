@@ -175,8 +175,10 @@ def test_working_microphone_logs_no_warning(fake_sd, caplog: pytest.LogCaptureFi
     assert not any("di nuovo" in r.getMessage() for r in caplog.records)
 
 
-def test_follows_the_windows_microphone(fake_sd, monkeypatch, caplog) -> None:
-    """No device configured: when Windows switches microphone the stream reopens on it."""
+@pytest.mark.parametrize("device", ["", "auto"])
+def test_follows_the_windows_microphone(fake_sd, monkeypatch, caplog, device: str) -> None:
+    """No device configured, or "auto": when Windows switches microphone the stream reopens
+    on it."""
     sd = fake_sd(failures=0)
     monkeypatch.setattr(capture, "FOLLOW_S", 0.0)
     names = iter(["Webcam C270", "Webcam C270", "Cuffie", "Cuffie", "Cuffie", "Cuffie"])
@@ -187,7 +189,9 @@ def test_follows_the_windows_microphone(fake_sd, monkeypatch, caplog) -> None:
         return 1
 
     monkeypatch.setattr(capture, "pick_device", pick)
-    mic = capture.AudioCapture(16000, 4, device="", windows_default=lambda: next(names, "Cuffie"))
+    mic = capture.AudioCapture(
+        16000, 4, device=device, windows_default=lambda: next(names, "Cuffie")
+    )
 
     async def run() -> int:
         n = 0
@@ -208,17 +212,24 @@ def test_configured_microphone_is_not_followed() -> None:
     assert capture.AudioCapture(16000, 4, device="C270").windows_default is None
 
 
-# -- input_device = "auto": the microphone that hears the most (the user, 23/10) --
+def test_auto_opens_the_windows_microphone_without_probing(fake_sd, monkeypatch) -> None:
+    """With "auto" (the user, 16/11: order while alive): Windows' microphone at once, no other
+    one opened to compare levels."""
+    sd = fake_sd(failures=0)
+    picked: list[tuple[str | int, str | None]] = []
+
+    def pick(spec, kind, default=None):
+        picked.append((spec, default))
+        return 1
+
+    monkeypatch.setattr(capture, "pick_device", pick)
+    mic = capture.AudioCapture(16000, 4, device="auto", windows_default=lambda: "Webcam C270")
+    asyncio.run(take(1, mic))
+    assert picked == [("", "Webcam C270")]
+    assert sd.devices == [1]  # one stream only: nothing probed
 
 
-def test_choose_input_keeps_windows_one_unless_another_is_clearly_louder() -> None:
-    from claudio.audio.devices import choose_input
-
-    assert choose_input({1: -40.0, 2: -35.0}, default=1) == 1  # room noise: no jump
-    assert choose_input({1: -40.0, 2: -20.0}, default=1) == 2  # someone talks into 2
-    assert choose_input({1: -120.0, 2: -60.0}, default=1) == 2  # 1 is switched off
-    assert choose_input({1: -120.0, 2: -120.0}, default=1) == 1  # nothing alive: Windows'
-    assert choose_input({}, default=None) is None
+# -- input_device = "auto": the microphones worth listening to --
 
 
 def test_candidates_skip_loopbacks_and_prefer_wasapi() -> None:
@@ -235,112 +246,21 @@ def test_candidates_skip_loopbacks_and_prefer_wasapi() -> None:
     assert candidate_inputs(devices, hostapis) == [1, 4]
 
 
-def test_auto_microphone_moves_only_to_a_louder_one(fake_sd, monkeypatch) -> None:
-    """A quiet microphone is kept unless another hears more, and the switch re-scans nothing
-    (sd._terminate() also broke the speaker's stream: PaErrorCode -9988 on 24/10)."""
-    sd = fake_sd(failures=0)
-    monkeypatch.setattr(capture, "QUIET_S", 0.0)  # every frame of the fake is quiet
-    chosen = iter([3, 3, 5, 5, 5, 5])
-    asked: list[int | None] = []
-
-    def chooser(current: int | None) -> int | None:
-        asked.append(current)
-        return next(chosen)
-
-    mic = capture.AudioCapture(16000, 4, device="auto", chooser=chooser)
-
-    async def run() -> None:
-        n = 0
-        async for _ in mic.frames():
-            n += 1
-            if n == 4:
-                return
-
-    asyncio.run(run())
-    assert asked[:3] == [None, 3, 3]  # at start, then twice from microphone 3
-    assert sd.opened == 2 and sd.rescans == 0  # 3 kept once, then 5 opened
-
-
-@pytest.mark.parametrize("louder", [5, 0])  # 0 is a real device
-def test_a_louder_microphone_that_fails_to_open_is_not_tried_again(
-    fake_sd, monkeypatch, louder: int
-) -> None:
-    """It is opened as chosen, without asking again; after it fails, the chooser starts over."""
-    sd = fake_sd(failures=0)
-    sd.bad_devices = {louder}
-    monkeypatch.setattr(capture, "QUIET_S", 0.0)  # every frame of the fake is quiet
-    chosen = iter([3, louder, 7])
-    asked: list[int | None] = []
-
-    def chooser(current: int | None) -> int | None:
-        asked.append(current)
-        return next(chosen)
-
-    mic = capture.AudioCapture(16000, 4, device="auto", chooser=chooser)
-    asyncio.run(asyncio.wait_for(take(2, mic), 5))  # kept on the bad one, it would never end
-    assert sd.devices == [3, louder, 7]
-    assert asked == [None, 3, None]
-
-
-def test_auto_probes_after_quiet_s_with_no_loud_frame(fake_sd, monkeypatch) -> None:
-    """A loud frame restarts the wait, and so does a probe. 40 s pass between two frames."""
-    sd = fake_sd(failures=0)
-    sd.values = (500, 0, 0, 0, 0, 0)
-    now = [0.0]
-    monkeypatch.setattr(capture, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
-    asked: list[tuple[int | None, float]] = []
-
-    def chooser(current: int | None) -> int:
-        asked.append((current, now[0]))
-        return 3
-
-    mic = capture.AudioCapture(16000, 4, device="auto", chooser=chooser)
-
-    async def run() -> None:
-        n = 0
-        async for _ in mic.frames():
-            n += 1
-            if n == len(sd.values):
-                return
-            now[0] += 40.0
-
-    asyncio.run(run())
-    assert asked == [(None, 0.0), (3, 120.0), (3, 200.0)]
-    assert sd.opened == 1
-
-
-@pytest.mark.parametrize(
-    ("current", "levels", "expected", "logged"),
-    [
-        (None, {1: -40.0, 2: -20.0}, 2, "1 -40 dBFS, 2 -20 dBFS"),  # someone talks into 2
-        (None, {2: -35.0, 1: -40.0}, 1, "1 -40 dBFS, 2 -35 dBFS"),  # room noise: Windows' stays
-        (2, {1: -40.0, 2: -35.0}, 2, "1 -40 dBFS, 2 -35 dBFS"),  # the one in use, not Windows'
-        (None, {}, 1, "nessuno"),  # nothing could be opened
-    ],
-)
-def test_choose_keeps_the_microphone_in_use_or_windows_one(
-    monkeypatch, caplog, current, levels, expected, logged
-) -> None:
-    monkeypatch.setattr(capture, "default_device", lambda kind: {"input": 1}[kind])
-    monkeypatch.setattr(capture, "probe_inputs", lambda rate: {16000: levels}[rate])
-    mic = capture.AudioCapture(16000, 4, device="auto")
-    with caplog.at_level(logging.INFO, logger=capture.__name__):
-        assert mic.chooser(current) == expected
-    assert [r.getMessage() for r in caplog.records] == [f"Microfoni sentiti: {logged}"]
-
-
 # -- what happens when the microphone fails --
 
 
+@pytest.mark.parametrize("device", ["", "auto"])
 def test_a_failed_open_moves_to_portaudio_default_until_windows_changes(
-    fake_sd, monkeypatch
+    fake_sd, monkeypatch, device: str
 ) -> None:
-    """No device configured: the WASAPI default failed, so PortAudio's own (no device given) is
-    used, until Windows changes microphone and the choice is made again."""
+    """No device configured, or "auto": the WASAPI default failed, so PortAudio's own (no device
+    given) is used, until Windows changes microphone and the choice is made again."""
     sd = fake_sd(failures=1)
     monkeypatch.setattr(capture, "FOLLOW_S", 0.0)
     names = iter(["Webcam C270", "Webcam C270"])
-    mic = capture.AudioCapture(16000, 4, device="", windows_default=lambda: next(names, "Cuffie"))
+    mic = capture.AudioCapture(
+        16000, 4, device=device, windows_default=lambda: next(names, "Cuffie")
+    )
     asyncio.run(take(1, mic))
     assert sd.devices == [1, None, 1]
 

@@ -13,13 +13,10 @@ import numpy as np
 from claudio.audio.devices import (
     AUTO,
     WindowsDefaultInput,
-    choose_input,
-    default_device,
     describe_device,
     device_name,
     microphone_key,
     pick_device,
-    probe_inputs,
     stream_settings,
 )
 from claudio.audio.level import soft_limit
@@ -27,12 +24,7 @@ from claudio.audio.level import soft_limit
 log = logging.getLogger(__name__)
 
 RETRY_S = 1.0
-FOLLOW_S = 2.0  # how often the Windows default microphone is checked (no device configured)
-# input_device = "auto": after QUIET_S with nothing above QUIET_PEAK the other microphones
-# are listened to, and Claudio moves only if one of them clearly hears more. Silence alone is
-# no reason: the user's headset sends digital silence (-96 dBFS) between phrases (24/10 test).
-QUIET_PEAK = 100  # int16: about -50 dBFS
-QUIET_S = 60.0
+FOLLOW_S = 2.0  # how often the Windows default microphone is checked ("" or "auto")
 STILL_MISSING_EVERY = 30  # retries between two "still missing" warnings (~30 s)
 RESCAN_FAILURES_MAX = 30  # re-scans failed in a row (~30 s): only a new process can cure PortAudio
 
@@ -60,7 +52,6 @@ class AudioCapture:
         queue_size: int = 64,
         gain_db: float = 0.0,
         windows_default: Callable[[], str | None] | None = None,
-        chooser: Callable[[int | None], int | None] | None = None,
     ) -> None:
         self.sample_rate = sample_rate
         self.block_size = block_size
@@ -75,23 +66,13 @@ class AudioCapture:
         # Told the same, by the whole name (not cut like on_device's): EffectsGuard.check
         # finds the microphone's Windows endpoint by it. None: nobody needs it.
         self.on_device_name: Callable[[str], None] | None = None
-        # With no device configured: the microphone Windows uses, followed while running
-        # (checked every FOLLOW_S; a change reopens the stream on the new one).
-        self.windows_default = (windows_default or WindowsDefaultInput()) if device == "" else None
-        # "auto": every microphone is listened to and the one hearing the most is used.
-        self.chooser = (chooser or self._choose) if device == AUTO else None
-        self._rescan_failures = 0  # _initialize failed this many times in a row
-
-    def _choose(self, current: int | None) -> int | None:
-        """`current`: the microphone in use (None at start: Windows' own keeps the job)."""
-        levels = probe_inputs(self.sample_rate)
-        default = current if current is not None else default_device("input")
-        index = choose_input(levels, default)
-        log.info(
-            "Microfoni sentiti: %s",
-            ", ".join(f"{i} {db:.0f} dBFS" for i, db in sorted(levels.items())) or "nessuno",
+        # With no device configured, or "auto": the microphone Windows uses, followed while
+        # running (checked every FOLLOW_S; a change reopens the stream on the new one).
+        follows_windows = device in ("", AUTO)
+        self.windows_default = (
+            (windows_default or WindowsDefaultInput()) if follows_windows else None
         )
-        return index
+        self._rescan_failures = 0  # _initialize failed this many times in a row
 
     def _windows_default(self) -> str | None:
         return self.windows_default() if self.windows_default is not None else None
@@ -120,13 +101,12 @@ class AudioCapture:
 
         return callback
 
-    async def _pick_index(self, opened_on: str | None, portaudio_default: bool) -> int | None:
+    def _pick_index(self, opened_on: str | None, portaudio_default: bool) -> int | None:
         """The device to open; None is PortAudio's own default."""
-        if self.chooser is not None:
-            return await asyncio.to_thread(self.chooser, None)
-        if not portaudio_default:
-            return pick_device(self.device, "input", opened_on)
-        return None
+        if portaudio_default:
+            return None
+        spec = "" if self.device == AUTO else self.device  # "auto" starts from Windows' one
+        return pick_device(spec, "input", opened_on)
 
     def _announce(self, index: int | None) -> None:
         description = describe_device(index, "input")
@@ -140,24 +120,6 @@ class AudioCapture:
             f", guadagno +{20 * np.log10(self.gain):.0f} dB" if self.gain > 1 else "",
         )
 
-    async def _louder_microphone(
-        self, frame: np.ndarray, index: int | None, loud: float
-    ) -> tuple[int | None, float]:
-        """After QUIET_S with nothing above QUIET_PEAK: the microphone to move to, if any, and
-        when this one was last loud (or last checked)."""
-        assert self.chooser is not None
-        now_t = time.monotonic()
-        if int(np.abs(frame.astype(np.int32)).max()) > QUIET_PEAK:
-            return None, now_t
-        if now_t - loud < QUIET_S:
-            return None, loud
-        # The stream stays open: the probe opens the others alongside.
-        best = await asyncio.to_thread(self.chooser, index)
-        if best is not None and best != index:
-            log.info("Un altro microfono sente di più: passo a quello")
-            return best, now_t
-        return None, now_t
-
     async def frames(self) -> AsyncIterator[np.ndarray]:
         import sounddevice as sd
 
@@ -167,13 +129,11 @@ class AudioCapture:
         portaudio_default = False  # the WASAPI default failed once: use PortAudio's (MME)
         lost_at: float | None = None  # when the microphone went missing
         retries = 0
-        switch_to: int | None = None  # "auto" found a microphone that hears more
         while True:
-            index, switch_to = switch_to, None
+            index: int | None = None
             opened_on = self._windows_default()
             try:
-                if index is None:
-                    index = await self._pick_index(opened_on, portaudio_default)
+                index = self._pick_index(opened_on, portaudio_default)
                 with sd.InputStream(
                     samplerate=self.sample_rate,
                     blocksize=self.block_size,
@@ -184,7 +144,7 @@ class AudioCapture:
                     extra_settings=stream_settings(index),
                 ):
                     self._announce(index)
-                    checked = loud = time.monotonic()
+                    checked = time.monotonic()
                     while True:
                         # No frame for 2 s means the device stopped delivering audio.
                         frame = await asyncio.wait_for(queue.get(), timeout=2.0)
@@ -201,12 +161,6 @@ class AudioCapture:
                             )
                             lost_at, retries = None, 0
                         yield frame
-                        if self.chooser is not None:
-                            switch_to, loud = await self._louder_microphone(frame, index, loud)
-                            if switch_to is not None:
-                                break
-                if switch_to is not None:
-                    continue  # no re-scan: it would also break the speaker's open stream
                 # Windows' microphone changed: re-scan, a just-plugged one is not listed yet.
                 portaudio_default = False
                 sd._terminate()
@@ -214,7 +168,11 @@ class AudioCapture:
             except (sd.PortAudioError, TimeoutError, ValueError) as exc:
                 lost_at = _warn_missing(exc, lost_at, retries)
                 retries += 1
-                if self.device == "" and index is not None and isinstance(exc, sd.PortAudioError):
+                if (
+                    self.windows_default is not None
+                    and index is not None
+                    and isinstance(exc, sd.PortAudioError)
+                ):
                     portaudio_default = True
                 await asyncio.sleep(RETRY_S)
                 # Re-scan devices so a re-plugged USB microphone is found again.
