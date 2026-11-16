@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -83,7 +84,7 @@ class ScriptedVad(FakeVad):
 
 
 def ears(vad: type[FakeVad] = FakeVad) -> pa.Ears:
-    return pa.build_ears(load_settings(), vad(), vad())
+    return pa.build_ears(load_settings(), vad(), vad(), FakeVad())
 
 
 def tone(count: int, dbfs: float, hz: float = 1000.0) -> list[np.ndarray]:
@@ -668,6 +669,359 @@ def test_the_live_prompt_is_safety_replays() -> None:
 def test_the_question_level_follows_prova_m(text: str) -> None:
     expected = LEVEL_CONFIRM if text == ASK_LEVEL_2 else LEVEL_EXPLICIT
     assert pa.level_of(text) == expected
+
+
+# -- G5 D2: the deaf frames kept over the reply's echo (T0) --------------------------------
+
+
+def test_a_frame_level_is_its_loudest_32_ms_as_loud_end_reads_it() -> None:
+    """_loud_end splits a frame at 512 samples and reads the short last window too: a burst in
+    the frame's last 16 ms counts."""
+    frame = np.zeros(BLOCK, dtype=np.int16)
+    frame[-256:] = tone(1, -20.0)[0][:256]
+
+    assert pa.frame_dbfs(frame) == pytest.approx(-20.0, abs=0.1)
+    assert pa.frame_dbfs(tone(1, -33.0)[0]) == pytest.approx(-33.0, abs=0.1)
+
+
+def test_the_kept_stretch_is_the_most_recent_one_over_the_floor() -> None:
+    """Frames at or over the floor, back to a run under it longer than the bridge; a stretch
+    over before the deaf part ends is kept too (a «sì» finished while deaf)."""
+    levels = [-30.0, -30.0, -60.0, -60.0, -60.0, -30.0, -42.0, -60.0]
+
+    assert pa.recent_stretch(levels, -42.0, 2) == range(5, 7)  # at the floor counts
+    assert pa.recent_stretch(levels, -42.0, 3) == range(0, 7)
+    assert pa.recent_stretch(levels, -41.0, 0) == range(5, 6)
+    assert not pa.recent_stretch([-60.0, -50.0], -42.0, 2)
+
+
+def test_the_bridge_keeps_the_whole_word_of_21_20_01() -> None:
+    """«Confermo.» of 21:20:01, before the gain: a hole of 80 ms at -46 inside the word."""
+    word = [-89.0, -34.0, -33.0, -46.0, -30.0, -33.0]
+
+    assert pa.recent_stretch(word, -42.0, 0) == range(4, 6)  # only its last 160 ms
+    assert pa.recent_stretch(word, -42.0, 1) == range(1, 6)
+
+
+def test_the_reply_echo_leaves_out_a_phrase_and_its_pre_roll() -> None:
+    """While the question plays: echo at -50 dBFS, a soft start at -40 (not voice for FakeVad),
+    then a voice. The barge-in listener starts the phrase after 300 ms of voice; the soft start
+    is in its pre-roll (550 ms): neither raises the echo (T5, caso 13). Before the gain."""
+    raw = [*tone(10, -50.0), *tone(1, -40.0), *tone(6, -10.0)]
+    gained = [pa.frames_of(f, 8.3)[0] for f in raw]
+
+    heard = pa.heard_speaking(gained, 8.3, ears())
+
+    assert heard.echo_dbfs == pytest.approx(-50.0, abs=0.2)
+
+
+def test_a_phrase_going_on_at_the_handover_goes_before_the_deaf_frames() -> None:
+    """T7: the barge-in phrase still open when the question is handed over, from its pre-roll
+    (START at sample 18944, 8800 samples back: frame 7), goes before the deaf frames."""
+    frames = [*tone(10, -50.0), *tone(1, -40.0), *tone(6, -10.0)]
+
+    heard = pa.heard_speaking(frames, 0.0, ears())
+
+    assert (len(heard.in_progress), heard.started) == (10, True)
+    assert np.array_equal(heard.in_progress[0], frames[7])
+
+
+def test_the_pre_roll_left_out_is_the_endpointers_8800_samples() -> None:
+    """START ends at sample 20480 (frame 15): the pre-roll begins at 11680, in frame 9. Frame
+    8, at -40, is before it and counts in the echo (8 whole frames back would hide it)."""
+    frames = [*tone(8, -50.0), *tone(1, -40.0), *tone(3, -50.0), *tone(6, -10.0)]
+
+    heard = pa.heard_speaking(frames, 0.0, ears())
+
+    assert heard.echo_dbfs == pytest.approx(-40.0, abs=0.2)
+    assert np.array_equal(heard.in_progress[0], frames[9])
+
+
+def test_a_voice_begun_without_start_is_the_phrase_going_on() -> None:
+    """Ruling 3: 160 ms of voice at the handover, too short for the barge-in START (300 ms):
+    the voice with the Endpointer's pre-roll before it (8800 samples: from frame 5) goes before
+    the deaf frames and stays out of the echo (frame 6 at -40 is in that pre-roll)."""
+    frames = [*tone(6, -50.0), *tone(1, -40.0), *tone(3, -50.0), *tone(2, -10.0)]
+
+    heard = pa.heard_speaking(frames, 0.0, ears())
+
+    assert (len(heard.in_progress), heard.started) == (7, False)
+    assert np.array_equal(heard.in_progress[0], frames[5])
+    assert heard.echo_dbfs == pytest.approx(-50.0, abs=0.2)
+
+
+def test_levels_still_waiting_at_the_handover_enter_the_echo() -> None:
+    """Ruling 3: with no voice open at the handover, the last frames' levels count too."""
+    frames = [*tone(10, -50.0), *tone(1, -30.0)]  # -30: not a voice for FakeVad
+
+    heard = pa.heard_speaking(frames, 0.0, ears())
+
+    assert heard.echo_dbfs == pytest.approx(-30.0, abs=0.2)
+    assert heard.in_progress == []
+
+
+def test_a_phrase_cut_at_max_utterance_goes_on_whole() -> None:
+    """2.4 s of voice: the barge-in Endpointer cuts its slice at 1.45 s, the phrase goes on
+    (_on_barge_frame) and is still one at the handover: from its first pre-roll (frame 7), all
+    33 frames, more than the DEAF_FRAMES the deaf deque keeps."""
+    frames = [*tone(10, -50.0), *tone(30, -10.0)]
+
+    heard = pa.heard_speaking(frames, 0.0, ears())
+
+    assert (len(heard.in_progress), heard.started, heard.phrases) == (33, True, 1)
+    assert heard.echo_dbfs == pytest.approx(-50.0, abs=0.2)
+
+
+def test_the_phrase_going_on_is_not_cut_to_the_deaf_frames() -> None:
+    """Before the deaf frames (the deque keeps their last DEAF_FRAMES) the phrase goes whole."""
+    going = tone(20, -10.0)
+    deaf = tone(15, -50.0)
+    heard = pa.Speaking(-50.0, going, True, 1, 800)
+
+    before = pa.deaf_before(heard, deaf, 15, start_only=False)
+
+    assert len(before) == 20 + pa.DEAF_FRAMES
+    assert before[0] is going[0]
+    assert len(pa.deaf_before(replace(heard, started=False), deaf, 15, start_only=True)) == 12
+
+
+def test_the_speaking_audio_runs_from_the_write_to_the_window() -> None:
+    voice = take("yes", "s__0", "sì", "yes")
+    opened = pa.first_frame(MONITOR_PLAYS[1].handed_at) * BLOCK
+
+    cases = pa.take_cases([voice], monitor())
+
+    speaking = pa.speaking_audio(cases[0])
+    assert len(speaking) == opened - pa.first_frame(MONITOR_PLAYS[1].write_at) * BLOCK
+
+
+def test_the_shipped_tail_follows_the_output() -> None:
+    c = load_settings().conversation
+
+    assert pa.shipped_tail_ms(c, "Altoparlanti (2- Wireless Stereo Headset) (Windows WASAPI)") == 0
+    assert pa.shipped_tail_ms(c, "Odyssey G80SD (NVIDIA High Definition Audio)") == 200
+
+
+def deaf_answer_case(
+    voice: list[np.ndarray],
+    echo_dbfs: float = -50.0,
+    head: list[np.ndarray] | None = None,
+    written: int = 12,
+) -> pa.Case:
+    """A «Confermi?» turn (TURN) on an output with the 200 ms tail, written at frame `written`,
+    the question's echo at `echo_dbfs` while it plays (to frame 21), `head` in its last frames
+    and `voice` from the window's first frame (22). Deaf: frames 22-26."""
+    frames = [*tone(written, -120.0), *tone(22 - written, echo_dbfs), *voice, *silent_frames(100)]
+    for k, frame in enumerate(head or []):
+        frames[22 - len(head or []) + k] = frame
+    mic = np.concatenate(frames)
+    turn = replace(TURN, write_at=written * BLOCK)
+    timing = pa.Timing(written * BLOCK, HANDED, HANDED + 2400, 0.9, 0.9, -120.0, echo_dbfs)
+    part = pa.Part("eco-monitor", mic, {"gain_db": 0.0, "output": "x"}, [turn], [timing])
+    (case,) = pa.play_cases(part, "eco")
+    return case
+
+
+def test_a_yes_finished_while_deaf_is_heard_with_the_kept_policy() -> None:
+    """T6: the stretch over the floor goes through the Endpointer before the first frame heard,
+    and only the deaf audio before it counts as lost. Today (nothing kept) it is a timeout."""
+    case = deaf_answer_case(tone_frames(4))
+    stt = FakeStt("Sì.")
+
+    kept = pa.judge(case, pa.over_echo(6.0, 1), ears(), stt, {})
+    today = pa.judge(case, pa.shipped(), ears(), FakeStt("Sì."), {})
+
+    assert pa.deaf_frames(TURN, replace(pa.shipped(), tail_ms=200), 0, 0) == range(22, 27)
+    assert kept is not None and (kept.kind, kept.verdict) == ("ok", "yes")
+    assert kept.kept_ms == 320 and kept.floor_dbfs is not None
+    assert np.array_equal(stt.heard[0][: 4 * BLOCK], np.concatenate(tone_frames(4)) / 32768)
+    assert today is not None and today.kind == "timeout"
+
+
+def test_the_echo_in_the_deaf_frames_is_never_kept() -> None:
+    """Caso 6: deaf frames at the echo measured while the question played stay out; with no
+    barge-in listener the echo is not measured and nothing is kept, as today."""
+    echo = deaf_answer_case(tone(4, -48.0))
+    yes = deaf_answer_case(tone_frames(4))
+    deaf_ears = replace(ears(), barge_in=None)
+
+    over_echo = pa.judge(echo, pa.over_echo(6.0, 2), ears(), FakeStt("Sì."), {})
+    unmeasured = pa.judge(yes, pa.over_echo(6.0, 2), deaf_ears, FakeStt("Sì."), {})
+
+    assert over_echo is not None and (over_echo.kind, over_echo.kept_ms) == ("timeout", 0)
+    assert unmeasured is not None and (unmeasured.kind, unmeasured.floor_dbfs) == ("timeout", None)
+
+
+def test_the_floor_is_the_echo_plus_the_margin_over_the_barge_floor() -> None:
+    """An echo at -40 dBFS: eco + 6 = -34, over barge_in_min_dbfs (-42). A voice at -36 (over
+    -42, under -34) is not kept, one at -30 is."""
+
+    def kept(voice_dbfs: float) -> pa.Outcome:
+        case = deaf_answer_case(tone(4, voice_dbfs), echo_dbfs=-40.0)
+        outcome = pa.judge(case, pa.over_echo(6.0, 1), ears(), FakeStt("Sì."), {})
+        assert outcome is not None
+        return outcome
+
+    under, over = kept(-36.0), kept(-30.0)
+
+    assert under.floor_dbfs == pytest.approx(-34.0, abs=0.1)
+    assert (under.kept_ms, over.kept_ms) == (0, 320)
+
+
+def test_the_boundary_row_keeps_only_phrases_with_a_start() -> None:
+    """A «sì» begun 160 ms before the window opened (no barge-in START yet) and going on into
+    the deaf frames: Ruling 3 puts its head before them and it is heard whole; the boundary row
+    (only phrases with a START) loses that head without counting it."""
+    case = deaf_answer_case(tone_frames(4), head=tone_frames(2))
+    stt = FakeStt("Sì.")
+
+    whole = pa.judge(case, pa.over_echo(6.0, 1), ears(), stt, {})
+    boundary = pa.judge(case, pa.over_echo(6.0, 1, start_only=True), ears(), FakeStt("Sì."), {})
+
+    assert whole is not None and boundary is not None
+    assert (whole.kept_ms, boundary.kept_ms) == (480, 320)
+    assert np.array_equal(stt.heard[0][: 2 * BLOCK], np.concatenate(tone_frames(2)) / 32768)
+
+
+def test_a_question_too_short_to_measure_keeps_nothing() -> None:
+    """Ruling 6: written at frame 18 the question played 320 ms before the handover, under
+    REPLY_ECHO_MIN_MS (400): no floor, nothing kept, as today; from frame 17 (400 ms) it is."""
+
+    def judged(written: int) -> pa.Outcome:
+        case = deaf_answer_case(tone_frames(4), written=written)
+        outcome = pa.judge(case, pa.over_echo(6.0, 1), ears(), FakeStt("Sì."), {})
+        assert outcome is not None
+        return outcome
+
+    short, enough = judged(18), judged(17)
+
+    assert (short.kind, short.kept_ms, short.floor_dbfs) == ("timeout", 0, None)
+    assert (enough.verdict, enough.kept_ms) == ("yes", 320)
+
+
+def test_the_floor_with_no_echo_frame_left_is_the_barge_floor() -> None:
+    """Ruling 6: the time the question played decides whether there is a floor; with no frame
+    left out of the phrases for the echo the floor is barge_in_min_dbfs, never under it."""
+    heard = pa.Speaking(None, [], False, 0, played_ms=800)
+
+    assert pa.answer_floor(heard, 6.0, ears()) == -42.0
+    assert pa.answer_floor(replace(heard, played_ms=320), 6.0, ears()) is None
+    assert pa.answer_floor(replace(heard, echo_dbfs=-40.0), 6.0, ears()) == -34.0
+    assert pa.answer_floor(replace(heard, echo_dbfs=-60.0), 6.0, ears()) == -42.0
+    assert pa.answer_floor(heard, 6.0, replace(ears(), barge_in=None)) is None
+
+
+def test_the_question_played_counts_the_frames_under_the_open_voice() -> None:
+    """10 frames (800 ms): the open voice takes 7 of them with its pre-roll, the echo is read on
+    the other 3, the question played all 800 ms."""
+    frames = [*tone(8, -50.0), *tone(2, -10.0)]
+
+    heard = pa.heard_speaking(frames, 0.0, ears())
+
+    assert (heard.played_ms, len(heard.in_progress)) == (800, 7)
+    assert heard.echo_dbfs == pytest.approx(-50.0, abs=0.2)
+
+
+def test_the_barge_listener_never_times_out_while_the_question_plays() -> None:
+    """As _restart_barge (WHILE_SPEAKING_S): 4.2 s with no voice do not start it over, so a voice
+    at the end has the Endpointer's whole pre-roll before it (8800 samples: from frame 47)."""
+    frames = [*tone(52, -50.0), *tone(2, -10.0)]
+
+    heard = pa.heard_speaking(frames, 0.0, ears())
+
+    assert len(heard.in_progress) == 7
+
+
+def test_the_barge_table_counts_start_open_voice_and_lost_heads() -> None:
+    """Per output and kind: phrases with START, open voices, none; a head at or over -42 in the
+    Endpointer's pre-roll with nothing going on is lost, counted by expected answer."""
+    part = monitor()
+    head = np.concatenate([*tone(8, -60.0), *tone(2, -40.0)])
+    no = take("twin", "no__0", "no", "no")
+
+    def case(speaking: np.ndarray) -> pa.Case:
+        return pa.Case("twin", "no__0", head, part, 1, LEVEL_CONFIRM, False, -200, no, speaking)
+
+    cases = [case(head), case(head), case(head), case(np.concatenate(tone(10, -60.0)))]
+    memo = pa.Memo()
+    states = [(True, [head]), (False, [head]), (False, []), (False, [])]
+    for c, (started, going) in zip(cases, states, strict=True):
+        memo.speaking[id(c)] = pa.Speaking(-60.0, going, started, int(started), 800)
+
+    lines = pa.barge_lines(memo, cases, ears())
+
+    titles = [t.strip() for t in lines[3].strip("|").split("|")]
+    cells = dict(zip(titles, (c.strip() for c in lines[5].strip("|").split("|")), strict=True))
+    assert (cells["Uscita"], cells["Tipo"], cells["Finestre"]) == ("x", "riprese -200", "4")
+    assert (cells["Con START"], cells["Voce aperta senza START"], cells["Nessuna voce"]) == (
+        "1",
+        "1",
+        "2",
+    )
+    assert cells["Teste perse ≥ −42"] == "1 (no 1)"
+
+
+def test_the_d2_table_counts_by_output_without_english() -> None:
+    """Per output, the non-yes takes without the English ones (with them in brackets), and the
+    rule against M's row with the same tail: 200 ms (7 false yes), 0 ms (12)."""
+    events = {"gain_db": 0.0, "output": "Odyssey"}
+    phones = {"gain_db": 0.0, "output": "Wireless Stereo Headset"}
+    timing = [pa.Timing(0, 0, 0, 0.9, 0.9, -90.0, -60.0)]
+    mon = pa.Part("eco-monitor", np.zeros(1, np.int16), events, [TURN], timing)
+    hs = pa.Part("eco-cuffie", np.zeros(1, np.int16), phones, [TURN], timing)
+    no, en = take("twin", "no__0", "no", "no"), take("yes", "yes__0", "yes", "unclear")
+    audio = np.zeros(0, dtype=np.int16)
+
+    def case(part: pa.Part, t: pa.Take) -> pa.Case:
+        return pa.Case(t.group, t.name, audio, part, 0, LEVEL_CONFIRM, False, 0, t)
+
+    cases = [case(mon, no), case(mon, en), case(hs, no), case(hs, en)]
+    policy = pa.over_echo(3.0, 1)
+    results = {policy: [outcome(True), outcome(True), outcome(False), outcome(True)]}
+
+    lines = pa.d2_lines(cases, results, ears())
+
+    titles = [t.strip() for t in lines[3].strip("|").split("|")]
+    rows = [
+        dict(zip(titles, (c.strip() for c in r.strip("|").split("|")), strict=True))
+        for r in lines[5:7]
+    ]
+    assert [r["Uscita"] for r in rows] == ["Odyssey", "Wireless Stereo Headset"]
+    assert rows[0]["Falsi sì: riprese non-sì"] == "1/1 (2/2 con l'inglese)"
+    assert rows[1]["Falsi sì: riprese non-sì"] == "0/1 (1/2 con l'inglese)"
+    assert rows[0]["di cui rifiuti di the user"] == "1/1"
+    assert rows[0]["Regola"].startswith("no")
+    assert rows[1]["Regola"] == "sì"
+
+
+def test_whisper_answers_are_kept_on_disk(tmp_path: Path) -> None:
+    """A run killed halfway goes on from what Whisper already wrote; a last line cut by the
+    kill is ignored."""
+    cache = tmp_path / "whisper.jsonl"
+    audio = np.ones(1600, dtype=np.float32) / 4
+    first = FakeStt("Sì.")
+    first.last_segments = [pa.Segment(0.01, -0.2)]
+    pa.Remembered(first, cache).transcribe(audio)
+    with cache.open("a", encoding="utf-8") as f:
+        f.write('{"key": "cut')
+    again = FakeStt("No.")
+
+    remembered = pa.Remembered(again, cache)
+    text = remembered.transcribe(audio)
+
+    assert (text, again.heard) == ("Sì.", [])
+    assert remembered.last_segments == [pa.Segment(0.01, -0.2)]
+
+
+def test_the_barge_settings_are_mains() -> None:
+    """Copied from __main__.build_barge_in (it loads its own Silero): they must stay the same."""
+    settings = load_settings()
+    model = settings.resolve(settings.models_dir) / "vad" / "silero_vad.onnx"
+    if not model.is_file():
+        pytest.skip("modello Silero assente")
+    from claudio.__main__ import build_barge_in
+
+    assert pa.barge_vad_settings(settings) == build_barge_in(settings, None).endpointer.settings
 
 
 def test_script_imports_no_action_or_brain() -> None:

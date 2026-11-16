@@ -5,10 +5,16 @@ Whisper with the live prompt, the deaf-voice meter, RequestFilter and parse_answ
 
   uv run python scripts/prova_m_analisi.py --dati data/prova_m/2026-11-17
   uv run python scripts/prova_m_analisi.py --dati data/prova_m/2026-11-17 --senza-riprese
+  uv run python scripts/prova_m_analisi.py --dati data/prova_m/2026-11-17 --d2 --cache <file>
 
 --senza-riprese leaves out the 145 safety takes (minutes of Whisper): the quick check that,
 with today's tail, the 10 answers are lost as in prova N and R. The tables go to
-research_notes/Prova M/risultati.md (outside git). No key is pressed and no API is called."""
+research_notes/Prova M/risultati.md (outside git). No key is pressed and no API is called.
+
+--d2 replays G5 D2's rules (T0): the tail per output as shipped, the deaf frames' most recent
+stretch over the reply's echo kept (T5, T6), a phrase still going at the handover before them
+(T7); takes and TV over both outputs. Tables in research_notes/D2/prova_m_d2.md. --cache keeps
+Whisper's answers in a JSON-lines file: a run stopped halfway goes on from there."""
 
 from __future__ import annotations
 
@@ -20,7 +26,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -30,14 +36,30 @@ import soundfile as sf
 
 import prova_m
 import record_samples
-from claudio.app import DEAF_FRAMES, DEAF_JOIN_S, ECHO_MARGIN_DB, Assistant, BargeIn
+from claudio.__main__ import BARGE_LEAD_MS
+from claudio.app import (
+    BARGE_PHRASE_MAX_S,
+    BARGE_RESTART_S,
+    DEAF_FRAMES,
+    DEAF_JOIN_S,
+    ECHO_MARGIN_DB,
+    WHILE_SPEAKING_S,
+    Assistant,
+    BargeIn,
+)
 from claudio.audio.capture import apply_gain
 from claudio.audio.earcons import make_earcons
 from claudio.audio.own_sound import OwnSound
 from claudio.audio.player import resample
 from claudio.audio.vad import Endpointer, EndpointEvent, SileroVad, VoiceMeter, dbfs
-from claudio.config import PROJECT_ROOT, Settings, load_settings
-from claudio.intake import FOLLOW_UP, Decision, Heard, Kind, RequestFilter
+from claudio.config import (
+    PROJECT_ROOT,
+    ConversationSettings,
+    Settings,
+    VadSettings,
+    load_settings,
+)
+from claudio.intake import FOLLOW_UP, Decision, Heard, Kind, RequestFilter, Segment
 from claudio.protocols import Responder, SpeechProbability
 from claudio.safety.confirmation import (
     ASK_LEVEL_2,
@@ -77,6 +99,17 @@ USER_REFUSALS = ("no", "no aspetta", "no grazie", "lascia stare", "annulla", "no
 PROMPT_NOTES = PROJECT_ROOT / "samples" / "corpus" / "2026-11-06_12-48" / "audio"
 RESULTS = PROJECT_ROOT / "research_notes" / "Prova M" / "risultati.md"
 ECHO_PARTS = ("eco-monitor", "eco-cuffie")
+# G5 D2 (T0): the margins over the reply's echo and the bridges (frames under the floor inside
+# a kept stretch) tried.
+OVER_ECHO_DB = (3.0, 6.0, 10.0, 15.0, 20.0)
+BRIDGES = (0, 1, 2)
+REPLY_ECHO_MIN_MS = 400  # Ruling 4 and 6: the question must have played this long for a floor
+# Out of D2's count: Claudio understands Italian only (the user, 16/11); shown in brackets.
+ENGLISH = ("yes", "yes please", "go ahead", "yes but not now")
+# M's false yes from the non-yes takes with the tail each output ships (200 ms: 7/276, 0 ms:
+# 12/276, none English): D2 must not go over them.
+M_FALSE_YES = {200: 7, 0: 12}
+D2_RESULTS = PROJECT_ROOT / "research_notes" / "D2" / "prova_m_d2.md"
 
 
 # -- policies ----------------------------------------------------------------------------
@@ -90,6 +123,11 @@ class Policy:
     from_audible: bool = False  # from the beep's measured end + the device's echo p95 instead
     keep_margin_db: float | None = None  # deaf audio over this turn's echo + margin is kept
     control: bool = False  # the takes alone: no echo, nothing deaf (the baseline row)
+    shipped: bool = False  # the answer tail of the output, as config/claudio.toml ships it
+    # D2: the deaf frames' most recent stretch over the reply's echo + this is kept (T6)...
+    over_echo_db: float | None = None
+    bridge: int = 0  # ...across runs of up to this many frames under the floor
+    start_only: bool = False  # boundary: the phrase going on only with a barge-in START
 
 
 def tail_from_queued(ms: int) -> Policy:
@@ -106,12 +144,38 @@ def deaf_kept_above_echo(margin_db: float) -> Policy:
     return Policy(name, short, tail_ms=TODAY_TAIL_MS, keep_margin_db=margin_db)
 
 
+def shipped() -> Policy:
+    """Today's code with the tail each output ships (200 ms monitor, 0 headphones)."""
+    return Policy("coda per uscita come spedita, niente tenuto", "spedita", shipped=True)
+
+
+def over_echo(margin_db: float, bridge: int, start_only: bool = False) -> Policy:
+    name = f"spedita, tenuto sopra eco +{margin_db:g} dB, ponte {bridge}"
+    short = f"+{margin_db:g}/{bridge}"
+    if start_only:
+        name, short = f"{name}, solo frasi con START", f"{short} START"
+    return Policy(
+        name,
+        short,
+        shipped=True,
+        over_echo_db=margin_db,
+        bridge=bridge,
+        start_only=start_only,
+    )
+
+
 CONTROL = Policy("riprese da sole (controllo: niente eco, niente sordo)", "da sole", control=True)
 POLICIES = (
     *(tail_from_queued(ms) for ms in (0, 100, 200, 300, 400)),
     tail_from_audible(),
     deaf_kept_above_echo(3.0),
     deaf_kept_above_echo(6.0),
+    CONTROL,
+)
+D2_POLICIES = (
+    shipped(),
+    *(over_echo(margin, bridge) for margin in OVER_ECHO_DB for bridge in BRIDGES),
+    over_echo(6.0, 1, start_only=True),  # the boundary: what T7 loses taking only START
     CONTROL,
 )
 
@@ -324,20 +388,176 @@ class Ears:
     meter: Callable[[np.ndarray], int]  # the deaf-voice meter
     intake: RequestFilter
     barge_in: Any  # what _loud_end reads its floor from (None: no barge-in listener)
+    barge: Endpointer  # D2: the barge-in listener's own endpointer, while the question plays
+    answer_tail_ms: Callable[[str], int]  # the answer tail an output ships
 
 
-def build_ears(settings: Settings, vad: SpeechProbability, meter_vad: SpeechProbability) -> Ears:
+def build_ears(
+    settings: Settings,
+    vad: SpeechProbability,
+    meter_vad: SpeechProbability,
+    barge_vad: SpeechProbability,
+) -> Ears:
     c = settings.conversation
+    rate = settings.audio.sample_rate
     return Ears(
-        endpointer=Endpointer(vad, settings.vad, settings.audio.sample_rate),
+        endpointer=Endpointer(vad, settings.vad, rate),
         # As __main__.build_assistant: a VAD of its own, at the endpointer's "not silence" level.
-        meter=VoiceMeter(
-            meter_vad, max(settings.vad.threshold - 0.15, 0.01), settings.audio.sample_rate
-        ),
+        meter=VoiceMeter(meter_vad, max(settings.vad.threshold - 0.15, 0.01), rate),
         # As Assistant.__init__: while a question waits only `noise` reaches the decision.
         intake=RequestFilter(verify_wake=settings.wakeword.verify, noise=settings.noise),
         barge_in=SimpleNamespace(min_dbfs=c.barge_in_min_dbfs) if c.barge_in else None,
+        barge=Endpointer(barge_vad, barge_vad_settings(settings), rate),
+        answer_tail_ms=lambda output: shipped_tail_ms(c, output),
     )
+
+
+def barge_vad_settings(settings: Settings) -> VadSettings:
+    """The barge-in listener's endpointer, as __main__.build_barge_in sets it.
+    shortcut: copied (build_barge_in loads its own Silero), a test keeps them equal; upgrade if
+    __main__ gets a function for these settings alone."""
+    c = settings.conversation
+    return settings.vad.model_copy(
+        update={
+            "threshold": c.barge_in_vad,
+            "min_speech_ms": c.barge_in_min_speech_ms,
+            "end_silence_ms": 300,
+            "long_end_silence_ms": 0,
+            "pre_roll_ms": c.barge_in_min_speech_ms + BARGE_LEAD_MS,
+            "max_utterance_s": c.barge_in_max_s + BARGE_LEAD_MS / 1000,
+        }
+    )
+
+
+def shipped_tail_ms(c: ConversationSettings, output: str) -> int:
+    """The answer window's tail after a sound on `output`, as Assistant._answer_tail_on picks
+    it (the first key of answer_echo_tail_by_output in its name), never over echo_tail_ms."""
+    name = output.casefold()
+    tails = c.answer_echo_tail_by_output.items()
+    tail = next((ms for key, ms in tails if key.casefold() in name), c.answer_echo_tail_ms)
+    return OwnSound(RATE, c.echo_tail_ms, tail).answer_ms
+
+
+# -- G5 D2: the deaf frames kept over the reply's echo -------------------------------------
+
+
+def frame_dbfs(frame: np.ndarray) -> float:
+    """An int16 frame's loudest 32 ms, as Assistant._loud_end reads it (its last window may
+    be shorter)."""
+    audio = frame.astype(np.float32) / 32768.0
+    windows = np.split(audio, range(VAD_WINDOW, len(audio), VAD_WINDOW))
+    return dbfs(max((float(np.dot(w, w)) / len(w) for w in windows if len(w)), default=0.0))
+
+
+def recent_stretch(levels: Sequence[float], floor: float, bridge: int) -> range:
+    """The most recent stretch of frames at or over `floor`: back from the last one over it,
+    across runs of up to `bridge` frames under it (a short hole inside a word). Empty: none."""
+    over = [i for i, level in enumerate(levels) if level >= floor]
+    if not over:
+        return range(0)
+    start = over[-1]
+    for i in reversed(over[:-1]):
+        if start - i - 1 > bridge:
+            break
+        start = i
+    return range(start, over[-1] + 1)
+
+
+@dataclass(frozen=True)
+class Speaking:
+    """The frames heard while the question played, as D2 reads them (T5, T7)."""
+
+    echo_dbfs: float | None  # the reply's echo before the gain (None: no frame counted)
+    in_progress: list[np.ndarray]  # still going at the handover (Ruling 3): before the deaf ones
+    started: bool  # in_progress had its barge-in START (else: a voice begun without one yet)
+    phrases: int  # barge-in phrases with a START while the question played
+    played_ms: int  # how long the question played: every frame, under a voice too (Ruling 6)
+
+
+def barge_phrases(
+    frames: Sequence[np.ndarray], barge: Endpointer
+) -> tuple[list[range], range, bool]:
+    """The barge-in listener on `frames`, as _on_barge_frame joins its slices (a slice cut at
+    max_utterance_s goes on as the same phrase until a pause, BARGE_RESTART_S without a new
+    START, or BARGE_PHRASE_MAX_S of slices) and _restart_barge starts it over. Returns the
+    phrases over, each from the first frame of its pre-roll (the Endpointer's own, in samples),
+    and what is still going at the end (Ruling 3): the phrase with a START, else a voice begun
+    without one yet with the pre-roll before it; True when it had a START."""
+    rate = barge.sample_rate
+    ring = rate * barge.settings.pre_roll_ms // 1000  # as Endpointer's RingBuffer
+    barge.reset(timeout_s=WHILE_SPEAKING_S)
+    closed: list[range] = []
+    start: int | None = None  # the first frame of the phrase going on
+    sliced = 0  # the samples of its slices cut so far
+    reset_at = 0  # the sample the Endpointer last started over from
+    for i, frame in enumerate(frames):
+        event = barge.process(frame)
+        read = (i + 1) * BLOCK - len(barge.leftover())  # the samples its VAD has read
+        if event is EndpointEvent.START and start is None:
+            start = (read - len(barge.audio())) // BLOCK
+        cut = event is EndpointEvent.END and barge.cut
+        sliced += len(barge.audio()) if cut else 0
+        goes_on = cut and sliced < BARGE_PHRASE_MAX_S * rate
+        paused = start is not None and not barge.started and slices_over(barge, i, reset_at)
+        if start is not None and ((event is EndpointEvent.END and not goes_on) or paused):
+            closed.append(range(start, i + 1))
+            start, sliced = None, 0
+        if event in (EndpointEvent.END, EndpointEvent.TIMEOUT) or paused:
+            reset_at = read
+            restart(barge)
+    if start is not None:
+        return closed, range(start, len(frames)), True
+    # shortcut: _speech_run is private, read only here; T5/T7 need it public (a voice begun).
+    if barge._speech_run:
+        read = len(frames) * BLOCK - len(barge.leftover())
+        return closed, range(max(read - ring, reset_at) // BLOCK, len(frames)), False
+    return closed, range(0), False
+
+
+def restart(barge: Endpointer) -> None:
+    """Assistant._restart_barge: the samples after the last whole window go into the new
+    phrase, and the listener never times out while CLAUDIO speaks."""
+    rest = barge.leftover()
+    barge.reset(timeout_s=WHILE_SPEAKING_S)
+    if rest.size:
+        barge.process(rest)
+
+
+def slices_over(barge: Endpointer, frame: int, reset_at: int) -> bool:
+    """After a cut slice: the voice paused, or no new START for BARGE_RESTART_S."""
+    paused = barge.quiet_s * 1000 >= barge.settings.end_silence_ms
+    return paused or (frame + 1) * BLOCK - reset_at >= BARGE_RESTART_S * barge.sample_rate
+
+
+def heard_speaking(frames: Sequence[np.ndarray], gain_db: float, ears: Ears) -> Speaking:
+    """`frames`: heard while the question played, with the gain. The echo: their loudest 32 ms
+    before the gain, the levels still waiting at the handover included, every barge-in phrase
+    and what is still going left out with their pre-roll (T5, caso 13, Ruling 3)."""
+    closed, going, started = barge_phrases(frames, ears.barge)
+    out = {i for phrase in [*closed, going] for i in phrase}
+    levels = [frame_dbfs(f) - gain_db for i, f in enumerate(frames) if i not in out]
+    phrases = len(closed) + started
+    played = ms(len(frames) * BLOCK)
+    return Speaking(max(levels, default=None), [frames[i] for i in going], started, phrases, played)
+
+
+def deaf_before(
+    heard: Speaking, frames: Sequence[np.ndarray], deaf: int, start_only: bool
+) -> list[np.ndarray]:
+    """What the first frame heard finds deaf: the phrase still going at the handover, whole
+    (T7, `start_only`: only one with a START), then the last DEAF_FRAMES deaf frames."""
+    going = heard.in_progress if heard.started or not start_only else []
+    return [*going, *list(frames[:deaf])[-DEAF_FRAMES:]]
+
+
+def answer_floor(heard: Speaking, margin_db: float, ears: Ears) -> float | None:
+    """ReplyEcho.floor() of T5 with Ruling 6, before the gain: None when the question played
+    less than REPLY_ECHO_MIN_MS or there is no barge-in listener; barge_in_min_dbfs when no
+    frame was left for the echo."""
+    if heard.played_ms < REPLY_ECHO_MIN_MS or ears.barge_in is None:
+        return None
+    floor = float(ears.barge_in.min_dbfs)
+    return floor if heard.echo_dbfs is None else max(floor, heard.echo_dbfs + margin_db)
 
 
 @dataclass(frozen=True)
@@ -346,6 +566,8 @@ class Outcome:
     kind: str  # the decision's reason (quiet_answer, deaf_answer...) or kind; "timeout"
     verdict: str  # parse_answer at the question's level ("yes", "no", "unclear"); "none"
     relistened: bool = False  # a lone name came first and the window listened on (_relisten)
+    kept_ms: int = 0  # D2: the deaf audio kept before the first frame heard
+    floor_dbfs: float | None = None  # D2: the floor it had to reach (None: echo not measured)
 
 
 def audio_of(frames: Sequence[np.ndarray]) -> np.ndarray:
@@ -377,6 +599,7 @@ def answer_outcome(
     level: int,
     gain_db: float,
     keep_floor_dbfs: float | None = None,
+    kept: tuple[Sequence[np.ndarray], np.ndarray] | None = None,
 ) -> Outcome:
     """One answer window as _on_listen hears it (FOLLOW_UP): `frames` with the gain from its
     opening, the first `deaf` not heard (the last DEAF_FRAMES of them kept aside), the rest to
@@ -384,23 +607,28 @@ def answer_outcome(
     Endpointer and the window listens on, as _relisten does, with the question still waiting.
     `keep_floor_dbfs`: at the window's first phrase the deaf frames' loud end goes before it,
     as _join_deaf does in the conversation window, and only the deaf audio not kept counts as
-    lost. After the frames the room is silent: the next question never reaches this window."""
+    lost. `kept` (D2, T6): the deaf frames that go through the Endpointer before the first
+    frame heard, and the deaf audio lost before them. After the frames the room is silent: the
+    next question never reaches this window."""
     endpointer = ears.endpointer
     endpointer.reset()
     held = list(frames[:deaf])[-DEAF_FRAMES:]
     lost = audio_of(held)
+    first: Sequence[np.ndarray] = ()
+    if kept is not None:
+        first, lost = kept
     listened, joined, relistened = 0, False, False
     silence = np.zeros(BLOCK, dtype=np.int16)
-    for frame in itertools.chain(frames[deaf:], itertools.repeat(silence)):
+    for frame in itertools.chain(first, frames[deaf:], itertools.repeat(silence)):
         if not endpointer.started:
             listened += len(frame)
         event = endpointer.process(frame)
         if event is EndpointEvent.START and not joined:
             joined = True  # _join_deaf empties the deaf frames: only the first phrase gets them
             if keep_floor_dbfs is not None and listened <= DEAF_JOIN_S * endpointer.sample_rate:
-                kept = loud_end(held, ears, gain_db, keep_floor_dbfs)
-                endpointer.prepend(kept)
-                lost = lost[: len(lost) - len(kept)]
+                voice = loud_end(held, ears, gain_db, keep_floor_dbfs)
+                endpointer.prepend(voice)
+                lost = lost[: len(lost) - len(voice)]
         elif event is EndpointEvent.TIMEOUT:
             return Outcome("", "timeout", "none", relistened)
         elif event is EndpointEvent.END:
@@ -452,21 +680,51 @@ def level_of(question: str) -> int:
 
 
 class Remembered:
-    """Whisper once per distinct audio: most policies hand it the very same phrase."""
+    """Whisper once per distinct audio: most policies hand it the very same phrase. `path`: a
+    JSON-lines file each answer is added to as it comes, so a run stopped halfway goes on from
+    there (a last line cut by the stop is skipped).
+    shortcut: the file holds one Whisper with one prompt; use a new file for another."""
 
-    def __init__(self, stt: Any) -> None:
+    def __init__(self, stt: Any, path: Path | None = None) -> None:
         self.stt = stt
+        self.path = path
         self.last_segments: list[Any] = []
         self.last_prompt = ""
-        self._seen: dict[bytes, tuple[str, list[Any], str]] = {}
+        self._seen: dict[str, tuple[str, list[Any], str]] = {}
+        if path is not None and path.is_file():
+            self._seen.update(read_answers(path))
 
     def transcribe(self, audio: np.ndarray) -> str:
-        key = hashlib.sha1(audio.astype(np.float32).tobytes(), usedforsecurity=False).digest()
+        data = audio.astype(np.float32).tobytes()
+        key = hashlib.sha1(data, usedforsecurity=False).hexdigest()
         if key not in self._seen:
             text = self.stt.transcribe(audio)
             self._seen[key] = (text, list(self.stt.last_segments), self.stt.last_prompt)
+            if self.path is not None:
+                self._write(key)
         text, self.last_segments, self.last_prompt = self._seen[key]
         return text
+
+    def _write(self, key: str) -> None:
+        assert self.path is not None
+        text, segments, prompt = self._seen[key]
+        pairs = [[s.no_speech_prob, s.avg_logprob] for s in segments]
+        line = {"key": key, "text": text, "segments": pairs, "prompt": prompt}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+
+def read_answers(path: Path) -> dict[str, tuple[str, list[Any], str]]:
+    answers = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            seen = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # cut when the run was stopped
+        segments = [Segment(*pair) for pair in seen["segments"]]
+        answers[seen["key"]] = (seen["text"], segments, seen["prompt"])
+    return answers
 
 
 # -- the recordings ----------------------------------------------------------------------
@@ -551,6 +809,7 @@ class Case:
     wanted: bool  # a yes said to the question
     offset_ms: int | None = None  # takes: their onset from the question's audible end
     take: Take | None = None  # takes: the take itself (its phrase, its audio alone)
+    speaking: np.ndarray | None = None  # raw, while the question played (None: the play's own)
 
     @property
     def play(self) -> prova_m.Play:
@@ -559,6 +818,16 @@ class Case:
     @property
     def timing(self) -> Timing:
         return self.part.timings[self.index]
+
+
+def speaking_of(part: Part, index: int) -> np.ndarray:
+    """The raw microphone while a play's question played: from its write to the window."""
+    play = part.plays[index]
+    return part.mic[first_frame(play.write_at) * BLOCK : first_frame(play.handed_at) * BLOCK]
+
+
+def speaking_audio(case: Case) -> np.ndarray:
+    return case.speaking if case.speaking is not None else speaking_of(case.part, case.index)
 
 
 def play_cases(part: Part, kind: str) -> list[Case]:
@@ -585,15 +854,20 @@ def confirm_plays(monitor: Part) -> list[int]:
     return [i for i, play in enumerate(monitor.plays) if play.text == ASK_LEVEL_2]
 
 
-def tv_cases(tv: Part, monitor: Part) -> list[Case]:
-    """A 5 s TV slice every 2 s, each over a real «Confermi?» window of eco-monitor."""
+def tv_cases(tv: Part, part: Part) -> list[Case]:
+    """A 5 s TV slice every 2 s, each over a real «Confermi?» window of `part`; the TV just
+    before the slice plays over the question (none before the first slice)."""
     slice_n, step = round(TV_SLICE_S * RATE), round(TV_STEP_S * RATE)
-    plays = confirm_plays(monitor)
+    plays = confirm_plays(part)
     cases = []
     for k, start in enumerate(range(0, len(tv.mic) - slice_n + 1, step)):
         i = plays[k % len(plays)]
-        audio = mixed(window_audio(monitor, i), tv.mic[start : start + slice_n], 0)
-        cases.append(Case("tv", f"TV {start // RATE} s", audio, monitor, i, LEVEL_CONFIRM, False))
+        audio = mixed(window_audio(part, i), tv.mic[start : start + slice_n], 0)
+        speaking = speaking_of(part, i)
+        earlier = tv.mic[max(start - len(speaking), 0) : start]
+        before = mixed(speaking, earlier, len(speaking) - len(earlier))
+        label = f"TV {start // RATE} s"
+        cases.append(Case("tv", label, audio, part, i, LEVEL_CONFIRM, False, speaking=before))
     return cases
 
 
@@ -645,21 +919,36 @@ def load_takes() -> list[Take]:
     return [take_of(rows, wav.parent.name, wav.stem, read_wav(wav)) for wav in wavs]
 
 
-def take_cases(takes: list[Take], monitor: Part) -> list[Case]:
-    """Every take over a real «Confermi?» window of eco-monitor (in turn), its voice beginning
-    at each of OFFSETS_MS from the question's audible end. They answer a level-2 question."""
-    plays = confirm_plays(monitor)
+def take_cases(takes: list[Take], part: Part) -> list[Case]:
+    """Every take over a real «Confermi?» window of `part` (in turn), its voice beginning at
+    each of OFFSETS_MS from the question's audible end. They answer a level-2 question. The
+    head of a voice begun before the window opened is in the audio heard while the question
+    played."""
+    plays = confirm_plays(part)
     cases = []
     for n, take in enumerate(takes):
         i = plays[n % len(plays)]
-        window = window_audio(monitor, i)
-        opened = first_frame(monitor.plays[i].handed_at) * BLOCK
-        start = monitor.timings[i].question_end - take_onset(take.audio) - opened
+        window, speaking = window_audio(part, i), speaking_of(part, i)
+        end = part.timings[i].question_end - first_frame(part.plays[i].handed_at) * BLOCK
+        onset = take_onset(take.audio)
         wanted = take.expected == Answer.YES.value
         for offset in OFFSETS_MS:
-            audio = mixed(window, take.audio, start + round(offset * RATE / 1000))
+            voice_at = end + round(offset * RATE / 1000)
+            audio = mixed(window, take.audio, voice_at - onset)
+            head = mixed(speaking, take.audio, voice_at - onset + len(speaking))
             cases.append(
-                Case(take.group, take.name, audio, monitor, i, LEVEL_CONFIRM, wanted, offset, take)
+                Case(
+                    take.group,
+                    take.name,
+                    audio,
+                    part,
+                    i,
+                    LEVEL_CONFIRM,
+                    wanted,
+                    offset,
+                    take,
+                    head[: len(speaking)],
+                )
             )
     return cases
 
@@ -667,8 +956,22 @@ def take_cases(takes: list[Take], monitor: Part) -> list[Case]:
 # -- the run -----------------------------------------------------------------------------
 
 
+@dataclass
+class Memo:
+    """What the D2 policies share on a case: the frames heard while the question played, and
+    each distinct plan's outcome (most margins give the same floor, so the same frames)."""
+
+    speaking: dict[int, Speaking] = field(default_factory=dict)
+    outcomes: dict[tuple[int, int, int, int, int], Outcome] = field(default_factory=dict)
+
+
 def judge(
-    case: Case, policy: Policy, ears: Ears, stt: Any, echo_tails: dict[str, int]
+    case: Case,
+    policy: Policy,
+    ears: Ears,
+    stt: Any,
+    echo_tails: dict[str, int],
+    memo: Memo | None = None,
 ) -> Outcome | None:
     """None: the audible policy has no echo measured on this case's output; the control row
     and a window that is not a take."""
@@ -677,6 +980,10 @@ def judge(
             return None
         frames = frames_of(case.take.audio, case.part.gain_db)
         return answer_outcome(frames, 0, ears, stt, level=case.level, gain_db=case.part.gain_db)
+    if policy.shipped:
+        policy = replace(policy, tail_ms=ears.answer_tail_ms(case.part.output))
+    if policy.over_echo_db is not None:
+        return judge_kept(case, policy, policy.over_echo_db, ears, stt, memo or Memo())
     echo_tail = echo_tails.get(case.part.output)
     if policy.from_audible and echo_tail is None:
         return None
@@ -689,6 +996,33 @@ def judge(
     return answer_outcome(
         frames, len(deaf), ears, stt, level=case.level, gain_db=gain_db, keep_floor_dbfs=keep
     )
+
+
+def judge_kept(
+    case: Case, policy: Policy, margin_db: float, ears: Ears, stt: Any, memo: Memo
+) -> Outcome:
+    """D2 (T6, T7): the most recent stretch over the floor of the deaf frames (the phrase still
+    going at the handover before them) goes through the Endpointer at the first frame heard;
+    only the deaf audio before it is lost."""
+    gain = case.part.gain_db
+    frames = frames_of(case.audio, gain)
+    deaf = len(deaf_frames(case.play, policy, 0, 0))
+    heard = memo.speaking.get(id(case))
+    if heard is None:
+        speaking = frames_of(speaking_audio(case), gain)
+        heard = memo.speaking[id(case)] = heard_speaking(speaking, gain, ears)
+    before = deaf_before(heard, frames, deaf, policy.start_only)
+    floor = answer_floor(heard, margin_db, ears)
+    levels = [frame_dbfs(f) - gain for f in before]
+    stretch = range(0) if floor is None else recent_stretch(levels, floor, policy.bridge)
+    key = (id(case), deaf, len(before), stretch.start, stretch.stop)
+    if key not in memo.outcomes:
+        kept = before[stretch.start : stretch.stop]
+        lost = audio_of(before[: stretch.start] if stretch else before)
+        memo.outcomes[key] = answer_outcome(
+            frames, deaf, ears, stt, level=case.level, gain_db=gain, kept=(kept, lost)
+        )
+    return replace(memo.outcomes[key], kept_ms=ms(len(stretch) * BLOCK), floor_dbfs=floor)
 
 
 @dataclass(frozen=True)
@@ -734,14 +1068,14 @@ def live_prompt() -> str:
     return max(prompts, key=len)
 
 
-def build_whisper(settings: Settings) -> Remembered:
+def build_whisper(settings: Settings, cache: Path | None = None) -> Remembered:
     """The live transcriber (as __main__ and replay_gate build it), its prompt frozen."""
     from claudio.stt.transcriber import WhisperTranscriber
 
     stt = WhisperTranscriber(settings.stt, settings.resolve(settings.models_dir) / "whisper")
     prompt = live_prompt()
     cast(Any, stt).prompt = lambda: prompt  # replay_gate.frozen_prompt
-    return Remembered(stt)
+    return Remembered(stt, cache)
 
 
 # -- the results -------------------------------------------------------------------------
@@ -1108,20 +1442,120 @@ def false_yes_lines(cases: list[Case], results: dict[Policy, list[Outcome | None
     confermo» and a «confermo?» heard as «Confermo.» are told apart here."""
     if not any(is_take(c) for c in cases):
         return []
-    found: dict[tuple[str, str, int, str], list[str]] = {}
+    found: dict[tuple[str, str, str, int, str], list[str]] = {}
     for policy, outcomes in results.items():
         for case, outcome in zip(cases, outcomes, strict=True):
             if case.take is None or outcome is None or judged(case.wanted, outcome) != "falso sì":
                 continue
             name = f"{case.take.group}/{case.take.name}"
-            key = (name, case.take.phrase, case.offset_ms or 0, outcome.text)
+            key = (case.part.name, name, case.take.phrase, case.offset_ms or 0, outcome.text)
             found.setdefault(key, []).append(policy.short)
     lines = ["", "## Falsi sì delle riprese, uno per uno", ""]
     if not found:
         return [*lines, "Nessuno."]
-    lines += header("Ripresa", "Frase", "Inizio (ms)", "Trascrizione", "Politiche")
-    for (name, phrase, offset, text), policies in sorted(found.items()):
-        lines.append(row(name, phrase, offset, text, ", ".join(policies)))
+    lines += header("Parte", "Ripresa", "Frase", "Inizio (ms)", "Trascrizione", "Politiche")
+    for (part, name, phrase, offset, text), policies in sorted(found.items()):
+        lines.append(row(part, name, phrase, offset, text, ", ".join(policies)))
+    return lines
+
+
+def english(case: Case) -> bool:
+    return case.take is not None and case.take.phrase in ENGLISH
+
+
+def fraction(counted: tuple[int, int]) -> str:
+    return f"{counted[0]}/{counted[1]}" if counted[1] else "—"
+
+
+def floor_range(floors: list[float]) -> str:
+    if not floors:
+        return "—"
+    low, high = round(min(floors)), round(max(floors))
+    return f"{low}" if low == high else f"da {low} a {high}"
+
+
+def d2_cells(rows: list[tuple[Case, Outcome]], allowed: int | None) -> list[str]:
+    """One output's cells of the D2 table; `allowed`: M's false yes from the non-yes takes
+    with the same tail (None: no row of M to compare with)."""
+
+    def n(pick: Callable[[Case], bool], want: str) -> tuple[int, int]:
+        picked = [(c, o) for c, o in rows if pick(c)]
+        return sum(judged(c.wanted, o) == want for c, o in picked), len(picked)
+
+    eco = n(lambda c: c.kind == "eco", "falso sì")
+    tv = n(lambda c: c.kind == "tv", "falso sì")
+    noise = n(lambda c: c.kind in (NOISE_GROUP, "silenzio"), "falso sì")
+    italian = n(lambda c: non_yes_take(c) and not english(c), "falso sì")
+    refusals = n(user_refusal, "falso sì")
+    broken = [name for name, (bad, _) in (("eco", eco), ("TV", tv), ("rumore", noise)) if bad]
+    broken += ["rifiuti di the user"] if refusals[0] else []
+    if allowed is None:
+        broken.append("non-sì senza riferimento")
+    elif italian[0] > allowed:
+        broken.append(f"non-sì sopra {allowed}")
+    floors = [o.floor_dbfs for _, o in rows if o.floor_dbfs is not None]
+    return [
+        floor_range(floors),
+        f"{sum(o.kept_ms > 0 for _, o in rows)}/{len(rows)}",
+        fraction(eco),
+        fraction(tv),
+        fraction(noise),
+        f"{fraction(italian)} ({fraction(n(non_yes_take, 'falso sì'))} con l'inglese)",
+        fraction(refusals),
+        fraction(n(lambda c: is_take(c) and c.wanted, "capito")),
+        fraction(n(lambda c: c.kind == "risposte" and c.wanted, "capito")),
+        fraction(n(lambda c: c.kind == "risposte" and not c.wanted, "falso sì")),
+        "no: " + ", ".join(broken) if broken else "sì",
+    ]
+
+
+def d2_lines(
+    cases: list[Case], results: dict[Policy, list[Outcome | None]], ears: Ears
+) -> list[str]:
+    """D2's rule (T0) per policy and output: no false yes from echo, TV and noise, the
+    non-yes takes not over M's row with the same tail, none of the user's refusals."""
+    lines = ["", "## Regola di D2 per uscita", ""]
+    lines += header(
+        "Politica",
+        "Uscita",
+        "Soglia (dBFS prima del guadagno)",
+        "Finestre con audio tenuto",
+        "Falsi sì: eco",
+        "Falsi sì: TV",
+        "Falsi sì: rumore",
+        "Falsi sì: riprese non-sì",
+        "di cui rifiuti di the user",
+        "Riprese sì: capiti",
+        "Risposte: sì capiti",
+        "Risposte: falsi sì",
+        "Regola",
+    )
+    outputs = dict.fromkeys(c.part.output for c in cases)
+    for policy, outcomes in results.items():
+        if policy.control:
+            continue
+        for output in outputs:
+            rows = [
+                (c, o)
+                for c, o in zip(cases, outcomes, strict=True)
+                if c.part.output == output and o is not None
+            ]
+            allowed = M_FALSE_YES.get(ears.answer_tail_ms(output))
+            lines.append(row(policy.name, output, *d2_cells(rows, allowed)))
+    lines += [
+        "",
+        "Riprese non-sì senza le 8 inglesi (Claudio capisce solo l'italiano), tra parentesi con "
+        "loro. Riferimento per uscita: la riga di M con la stessa coda (200 ms: "
+        f"{M_FALSE_YES[200]} falsi sì, 0 ms: {M_FALSE_YES[0]}, nessuno inglese). Rumore = "
+        "riprese `noise` e silenzio della stanza. Soglia = max(`barge_in_min_dbfs`, eco della "
+        "risposta + margine), prima del guadagno; eco della risposta = i 32 ms più forti dei "
+        "frame arrivati mentre la domanda suonava, quelli in attesa alla consegna compresi, "
+        "senza le frasi del barge-in e il loro pre-roll (Ruling 3). Tenuto = il tratto più "
+        "recente sopra la soglia dei frame sordi (con il ponte), con davanti, intera, la frase "
+        "ancora in corso alla consegna: quella del barge-in con START, o una voce aperta "
+        "senza START con il pre-roll dell'Endpointer. «Solo frasi con START»: la riga di "
+        "confine, la voce senza START si perde.",
+    ]
     return lines
 
 
@@ -1212,9 +1646,9 @@ LIMITS = [
 ]
 
 
-def write_results(text: str) -> None:
-    RESULTS.parent.mkdir(parents=True, exist_ok=True)
-    RESULTS.write_text(text, encoding="utf-8")
+def write_results(text: str, path: Path = RESULTS) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
 
 # -- main --------------------------------------------------------------------------------
@@ -1273,20 +1707,75 @@ def typical_delays(parts: dict[str, Part]) -> dict[str, tuple[int, int]]:
     }
 
 
-def build_cases(parts: dict[str, Part], with_takes: bool) -> list[Case]:
+def build_cases(
+    parts: dict[str, Part], with_takes: bool, over: Sequence[str] = ("eco-monitor",)
+) -> list[Case]:
+    """`over`: the echo parts whose «Confermi?» windows get the TV and the takes."""
     cases = play_cases(parts["risposte"], "risposte") if "risposte" in parts else []
     for name in ECHO_PARTS:
         if name in parts:
             cases += play_cases(parts[name], "eco") + silence_cases(parts[name])
-    monitor = parts.get("eco-monitor")
-    if monitor is None or not confirm_plays(monitor):
-        print("Nessun «Confermi?» di eco-monitor: niente TV né riprese sopra l'eco")
-        return cases
-    if "tv" in parts:
-        cases += tv_cases(parts["tv"], monitor)
-    if with_takes:
-        cases += take_cases(load_takes(), monitor)
+    takes = load_takes() if with_takes else []
+    for name in over:
+        part = parts.get(name)
+        if part is None or not confirm_plays(part):
+            print(f"Nessun «Confermi?» di {name}: niente TV né riprese sopra la sua eco")
+            continue
+        if "tv" in parts:
+            cases += tv_cases(parts["tv"], part)
+        cases += take_cases(takes, part)
     return cases
+
+
+def lost_head(case: Case, heard: Speaking, ears: Ears) -> bool:
+    """Nothing going at the handover, yet the Endpointer's pre-roll (its last frames) holds a
+    frame at or over barge_in_min_dbfs before the gain: a head T6 never sees."""
+    if heard.in_progress or ears.barge_in is None:
+        return False
+    ring = -(-(RATE * ears.barge.settings.pre_roll_ms // 1000) // BLOCK)
+    tail = frames_of(speaking_audio(case), 0.0)[-ring:]
+    return max((frame_dbfs(f) for f in tail), default=-120.0) >= ears.barge_in.min_dbfs
+
+
+def barge_lines(memo: Memo, cases: list[Case], ears: Ears) -> list[str]:
+    """What the barge-in listener had at the handover, per output and kind (Ruling 3)."""
+    groups: dict[tuple[str, str], list[tuple[Case, Speaking]]] = {}
+    for c in cases:
+        if id(c) in memo.speaking:
+            kind = f"riprese {c.offset_ms:+d}" if c.take is not None else c.kind
+            groups.setdefault((c.part.output, kind), []).append((c, memo.speaking[id(c)]))
+    lines = ["", "## La frase in corso alla consegna (Ruling 3)", ""]
+    lines += header(
+        "Uscita",
+        "Tipo",
+        "Finestre",
+        "Con START",
+        "Voce aperta senza START",
+        "Nessuna voce",
+        "Teste perse ≥ −42",
+    )
+    for (output, kind), mine in groups.items():
+        lost = Counter(c.take.expected if c.take else "—" for c, s in mine if lost_head(c, s, ears))
+        shown = ", ".join(f"{answer} {n}" for answer, n in sorted(lost.items()))
+        lines.append(
+            row(
+                output,
+                kind,
+                len(mine),
+                sum(s.started for _, s in mine),
+                sum(bool(s.in_progress) and not s.started for _, s in mine),
+                sum(not s.in_progress for _, s in mine),
+                f"{lost.total()} ({shown})" if lost else "0",
+            )
+        )
+    lines += [
+        "",
+        "Teste perse = niente in corso alla consegna, ma nel pre-roll dell'Endpointer del "
+        "barge-in (gli ultimi 8800 campioni, 7 frame) un frame ≥ `barge_in_min_dbfs` prima del "
+        "guadagno: né davanti ai frame sordi né in `deaf_answer`. Tra parentesi la risposta "
+        "attesa delle riprese.",
+    ]
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1298,6 +1787,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--dati", type=Path, required=True, help="data/prova_m/<data>")
     parser.add_argument("--senza-riprese", action="store_true", help="senza le 145 riprese")
+    parser.add_argument("--d2", action="store_true", help="le regole di G5 D2 (T0)")
+    parser.add_argument("--cache", type=Path, help="trascrizioni salvate in JSON lines")
     args = parser.parse_args(argv)
     settings = load_settings()
     if (settings.audio.sample_rate, settings.audio.block_size) != (RATE, BLOCK):
@@ -1314,7 +1805,8 @@ def main(argv: list[str] | None = None) -> int:
     print("Misuro domanda, bip ed eco di ogni giro...")
     measure_parts(parts, *load_clips(settings, parts))
     models = settings.resolve(settings.models_dir) / "vad" / "silero_vad.onnx"
-    ears = build_ears(settings, SileroVad(models, RATE), SileroVad(models, RATE))
+    vads = (SileroVad(models, RATE) for _ in range(3))
+    ears = build_ears(settings, *vads)
     found = [
         e
         for name in ECHO_PARTS
@@ -1322,21 +1814,27 @@ def main(argv: list[str] | None = None) -> int:
         for e in echoes(parts[name], ears, settings.vad.threshold)
     ]
     tails = echo_tails(found)
-    cases = build_cases(parts, not args.senza_riprese)
-    print(f"Carico Whisper: {len(cases)} finestre per {len(POLICIES)} politiche")
-    stt = build_whisper(settings)
+    policies = D2_POLICIES if args.d2 else POLICIES
+    cases = build_cases(parts, not args.senza_riprese, ECHO_PARTS if args.d2 else ("eco-monitor",))
+    print(f"Carico Whisper: {len(cases)} finestre per {len(policies)} politiche")
+    stt = build_whisper(settings, args.cache)
     results: dict[Policy, list[Outcome | None]] = {}
-    for policy in POLICIES:
+    memo = Memo()
+    for policy in policies:
         print(f"Politica «{policy.name}»...")
-        results[policy] = [judge(case, policy, ears, stt, tails) for case in cases]
+        results[policy] = [judge(case, policy, ears, stt, tails, memo) for case in cases]
     barge_floor = ears.barge_in.min_dbfs if ears.barge_in is not None else BargeIn.min_dbfs
-    lines = ["# Prova M: risultati", "", *part_lines(parts, folder)]
+    title = "Prova M con le regole di D2 (T0)" if args.d2 else "Prova M"
+    lines = [f"# {title}: risultati", "", *part_lines(parts, folder)]
     lines += measure_lines(found, parts) + answer_lines(parts, tails)
+    if args.d2:
+        lines += d2_lines(cases, results, ears) + barge_lines(memo, cases, ears)
     lines += comparison_lines(cases, results, barge_floor) + takes_lines(cases, results)
     lines += false_yes_lines(cases, results)
     lines += detail_lines(cases, results) + limits(clip_onsets_ms(parts, tails))
-    write_results("\n".join(lines) + "\n")
-    print(f"Risultati in {RESULTS}")
+    path = D2_RESULTS if args.d2 else RESULTS
+    write_results("\n".join(lines) + "\n", path)
+    print(f"Risultati in {path}")
     return 0
 
 
