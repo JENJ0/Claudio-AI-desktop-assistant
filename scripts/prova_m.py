@@ -304,11 +304,16 @@ def report_peak(part: str, peak_dbfs: float) -> None:
     print(f"Picco del microfono: {peak_dbfs:.1f} dBFS")
     if peak_dbfs >= QUIET_PEAK_DBFS:
         return
-    print("ATTENZIONE: il microfono non ha sentito quasi niente. Le cuffie sono accese e in testa?")
-    if part.startswith("eco"):
+    print(
+        "ATTENZIONE: il microfono non ha sentito quasi niente. Le cuffie sono accese, in testa "
+        "e col microfono non silenziato?"
+    )
+    if part == "risposte":  # the user spoke: silence is a deaf microphone, never a result
+        print("Qui hai parlato tu: sistema le cuffie e rifai la parte.")
+    else:  # nobody spoke: the headset's gate may shut on the echo or the TV
         print(
-            "Nelle parti di eco può essere il gate delle cuffie che taglia l'eco: è un risultato, "
-            "non un errore. Dillo al coordinatore prima di andare avanti."
+            "Se sì, può essere il gate delle cuffie che taglia l'eco o la TV: è un risultato, "
+            "non un errore: vai avanti e scrivilo alla fine."
         )
 
 

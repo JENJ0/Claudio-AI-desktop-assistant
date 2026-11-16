@@ -275,13 +275,18 @@ def test_a_silent_part_warns_and_a_heard_one_does_not(
     assert "Picco del microfono: -20.0 dBFS" in out
     assert "quasi niente" not in out
 
-    prova_m.report_peak("tv", silent.peak_dbfs)
+    # Nobody speaks in the echo and TV parts: the headset's gate may shut on them, a result.
+    for part in ("eco-monitor", "tv"):
+        prova_m.report_peak(part, silent.peak_dbfs)
+        out = capsys.readouterr().out
+        assert "quasi niente" in out
+        assert "gate" in out and "vai avanti" in out
+
+    # the user speaks in the answers part: silence there is a deaf microphone, never a result.
+    prova_m.report_peak("risposte", silent.peak_dbfs)
     out = capsys.readouterr().out
     assert "quasi niente" in out
-    assert "gate" not in out
-
-    prova_m.report_peak("eco-monitor", silent.peak_dbfs)
-    assert "gate" in capsys.readouterr().out  # a result there, not an error
+    assert "gate" not in out and "rifai la parte" in out
 
 
 class ThreadedSd(types.ModuleType):
