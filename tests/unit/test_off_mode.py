@@ -59,6 +59,7 @@ from tests.unit.test_own_sound import (
     raw,
     several,
     the_question_then,
+    voiced,
 )
 
 # --- the words: Whisper's spellings of the same sounds ------------------------------------
@@ -1056,6 +1057,43 @@ async def test_a_voice_heard_while_off_in_the_deaf_start_is_never_kept(
     for deaf_wav in deaf_wavs:
         audio, _ = sf.read(deaf_wav, dtype="float32")
         assert max(levels_of(audio)) < VOICE_DBFS - 10, deaf_wav.name  # the echo at most
+
+
+@pytest.mark.parametrize(
+    ("request_text", "options"),
+    [
+        pytest.param("apri chrome", {"conversation_s": 3.0}, id="conversation window"),
+        pytest.param("chiudi la finestra", {}, id="answer window"),
+    ],
+)
+async def test_a_phrase_begun_while_off_loses_what_was_heard_off_when_the_tray_turns_on(
+    fake_vad, vad_settings, matcher, tmp_path: Path, request_text: str, options: dict
+) -> None:
+    """C1 (G5 D2 final review): the tray switches Claudio off as the window opens; a voice in
+    its deaf start goes on once it listens and starts a phrase while off; the tray turns Claudio
+    on mid-phrase. Nothing heard while off reaches Whisper, the answer or a file: the rest of
+    the voice, heard on, is a phrase of its own."""
+    heard_off, heard_on = -34.0, -26.0
+    stt = HeardStt([request_text, "che ore sono"])
+    deaf = [*raw(ECHO_DBFS), *raw(heard_off, 6)]
+    heard = [*raw(heard_off, 4), *raw(heard_on, 8), *several(SILENCE, 40)]
+    sink = UtteranceRecorder(tmp_path)
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), audio_sink=sink, **options
+    )
+    system = assistant.system
+    switches = {0: lambda: system.apply("off"), len(deaf) + 4: lambda: system.apply("on")}
+
+    await play(assistant, the_question_then(assistant, speaker, deaf, heard, [], 10, switches))
+
+    assert not system.off
+    assert stt.heard == [request_text, "che ore sono"]
+    assert voiced(stt.audio[1]) == [round(heard_on)] * 8
+    assert rec.closed == []
+    assert not list(tmp_path.glob("*.deaf.wav"))
+    for wav in tmp_path.glob("*.wav"):
+        audio, _ = sf.read(wav, dtype="float32")
+        assert round(heard_off) not in voiced(audio), wav.name
 
 
 async def test_what_whisper_heard_before_the_tray_turned_claudio_on_does_not_stay(

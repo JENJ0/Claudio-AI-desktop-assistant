@@ -835,13 +835,16 @@ class Assistant:
         """The answer window's deaf frames to hear before its first frame heard (G5 D2): the
         most recent stretch clearly over the question's echo, before the gain (ReplyEcho), so
         a voice that goes on and a «sì» that ended while deaf are heard whole. Before the deaf
-        frames, the phrase over the question still going when it ended (T7). Only the audio
-        before the stretch is lost (deaf_answer), with the voice heard before that phrase
-        (Ruling 20). None without a measured echo (caso 6), on an output whose echo prova M
-        never measured (Ruling 17) or off (caso 12)."""
+        frames, the phrase over the question still going when it ended (T7). The audio before
+        and after the stretch is lost (deaf_answer: a «no» after a «sì» counts, I3), with the
+        voice heard before that phrase (Ruling 20). Nothing ([]) without a measured echo (caso
+        6), on an output whose echo prova M never measured (Ruling 17) or off (caso 12)."""
         floor = self._answer_floor(self._sound_output)  # the question's, as its answer tail
         going, self._going = self._going, []
         heard_before, self._going_before = self._going_before, []
+        # shortcut: _deaf keeps only the last DEAF_FRAMES (0.96 s): a longer deaf start would
+        # join `going` to audio that does not follow it, and the bridge could cross the hole.
+        # Deaf starts are 7 frames or less today; upgrade if the answer tail ever grows past it.
         frames = [*going, *self._deaf]
         if not frames or self.system.off:
             return []
@@ -850,7 +853,7 @@ class Assistant:
             levels = [self._before_gain(loudest_dbfs(frame)) for frame in frames]
             stretch = recent_stretch(levels, floor, BRIDGE_FRAMES)
         kept = frames[stretch.start : stretch.stop]
-        lost = frames[: stretch.start] if stretch else frames
+        lost = [*frames[: stretch.start], *frames[stretch.stop :]]  # a «no» after it counts (I3)
         kept_ms = round(sum(map(len, kept)) * 1000 / self.endpointer.sample_rate)
         if floor is not None:
             inter.info["deaf_kept_ms"], inter.info["deaf_floor_dbfs"] = kept_ms, round(floor, 1)
@@ -1044,6 +1047,9 @@ class Assistant:
         handle_typed and close_when_idle."""
         going = Going([])
         if follow_up and self._measured_output(self._sound_output):
+            # Also a question under REPLY_ECHO_MIN_MS (no floor): its phrase going on is never
+            # judged as left over the reply, it is voice lost and the answer is asked again
+            # (m5): the safe way.
             going = await self._going_at_handover()
         else:  # also a question on an output never measured: as before G5 D2 (Ruling 17)
             await self._judge_stranded()
@@ -1583,7 +1589,13 @@ class Assistant:
                 self._judge_barge_phrase(barge)
 
     def _piece_playing(self) -> str:
-        """The piece of the reply playing now ("": nothing plays)."""
+        """The piece of the reply playing now ("": nothing plays).
+        shortcut: caso 10's boundary is early. A piece counts from when its first block goes to
+        the player, not when it is heard, and a phrase from its START, 300 ms after the voice
+        began: the real boundary is about 0.5-0.7 s before «Confermi?» (m3). With the fallback
+        voice in groups (Voice, Kokoro: jack_group_chars) «Chiudo Blocco note. Confermi?» is one
+        piece, so a «sì» over its first sentence counts (m2). Upgrade when a live session shows
+        a «sì» meant for the sentence before the question taken as its answer."""
         played = self.speaker.played
         return played[-1] if self.state is State.SPEAKING and played else ""
 
@@ -1827,10 +1839,13 @@ class Assistant:
                 # Only a slice that is just "basta": a stop word inside a longer phrase ("e
                 # basta") waits for the whole phrase, which may be a request.
                 self._stop_reply(text)
-            elif text and self._phrase_stop_only:
-                log.info(
-                    "Sentito mentre elaboravo, non è un 'basta': lo ignoro: %r", self._kept(text)
-                )
+            elif self._phrase_stop_only:
+                self._left_alone(dbfs)
+                if text:
+                    log.info(
+                        "Sentito mentre elaboravo, non è un 'basta': lo ignoro: %r",
+                        self._kept(text),
+                    )
         finally:
             self._next_barge_check(barge)
 
@@ -1892,7 +1907,7 @@ class Assistant:
         if text and self.responder.is_stop(text):
             self._stop_reply(text)
         elif text and self.responder.is_resume(text):
-            self._go_on_asked(audio, text)
+            self._go_on_asked(audio, text, dbfs)
         elif self._answers_question(text, dbfs, piece) or self._is_talking_to_me(text):
             # An answer over the question (T7) skips the check on its words: it is the echo's.
             self._take_over(audio, text)
@@ -1901,15 +1916,22 @@ class Assistant:
         else:
             if self._heard_echo and dbfs is not None:
                 # How loud the speakers come back, before the gain: quieter voices no longer
-                # lower the reply, and an answer to this reply must be louder than it.
+                # lower the reply.
                 echo = self._before_gain(dbfs)
                 self._echo_dbfs = max(self._echo_dbfs or echo, echo)
-                if self.reply_echo is not None:
-                    self.reply_echo.echo_phrase(echo)
+            self._left_alone(dbfs)
             log.info("Sentito mentre parlo, non è per me: %r", self._kept(text))
             if text and (saved := self._save_rejected(audio, "barge_ignored")):
                 log.info("Salvato in %s (%.0f dBFS)", saved, dbfs if dbfs is not None else 0)
             self.speaker.duck(None)
+
+    def _left_alone(self, dbfs: float | None) -> None:
+        """A phrase over the reply that Whisper heard and Claudio did not take (its echo, words
+        not for it, anything else): its level before the gain is this reply's echo too, so an
+        answer over the question must be louder than it (I2, the user: a voice over the reply
+        before the question makes the answer wait for the window, as before G5 D2)."""
+        if self.reply_echo is not None and dbfs is not None:
+            self.reply_echo.echo_phrase(self._before_gain(dbfs))
 
     def _measured_output(self, output: str) -> bool:
         """`output` (a name, "": unknown) is one prova M measured the question's echo on: part
@@ -1959,7 +1981,7 @@ class Assistant:
         )
         return True
 
-    def _go_on_asked(self, audio: np.ndarray, text: str) -> None:
+    def _go_on_asked(self, audio: np.ndarray, text: str, dbfs: float | None) -> None:
         """ "continua" said over a reply (the user, 13/11): with an older reply still waiting, this
         one stops and that one goes on; else it asks for what is playing, which goes on."""
         older = self._can_resume() or self._pending_rest is not None
@@ -1967,6 +1989,7 @@ class Assistant:
             self._back_to_rest = True
             self._take_over(audio, text)
             return
+        self._left_alone(dbfs)
         log.info("Sto già continuando: %r", self._kept(text))
         self.speaker.duck(None)
 
@@ -2261,7 +2284,24 @@ class Assistant:
         phrase over the question going on goes too: the question is over."""
         if what in (OFF, ON):
             self._deaf.clear()
+            self._deaf_heard = np.zeros(0, dtype=np.float32)
+            self._deaf_lost = None
             self._going, self._going_before = [], []
+        if what == ON and self.state is State.LISTENING:
+            self._listen_again_from_here()
+
+    def _listen_again_from_here(self) -> None:
+        """On again from the tray while a window listens ("accenditi" said aloud is heard with
+        the phrase already over): what it heard while off, a phrase begun then included, never
+        reaches Whisper, the answer or a file (C1). The rest of a voice going on is a phrase of
+        its own; the window keeps its deadline."""
+        self.endpointer.restart()
+        self._listened = 0
+        self._prewake = self._prewake[:0]
+        self._wake_audio = self._wake_audio[:0]  # a wake word heard while off, never checked
+        if self._interaction is not None:
+            self._interaction.marks.pop("speech_start", None)  # mark() keeps the first one
+            self._interaction.info.pop("deaf_joined_ms", None)
 
     def _forget_rest_when_off(self, what: str) -> None:
         if what == OFF:

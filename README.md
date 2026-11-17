@@ -123,6 +123,26 @@ listed, 0 with the headset in `answer_echo_tail_by_output` (part of the output's
 quick "sì" is heard whole. Headphones still work best. All of it is in `[conversation]` (`window_s = 0` turns the window
 off, `barge_in = false` the listening while speaking, `barge_in_mode` how it reacts).
 
+The answer to "Confermi?" may also come over the question itself. On the outputs whose echo
+prova M measured (`answer_over_echo_outputs`: the monitor and the PULSE 3D headset), CLAUDIO
+measures the echo of the reply while it plays, before the microphone's gain, and trusts a voice
+only `answer_over_echo_db` (10 dB) over it, and never under `barge_in_min_dbfs`. Such a voice
+counts in two places: a "sì" or a "no" said over the question's own last sentence answers it at
+once (at level 3 only "confermo"; one begun over the sentence before is left alone; one still
+going when the question ends is the first thing the answer window hears), and the answer window
+keeps the voice it heard while still deaf over that echo (a "sì" said over the beep), so the
+answer is heard whole. Every phrase over the reply that CLAUDIO leaves alone (its
+own echo, words not for it, anything else Whisper heard) raises that floor to at least its own
+level + 10 dB for the rest of the reply: talking over the reply before the question makes the answer
+wait for the window, as before. "No" counts: voice lost around what was kept (a "no" before or
+after a "sì", the start of a phrase too long to keep) makes the answer unclear, and the question
+is asked again. On any other output both are heard as before.
+Known limit: on the headset the question's echo is digital silence, so the floor is
+`barge_in_min_dbfs` (-42), and in prova M the TV reached -41 to -36 dBFS on its microphone. A
+"sì" from the TV over "Confermi?" is then told from yours only by Whisper's words and by being no
+more than `answer_below_request_db` (15 dB, `[noise]`) under the request, as in the answer window
+after the beep: it can run the action.
+
 ## Claude (questions)
 
 1. Create an API key at <https://console.anthropic.com> and add some prepaid credit (the
@@ -324,7 +344,8 @@ switch the headphones to hands-free, mono and low quality); chosen in Windows, t
 When the microphone in use stays silent (switched off or muted) for 2 s while another one hears
 someone speak, CLAUDIO moves to that one; it goes back to Windows' microphone once that one hears
 a voice again, 0.8 s after the phrase ends (going back mid-phrase would lose it). Both wait until
-CLAUDIO is idle. A microphone chosen in Windows is always followed.
+CLAUDIO is idle, and until Whisper has finished checking a wake word it may have heard (a weak
+one, the second chance). A microphone chosen in Windows is always followed.
 Every move of its own is said ("Passo alla webcam.", "Passo alle cuffie."), also the way back to
 Windows' microphone when the one it moved to fails; a move made while off or paused is only
 logged. `microphone_names` in `[audio]` says how a microphone is named (part of its Windows name =
@@ -452,8 +473,11 @@ not listen to before it (the beep and the reply's tail, up to about 1 s), with i
 in the note. These do not count in `keep_audio`: at most 30.8 KB each (12 frames of 80 ms), up to
 about 246 MB more beside 8000 requests. They stay on the PC and are
 never committed; `[logging] save_audio = false` turns them off.
-Known limit: turned off and on again from the tray inside the same deaf start (up to about 1 s),
-a window would save in its `.deaf.wav` what it heard while off.
+Turned off and on again from the tray while a window listens, CLAUDIO drops what the window heard
+while off (its deaf start, a phrase begun then): only the rest of the voice, heard on, becomes a
+phrase, and the window keeps its deadline. "Accenditi" said aloud is kept as before.
+Known limit: a phrase heard whole while off and turned on from the tray during the fraction of a
+second Whisper takes on it is answered and saved as if heard on.
 
 Attempts where the wake word did not fire are logged too (here, not in `conversazione.md`), as `near_miss` with the highest score
 reached: `benchmark_latency.py --log` lists them, to see how far to lower the threshold.

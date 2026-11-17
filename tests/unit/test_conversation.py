@@ -29,6 +29,7 @@ from tests.unit.test_app import AudioClock, FakeSpeaker, FakeStt, FakeWake
 from tests.unit.test_own_sound import (
     ECHO_DBFS,
     GAIN_DB,
+    HEADSET,
     LEVEL_3,
     MONITOR,
     SILENCE,
@@ -1579,11 +1580,13 @@ async def over_the_question(
     pieces: list[list[np.ndarray]],
     after: list[np.ndarray],
     at_after: Mapping[int, Callable[[], object]] | None = None,
+    request: list[np.ndarray] | None = None,
 ) -> AsyncIterator[np.ndarray]:
-    """The request; then, piece by piece of the reply, what the microphone heard while it
-    played (`pieces`); the reply ends and, once Claudio listens again (the answer window, or
-    the rest of a phrase that took over), `after`. `at_after`: what to do before that frame."""
-    for f in several(SILENCE, 3) + several(VOICE, 10):
+    """The request (`request`, by default the user's loud voice); then, piece by piece of the
+    reply, what the microphone heard while it played (`pieces`); the reply ends and, once
+    Claudio listens again (the answer window, or the rest of a phrase that took over), `after`.
+    `at_after`: what to do before that frame."""
+    for f in several(SILENCE, 3) + (request or several(VOICE, 10)):
         yield f
     for n, frames in enumerate(pieces, start=1):
 
@@ -1689,23 +1692,77 @@ async def test_on_an_output_never_measured_a_phrase_going_on_is_judged_as_before
 async def test_over_the_question_only_an_output_prova_m_measured_trusts_the_floor(
     fake_vad, vad_settings, matcher, caplog, output: str, closed: list[int]
 ) -> None:
-    """Ruling 17, caso 11 on a loud output never measured: the echo of «Chiudo Blocco note.»
-    comes back as loud as the user and Whisper mangles it (no reply's words, so it never raises
-    the floor); the echo of «Confermi?», written «Confermo.», is then over barge_in_min_dbfs.
-    There it stays the question's echo, as before G5 D2: no yes. On the monitor (its echo
-    measured at -60 at most, never this loud) the same frames stand for the user's answer."""
+    """Ruling 17, caso 11 on a loud output never measured: the echo of «Confermi?» comes back as
+    loud as the user, written «Confermo.», over barge_in_min_dbfs. There it stays the question's
+    echo, as before G5 D2: no yes. On the monitor (its echo measured at -60 at most, never this
+    loud) the same frames stand for the user's answer."""
     stt = HeardStt(["chiudi la finestra", "Confermo."])
     assistant, speaker, rec, _ = asking(
-        fake_vad, vad_settings, matcher, stt, ["Zio Bell'Antonio.", "Confermo."], output=output
+        fake_vad, vad_settings, matcher, stt, ["Confermo."], output=output
     )
     echo = [*raw(VOICE_DBFS, 5), *several(SILENCE, 8)]
+
+    with caplog.at_level(logging.INFO, logger="claudio.app"):
+        steps = over_the_question(
+            assistant, speaker, [several(SILENCE, 6), echo], several(SILENCE, 50)
+        )
+        await play(assistant, steps)
+
+    assert rec.closed == closed
+    assert ("Risposta sopra la domanda" in caplog.text) is bool(closed)
+
+
+LOUD_ECHO_DBFS = -36.0  # the question's echo at a volume over prova M's: over -42, under the user
+
+
+@pytest.mark.parametrize("output", [MONITOR, HEADSET], ids=["monitor", "headset"])
+async def test_a_phrase_left_alone_over_the_reply_raises_the_floor_over_the_question(
+    fake_vad, vad_settings, matcher, caplog, output: str
+) -> None:
+    """I2 (G5 D2 final review, the user's decision): on a measured output louder than in prova M,
+    the echo of «Chiudo Blocco note.» comes back over -42 and Whisper mangles it. Left alone,
+    its level before the gain still raises the floor 10 dB over it; the echo of «Confermi?»,
+    as loud and written «Confermo.», stays under the floor: the question's echo, no yes. Before,
+    only an echo written as the reply's own words raised it."""
+    stt = HeardStt(["chiudi la finestra"])
+    stt.echo = "Confermo."  # caso 11: how Whisper wrote the question's echo
+    assistant, speaker, rec, over = asking(
+        fake_vad, vad_settings, matcher, stt, ["Zio Bell'Antonio.", "Confermo."], output=output
+    )
+    echo = [*raw(LOUD_ECHO_DBFS, 5), *several(SILENCE, 8)]
 
     with caplog.at_level(logging.INFO, logger="claudio.app"):
         steps = over_the_question(assistant, speaker, [echo, echo], several(SILENCE, 50))
         await play(assistant, steps)
 
-    assert rec.closed == closed
-    assert ("Risposta sopra la domanda" in caplog.text) is bool(closed)
+    assert rec.closed == []
+    assert len(over) == 2
+    assert "Risposta sopra la domanda" not in caplog.text
+    assert stt.heard == ["chiudi la finestra"]
+
+
+@pytest.mark.parametrize("output", [MONITOR, HEADSET], ids=["monitor", "headset"])
+async def test_a_phrase_left_alone_over_the_reply_raises_the_floor_of_the_deaf_start(
+    fake_vad, vad_settings, matcher, output: str
+) -> None:
+    """I2 for the deaf start kept (T6): the mangled echo of «Chiudo Blocco note.» over -42 raises
+    the floor; the loud end of «Confermi?»'s echo in the answer window's deaf start stays under
+    it, is not kept and never reaches Whisper (which would write it «Confermo.»): no yes."""
+    stt = HeardStt(["chiudi la finestra"])
+    stt.echo = "Confermo."  # caso 11: how Whisper wrote the question's echo
+    assistant, speaker, rec, over = asking(
+        fake_vad, vad_settings, matcher, stt, ["Zio Bell'Antonio."], output=output
+    )
+    first = [*raw(LOUD_ECHO_DBFS, 5), *several(SILENCE, 8)]
+    after = [*raw(LOUD_ECHO_DBFS, 4), *raw(ECHO_DBFS, 3), *several(SILENCE, 50)]
+
+    steps = over_the_question(assistant, speaker, [first, raw(ECHO_DBFS, 6)], after)
+    await play(assistant, steps)
+
+    assert rec.closed == []
+    assert len(over) == 1
+    assert stt.heard == ["chiudi la finestra"]
+    assert not assistant.history[1].get("deaf_kept_ms")
 
 
 @pytest.mark.parametrize(("said", "closed"), [("Sì.", [7]), ("No.", [])])
@@ -1731,6 +1788,38 @@ async def test_a_yes_or_no_said_over_the_question_answers_it_at_once(
     assert assistant.history[1]["wake_word"] == BARGE_IN
     assert rec.closed == closed
     assert not assistant.responder.awaiting
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="limite noto: un sì della TV entro 15 dB dalla richiesta passa, come nella finestra "
+    "della risposta dopo il bip",
+)
+async def test_a_yes_from_the_tv_over_the_question_on_the_headset_runs_nothing(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """I1 (G5 D2 final review, Ruling 21): on the headset the question's echo is digital silence,
+    so the floor is barge_in_min_dbfs (-42), and in prova M the TV reached -41 p50 and -36 at
+    most on its microphone. A «Sì.» from the TV at -40 before the gain, over «Confermi?», with
+    the request at -28: nothing should run. The level cannot tell the TV from the user there, and
+    answer_close lets an answer up to 15 dB under the request through: it runs."""
+    stt = HeardStt(["chiudi la finestra"])
+    stt.echo = "Sì."  # the TV, quieter than the user: what Whisper wrote
+    assistant, speaker, rec, _ = asking(
+        fake_vad, vad_settings, matcher, stt, ["Sì."], output=HEADSET
+    )
+    tv = [*several(SILENCE, 4), *raw(-40.0, 5), *several(SILENCE, 8)]
+
+    steps = over_the_question(
+        assistant,
+        speaker,
+        [several(SILENCE, 6), tv],
+        several(SILENCE, 30),
+        request=raw(-28.0, 10),
+    )
+    await play(assistant, steps)
+
+    assert rec.closed == []
 
 
 async def test_a_yes_said_over_the_sentence_before_the_question_is_left_alone(
@@ -1820,6 +1909,51 @@ async def test_a_yes_waiting_behind_the_check_of_the_echo_still_answers(
 
     assert assistant.history[1]["wake_word"] == BARGE_IN
     assert rec.closed == [7]
+
+
+async def test_a_yes_waiting_behind_a_check_keeps_the_piece_it_began_over(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Q4, caso 10 for a phrase waiting its turn: a «sì» said over «Chiudo Blocco note.» waits
+    behind the check of an earlier phrase; meanwhile «Confermi?» plays and another voice begins
+    over it. Once judged, the «sì» keeps the piece it began over: no answer yet, nothing runs."""
+    gate = threading.Event()
+    written = iter(["Zio Bell'Antonio.", "Sì."])
+
+    def transcribe(audio: np.ndarray) -> str:
+        gate.wait(2)
+        return next(written, "")
+
+    stt = HeardStt(["chiudi la finestra", "Sì."])
+    assistant, speaker, rec, _ = asking(fake_vad, vad_settings, matcher, stt, [])
+    assert assistant.barge_in is not None
+    assistant.barge_in.transcribe = transcribe
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: len(speaker.played) >= 1):
+            yield f
+        for f in [*raw(-40.0, 5), *several(SILENCE, 5)]:  # its check waits for the gate
+            yield f
+        for f in [*raw(-25.0, 5), *several(SILENCE, 5)]:  # the «sì», waiting its turn
+            yield f
+        speaker.next()
+        async for f in until(assistant, lambda: len(speaker.played) >= 2):
+            yield f
+        for f in raw(-25.0, 5):  # another voice begins over «Confermi?»
+            yield f
+        gate.set()
+        for f in several(SILENCE, 40):
+            yield f
+        speaker.next()
+        for f in several(SILENCE, 30):
+            yield f
+
+    await play(assistant, steps())
+
+    assert stt.heard == ["chiudi la finestra"]
+    assert rec.closed == []
 
 
 async def test_a_phrase_still_going_when_the_question_ends_is_answered_once(

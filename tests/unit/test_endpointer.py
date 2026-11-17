@@ -28,6 +28,23 @@ def test_timeout_when_nothing_is_said(fake_vad, vad_settings, make_frames) -> No
     assert ep.process(make_frames("speech", 80)[0]) is EndpointEvent.NONE  # finished
 
 
+def test_a_restart_forgets_what_was_heard_and_keeps_the_deadline(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    """C1: a phrase begun before the restart is gone (its audio and what was listened to), and
+    the 3 s without a phrase still count from the reset, not from the restart."""
+    ep = Endpointer(fake_vad, vad_settings)
+    assert feed(ep, make_frames("silence", 800) + make_frames("speech", 400)) == [
+        EndpointEvent.START
+    ]
+
+    ep.restart()
+
+    assert not ep.started and not ep.listened().size and not ep.audio().size
+    assert feed(ep, make_frames("silence", 1760)) == []
+    assert feed(ep, make_frames("silence", 80)) == [EndpointEvent.TIMEOUT]
+
+
 def test_short_click_does_not_start(fake_vad, vad_settings, make_frames) -> None:
     ep = Endpointer(fake_vad, vad_settings)
     click = np.zeros(1280, dtype=np.int16)

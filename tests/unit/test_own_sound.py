@@ -1398,7 +1398,8 @@ async def test_the_start_of_users_voice_never_raises_the_echo(
 ) -> None:
     """Caso 13: the echo at -50 dBFS, the user's soft first sound at -40 (no voice yet for the
     VAD), then his voice. Its barge-in START comes after 300 ms of voice and the 550 ms before it
-    are its pre-roll, not the echo; the phrase itself is not the echo either."""
+    are its pre-roll, not the echo, nor is the phrase while it goes on. Once Whisper heard it
+    (nothing written) it is left alone: I2 counts its loudest 32 ms then."""
     assistant = speaking(fake_vad, vad_settings, matcher)
     assert assistant.barge_in is not None
 
@@ -1409,7 +1410,7 @@ async def test_the_start_of_users_voice_never_raises_the_echo(
 
     assert started
     assert during == pytest.approx(-40.0, abs=0.1)  # -50 + 10, never -40 + 10
-    assert floor(assistant) == pytest.approx(-40.0, abs=0.1)
+    assert floor(assistant) == pytest.approx(0.7, abs=0.1)  # the voice, -9.3, + 10
 
 
 async def test_a_reply_too_short_to_measure_has_no_floor(fake_vad, vad_settings, matcher) -> None:
@@ -1425,6 +1426,48 @@ async def test_a_reply_too_short_to_measure_has_no_floor(fake_vad, vad_settings,
 
     assert short is None
     assert floor(assistant) == -42.0
+
+
+async def test_the_reply_under_a_phrase_with_its_start_counts_for_how_long_it_played(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Ruling 6 under a phrase (E9): the user talks as the reply starts, his START after 300 ms.
+    The 640 ms the reply played all count, the 400 ms under the phrase too: there is a floor,
+    barge_in_min_dbfs (the phrase and its pre-roll are not the echo)."""
+    assistant = speaking(fake_vad, vad_settings, matcher)
+    assert assistant.barge_in is not None
+
+    await hear(assistant, several(VOICE, 8))
+
+    assert assistant.barge_in.endpointer.started
+    assert floor(assistant) == -42.0
+
+
+async def test_the_kept_frames_stop_once_the_window_is_over(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """K8: the answer window hears its kept frames before its first frame; once its phrase or
+    the window is over among them (here at once: the window times out), the rest is heard by
+    no window."""
+    assistant, _, _ = assistant_for(
+        fake_vad, vad_settings, matcher, EchoStt([], echo=""), FakeWake(set())
+    )
+    assistant._listen_for_answer()
+    assistant.endpointer.reset(timeout_s=0.0)  # over at its first window
+    assistant._deaf_voice_kept = lambda inter: several(SILENCE, 3)  # type: ignore[method-assign]
+    heard: list[np.ndarray] = []
+    hear_one = assistant._hear
+
+    def counted(frame: np.ndarray) -> None:
+        heard.append(frame)
+        hear_one(frame)
+
+    assistant._hear = counted  # type: ignore[method-assign]
+    assistant._on_listen(SILENCE)
+    await assistant.wait_idle()
+
+    assert assistant.state is State.IDLE
+    assert len(heard) == 1
 
 
 async def test_the_levels_still_waiting_at_the_handover_are_the_echo(
@@ -1443,18 +1486,23 @@ async def test_a_phrase_judged_the_replys_echo_raises_the_floor(
     fake_vad, vad_settings, matcher
 ) -> None:
     """Whisper writes the reply's own words for a phrase heard over it: its level, before the
-    gain, is the echo too. A phrase that is not the echo leaves the floor alone."""
+    gain, is the echo too. So is a phrase left alone for any other reason (I2: «boh», words
+    not for CLAUDIO). A «basta», taken, leaves the floor alone."""
     assistant = speaking(fake_vad, vad_settings, matcher, input_gain_db=6.0)
     assistant._reply_parts = ["Chiudo il Blocco note. Confermi?"]
     phrase = np.zeros(16000, dtype=np.float32)
 
     await hear(assistant, at_dbfs(-54.0, 6))  # the echo, -60 before the gain
     measured = floor(assistant)
-    assistant._judge_barge_in("boh", phrase, -18.0)
+    assistant._judge_barge_in("boh", phrase, -30.0)  # -36 before the gain
     other = floor(assistant)
     assistant._judge_barge_in("Confermi?", phrase, -18.0)  # -24 before the gain
+    echo = floor(assistant)
+    assistant._judge_barge_in("basta", phrase, -6.0)
 
-    assert (measured, other) == (-42.0, -42.0)
+    assert measured == -42.0
+    assert other == pytest.approx(-26.0)
+    assert echo == pytest.approx(-14.0)
     assert floor(assistant) == pytest.approx(-14.0)
 
 
@@ -1679,6 +1727,33 @@ async def test_a_non_under_the_floor_is_lost_and_never_a_yes(
     answer = assistant.history[1]
     assert (answer["intake"], answer["deaf_kept_ms"]) == ("deaf_answer", 320)
     assert speaker.spoken[1] == "Non ho capito. Chiudi la finestra?"
+
+
+@pytest.mark.parametrize(
+    ("after", "closed", "intake"),
+    [
+        pytest.param(raw(-45.0, 3), [], "deaf_answer", id="a no under the floor after it"),
+        pytest.param(raw(ECHO_DBFS, 3), [7], None, id="only the echo after it"),
+    ],
+)
+async def test_a_voice_after_the_kept_yes_is_lost_and_never_a_yes(
+    fake_vad, vad_settings, matcher, after: list[np.ndarray], closed: list[int], intake: str | None
+) -> None:
+    """I3 (G5 D2 final review, «il no conta»): a «sì» over the floor then a «no» at -45, under it,
+    both in the deaf start: only the «sì» is kept, the «no» after it is voice lost too and the
+    answer is deaf_answer, asked again. With only the echo after the «sì» it runs."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *after]
+    assistant, speaker, rec = answering(fake_vad, vad_settings, matcher, stt, len(deaf))
+    seen: list[bool] = []
+
+    await play(assistant, the_question_then(assistant, speaker, deaf, several(SILENCE, 30), seen))
+
+    assert seen == [True] * len(deaf) + [False]
+    assert voiced(stt.audio[1]) == [-30] * 3
+    assert rec.closed == closed
+    answer = assistant.history[1]
+    assert (answer.get("intake"), answer["deaf_kept_ms"]) == (intake, 240)
 
 
 @pytest.mark.parametrize(

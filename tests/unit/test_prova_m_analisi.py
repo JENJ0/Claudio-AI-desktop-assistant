@@ -817,6 +817,31 @@ def test_the_voice_before_the_phrase_going_on_is_voice_lost() -> None:
     assert boundary == []
 
 
+@pytest.mark.parametrize("margin_db", [10.0, 7.0])
+def test_the_d2_row_of_the_shipped_code_reads_its_margin_and_bridge(margin_db: float) -> None:
+    """T6 m4: the row that certifies the shipped code takes [conversation] answer_over_echo_db
+    and BRIDGE_FRAMES, never numbers written in the script, and the grid does not repeat it."""
+    policies = pa.d2_policies(margin_db)
+    code = policies[1]
+    pairs = [(p.over_echo_db, p.bridge) for p in policies if p.shipped and not p.start_only]
+
+    assert (code.over_echo_db, code.bridge, code.shipped) == (margin_db, BRIDGE_FRAMES, True)
+    assert code.name.startswith("codice spedito")
+    assert pairs.count((margin_db, BRIDGE_FRAMES)) == 1
+
+
+def test_the_voice_after_the_kept_stretch_is_voice_lost_too() -> None:
+    """I3 (G5 D2 final review): what the kept stretch leaves after it (a «no» under the floor
+    after a «sì») is voice lost too, after what it leaves before it."""
+    heard = pa.Speaking(-50.0, [], False, 0, 800)
+    before = [*tone(1, -50.0), *tone(3, -10.0), *tone(3, -45.0)]
+
+    lost = pa.lost_before(heard, before, range(1, 4), 0.0, ears(), start_only=False)
+
+    assert len(lost) == 4
+    assert all(a is b for a, b in zip(lost, [before[0], *before[4:]], strict=True))
+
+
 def test_the_speaking_audio_runs_from_the_write_to_the_window() -> None:
     voice = take("yes", "s__0", "sì", "yes")
     opened = pa.first_frame(MONITOR_PLAYS[1].handed_at) * BLOCK
@@ -995,6 +1020,12 @@ SPEAKING_FRAMES = {
 }
 
 
+def not_modelled(dbfs: float | None) -> None:
+    """I2 left out: the simulation has no Whisper verdict for a phrase closed over the question,
+    so the level of one left alone never raises its floor. Prova M had none (final review I1:
+    0 closed over the question in 994 windows), so its numbers are the code's."""
+
+
 @pytest.mark.parametrize("case", list(SPEAKING_FRAMES))
 async def test_the_shipped_reply_echo_measures_the_simulations_echo(case: str) -> None:
     """The closure re-reads prova M with the shipped code: ReplyEcho, fed frame by frame by the
@@ -1023,6 +1054,7 @@ async def test_the_shipped_reply_echo_measures_the_simulations_echo(case: str) -
     )
     assistant._reset_barge_listener()  # as the reply's first sound does
     assistant._set_state(State.SPEAKING)
+    assistant._left_alone = not_modelled  # type: ignore[method-assign]
 
     for frame in frames:
         await assistant.handle_frame(frame)
@@ -1086,6 +1118,12 @@ GOING_ON = {
         tone(7, -50.0),
         0.0,
     ),
+    # I3: a «no» under the floor after the kept «sì» is voice lost too.
+    "a no under the floor after the kept stretch": (
+        tone(10, -50.0),
+        [*tone(1, -50.0), *tone(3, -10.0), *tone(3, -45.0)],
+        0.0,
+    ),
     "a no before a phrase after another": (
         [*tone(10, -50.0), *tone(6, -10.0), *tone(5, -60.0), *tone(3, -38.0), *tone(4, -10.0)],
         tone(5, -50.0),
@@ -1130,6 +1168,7 @@ async def test_the_answer_window_keeps_the_simulations_frames(case: str) -> None
     )
     assistant._reset_barge_listener()  # as the reply's first sound does
     assistant._set_state(State.SPEAKING)
+    assistant._left_alone = not_modelled  # type: ignore[method-assign]
     kept: list[list[np.ndarray]] = []
     shipped = assistant._deaf_voice_kept
 

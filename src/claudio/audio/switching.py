@@ -13,6 +13,8 @@ from claudio.audio.watch import MicrophoneWatch
 SWITCH_DEAD_S = 2.0  # R1: the one in use mute this long (the user: 2-3 s); R3 looks as far back
 VOICE_DBFS = -34.0  # the user's voice on the C270, 5th percentile (T0); the TV reached -36
 VOICE_FRAMES = 3  # 240 ms of 80 ms frames over VOICE_DBFS: someone speaking, not a knock
+# shortcut: a copy of [vad] long_end_silence_ms (800), not read from it: change both together,
+# or pass the setting in when it is tuned again.
 VOICE_OVER_S = 0.8  # the phrase is over: long_end_silence_ms in claudio.toml (the user, T3 review)
 
 

@@ -51,7 +51,11 @@ from claudio.audio.capture import apply_gain
 from claudio.audio.earcons import make_earcons
 from claudio.audio.own_sound import OwnSound
 from claudio.audio.player import resample
-from claudio.audio.reply_echo import recent_stretch  # one definition (Ruling 13)
+from claudio.audio.reply_echo import (  # one definition each (Ruling 13, T5 m1, T6 m4)
+    BRIDGE_FRAMES,
+    REPLY_ECHO_MIN_MS,
+    recent_stretch,
+)
 from claudio.audio.vad import Endpointer, EndpointEvent, SileroVad, VoiceMeter, dbfs
 from claudio.audio.watch import loudest_dbfs as frame_dbfs  # one definition (Ruling 8)
 from claudio.config import (
@@ -105,7 +109,6 @@ ECHO_PARTS = ("eco-monitor", "eco-cuffie")
 # a kept stretch) tried.
 OVER_ECHO_DB = (3.0, 6.0, 10.0, 15.0, 20.0)
 BRIDGES = (0, 1, 2)
-REPLY_ECHO_MIN_MS = 400  # Ruling 4 and 6: the question must have played this long for a floor
 # Out of D2's count: Claudio understands Italian only (the user, 16/11); shown in brackets.
 ENGLISH = ("yes", "yes please", "go ahead", "yes but not now")
 # M's false yes from the non-yes takes with the tail each output ships (200 ms: 7/276, 0 ms:
@@ -174,12 +177,26 @@ POLICIES = (
     deaf_kept_above_echo(6.0),
     CONTROL,
 )
-D2_POLICIES = (
-    shipped(),
-    *(over_echo(margin, bridge) for margin in OVER_ECHO_DB for bridge in BRIDGES),
-    over_echo(6.0, 1, start_only=True),  # the boundary: what T7 loses taking only START
-    CONTROL,
-)
+
+
+def d2_policies(margin_db: float) -> tuple[Policy, ...]:
+    """D2's rows: the shipped code first, with `margin_db` ([conversation]
+    answer_over_echo_db) and BRIDGE_FRAMES, then T0's grid of margins and bridges without
+    that pair, the boundary and the control."""
+    code = over_echo(margin_db, BRIDGE_FRAMES)
+    grid = (
+        over_echo(margin, bridge)
+        for margin in OVER_ECHO_DB
+        for bridge in BRIDGES
+        if (margin, bridge) != (margin_db, BRIDGE_FRAMES)
+    )
+    return (
+        shipped(),
+        replace(code, name=f"codice spedito: {code.name}"),
+        *grid,
+        over_echo(6.0, 1, start_only=True),  # the boundary: what T7 loses taking only START
+        CONTROL,
+    )
 
 
 def first_frame(sample: int) -> int:
@@ -543,15 +560,16 @@ def lost_before(
     ears: Ears,
     start_only: bool,
 ) -> list[np.ndarray]:
-    """The voice lost before the kept stretch of `before` (deaf_before), as deaf_answer
+    """The voice lost around the kept stretch of `before` (deaf_before), as deaf_answer
     measures it: first the frames before the phrase going on, since the listener last started
     over, at or over barge_in_min_dbfs before the gain (Ruling 20: «il no conta»), then what
-    the stretch leaves out of `before` (all of it when nothing is kept)."""
+    the stretch leaves out of `before`, before it and after it (I3; all of it when nothing is
+    kept)."""
     voice: list[np.ndarray] = []
     if ears.barge_in is not None and (heard.started or not start_only):
         floor = ears.barge_in.min_dbfs
         voice = [f for f in heard.before_going if frame_dbfs(f) - gain_db >= floor]
-    return [*voice, *(before[: stretch.start] if stretch else before)]
+    return [*voice, *before[: stretch.start], *before[stretch.stop :]]
 
 
 def answer_floor(heard: Speaking, margin_db: float, ears: Ears) -> float | None:
@@ -1817,7 +1835,7 @@ def main(argv: list[str] | None = None) -> int:
         for e in echoes(parts[name], ears, settings.vad.threshold)
     ]
     tails = echo_tails(found)
-    policies = D2_POLICIES if args.d2 else POLICIES
+    policies = d2_policies(settings.conversation.answer_over_echo_db) if args.d2 else POLICIES
     cases = build_cases(parts, not args.senza_riprese, ECHO_PARTS if args.d2 else ("eco-monitor",))
     print(f"Carico Whisper: {len(cases)} finestre per {len(policies)} politiche")
     stt = build_whisper(settings, args.cache)

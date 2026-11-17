@@ -109,6 +109,12 @@ class Endpointer:
         if lead_in is not None:
             self._begin_with(lead_in)
 
+    def restart(self) -> None:
+        """Forget everything heard since reset() (the phrase, its pre-roll, what listened()
+        keeps), but not the time already waited: TIMEOUT comes when it would have."""
+        left_s = self._timeout_s - self._elapsed / self.sample_rate
+        self.reset(timeout_s=max(left_s, 0.0))
+
     @property
     def started(self) -> bool:
         return self._started

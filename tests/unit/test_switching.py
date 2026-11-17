@@ -181,6 +181,27 @@ def test_windows_microphone_unknown_is_never_gone_back_to() -> None:
     assert MicrophoneChooser(watch, Clock(100.0)).choose(WEBCAM, free=True) is None
 
 
+def test_windows_microphone_never_watched_is_never_gone_back_to() -> None:
+    """S14: Windows' microphone is not watched at all (Bluetooth Hands-Free, an MME name): no
+    level to go back on, and no error in the capture loop."""
+    watch = heard(frames(90.0, 100.0, ROOM), {USB: frames(90.0, 100.0, VOICE)}, NAMES[WEBCAM])
+    assert MicrophoneChooser(watch, Clock(100.0)).choose(HEADSET, free=True) is None
+
+
+def test_a_microphone_reopened_less_than_two_seconds_ago_is_not_mute_yet() -> None:
+    """S1: the streams reopened 1.2 s ago and the headset has been silent since (case 1: its
+    digital silence) while the webcam hears the user: mute only for all of SWITCH_DEAD_S."""
+    watch = heard(frames(98.8, 100.0, SILENT), {WEBCAM: frames(90.0, 100.0, VOICE)})
+    assert MicrophoneChooser(watch, Clock(100.0)).choose(None, free=True) is None
+
+
+def test_users_softest_voice_on_the_webcam_is_a_voice() -> None:
+    """S4: the user's voice on the C270 at -33, just over VOICE_DBFS (-34, its 5th percentile)."""
+    watch = heard(frames(90.0, 100.0, OFF), {WEBCAM: frames(90.0, 100.0, -33.0)})
+    switch = MicrophoneChooser(watch, Clock(100.0)).choose(None, free=True)
+    assert switch is not None and switch.index == WEBCAM
+
+
 def test_a_switch_found_while_claudio_is_busy_waits_for_him_to_be_free() -> None:
     """Found while he speaks, made once he is idle, though the voice is gone by then."""
     watch = heard(

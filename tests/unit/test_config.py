@@ -21,6 +21,13 @@ def test_answers_over_the_echo_hold_only_on_the_outputs_prova_m_measured() -> No
     assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_outputs == measured
 
 
+def test_the_margin_over_the_echo_is_prova_ms_by_default() -> None:
+    """E3 (G5 D2): without its line in claudio.toml an answer over the echo must still be 10 dB
+    over it, the margin prova M was read with (as the shipped toml)."""
+    assert ConversationSettings().answer_over_echo_db == 10.0
+    assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_db == 10.0
+
+
 @pytest.mark.parametrize("names", [[""], ["Odyssey G80SD", "  "]])
 def test_answers_over_the_echo_refuse_a_blank_output(names: list[str]) -> None:
     """A blank part is in every output's name: any output would count as measured."""
