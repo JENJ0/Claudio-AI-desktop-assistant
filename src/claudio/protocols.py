@@ -63,6 +63,12 @@ class Responder(Protocol):
         ...
 
     @property
+    def question_waiting(self) -> tuple[str, int] | None:
+        """The confirmation question an action waits on, as it was said, and its level (the
+        router's or Claude's). None: no such question."""
+        ...
+
+    @property
     def asked_question(self) -> bool:
         """Claude's last reply ended with a question: the next phrase is its answer."""
         ...

@@ -68,6 +68,7 @@ class FakeResponder:
         self.awaiting = False
         self.asked_question = False
         self.answer_expected = False
+        self.question_waiting: tuple[str, int] | None = None
         self.claude_replied = False
         self.prepared = 0
 

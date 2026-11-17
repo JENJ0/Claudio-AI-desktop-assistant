@@ -98,6 +98,7 @@ class LocalResponder:
         fallback_info: Callable[[], dict[str, Any]] | None = None,
         on_prepare: Callable[[], None] | None = None,
         fallback_awaiting: Callable[[], bool] | None = None,
+        fallback_question: Callable[[], tuple[str, int] | None] | None = None,
         fallback_cancel: Callable[[bool], None] | None = None,
         fallback_repeats: Callable[[str], bool] | None = None,
         fallback_stop: Callable[[], None] | None = None,
@@ -120,6 +121,7 @@ class LocalResponder:
         self.on_prepare = on_prepare  # a request is coming: get ready (Claude's connection)
         # Claude asked "Confermi?" before a PC action: the next phrase is its answer.
         self.fallback_awaiting = fallback_awaiting
+        self.fallback_question = fallback_question  # that question as said, and its level
         self.fallback_cancel = fallback_cancel
         self.fallback_repeats = fallback_repeats  # the phrase says Claude's waiting command again
         self.fallback_stop = fallback_stop  # a new request cut Claude's reply: it no longer acts
@@ -216,9 +218,26 @@ class LocalResponder:
         question ("Quale dimentico?") is not one: it can be answered by typing too."""
         return self._pending_open() or self._proposal is not None or self._fallback_waits()
 
+    @property
+    def question_waiting(self) -> tuple[str, int] | None:
+        """The confirmation question an action waits on, as it was said, and its level: the
+        router's, else Claude's. None: none ("Hai detto: ...?" and the memory's are not one)."""
+        if self._pending_open():
+            assert self._pending is not None
+            return self._asked(self._pending), self._pending.level
+        if self._fallback_waits() and self.fallback_question is not None:
+            return self.fallback_question()
+        return None
+
     def _pending_open(self) -> bool:
         """A local question was asked less than ACTION_TTL_S ago: it still waits for its yes."""
         return self._pending is not None and self.clock() - self._pending.asked < ACTION_TTL_S
+
+    def _asked(self, pending: Pending) -> str:
+        """The question `pending` was last asked with."""
+        if pending.asked_again:
+            return self._ask_again(pending.match, pending.level)
+        return question(pending.match, pending.target)
 
     def _fallback_waits(self) -> bool:
         return (
@@ -396,12 +415,7 @@ class LocalResponder:
         pending = self._pending
         if pending is None or not pending.heard:
             return
-        asked = (
-            self._ask_again(pending.match, pending.level)
-            if pending.asked_again
-            else question(pending.match, pending.target)
-        )
-        if not said_in(asked, " ".join(played)):
+        if not said_in(self._asked(pending), " ".join(played)):
             self._pending = replace(pending, heard=False)
 
     def action_dropped(self, handle: object | None) -> bool:

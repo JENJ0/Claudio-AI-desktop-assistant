@@ -289,6 +289,13 @@ class ConversationSettings(BaseModel):
     # this many dB over the question's echo measured while it played (before the gain), never
     # under barge_in_min_dbfs. 10: prova M (17/11), see claudio.toml.
     answer_over_echo_db: float = Field(10.0, ge=0, le=30)
+    # Only on these outputs (part of the name, any case: the one the question came out of) the
+    # rule above holds: prova M measured the question's echo on the monitor and the headset.
+    # Anywhere else a voice over the question, or in that deaf start, is left as before G5 D2
+    # (Ruling 17: an echo never measured may be louder than the floor).
+    answer_over_echo_outputs: list[str] = Field(
+        default_factory=lambda: ["Odyssey G80SD", "Wireless Stereo Headset"]
+    )
     barge_in_vad: float = Field(0.6, gt=0, lt=1)  # speech probability needed (stricter than [vad])
     barge_in_min_speech_ms: int = Field(300, ge=0)  # voice this long before anything happens
     duck_volume: float = Field(0.3, ge=0, le=1)  # the reply's volume while Whisper checks
@@ -315,6 +322,13 @@ class ConversationSettings(BaseModel):
     # true: in the window only questions, "dimmi..." or the name reach Claude (the TV costs
     # nothing). false: everything is answered until "basta" or silence.
     only_addressed: bool = False
+
+    @field_validator("answer_over_echo_outputs")
+    @classmethod
+    def _measured_outputs(cls, value: list[str]) -> list[str]:
+        if any(not name.strip() for name in value):
+            raise ValueError("answer_over_echo_outputs: un nome vuoto varrebbe per ogni uscita")
+        return value
 
     @field_validator("answer_echo_tail_by_output")
     @classmethod

@@ -7,10 +7,25 @@ from claudio.config import (
     DEFAULT_CONFIG,
     AudioSettings,
     ConfigError,
+    ConversationSettings,
     PcSettings,
     Settings,
     load_settings,
 )
+
+
+def test_answers_over_the_echo_hold_only_on_the_outputs_prova_m_measured() -> None:
+    """Ruling 17 (G5 D2): the monitor and the PULSE 3D headset, shipped and by default."""
+    measured = ["Odyssey G80SD", "Wireless Stereo Headset"]
+    assert ConversationSettings().answer_over_echo_outputs == measured
+    assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_outputs == measured
+
+
+@pytest.mark.parametrize("names", [[""], ["Odyssey G80SD", "  "]])
+def test_answers_over_the_echo_refuse_a_blank_output(names: list[str]) -> None:
+    """A blank part is in every output's name: any output would count as measured."""
+    with pytest.raises(ValidationError, match="answer_over_echo_outputs"):
+        ConversationSettings(answer_over_echo_outputs=names)
 
 
 def test_microphone_names_say_the_headset_and_the_webcam() -> None:

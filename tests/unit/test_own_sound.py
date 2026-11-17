@@ -19,7 +19,7 @@ from claudio.audio.own_sound import OwnSound
 from claudio.audio.recorder import UtteranceRecorder
 from claudio.audio.vad import Endpointer
 from claudio.audio.watch import loudest_dbfs
-from claudio.config import NoiseSettings, VadSettings
+from claudio.config import ConversationSettings, NoiseSettings, VadSettings
 from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP, Decision, Kind
 from claudio.metrics import Interaction
 from claudio.router.matcher import Command, CommandMatcher
@@ -1304,7 +1304,8 @@ def at_dbfs(dbfs: float, n: int = 1) -> list[np.ndarray]:
 
 def barge_listener() -> BargeIn:
     """The listener over the reply as __main__.build_barge_in makes it with the shipped
-    [conversation]: START after 300 ms of voice, 550 ms of pre-roll. Whisper writes nothing."""
+    [conversation]: START after 300 ms of voice, 550 ms of pre-roll, the outputs whose echo
+    prova M measured. Whisper writes nothing."""
     settings = VadSettings(
         threshold=0.6,
         min_speech_ms=300,
@@ -1313,7 +1314,10 @@ def barge_listener() -> BargeIn:
         pre_roll_ms=550,
         max_utterance_s=1.45,
     )
-    return BargeIn(Endpointer(FakeVad(), settings), lambda audio: "")
+    measured = tuple(ConversationSettings().answer_over_echo_outputs)
+    return BargeIn(
+        Endpointer(FakeVad(), settings), lambda audio: "", answer_over_echo_outputs=measured
+    )
 
 
 def speaking(fake_vad, vad_settings, matcher: CommandMatcher, **kwargs) -> Assistant:
@@ -1525,12 +1529,20 @@ class HeardStt(EchoStt):
 
 
 def answering(
-    fake_vad, vad_settings, matcher, stt: EchoStt, deaf_frames: int, **kwargs
+    fake_vad,
+    vad_settings,
+    matcher,
+    stt: EchoStt,
+    deaf_frames: int,
+    output: str = MONITOR,
+    **kwargs,
 ) -> tuple[Assistant, HeldSpeaker, Recorder]:
-    """the user asks "chiudi la finestra" with the microphone boosted by GAIN_DB; the listener
-    over the reply measures the question's echo, and the answer window is deaf for
-    `deaf_frames` frames (160 ms still queued + its tail, at most 7)."""
+    """the user asks "chiudi la finestra" with the microphone boosted by GAIN_DB; the question
+    comes out of `output` (the monitor, measured in prova M), the listener over the reply
+    measures its echo, and the answer window is deaf for `deaf_frames` frames (160 ms still
+    queued + its tail, at most 7)."""
     speaker = HeldSpeaker()
+    speaker.output_name = output
     kwargs.setdefault("barge_in", barge_listener())
     assistant, _, rec = assistant_for(
         fake_vad,
@@ -1700,6 +1712,30 @@ async def test_without_the_echo_measured_nothing_deaf_is_kept(
     assert stt.heard == ["chiudi la finestra"]
     assert rec.closed == []
     assert "deaf_kept_ms" not in assistant.history[1]
+
+
+@pytest.mark.parametrize(
+    ("output", "kept"),
+    [(MONITOR, True), (HEADSET.upper(), True), ("Altoparlanti (Realtek(R) Audio)", False)],
+    ids=["monitor", "headset, any case", "an output never measured"],
+)
+async def test_the_deaf_voice_is_kept_only_on_an_output_prova_m_measured(
+    fake_vad, vad_settings, matcher, output: str, kept: bool
+) -> None:
+    """Ruling 17: on an output whose echo prova M never measured the floor proves nothing (its
+    echo may be louder): the deaf start keeps nothing, as before G5 D2, though the echo was
+    measured while the question played. The output is the one the question came out of, read
+    by part of its name in any case, as the answer tail by output."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
+    assistant, speaker, rec = answering(fake_vad, vad_settings, matcher, stt, len(deaf), output)
+    seen: list[bool] = []
+
+    await play(assistant, the_question_then(assistant, speaker, deaf, several(SILENCE, 50), seen))
+
+    assert seen == [True] * len(deaf) + [False]
+    assert rec.closed == ([7] if kept else [])
+    assert ("deaf_kept_ms" in assistant.history[1]) is kept
 
 
 async def test_the_conversation_window_keeps_its_own_way(fake_vad, vad_settings, matcher) -> None:

@@ -13,8 +13,10 @@ import pytest
 
 from claudio.app import Assistant, BargeIn, State
 from claudio.audio.player import resample
+from claudio.audio.reply_echo import BRIDGE_FRAMES
 from claudio.audio.vad import Endpointer
 from claudio.config import PROJECT_ROOT, load_settings
+from claudio.metrics import Interaction
 from claudio.safety.confirmation import ASK_LEVEL_2, ASK_LEVEL_3, LEVEL_CONFIRM, LEVEL_EXPLICIT
 from tests.conftest import FakeVad
 from tests.unit import test_app
@@ -796,6 +798,25 @@ def test_the_phrase_going_on_is_not_cut_to_the_deaf_frames() -> None:
     assert len(pa.deaf_before(replace(heard, started=False), deaf, 15, start_only=True)) == 12
 
 
+def test_the_voice_before_the_phrase_going_on_is_voice_lost() -> None:
+    """Ruling 20: before the phrase still going at the handover (START at frame 15, its pre-roll
+    from frame 9), since the listener last started over, the frames at or over
+    barge_in_min_dbfs (-42) are voice lost, ahead of what the kept stretch leaves out; quieter
+    ones are not. The boundary row, without the open voice, loses none of them."""
+    frames = [*tone(8, -50.0), *tone(1, -40.0), *tone(1, -45.0), *tone(2, -50.0), *tone(4, -10.0)]
+    heard = pa.heard_speaking(frames, 0.0, ears())
+    before = pa.deaf_before(heard, [], 0, start_only=False)
+
+    lost = pa.lost_before(heard, before, range(3, 7), 0.0, ears(), start_only=False)
+    boundary = pa.lost_before(
+        replace(heard, started=False), [], range(0), 0.0, ears(), start_only=True
+    )
+
+    assert all(a is b for a, b in zip(heard.before_going, frames[:9], strict=True))
+    assert all(a is b for a, b in zip(lost, [frames[8], *frames[9:12]], strict=True))
+    assert boundary == []
+
+
 def test_the_speaking_audio_runs_from_the_write_to_the_window() -> None:
     voice = take("yes", "s__0", "sì", "yes")
     opened = pa.first_frame(MONITOR_PLAYS[1].handed_at) * BLOCK
@@ -1011,6 +1032,134 @@ async def test_the_shipped_reply_echo_measures_the_simulations_echo(case: str) -
     assert assistant.reply_echo.floor() == expected
 
 
+# What the question's microphone heard, raw, then the answer window's deaf frames, and the gain:
+# T7's phrase still going at the handover goes before the deaf frames (Ruling 3).
+GOING_ON = {
+    "phrase with START going on": (
+        [*tone(10, -50.0), *tone(1, -45.0), *tone(6, -10.0)],
+        [*tone(2, -10.0), *tone(5, -50.0)],
+        0.0,
+    ),
+    "voice begun without START": (
+        [*tone(8, -50.0), *tone(2, -10.0)],
+        [*tone(3, -10.0), *tone(4, -50.0)],
+        0.0,
+    ),
+    "phrase cut at max_utterance going on": (
+        [*tone(10, -50.0), *tone(30, -10.0)],
+        tone(7, -50.0),
+        0.0,
+    ),
+    "nothing going on": (tone(10, -50.0), [*tone(2, -50.0), *tone(3, -10.0), *tone(2, -50.0)], 0.0),
+    "phrase over before the handover": (
+        [*tone(10, -50.0), *tone(6, -10.0), *tone(10, -60.0)],
+        [*tone(3, -10.0), *tone(4, -50.0)],
+        0.0,
+    ),
+    "a no before a pause under the floor": (
+        [*tone(8, -50.0), *tone(4, -10.0), *tone(2, -50.0), *tone(4, -10.0)],
+        tone(7, -50.0),
+        0.0,
+    ),
+    "with the gain": (
+        [*tone(10, -50.0), *tone(6, -18.0)],
+        [*tone(2, -18.0), *tone(5, -50.0)],
+        8.3,
+    ),
+    "too short to measure": ([*tone(1, -50.0), *tone(3, -10.0)], tone(5, -50.0), 0.0),
+    # Its pre-roll reaches back only to where the listener started over after the phrase.
+    "voice begun soon after a phrase": (
+        [*tone(10, -50.0), *tone(8, -10.0), *tone(5, -60.0), *tone(1, -38.0), *tone(2, -10.0)],
+        [*tone(2, -10.0), *tone(5, -50.0)],
+        0.0,
+    ),
+    "more deaf frames than kept": (tone(10, -50.0), [*tone(4, -10.0), *tone(11, -50.0)], 0.0),
+    # Ruling 20: before the phrase going on, since the listener last started over, the frames
+    # at or over barge_in_min_dbfs are voice lost; quieter ones are not.
+    "a no before the phrase going on": (
+        [*tone(8, -50.0), *tone(3, -40.0), *tone(2, -50.0), *tone(4, -10.0)],
+        tone(7, -50.0),
+        0.0,
+    ),
+    "noise under -42 before the phrase going on": (
+        [*tone(8, -50.0), *tone(3, -45.0), *tone(2, -50.0), *tone(4, -10.0)],
+        tone(7, -50.0),
+        0.0,
+    ),
+    "a no before a phrase after another": (
+        [*tone(10, -50.0), *tone(6, -10.0), *tone(5, -60.0), *tone(3, -38.0), *tone(4, -10.0)],
+        tone(5, -50.0),
+        0.0,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(GOING_ON))
+async def test_the_answer_window_keeps_the_simulations_frames(case: str) -> None:
+    """The closure re-reads prova M with the shipped code: the phrase still going when the
+    question is handed over goes before the answer window's deaf frames, and the window keeps
+    the same frames as judge_kept on the same frames (shipped floor and bridge) and counts the
+    same audio as lost before them."""
+    raw_speaking, raw_deaf, gain = GOING_ON[case]
+    speaking = [pa.frames_of(f, gain)[0] for f in raw_speaking]
+    deaf = [pa.frames_of(f, gain)[0] for f in raw_deaf]
+    settings = load_settings()
+    c = settings.conversation
+    heard = pa.heard_speaking(speaking, gain, ears())
+    before = pa.deaf_before(heard, deaf, len(deaf), start_only=False)
+    floor = pa.answer_floor(heard, c.answer_over_echo_db, ears())
+    levels = [pa.frame_dbfs(f) - gain for f in before]
+    stretch = range(0) if floor is None else pa.recent_stretch(levels, floor, BRIDGE_FRAMES)
+    lost = pa.lost_before(heard, before, stretch, gain, ears(), start_only=False)
+    barge = BargeIn(
+        Endpointer(FakeVad(), pa.barge_vad_settings(settings)),
+        lambda audio: "",
+        min_dbfs=c.barge_in_min_dbfs,
+        answer_over_echo_db=c.answer_over_echo_db,
+        answer_over_echo_outputs=tuple(c.answer_over_echo_outputs),
+    )
+    assistant = Assistant(
+        test_app.FakeWake(set()),
+        Endpointer(FakeVad(), settings.vad),
+        test_app.FakeStt(""),
+        test_app.FakeResponder(),
+        test_app.FakeSpeaker(),
+        clock=test_app.AudioClock(),
+        barge_in=barge,
+        input_gain_db=gain,
+    )
+    assistant._reset_barge_listener()  # as the reply's first sound does
+    assistant._set_state(State.SPEAKING)
+    kept: list[list[np.ndarray]] = []
+    shipped = assistant._deaf_voice_kept
+
+    def keeps(inter: Interaction) -> list[np.ndarray]:
+        kept.append(shipped(inter))
+        return kept[-1]
+
+    for frame in speaking:
+        await assistant.handle_frame(frame)
+    # The question came out of the monitor (prova M), as _sound_ended reads it at its end.
+    assistant._sound_output = "Odyssey G80SD (NVIDIA High Definition Audio) (Windows WASAPI)"
+    going = await assistant._going_at_handover()  # the question ends: its window
+    assistant._listen_for_answer(going=going)
+    assistant._deaf_voice_kept = keeps  # type: ignore[method-assign]
+    assistant.own_sound.own_for_answer = True
+    for frame in deaf:
+        assistant._on_listen(frame, own=True)
+    assistant.own_sound.own_for_answer = False
+    assistant._on_listen(np.zeros(BLOCK, dtype=np.int16))  # the first frame heard
+    await assistant.wait_idle()
+
+    assert len(kept) == 1
+    assert len(kept[0]) == len(stretch)
+    assert all(a is b for a, b in zip(kept[0], before[stretch.start : stretch.stop], strict=True))
+    shipped_lost = assistant._deaf_lost
+    if shipped_lost is None:
+        shipped_lost = assistant._deaf_audio()
+    assert np.array_equal(shipped_lost, pa.audio_of(lost))
+
+
 def test_the_barge_table_counts_start_open_voice_and_lost_heads() -> None:
     """Per output and kind: phrases with START, open voices, none; a head at or over -42 in the
     Endpointer's pre-roll with nothing going on is lost, counted by expected answer."""
@@ -1100,7 +1249,10 @@ def test_the_barge_settings_are_mains() -> None:
         pytest.skip("modello Silero assente")
     from claudio.__main__ import build_barge_in
 
-    assert pa.barge_vad_settings(settings) == build_barge_in(settings, None).endpointer.settings
+    barge = build_barge_in(settings, None)
+    assert pa.barge_vad_settings(settings) == barge.endpointer.settings
+    # Ruling 17: the outputs whose echo prova M measured reach the shipped listener.
+    assert barge.answer_over_echo_outputs == tuple(settings.conversation.answer_over_echo_outputs)
 
 
 def test_script_imports_no_action_or_brain() -> None:

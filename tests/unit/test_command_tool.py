@@ -656,8 +656,34 @@ def test_build_responder_wires_the_repeat_hook(tmp_path: Path) -> None:
     brain = responder.fallback.__self__  # type: ignore[union-attr]
     try:
         assert responder.fallback_repeats == brain.repeats_waiting
+        # G5 D2, T7: Claude's question as said, for an answer said over it (none waits yet).
+        assert responder.fallback_question is not None
+        assert responder.fallback_question() is None
     finally:
         brain.tools.close()
+
+
+async def test_claudes_question_waiting_is_the_one_it_said_with_its_level(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    """G5 D2, T7: an answer said over Claude's question is told by the sentence that asks it
+    and judged at its level; once answered no question waits."""
+    client = ScriptedClient(
+        ([], "tool_use", [use("close_window", window="chrome")]),
+        (["Fatto."], "end_turn", []),
+    )
+    b = acting_brain(pricing, client, tools)
+    r = routed(b, matcher, system)
+    r.fallback_question = lambda: b.question_waiting
+
+    said = await say(r, "chiudi chrome")
+    waiting = r.question_waiting
+    await say(r, "sì")
+
+    assert waiting is not None
+    asked, level = waiting
+    assert level == 2 and asked.endswith("Confermi?") and said.endswith(asked)
+    assert r.question_waiting is None and b.question_waiting is None
 
 
 async def test_the_row_keeps_the_name_cancel_and_claude_is_no_command(

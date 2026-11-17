@@ -12,13 +12,14 @@ import pytest
 
 from claudio.app import Assistant, BargeIn, State
 from claudio.audio.vad import Endpointer
-from claudio.config import VadSettings
+from claudio.config import ConversationSettings, VadSettings
 from claudio.router.matcher import CommandMatcher
 from tests.conftest import FakeVad
 from tests.unit.test_app import AudioClock, FakeWake
 from tests.unit.test_conversation import LongSpeaker, build
 from tests.unit.test_own_sound import (
     FRAME,
+    MONITOR,
     SILENCE,
     VOICE,
     EchoStt,
@@ -276,12 +277,22 @@ async def test_a_phrase_still_going_when_the_reply_ends_is_not_lost(
     assert speaker.beeps == ["wake"]  # no beep for the request that went on
 
 
+@pytest.mark.parametrize(
+    ("output", "window"),
+    [("", "barge_in"), (MONITOR, "follow_up")],
+    ids=["an output never measured", "the monitor (G5 D2, T7)"],
+)
 async def test_a_phrase_still_going_over_a_question_answers_it(
-    fake_vad, vad_settings, make_frames, matcher: CommandMatcher
+    fake_vad, vad_settings, make_frames, matcher: CommandMatcher, output: str, window: str
 ) -> None:
     """The reply ended on "Confermi?" with a phrase still being said over it: the phrase goes
-    on without the beep of a window for the answer, and the action stays armed for it."""
+    on without the beep of a window for the answer, and the action stays armed for it. On an
+    output whose echo prova M measured it goes before the answer window's deaf start (T7,
+    Ruling 16), and that window opens without its beep too (the user, T7 fix round 1)."""
     speaker = CueSpeaker()
+    speaker.output_name = output
+    barge = slicing_barge(vad_settings, lambda audio: "Claudio, sì.")
+    barge.answer_over_echo_outputs = tuple(ConversationSettings().answer_over_echo_outputs)
     assistant, _, rec, _ = build(
         fake_vad,
         vad_settings,
@@ -289,7 +300,7 @@ async def test_a_phrase_still_going_over_a_question_answers_it(
         ["chiudi la finestra", "Claudio, sì."],
         window_s=0.0,
         speaker=speaker,
-        barge_in=slicing_barge(vad_settings, lambda audio: "Claudio, sì."),
+        barge_in=barge,
     )
 
     def end_the_reply(n: int) -> None:
@@ -300,8 +311,9 @@ async def test_a_phrase_still_going_over_a_question_answers_it(
         assistant, make_frames, speaker, speech_ms=1600, on_frame=end_the_reply
     )
     assert speaker.spoken[0].endswith("Confermi?") and speaker.beeps == ["wake"]
-    assert assistant.history[0]["barge_in"] == "Claudio, sì."  # judged before its row is written
-    assert assistant.history[1]["wake_word"] == "barge_in"
+    if window == "barge_in":
+        assert assistant.history[0]["barge_in"] == "Claudio, sì."  # judged before its row
+    assert assistant.history[1]["wake_word"] == window
     assert assistant.history[1]["route"] == "confirmed" and rec.closed == [7]
 
 

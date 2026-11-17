@@ -452,17 +452,20 @@ class Speaking:
     started: bool  # in_progress had its barge-in START (else: a voice begun without one yet)
     phrases: int  # barge-in phrases with a START while the question played
     played_ms: int  # how long the question played: every frame, under a voice too (Ruling 6)
+    # Before in_progress, since the barge-in listener last started over (Ruling 20).
+    before_going: list[np.ndarray] = field(default_factory=list)
 
 
 def barge_phrases(
     frames: Sequence[np.ndarray], barge: Endpointer
-) -> tuple[list[range], range, bool]:
+) -> tuple[list[range], range, bool, int]:
     """The barge-in listener on `frames`, as _on_barge_frame joins its slices (a slice cut at
     max_utterance_s goes on as the same phrase until a pause, BARGE_RESTART_S without a new
     START, or BARGE_PHRASE_MAX_S of slices) and _restart_barge starts it over. Returns the
     phrases over, each from the first frame of its pre-roll (the Endpointer's own, in samples),
     and what is still going at the end (Ruling 3): the phrase with a START, else a voice begun
-    without one yet with the pre-roll before it; True when it had a START."""
+    without one yet with the pre-roll before it; True when it had a START; the sample the
+    listener last started over from."""
     rate = barge.sample_rate
     ring = rate * barge.settings.pre_roll_ms // 1000  # as Endpointer's RingBuffer
     barge.reset(timeout_s=WHILE_SPEAKING_S)
@@ -486,11 +489,11 @@ def barge_phrases(
             reset_at = read
             restart(barge)
     if start is not None:
-        return closed, range(start, len(frames)), True
+        return closed, range(start, len(frames)), True, reset_at
     if barge.speech_run_s > 0:  # a voice begun, its START not reached yet
         read = len(frames) * BLOCK - len(barge.leftover())
-        return closed, range(max(read - ring, reset_at) // BLOCK, len(frames)), False
-    return closed, range(0), False
+        return closed, range(max(read - ring, reset_at) // BLOCK, len(frames)), False, reset_at
+    return closed, range(0), False, reset_at
 
 
 def restart(barge: Endpointer) -> None:
@@ -512,12 +515,15 @@ def heard_speaking(frames: Sequence[np.ndarray], gain_db: float, ears: Ears) -> 
     """`frames`: heard while the question played, with the gain. The echo: their loudest 32 ms
     before the gain, the levels still waiting at the handover included, every barge-in phrase
     and what is still going left out with their pre-roll (T5, caso 13, Ruling 3)."""
-    closed, going, started = barge_phrases(frames, ears.barge)
+    closed, going, started, reset_at = barge_phrases(frames, ears.barge)
     out = {i for phrase in [*closed, going] for i in phrase}
     levels = [frame_dbfs(f) - gain_db for i, f in enumerate(frames) if i not in out]
     phrases = len(closed) + started
     played = ms(len(frames) * BLOCK)
-    return Speaking(max(levels, default=None), [frames[i] for i in going], started, phrases, played)
+    before = [frames[i] for i in range(reset_at // BLOCK, going.start)] if going else []
+    in_progress = [frames[i] for i in going]
+    echo = max(levels, default=None)
+    return Speaking(echo, in_progress, started, phrases, played, before)
 
 
 def deaf_before(
@@ -527,6 +533,25 @@ def deaf_before(
     (T7, `start_only`: only one with a START), then the last DEAF_FRAMES deaf frames."""
     going = heard.in_progress if heard.started or not start_only else []
     return [*going, *list(frames[:deaf])[-DEAF_FRAMES:]]
+
+
+def lost_before(
+    heard: Speaking,
+    before: Sequence[np.ndarray],
+    stretch: range,
+    gain_db: float,
+    ears: Ears,
+    start_only: bool,
+) -> list[np.ndarray]:
+    """The voice lost before the kept stretch of `before` (deaf_before), as deaf_answer
+    measures it: first the frames before the phrase going on, since the listener last started
+    over, at or over barge_in_min_dbfs before the gain (Ruling 20: «il no conta»), then what
+    the stretch leaves out of `before` (all of it when nothing is kept)."""
+    voice: list[np.ndarray] = []
+    if ears.barge_in is not None and (heard.started or not start_only):
+        floor = ears.barge_in.min_dbfs
+        voice = [f for f in heard.before_going if frame_dbfs(f) - gain_db >= floor]
+    return [*voice, *(before[: stretch.start] if stretch else before)]
 
 
 def answer_floor(heard: Speaking, margin_db: float, ears: Ears) -> float | None:
@@ -996,7 +1021,7 @@ def judge_kept(
     key = (id(case), deaf, len(before), stretch.start, stretch.stop)
     if key not in memo.outcomes:
         kept = before[stretch.start : stretch.stop]
-        lost = audio_of(before[: stretch.start] if stretch else before)
+        lost = audio_of(lost_before(heard, before, stretch, gain, ears, policy.start_only))
         memo.outcomes[key] = answer_outcome(
             frames, deaf, ears, stt, level=case.level, gain_db=gain, kept=(kept, lost)
         )

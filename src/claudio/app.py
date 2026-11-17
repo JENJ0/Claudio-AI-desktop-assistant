@@ -10,7 +10,7 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -62,6 +62,7 @@ from claudio.resume import (
     worth_resuming,
 )
 from claudio.router.normalizer import heard_wake_word, normalize, only_wake_words
+from claudio.safety.confirmation import Answer, parse_answer
 from claudio.stt.recovery import CommandRecovery
 from claudio.system import HIDDEN, OFF, ON, PAUSE, SystemControl
 from claudio.tts.sentence_splitter import joined_reply
@@ -103,6 +104,9 @@ BARGE_RESTART_S = 1.5
 # put before a phrase whose voice was already there when the window began to listen.
 DEAF_FRAMES = 12  # ~1 s of 80 ms frames
 DEAF_JOIN_S = 0.3
+# The phrase over a question still going when it ends goes before the answer window's deaf
+# frames (G5 D2, T7), up to this many 80 ms frames (BARGE_PHRASE_MAX_S): longer, its head is lost.
+GOING_FRAMES = 100
 
 
 class State(enum.StrEnum):
@@ -136,6 +140,9 @@ class BargeIn:
     # A voice over a question, or in its answer window's deaf start, counts only this many dB
     # over the question's echo measured while it played (ReplyEcho), and never under min_dbfs.
     answer_over_echo_db: float = 10.0
+    # Only when the question came out of one of these outputs (part of the name, any case):
+    # prova M measured their echo. Elsewhere such a voice is left as before G5 D2 (Ruling 17).
+    answer_over_echo_outputs: tuple[str, ...] = ()
     duck_volume: float = 0.3
     needs_name: bool = False
     echo_similarity: float = 70.0
@@ -164,6 +171,24 @@ class CutReply:
     handle: object | None = None  # Claude's turn that was cut: "Dicevo" completes its history
     dropped: bool = False  # its action was stopped: not resumed, the words would repeat the promise
     story: bool | None = None  # judged on the original reply once resumed; None: judge its text
+
+
+class Going(NamedTuple):
+    """The phrase over a question still going when the question ended (G5 D2, T7): its frames
+    from the first of its pre-roll, up to GOING_FRAMES, and how long its head that did not fit
+    lasted (ms): voice lost, as the deaf voice before an answer is. `before`: the frames before
+    it since the barge-in listener last started over (Ruling 20)."""
+
+    frames: list[np.ndarray]
+    lost_ms: int = 0
+    before: tuple[np.ndarray, ...] = ()
+
+
+def ends_question(piece: str, question: str) -> bool:
+    """`piece`, a piece of the reply, is the end of `question`: the sentence that asks it."""
+    said = normalize(piece, drop_fillers=False).split()
+    asked = normalize(question, drop_fillers=False).split()
+    return bool(said) and asked[-len(said) :] == said
 
 
 class Assistant:
@@ -278,10 +303,28 @@ class Assistant:
         self._candidates: list[str] | None = None  # the closed list's n-best, when it ran
         self._reading = ""  # Haiku's pre-call reading of a request no command matches
         self._barge_checking = False
-        # A phrase heard over the reply while Whisper was busy (audio, loudest dBFS).
+        # A phrase heard over the reply while Whisper was busy (audio, loudest dBFS), the piece
+        # of the reply that played when the first phrase in it began, and the request whose
+        # reply it was heard over.
         self._barge_pending: tuple[np.ndarray, float] | None = None
+        self._pending_piece = ""
+        self._pending_request: Interaction | None = None
         # The slices of a phrase still being said over the reply (audio, loudest dBFS).
         self._barge_slices: list[tuple[np.ndarray, float]] = []
+        # The barge-in listener since it started over: its last frames, the samples fed to it,
+        # where its last phrase ended and where the phrase going on begins (its pre-roll
+        # included), and the piece of the reply that played when that phrase began (T7).
+        self._barge_heard: deque[np.ndarray] = deque(maxlen=GOING_FRAMES)
+        self._barge_fed = 0
+        self._barge_reset_at = 0
+        self._phrase_from = 0
+        self._phrase_piece = ""
+        # The phrase over the question still going when it ended: before the answer window's
+        # deaf frames, how long its head that did not fit lasted (ms), and the frames heard
+        # before it since the listener last started over (Ruling 20).
+        self._going: list[np.ndarray] = []
+        self._going_lost_ms = 0
+        self._going_before: list[np.ndarray] = []
         # What the window heard while deaf, and what it was for this window (metrics).
         self._deaf: deque[np.ndarray] = deque(maxlen=DEAF_FRAMES)
         self._deaf_heard = np.zeros(0, dtype=np.float32)
@@ -419,6 +462,8 @@ class Assistant:
             self.barge_in.endpointer.reset(timeout_s=WHILE_SPEAKING_S)
             self._since_check.clear()
             self._barge_slices = []
+            self._barge_heard.clear()
+            self._barge_fed = self._barge_reset_at = 0
 
     def _on_idle_frame(self, frame: np.ndarray, own: bool) -> None:
         """The wake word listens: a clear detection wakes CLAUDIO, a weak one or a near miss
@@ -776,24 +821,44 @@ class Assistant:
             kept.append(frame.astype(np.float32) / 32768.0)
         return np.concatenate(kept[::-1]) if kept else np.zeros(0, dtype=np.float32)
 
+    def _voice_before(self, frames: list[np.ndarray]) -> list[np.ndarray]:
+        """Of the frames heard before the phrase over the question going on, those as loud as a
+        voice at the microphone (barge_in_min_dbfs, before the gain): a «no» that stopped before
+        «va bene» began, which never reaches the floor (it raised it), counts as voice lost
+        (Ruling 20, «il no conta»)."""
+        if self.barge_in is None:
+            return []
+        floor = self.barge_in.min_dbfs
+        return [f for f in frames if self._before_gain(loudest_dbfs(f)) >= floor]
+
     def _deaf_voice_kept(self, inter: Interaction) -> list[np.ndarray]:
         """The answer window's deaf frames to hear before its first frame heard (G5 D2): the
         most recent stretch clearly over the question's echo, before the gain (ReplyEcho), so
-        a voice that goes on and a «sì» that ended while deaf are heard whole. Only the deaf
-        audio before it is lost (deaf_answer). None without a measured echo (caso 6) or off
-        (caso 12)."""
-        floor = self.reply_echo.floor() if self.reply_echo is not None else None
-        if floor is None or not self._deaf or self.system.off:
+        a voice that goes on and a «sì» that ended while deaf are heard whole. Before the deaf
+        frames, the phrase over the question still going when it ended (T7). Only the audio
+        before the stretch is lost (deaf_answer), with the voice heard before that phrase
+        (Ruling 20). None without a measured echo (caso 6), on an output whose echo prova M
+        never measured (Ruling 17) or off (caso 12)."""
+        floor = self._answer_floor(self._sound_output)  # the question's, as its answer tail
+        going, self._going = self._going, []
+        heard_before, self._going_before = self._going_before, []
+        frames = [*going, *self._deaf]
+        if not frames or self.system.off:
             return []
-        frames = list(self._deaf)
-        levels = [self._before_gain(loudest_dbfs(frame)) for frame in frames]
-        stretch = recent_stretch(levels, floor, BRIDGE_FRAMES)
-        kept, lost = frames[stretch.start : stretch.stop], frames[: stretch.start]
+        stretch = range(0)
+        if floor is not None:
+            levels = [self._before_gain(loudest_dbfs(frame)) for frame in frames]
+            stretch = recent_stretch(levels, floor, BRIDGE_FRAMES)
+        kept = frames[stretch.start : stretch.stop]
+        lost = frames[: stretch.start] if stretch else frames
         kept_ms = round(sum(map(len, kept)) * 1000 / self.endpointer.sample_rate)
-        inter.info["deaf_kept_ms"], inter.info["deaf_floor_dbfs"] = kept_ms, round(floor, 1)
-        if kept:
+        if floor is not None:
+            inter.info["deaf_kept_ms"], inter.info["deaf_floor_dbfs"] = kept_ms, round(floor, 1)
+        if kept or going:  # else the deaf audio is all lost, as _deaf_audio() reads it
+            lost = [*self._voice_before(heard_before), *lost]
             audio = np.concatenate(lost) if lost else np.zeros(0, dtype=np.int16)
             self._deaf_lost = audio.astype(np.float32) / 32768.0
+        if kept:
             log.info(
                 "Tengo la risposta cominciata mentre non ascoltavo (%d ms, sopra %.0f dBFS)",
                 kept_ms,
@@ -977,7 +1042,11 @@ class Assistant:
         """The request's row, then what listens next. It also runs on a cancel. Nothing may wait
         between _finish and _listen_*: for that moment CLAUDIO looks IDLE to announce,
         handle_typed and close_when_idle."""
-        await self._judge_stranded()
+        going = Going([])
+        if follow_up and self._measured_output(self._sound_output):
+            going = await self._going_at_handover()
+        else:  # also a question on an output never measured: as before G5 D2 (Ruling 17)
+            await self._judge_stranded()
         route = self.responder.last_route
         if route and route is not route_before:  # else it never reached the router
             inter.info.update(route)
@@ -992,7 +1061,7 @@ class Assistant:
         if self._takeover is not None:
             self._listen_to_takeover()
         elif follow_up:
-            self._listen_for_answer()
+            self._listen_for_answer(going=going)
         elif self._keeps_conversation(outcome, inter):
             self._listen_for_answer(conversation=True)
 
@@ -1433,9 +1502,10 @@ class Assistant:
             return True
         return False
 
-    def _listen_for_answer(self, conversation: bool = False) -> None:
+    def _listen_for_answer(self, conversation: bool = False, going: Going | None = None) -> None:
         """Listen again at once, no wake word needed: the answer to the question just asked,
-        or (`conversation`) another request within conversation_s of the reply."""
+        or (`conversation`) another request within conversation_s of the reply. `going`: the
+        phrase over the question still going when it ended, heard before the deaf frames."""
         kind = CONVERSATION if conversation else FOLLOW_UP
         if kind == FOLLOW_UP:  # the output and tail the question's own end just set
             log.info(
@@ -1448,7 +1518,11 @@ class Assistant:
         )
         self._interaction.mark("wake")
         self._heard_on, self._heard_gain = self._microphone(), self._gain_db()
-        self._beep("wake")  # deaf until it and the reply before it are out of the room
+        going = going or Going([])
+        self._going, self._going_lost_ms = going.frames, going.lost_ms
+        self._going_before = list(going.before)
+        if not self._going:  # the answer already going on gets no beep over it (IT-1, T7)
+            self._beep("wake")  # deaf until it and the reply before it are out of the room
         self._listened = 0
         self._deaf.clear()
         self._deaf_heard = np.zeros(0, dtype=np.float32)
@@ -1463,20 +1537,27 @@ class Assistant:
             self._takeover[1].append(frame)
             return
         self._since_check.append(frame)
-        event = barge.endpointer.process(frame)
+        ep = barge.endpointer
+        event = ep.process(frame)
+        self._barge_heard.append(frame)
+        self._barge_fed += len(frame)
+        read = self._barge_fed - len(ep.leftover())  # the samples its VAD has read
         if self.state is State.SPEAKING and self.reply_echo is not None:
             # Before the phrase is judged and the listener starts over: its state for this frame.
-            phrase = barge.endpointer.started or bool(self._barge_slices)
-            self.reply_echo.heard(frame, self._gain_db(), barge.endpointer, phrase)
+            phrase = ep.started or bool(self._barge_slices)
+            self.reply_echo.heard(frame, self._gain_db(), ep, phrase)
         if event is EndpointEvent.START:
             if not self._barge_slices:  # a new phrase, not the rest of one
                 self._phrase_stop_only = self.state is State.TRANSCRIBING
+                self._phrase_from = read - len(ep.audio())
+                self._phrase_piece = self._piece_playing()
             self._on_barge_voice(barge)
         elif event is EndpointEvent.TIMEOUT:
-            self._restart_barge(barge.endpointer)
+            self._barge_reset_at = read
+            self._restart_barge(ep)
         elif event is EndpointEvent.END:
-            ep = barge.endpointer
             audio, dbfs, cut = ep.audio(), ep.stats()["speech_dbfs"], ep.cut
+            self._barge_reset_at = read
             self._restart_barge(ep)
             self._barge_slices.append((audio, dbfs))
             heard = sum(len(a) for a, _ in self._barge_slices)
@@ -1488,8 +1569,7 @@ class Assistant:
                     self._start_barge_check(audio, barge, dbfs, slice_only=True)
                 return
             self._judge_barge_phrase(barge)
-        elif self._barge_slices and not barge.endpointer.started:
-            ep = barge.endpointer
+        elif self._barge_slices and not ep.started:
             since_cut = len(ep.listened())
             if (
                 ep.quiet_s * 1000 >= ep.settings.end_silence_ms
@@ -1498,8 +1578,42 @@ class Assistant:
                 # After a slice the voice stopped (a pause, not a dip of the VAD), or never came
                 # back clearly: the phrase is over, with what was said since the cut.
                 self._barge_slices.append((self._since_cut(ep), ep.stats()["speech_dbfs"]))
+                self._barge_reset_at = read
                 self._restart_barge(ep)
                 self._judge_barge_phrase(barge)
+
+    def _piece_playing(self) -> str:
+        """The piece of the reply playing now ("": nothing plays)."""
+        played = self.speaker.played
+        return played[-1] if self.state is State.SPEAKING and played else ""
+
+    def _phrase_going(self, ep: Endpointer) -> Going:
+        """The phrase the barge-in listener has open now: the one with a START (its slices
+        too), else a voice begun without one yet, with the Endpointer's pre-roll before it
+        (Ruling 3), as scripts/prova_m_analisi.barge_phrases reads it. Its frames from the one
+        its first sample is in."""
+        read = self._barge_fed - len(ep.leftover())
+        if ep.started or self._barge_slices:
+            begin = self._phrase_from
+        elif ep.speech_run_s > 0:
+            pre_roll = ep.sample_rate * ep.settings.pre_roll_ms // 1000  # as its RingBuffer
+            begin = max(read - pre_roll, self._barge_reset_at)
+        else:
+            return Going([])
+        frames: list[np.ndarray] = []
+        before: list[np.ndarray] = []  # back to where the listener last started over
+        end = self._barge_fed  # where the frame looked at next ends
+        for frame in reversed(self._barge_heard):
+            if end > begin:
+                frames.append(frame)
+            elif end > self._barge_reset_at:
+                before.append(frame)
+            else:
+                break
+            end -= len(frame)
+        head = self._barge_fed - sum(map(len, frames)) - begin  # > 0: it did not fit
+        lost_ms = max(head, 0) * 1000 // ep.sample_rate
+        return Going(frames[::-1], lost_ms, tuple(before[::-1]))
 
     def _on_barge_voice(self, barge: BargeIn) -> None:
         """A voice starts over the reply: `barge.mode` says what to do before Whisper hears it."""
@@ -1543,6 +1657,34 @@ class Assistant:
         if rest.size:
             ep.process(rest)
 
+    async def _wait_for_checks(self) -> None:
+        """The reply ended: the checks of phrases heard earlier still running give their verdict
+        first, or a request said then is lost."""
+        running, waiting = set(self._checks), self._barge_pending is not None
+        if running:
+            await asyncio.wait(running)
+        if waiting and (chained := set(self._checks) - running):
+            # The phrase that waited behind them was fully said before the reply ended: its
+            # check too, and no more: a TV going on does not chain further.
+            await asyncio.wait(chained)
+
+    async def _going_at_handover(self) -> Going:
+        """The reply asked a question, whose answer window opens next (G5 D2, T7). The phrases
+        over it are judged first, as at any reply's end; the one still going is not judged
+        here: it goes before the window's deaf frames, once (caso 14)."""
+        barge = self.barge_in
+        if barge is None:
+            return Going([])
+        await self._wait_for_checks()
+        going = Going([]) if self._takeover is not None else self._phrase_going(barge.endpointer)
+        self._barge_slices = []
+        if going.frames:
+            log.info(
+                "Frase sopra la domanda ancora in corso: la sento con la risposta (%d ms)",
+                sum(map(len, going.frames)) * 1000 // barge.endpointer.sample_rate + going.lost_ms,
+            )
+        return going
+
     async def _judge_stranded(self) -> None:
         """The reply ended while a phrase over it was still being said: what was heard of it
         (slices only checked for "basta", a phrase not closed yet) is judged now, as at its
@@ -1551,15 +1693,7 @@ class Assistant:
         barge = self.barge_in
         if barge is None:
             return
-        running, waiting = set(self._checks), self._barge_pending is not None
-        if running:
-            # Checks of phrases heard earlier are still running: their verdict comes first, or
-            # a request said then is lost.
-            await asyncio.wait(running)
-        if waiting and (chained := set(self._checks) - running):
-            # The phrase that waited behind them was fully said before the reply ended: its
-            # check too, and no more: a TV going on does not chain further.
-            await asyncio.wait(chained)
+        await self._wait_for_checks()
         ep = barge.endpointer
         if self._takeover is not None or not (self._barge_slices or ep.started):
             self._barge_slices = []
@@ -1584,6 +1718,9 @@ class Assistant:
                 self._restart_barge(ep)
             else:
                 log.info("Sentito mentre parlo, non è per me: %r", self._kept(text))
+                # Kept like a phrase judged while the reply played (21:20:12 was not).
+                if text and (saved := self._save_rejected(audio, "barge_ignored")):
+                    log.info("Salvato in %s (%.0f dBFS)", saved, dbfs)
         except Exception:
             log.exception("Ascolto durante la risposta non riuscito")
 
@@ -1608,29 +1745,40 @@ class Assistant:
             prev = self._barge_pending
             if prev is not None:
                 audio, dbfs = np.concatenate((prev[0], audio)), max(prev[1], dbfs)
+            else:
+                self._pending_piece, self._pending_request = self._phrase_piece, self._interaction
             self._barge_pending = (audio, dbfs)
             return
-        self._start_barge_check(audio, barge, dbfs)
+        self._start_barge_check(audio, barge, dbfs, piece=self._phrase_piece)
 
     def _start_barge_check(
-        self, audio: np.ndarray, barge: BargeIn, dbfs: float, slice_only: bool = False
+        self,
+        audio: np.ndarray,
+        barge: BargeIn,
+        dbfs: float,
+        slice_only: bool = False,
+        piece: str = "",
     ) -> None:
         """`slice_only`: a piece of a phrase still being said, checked for "basta" alone;
         the frames heard meanwhile still belong to the phrase. A phrase heard while Whisper
-        works on the request is also checked for "basta" alone: it is not a new request."""
+        works on the request is also checked for "basta" alone: it is not a new request.
+        `piece`: the piece of the reply that played when the phrase began."""
         slice_only = slice_only or self._phrase_stop_only
         self._barge_checking = True
         if not slice_only:
             self._since_check.clear()
-        task = asyncio.create_task(self._check_barge_in(audio, barge, dbfs, slice_only))
+        task = asyncio.create_task(self._check_barge_in(audio, barge, dbfs, slice_only, piece))
         self._checks.add(task)
         task.add_done_callback(self._checks.discard)
 
     def _next_barge_check(self, barge: BargeIn) -> None:
-        """The phrase heard while Whisper was busy, if the reply is still being spoken."""
+        """The phrase heard while Whisper was busy, if the reply is still being spoken. Heard
+        over a request now over, it is stale (caso 14): it never starts with the new one."""
         pending, self._barge_pending = self._barge_pending, None
-        if pending is not None and self._hears_over_reply() and self._takeover is None:
-            self._start_barge_check(pending[0], barge, pending[1])
+        if pending is None or self._pending_request is not self._interaction:
+            return
+        if self._hears_over_reply() and self._takeover is None:
+            self._start_barge_check(pending[0], barge, pending[1], piece=self._pending_piece)
 
     def _sounds_like_echo(self, barge: BargeIn) -> bool:
         """The voice starting now is no louder than CLAUDIO's own echo already heard: with
@@ -1649,10 +1797,12 @@ class Assistant:
         barge: BargeIn,
         dbfs: float | None = None,
         slice_only: bool = False,
+        piece: str = "",
     ) -> None:
         """Whisper on what was heard while speaking: "basta" stops the reply, other words
         stop it and become the next request, noise or CLAUDIO's own echo change nothing.
         `slice_only`: a piece of a phrase that goes on, which only "basta" can stop."""
+        request = self._interaction  # the request whose reply it was heard over
         text = ""
         try:
             async with self._stt_lock:
@@ -1665,9 +1815,14 @@ class Assistant:
         if not self._hears_over_reply() or self._takeover is not None:
             self._barge_pending = None
             return  # the reply had already ended, or someone already took over
+        if self._interaction is not request:
+            # Heard over a reply now over, a question's answer window opened since (caso 14):
+            # stale, it answers nothing.
+            self._next_barge_check(barge)
+            return
         try:
             if not slice_only:
-                self._judge_barge_in(text, audio, dbfs)
+                self._judge_barge_in(text, audio, dbfs, piece)
             elif text and self.responder.is_stop(text):
                 # Only a slice that is just "basta": a stop word inside a longer phrase ("e
                 # basta") waits for the whole phrase, which may be a request.
@@ -1728,14 +1883,18 @@ class Assistant:
         log.info("Lista chiusa sopra la risposta: %r -> %r", self._kept(text), found)
         return found
 
-    def _judge_barge_in(self, text: str, audio: np.ndarray, dbfs: float | None) -> None:
+    def _judge_barge_in(
+        self, text: str, audio: np.ndarray, dbfs: float | None, piece: str = ""
+    ) -> None:
+        """`piece`: the piece of the reply that played when the phrase began."""
         if self._interaction is not None and dbfs is not None:
             self._interaction.info["barge_dbfs"] = round(dbfs, 1)
         if text and self.responder.is_stop(text):
             self._stop_reply(text)
         elif text and self.responder.is_resume(text):
             self._go_on_asked(audio, text)
-        elif self._is_talking_to_me(text):
+        elif self._answers_question(text, dbfs, piece) or self._is_talking_to_me(text):
+            # An answer over the question (T7) skips the check on its words: it is the echo's.
             self._take_over(audio, text)
         elif self._says_stop(text):
             self._stop_reply(text, with_echo=True)
@@ -1751,6 +1910,54 @@ class Assistant:
             if text and (saved := self._save_rejected(audio, "barge_ignored")):
                 log.info("Salvato in %s (%.0f dBFS)", saved, dbfs if dbfs is not None else 0)
             self.speaker.duck(None)
+
+    def _measured_output(self, output: str) -> bool:
+        """`output` (a name, "": unknown) is one prova M measured the question's echo on: part
+        of its name in BargeIn.answer_over_echo_outputs, any case (Ruling 17)."""
+        name = output.casefold()
+        outputs = self.barge_in.answer_over_echo_outputs if self.barge_in is not None else ()
+        return any(key.casefold() in name for key in outputs)
+
+    def _answer_floor(self, output: str) -> float | None:
+        """The level a voice over the question, or in its answer window's deaf start, must
+        reach before the gain (ReplyEcho), when it came out of `output`. None: no echo measured,
+        or measured on an output whose echo prova M never saw (it may be louder): that voice
+        is left as before G5 D2."""
+        if self.reply_echo is None or not self._measured_output(output):
+            return None
+        return self.reply_echo.floor()
+
+    def _output_playing(self) -> str:
+        """The output the reply is coming out of now ("": not known)."""
+        try:
+            return self.speaker.output_name
+        except Exception:  # unknown: as an output never measured
+            log.exception("Nome dell'uscita audio non disponibile")
+            return ""
+
+    def _answers_question(self, text: str, dbfs: float | None, piece: str) -> bool:
+        """A yes or a no to the question waiting, begun while its own sentence played and
+        clearly louder than its echo, before the gain (G5 D2, T7): its answer, whatever its
+        words share with the question ("Confermo." and "Confermi?"). Level 3 only with its
+        explicit words. Begun over the sentence before (caso 10), or on an output never
+        measured (Ruling 17), it is judged as before."""
+        question = self.responder.question_waiting
+        floor = self._answer_floor(self._output_playing())
+        if not text or question is None or floor is None or dbfs is None:
+            return False
+        asked, level = question
+        if not ends_question(piece, asked) or parse_answer(text, level) is Answer.UNCLEAR:
+            return False
+        level_dbfs = self._before_gain(dbfs)
+        if level_dbfs < floor:
+            return False
+        log.info(
+            "Risposta sopra la domanda: %r (%.0f dBFS prima del guadagno, soglia %.0f)",
+            self._kept(text),
+            level_dbfs,
+            floor,
+        )
+        return True
 
     def _go_on_asked(self, audio: np.ndarray, text: str) -> None:
         """ "continua" said over a reply (the user, 13/11): with an older reply still waiting, this
@@ -2050,9 +2257,11 @@ class Assistant:
 
     def _drop_deaf_when_switched(self, what: str) -> None:
         """Off or on again (voice or tray) inside a window's deaf start: its frames so far go
-        (caso 12). On again, they were heard while off: none reaches Whisper or a file."""
+        (caso 12). On again, they were heard while off: none reaches Whisper or a file. The
+        phrase over the question going on goes too: the question is over."""
         if what in (OFF, ON):
             self._deaf.clear()
+            self._going, self._going_before = [], []
 
     def _forget_rest_when_off(self, what: str) -> None:
         if what == OFF:
@@ -2135,10 +2344,7 @@ class Assistant:
 
     def _on_resume_audio(self) -> None:
         """The resumed reply can be cut again, like any other."""
-        if self.barge_in is not None:
-            self.barge_in.endpointer.reset(timeout_s=WHILE_SPEAKING_S)
-            self._since_check.clear()
-            self._barge_slices = []
+        self._reset_barge_listener()
         self._set_state(State.SPEAKING)
 
     async def _echoed(self, stream: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -2294,7 +2500,8 @@ class Assistant:
         wake word, had no deaf stretch. What the answer window kept of it is not lost."""
         if not self.responder.awaiting or info.get("wake_word") not in (CONVERSATION, FOLLOW_UP):
             return 0
-        return self._deaf_voice_ms(self._deaf_lost) or 0
+        # The head of a phrase over the question that did not fit (T7): voice lost too.
+        return (self._deaf_voice_ms(self._deaf_lost) or 0) + self._going_lost_ms
 
     def _deaf_audio(self) -> np.ndarray:
         """What the window heard while deaf (float32): taken when the phrase began, else the
