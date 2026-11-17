@@ -127,6 +127,12 @@ class Endpointer:
         """Before the phrase starts: how long the audio has been silence, without a break."""
         return self._quiet_run / self.sample_rate
 
+    @property
+    def speech_run_s(self) -> float:
+        """Before the phrase starts: how long the voice has gone on, without a break (a voice
+        begun, its START not reached yet)."""
+        return self._speech_run / self.sample_rate
+
     def leftover(self) -> np.ndarray:
         """The samples after the last full VAD window (float32): a phrase that ended mid-frame
         leaves them, and they belong to what comes next."""

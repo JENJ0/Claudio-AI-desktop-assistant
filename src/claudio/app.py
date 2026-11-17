@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from claudio.audio.own_sound import OwnSound
+from claudio.audio.reply_echo import ReplyEcho
 from claudio.audio.ring_buffer import RingBuffer
 from claudio.audio.vad import Endpointer, EndpointEvent
 from claudio.audio.vad import dbfs as level_dbfs
@@ -132,6 +133,9 @@ class BargeIn:
     transcribe: Callable[[np.ndarray], str]
     mode: str = "duck"
     min_dbfs: float = -42.0
+    # A voice over a question, or in its answer window's deaf start, counts only this many dB
+    # over the question's echo measured while it played (ReplyEcho), and never under min_dbfs.
+    answer_over_echo_db: float = 10.0
     duck_volume: float = 0.3
     needs_name: bool = False
     echo_similarity: float = 70.0
@@ -246,6 +250,11 @@ class Assistant:
         self.continue_s = continue_s
         self._continued: str | None = None  # the text of the phrase that is going on
         self.barge_in = barge_in  # None: the microphone is ignored while speaking
+        # The echo of the reply playing, measured by the listener over it. None: no listener,
+        # no echo measured.
+        self.reply_echo = (
+            ReplyEcho(barge_in.min_dbfs, barge_in.answer_over_echo_db) if barge_in else None
+        )
         # A detection scoring below this wakes CLAUDIO only if Whisper hears the name (the
         # second chance): a 0.34 on Claudio's own voice or the TV no longer beeps. 0: off.
         self.confirm_below = confirm_below
@@ -1423,6 +1432,10 @@ class Assistant:
             return
         self._since_check.append(frame)
         event = barge.endpointer.process(frame)
+        if self.state is State.SPEAKING and self.reply_echo is not None:
+            # Before the phrase is judged and the listener starts over: its state for this frame.
+            phrase = barge.endpointer.started or bool(self._barge_slices)
+            self.reply_echo.heard(frame, self._gain_db(), barge.endpointer, phrase)
         if event is EndpointEvent.START:
             if not self._barge_slices:  # a new phrase, not the rest of one
                 self._phrase_stop_only = self.state is State.TRANSCRIBING
@@ -1697,9 +1710,11 @@ class Assistant:
         else:
             if self._heard_echo and dbfs is not None:
                 # How loud the speakers come back, before the gain: quieter voices no longer
-                # lower the reply.
+                # lower the reply, and an answer to this reply must be louder than it.
                 echo = self._before_gain(dbfs)
                 self._echo_dbfs = max(self._echo_dbfs or echo, echo)
+                if self.reply_echo is not None:
+                    self.reply_echo.echo_phrase(echo)
             log.info("Sentito mentre parlo, non è per me: %r", self._kept(text))
             if text and (saved := self._save_rejected(audio, "barge_ignored")):
                 log.info("Salvato in %s (%.0f dBFS)", saved, dbfs if dbfs is not None else 0)
@@ -1922,6 +1937,8 @@ class Assistant:
             nonlocal sounding
             sounding = True
             self.own_sound.started()
+            if self.reply_echo is not None:
+                self.reply_echo.started()  # each reply's echo is its own
             on_first_audio()
 
         try:

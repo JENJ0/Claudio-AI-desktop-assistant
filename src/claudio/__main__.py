@@ -721,6 +721,7 @@ def build_barge_in(settings: Settings, transcriber: Any) -> BargeIn:
         lambda audio: transcriber.transcribe(audio, quick=True),
         mode=c.barge_in_mode,
         min_dbfs=c.barge_in_min_dbfs,
+        answer_over_echo_db=c.answer_over_echo_db,
         duck_volume=c.duck_volume,
         needs_name=c.barge_in_needs_name,
         echo_similarity=c.echo_similarity,

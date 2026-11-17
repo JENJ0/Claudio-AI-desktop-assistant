@@ -285,6 +285,10 @@ class ConversationSettings(BaseModel):
     # which AutoGain moves (30/10: 4.8-12.5 dB in 8 minutes): the user over the reply -22..-31,
     # the reply's echo -47 at most. -42 is the old -30 at the usual +12 dB.
     barge_in_min_dbfs: float = Field(-42.0, le=0)
+    # A voice over "Confermi?", or in the deaf start of the window for its answer, counts only
+    # this many dB over the question's echo measured while it played (before the gain), never
+    # under barge_in_min_dbfs. 10: prova M (17/11), see claudio.toml.
+    answer_over_echo_db: float = Field(10.0, ge=0, le=30)
     barge_in_vad: float = Field(0.6, gt=0, lt=1)  # speech probability needed (stricter than [vad])
     barge_in_min_speech_ms: int = Field(300, ge=0)  # voice this long before anything happens
     duck_volume: float = Field(0.3, ge=0, le=1)  # the reply's volume while Whisper checks

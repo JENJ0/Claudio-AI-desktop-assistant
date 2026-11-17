@@ -14,15 +14,16 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from claudio.app import DEAF_FRAMES, Assistant, State
+from claudio.app import DEAF_FRAMES, Assistant, BargeIn, State
 from claudio.audio.own_sound import OwnSound
 from claudio.audio.recorder import UtteranceRecorder
 from claudio.audio.vad import Endpointer
-from claudio.config import NoiseSettings
+from claudio.config import NoiseSettings, VadSettings
 from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP, Decision, Kind
 from claudio.metrics import Interaction
 from claudio.router.matcher import Command, CommandMatcher
 from claudio.tts.speaker import StreamingSpeaker
+from tests.conftest import FakeVad
 from tests.unit.test_actions import Recorder
 from tests.unit.test_app import (
     AudioClock,
@@ -157,10 +158,16 @@ class EchoStt:
 
 
 def assistant_for(
-    vad, vad_settings, matcher: CommandMatcher, stt: EchoStt, wake: FakeWake, **kwargs
+    vad,
+    vad_settings,
+    matcher: CommandMatcher,
+    stt: EchoStt,
+    wake: FakeWake,
+    speaker: FakeSpeaker | None = None,
+    **kwargs,
 ) -> tuple[Assistant, FakeSpeaker, Recorder]:
     rec = Recorder()
-    speaker = FakeSpeaker()
+    speaker = speaker or FakeSpeaker()
     speaker.queued = 0.16  # every sound still had 160 ms to come out when write() returned
     r = responder(matcher, rec)
     assistant = Assistant(
@@ -1281,3 +1288,194 @@ async def test_only_the_beep_s_echo_reaches_the_answer_window_on_the_monitor(
     beep_echo = float(np.abs(BEEP_TAIL).max()) / 32768
     assert stt.loudest_not_voice[-1] <= beep_echo + 1e-6  # nothing louder came with the yes
     assert rec.closed == []  # a level 3 action wants "confermo"
+
+
+# --- the reply's echo, measured while it plays (G5 D2, T5) ------------------------------
+
+
+def at_dbfs(dbfs: float, n: int = 1) -> list[np.ndarray]:
+    """`n` frames of a sine at `dbfs` RMS (whole periods in a 32 ms window: an exact level).
+    Under -23 dBFS FakeVad hears no voice in it."""
+    t = np.arange(FRAME) / 16000
+    wave = np.sqrt(2) * 10 ** (dbfs / 20) * 32768 * np.sin(2 * np.pi * 1000.0 * t)
+    return [np.round(wave).astype(np.int16)] * n
+
+
+def barge_listener() -> BargeIn:
+    """The listener over the reply as __main__.build_barge_in makes it with the shipped
+    [conversation]: START after 300 ms of voice, 550 ms of pre-roll. Whisper writes nothing."""
+    settings = VadSettings(
+        threshold=0.6,
+        min_speech_ms=300,
+        end_silence_ms=300,
+        long_end_silence_ms=0,
+        pre_roll_ms=550,
+        max_utterance_s=1.45,
+    )
+    return BargeIn(Endpointer(FakeVad(), settings), lambda audio: "")
+
+
+def speaking(fake_vad, vad_settings, matcher: CommandMatcher, **kwargs) -> Assistant:
+    """CLAUDIO with a reply that has just started to sound, the listener over it on."""
+    assistant, _, _ = assistant_for(
+        fake_vad,
+        vad_settings,
+        matcher,
+        EchoStt([], echo=""),
+        FakeWake(set()),
+        barge_in=barge_listener(),
+        **kwargs,
+    )
+    assistant._reset_barge_listener()  # as _on_first_audio does
+    assistant._set_state(State.SPEAKING)
+    return assistant
+
+
+async def hear(assistant: Assistant, frames: list[np.ndarray]) -> None:
+    for frame in frames:
+        await assistant.handle_frame(frame)
+
+
+def floor(assistant: Assistant) -> float | None:
+    assert assistant.reply_echo is not None
+    return assistant.reply_echo.floor()
+
+
+class HeldSpeaker(FakeSpeaker):
+    """A reply plays until the test has fed what the microphone heard meanwhile (`go`)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.go = asyncio.Event()
+
+    async def _during_sentence(self) -> None:
+        await self.go.wait()
+
+
+async def test_the_questions_echo_on_the_monitor_sets_the_floor(fake_vad, vad_settings) -> None:
+    """The question plays on the monitor, its echo at -44 dBFS with +6 dB of gain: -50 before
+    it. At the handover the floor is the echo + answer_over_echo_db (10), over
+    barge_in_min_dbfs (-42); the request said before the question sounded is not its echo."""
+    speaker = HeldSpeaker()
+    assistant, _, rec = assistant_for(
+        fake_vad,
+        vad_settings,
+        CommandMatcher([LEVEL_3]),
+        EchoStt(["cancella tutto"], echo=""),
+        FakeWake({3}),
+        speaker=speaker,
+        barge_in=barge_listener(),
+        input_gain_db=6.0,
+    )
+    floors: list[float | None] = []
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: assistant.state is State.SPEAKING):
+            yield f
+        for f in at_dbfs(-44.0, 10):
+            yield f
+        speaker.go.set()
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        floors.append(floor(assistant))
+        for f in several(SILENCE, 30):
+            yield f
+
+    await play(assistant, steps())
+    assert floors == [pytest.approx(-40.0, abs=0.1)]
+    assert rec.closed == []
+
+
+async def test_the_start_of_users_voice_never_raises_the_echo(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Caso 13: the echo at -50 dBFS, the user's soft first sound at -40 (no voice yet for the
+    VAD), then his voice. Its barge-in START comes after 300 ms of voice and the 550 ms before it
+    are its pre-roll, not the echo; the phrase itself is not the echo either."""
+    assistant = speaking(fake_vad, vad_settings, matcher)
+    assert assistant.barge_in is not None
+
+    await hear(assistant, [*at_dbfs(-50.0, 10), *at_dbfs(-40.0), *several(VOICE, 6)])
+    started, during = assistant.barge_in.endpointer.started, floor(assistant)
+    await hear(assistant, several(SILENCE, 10))  # the phrase ends and Whisper hears it
+    await assistant.wait_idle()
+
+    assert started
+    assert during == pytest.approx(-40.0, abs=0.1)  # -50 + 10, never -40 + 10
+    assert floor(assistant) == pytest.approx(-40.0, abs=0.1)
+
+
+async def test_a_reply_too_short_to_measure_has_no_floor(fake_vad, vad_settings, matcher) -> None:
+    """Ruling 6: 320 ms played, under REPLY_ECHO_MIN_MS (400): no floor. At 400 ms there is one,
+    and the frames under a voice begun without its START (240 ms: START wants 300) count for how
+    long the reply played; their levels, with the voice's 550 ms of pre-roll, are not the echo
+    (Ruling 3): none is left, the floor is barge_in_min_dbfs."""
+    assistant = speaking(fake_vad, vad_settings, matcher)
+
+    await hear(assistant, [*at_dbfs(-50.0, 2), *several(VOICE, 2)])
+    short = floor(assistant)
+    await hear(assistant, several(VOICE, 1))
+
+    assert short is None
+    assert floor(assistant) == -42.0
+
+
+async def test_the_levels_still_waiting_at_the_handover_are_the_echo(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Ruling 3: with no voice begun when the question is handed over, the last frames' levels
+    (still within the pre-roll a START would drop) count too."""
+    assistant = speaking(fake_vad, vad_settings, matcher)
+
+    await hear(assistant, [*at_dbfs(-50.0, 10), *at_dbfs(-30.0)])  # -30: no voice for FakeVad
+
+    assert floor(assistant) == pytest.approx(-20.0, abs=0.1)
+
+
+async def test_a_phrase_judged_the_replys_echo_raises_the_floor(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Whisper writes the reply's own words for a phrase heard over it: its level, before the
+    gain, is the echo too. A phrase that is not the echo leaves the floor alone."""
+    assistant = speaking(fake_vad, vad_settings, matcher, input_gain_db=6.0)
+    assistant._reply_parts = ["Chiudo il Blocco note. Confermi?"]
+    phrase = np.zeros(16000, dtype=np.float32)
+
+    await hear(assistant, at_dbfs(-54.0, 6))  # the echo, -60 before the gain
+    measured = floor(assistant)
+    assistant._judge_barge_in("boh", phrase, -18.0)
+    other = floor(assistant)
+    assistant._judge_barge_in("Confermi?", phrase, -18.0)  # -24 before the gain
+
+    assert (measured, other) == (-42.0, -42.0)
+    assert floor(assistant) == pytest.approx(-14.0)
+
+
+async def test_each_reply_measures_its_own_echo_only_while_it_sounds(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Nothing is measured while Whisper and Claude work, before the reply sounds; each reply
+    starts the measure over when its first sound plays: a loud reply before the question does
+    not raise the question's floor."""
+    assistant = speaking(fake_vad, vad_settings, matcher)
+    assistant._listen_while_thinking()
+    assistant._set_state(State.RESPONDING)
+
+    await hear(assistant, at_dbfs(-26.0, 10))  # the room while Claude thinks
+    thinking = floor(assistant)
+    assistant._set_state(State.SPEAKING)
+    await hear(assistant, at_dbfs(-26.0, 10))  # a loud reply's echo
+    loud = floor(assistant)
+
+    async def question() -> AsyncIterator[str]:
+        yield "Confermi?"
+
+    await assistant._speak_reply(question(), Interaction(clock=assistant.clock), lambda: None)
+    started = floor(assistant)
+    await hear(assistant, at_dbfs(-50.0, 5))
+
+    assert (thinking, started) == (None, None)
+    assert loud == pytest.approx(-16.0, abs=0.1)
+    assert floor(assistant) == pytest.approx(-40.0, abs=0.1)

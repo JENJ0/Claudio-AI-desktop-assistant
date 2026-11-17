@@ -6,14 +6,18 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from claudio.app import Assistant, BargeIn, State
 from claudio.audio.player import resample
+from claudio.audio.vad import Endpointer
 from claudio.config import PROJECT_ROOT, load_settings
 from claudio.safety.confirmation import ASK_LEVEL_2, ASK_LEVEL_3, LEVEL_CONFIRM, LEVEL_EXPLICIT
 from tests.conftest import FakeVad
+from tests.unit import test_app
 
 SCRIPTS = PROJECT_ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -937,6 +941,74 @@ def test_the_barge_listener_never_times_out_while_the_question_plays() -> None:
     heard = pa.heard_speaking(frames, 0.0, ears())
 
     assert len(heard.in_progress) == 7
+
+
+# What the question's microphone heard, raw, and the gain on it: the D2 cases above and more.
+SPEAKING_FRAMES = {
+    "soft start in the pre-roll": ([*tone(10, -50.0), *tone(1, -40.0), *tone(6, -10.0)], 8.3),
+    "8800 samples of pre-roll": (
+        [*tone(8, -50.0), *tone(1, -40.0), *tone(3, -50.0), *tone(6, -10.0)],
+        0.0,
+    ),
+    "voice begun without START": (
+        [*tone(6, -50.0), *tone(1, -40.0), *tone(3, -50.0), *tone(2, -10.0)],
+        0.0,
+    ),
+    "levels waiting at the handover": ([*tone(10, -50.0), *tone(1, -30.0)], 0.0),
+    "phrase cut at max_utterance": ([*tone(10, -50.0), *tone(30, -10.0)], 0.0),
+    # Cut at 1.45 s, then 112 ms more of voice (no new START) and the pause that closes it.
+    "voice ending just after a cut": ([*tone(10, -50.0), *tone(17, -10.0), *tone(10, -60.0)], 0.0),
+    "echo after a phrase": (
+        [*tone(10, -50.0), *tone(8, -10.0), *tone(10, -60.0), *tone(1, -36.0), *tone(9, -55.0)],
+        3.0,
+    ),
+    "voice begun soon after a phrase": (
+        [*tone(10, -50.0), *tone(8, -10.0), *tone(5, -60.0), *tone(1, -38.0), *tone(2, -10.0)],
+        0.0,
+    ),
+    "short voice over before the handover": (
+        [*tone(10, -50.0), *tone(2, -10.0), *tone(10, -50.0)],
+        0.0,
+    ),
+    "too short to measure": (tone(4, -50.0), 0.0),
+}
+
+
+@pytest.mark.parametrize("case", list(SPEAKING_FRAMES))
+async def test_the_shipped_reply_echo_measures_the_simulations_echo(case: str) -> None:
+    """The closure re-reads prova M with the shipped code: ReplyEcho, fed frame by frame by the
+    barge-in listener of a speaking Assistant, gives answer_floor on the same frames. No margin
+    and no floor under the echo, so the echo itself is compared."""
+    raw, gain = SPEAKING_FRAMES[case]
+    frames = [pa.frames_of(f, gain)[0] for f in raw]
+    flat = replace(ears(), barge_in=SimpleNamespace(min_dbfs=-120.0))
+    expected = pa.answer_floor(pa.heard_speaking(frames, gain, ears()), 0.0, flat)
+    settings = load_settings()
+    barge = BargeIn(
+        Endpointer(FakeVad(), pa.barge_vad_settings(settings)),
+        lambda audio: "",
+        min_dbfs=-120.0,
+        answer_over_echo_db=0.0,
+    )
+    assistant = Assistant(
+        test_app.FakeWake(set()),
+        Endpointer(FakeVad(), settings.vad),
+        test_app.FakeStt(""),
+        test_app.FakeResponder(),
+        test_app.FakeSpeaker(),
+        clock=test_app.AudioClock(),
+        barge_in=barge,
+        input_gain_db=gain,
+    )
+    assistant._reset_barge_listener()  # as the reply's first sound does
+    assistant._set_state(State.SPEAKING)
+
+    for frame in frames:
+        await assistant.handle_frame(frame)
+    await assistant.wait_idle()
+
+    assert assistant.reply_echo is not None
+    assert assistant.reply_echo.floor() == expected
 
 
 def test_the_barge_table_counts_start_open_voice_and_lost_heads() -> None:

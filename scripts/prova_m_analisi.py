@@ -500,8 +500,7 @@ def barge_phrases(
             restart(barge)
     if start is not None:
         return closed, range(start, len(frames)), True
-    # shortcut: _speech_run is private, read only here; T5/T7 need it public (a voice begun).
-    if barge._speech_run:
+    if barge.speech_run_s > 0:  # a voice begun, its START not reached yet
         read = len(frames) * BLOCK - len(barge.leftover())
         return closed, range(max(read - ring, reset_at) // BLOCK, len(frames)), False
     return closed, range(0), False
