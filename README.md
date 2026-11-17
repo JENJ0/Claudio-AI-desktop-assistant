@@ -317,6 +317,11 @@ them); when names tie, CLAUDIO uses WASAPI:
 CLAUDIO_AUDIO__INPUT_DEVICE=C270
 ```
 
+With `input_device = "auto"` CLAUDIO uses Windows' microphone and also keeps every other one open,
+in shared mode, only to read its level: Windows shows them as in use, and another app cannot open
+them in exclusive mode. Bluetooth "Hands-Free" microphones are never held open that way (it would
+switch the headphones to hands-free, mono and low quality); chosen in Windows, they work as usual.
+
 Without `OUTPUT_DEVICE` CLAUDIO speaks through whatever output Windows is using at that moment:
 if you switch it while CLAUDIO runs (headphones, monitor, speakers), the next sentence already
 plays there. A device plugged in after start-up needs a restart (CLAUDIO says so in the log).

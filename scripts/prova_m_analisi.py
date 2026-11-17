@@ -52,6 +52,7 @@ from claudio.audio.earcons import make_earcons
 from claudio.audio.own_sound import OwnSound
 from claudio.audio.player import resample
 from claudio.audio.vad import Endpointer, EndpointEvent, SileroVad, VoiceMeter, dbfs
+from claudio.audio.watch import loudest_dbfs as frame_dbfs  # one definition (Ruling 8)
 from claudio.config import (
     PROJECT_ROOT,
     ConversationSettings,
@@ -439,14 +440,6 @@ def shipped_tail_ms(c: ConversationSettings, output: str) -> int:
 
 
 # -- G5 D2: the deaf frames kept over the reply's echo -------------------------------------
-
-
-def frame_dbfs(frame: np.ndarray) -> float:
-    """An int16 frame's loudest 32 ms, as Assistant._loud_end reads it (its last window may
-    be shorter)."""
-    audio = frame.astype(np.float32) / 32768.0
-    windows = np.split(audio, range(VAD_WINDOW, len(audio), VAD_WINDOW))
-    return dbfs(max((float(np.dot(w, w)) / len(w) for w in windows if len(w)), default=0.0))
 
 
 def recent_stretch(levels: Sequence[float], floor: float, bridge: int) -> range:

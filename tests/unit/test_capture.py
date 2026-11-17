@@ -10,7 +10,7 @@ import types
 import numpy as np
 import pytest
 
-from claudio.audio import capture
+from claudio.audio import capture, watch
 
 
 class FakeSd(types.ModuleType):
@@ -23,6 +23,7 @@ class FakeSd(types.ModuleType):
         self.closed = 0
         self.devices: list[int | None] = []  # the device asked for by every stream
         self.values: tuple[int, ...] = (0, 1, 2)  # the frames a stream delivers as it opens
+        self.values_of: dict[int | None, tuple[int, ...]] = {}  # per device, instead of values
         self.silent = 0  # how many streams, after the failures, open and deliver nothing
         self.status: str | None = None  # told to the callback with every frame
         self.rescan_failures = 0  # how many re-scans fail
@@ -41,7 +42,7 @@ class FakeSd(types.ModuleType):
                 if sd.opened <= sd.failures or self.device in sd.bad_devices:
                     raise sd.PortAudioError("Error querying device -1")
                 if sd.opened > sd.failures + sd.silent:
-                    for i in sd.values:
+                    for i in sd.values_of.get(self.device, sd.values):
                         self.callback(np.full((4, 1), i, np.int16), 4, None, sd.status)
                 return self
 
@@ -72,6 +73,7 @@ def fake_sd(monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(capture, "describe_device", lambda index, kind: "Webcam C270")
         monkeypatch.setattr(capture, "stream_settings", lambda index: None)
         monkeypatch.setattr(capture, "RETRY_S", 0.0)
+        monkeypatch.setattr(watch, "candidate_inputs", lambda: [])  # no other microphone
         return sd
 
     return install

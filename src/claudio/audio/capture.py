@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
@@ -20,6 +21,7 @@ from claudio.audio.devices import (
     stream_settings,
 )
 from claudio.audio.level import soft_limit
+from claudio.audio.watch import MicrophoneWatch
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +74,8 @@ class AudioCapture:
         self.windows_default = (
             (windows_default or WindowsDefaultInput()) if follows_windows else None
         )
+        # "auto" only: the other microphones stay open for their level, all the time.
+        self.watch = MicrophoneWatch(sample_rate, block_size) if device == AUTO else None
         self._rescan_failures = 0  # _initialize failed this many times in a row
 
     def _windows_default(self) -> str | None:
@@ -96,6 +100,8 @@ class AudioCapture:
             if status:
                 log.debug("Stato audio in ingresso: %s", status)
             frame = indata[:, 0]
+            if self.watch is not None:
+                self.watch.record_in_use(frame)
             frame = apply_gain(frame, self.gain)
             loop.call_soon_threadsafe(put, frame)
 
@@ -108,7 +114,8 @@ class AudioCapture:
         spec = "" if self.device == AUTO else self.device  # "auto" starts from Windows' one
         return pick_device(spec, "input", opened_on)
 
-    def _announce(self, index: int | None) -> None:
+    def _announce(self, index: int | None) -> str:
+        """Tells who needs it which microphone opened; returns its describe_device() text."""
         description = describe_device(index, "input")
         if self.on_device is not None:
             self.on_device(microphone_key(description))  # may change the gain
@@ -119,6 +126,7 @@ class AudioCapture:
             description,
             f", guadagno +{20 * np.log10(self.gain):.0f} dB" if self.gain > 1 else "",
         )
+        return description
 
     async def frames(self) -> AsyncIterator[np.ndarray]:
         import sounddevice as sd
@@ -134,20 +142,28 @@ class AudioCapture:
             opened_on = self._windows_default()
             try:
                 index = self._pick_index(opened_on, portaudio_default)
-                with sd.InputStream(
-                    samplerate=self.sample_rate,
-                    blocksize=self.block_size,
-                    channels=1,
-                    dtype="int16",
-                    device=index,
-                    callback=callback,
-                    extra_settings=stream_settings(index),
+                # The watched microphones close with this block: before any re-scan or reopen.
+                with (
+                    contextlib.ExitStack() as watched,
+                    sd.InputStream(
+                        samplerate=self.sample_rate,
+                        blocksize=self.block_size,
+                        channels=1,
+                        dtype="int16",
+                        device=index,
+                        callback=callback,
+                        extra_settings=stream_settings(index),
+                    ),
                 ):
-                    self._announce(index)
+                    description = self._announce(index)
+                    if self.watch is not None:
+                        self.watch.open(watched, index, description)
                     checked = time.monotonic()
                     while True:
                         # No frame for 2 s means the device stopped delivering audio.
                         frame = await asyncio.wait_for(queue.get(), timeout=2.0)
+                        if self.watch is not None:
+                            self.watch.report_once()
                         if time.monotonic() - checked >= FOLLOW_S:
                             checked = time.monotonic()
                             now = self._windows_default()

@@ -684,6 +684,13 @@ def test_a_frame_level_is_its_loudest_32_ms_as_loud_end_reads_it() -> None:
     assert pa.frame_dbfs(tone(1, -33.0)[0]) == pytest.approx(-33.0, abs=0.1)
 
 
+def test_the_frame_level_is_the_one_the_microphone_watch_reads() -> None:
+    """One definition (Ruling 8): T3's thresholds were measured with this script's levels."""
+    from claudio.audio.watch import loudest_dbfs
+
+    assert pa.frame_dbfs is loudest_dbfs
+
+
 def test_the_kept_stretch_is_the_most_recent_one_over_the_floor() -> None:
     """Frames at or over the floor, back to a run under it longer than the bridge; a stretch
     over before the deaf part ends is kept too (a «sì» finished while deaf)."""
