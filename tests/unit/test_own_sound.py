@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +18,7 @@ from claudio.app import DEAF_FRAMES, Assistant, BargeIn, State
 from claudio.audio.own_sound import OwnSound
 from claudio.audio.recorder import UtteranceRecorder
 from claudio.audio.vad import Endpointer
+from claudio.audio.watch import loudest_dbfs
 from claudio.config import NoiseSettings, VadSettings
 from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP, Decision, Kind
 from claudio.metrics import Interaction
@@ -1479,3 +1480,241 @@ async def test_each_reply_measures_its_own_echo_only_while_it_sounds(
     assert (thinking, started) == (None, None)
     assert loud == pytest.approx(-16.0, abs=0.1)
     assert floor(assistant) == pytest.approx(-40.0, abs=0.1)
+
+
+# --- the answer window keeps the voice over the echo (G5 D2, T6) ----------------------------
+
+GAIN_DB = 20.0  # FakeVad hears a voice only over about -23 dBFS: the levels below are before it
+ECHO_DBFS = -50.0  # the question's echo, before the gain: the floor is -40 (+10, over -42)
+VOICE_DBFS = -30.0  # the user, before the gain (prova S: -22 to -46)
+PROFILE_21_20_01 = [-89.0, -34.0, -33.0, -46.0, -30.0, -33.0]  # «Confermo.», all of it deaf
+
+
+def raw(dbfs: float, n: int = 1) -> list[np.ndarray]:
+    """`n` frames at `dbfs` before the gain, as the boosted microphone gives them."""
+    return at_dbfs(dbfs + GAIN_DB, n)
+
+
+def levels_of(audio: np.ndarray) -> list[float]:
+    """Each 80 ms frame's loudest 32 ms before the gain (float audio, as Whisper gets it)."""
+    frames = np.round(audio * 32768).astype(np.int16)
+    return [loudest_dbfs(frames[i : i + FRAME]) - GAIN_DB for i in range(0, len(frames), FRAME)]
+
+
+def voiced(audio: np.ndarray) -> list[int]:
+    """The levels of the frames that are not silence, rounded."""
+    return [round(level) for level in levels_of(audio) if level > -100]
+
+
+def voice_by_level(audio: np.ndarray) -> int:
+    """Silero's stand-in: 80 ms of voice for each frame at or over -46 dBFS before the gain
+    (the softest voice of prova S), none for the echo."""
+    return 80 * sum(level >= -46.0 for level in levels_of(audio))
+
+
+class HeardStt(EchoStt):
+    """EchoStt that also keeps each phrase's audio."""
+
+    def __init__(self, texts: list[str]) -> None:
+        super().__init__(texts, echo="Confermi?")
+        self.audio: list[np.ndarray] = []
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        self.audio.append(audio)
+        return super().transcribe(audio)
+
+
+def answering(
+    fake_vad, vad_settings, matcher, stt: EchoStt, deaf_frames: int, **kwargs
+) -> tuple[Assistant, HeldSpeaker, Recorder]:
+    """the user asks "chiudi la finestra" with the microphone boosted by GAIN_DB; the listener
+    over the reply measures the question's echo, and the answer window is deaf for
+    `deaf_frames` frames (160 ms still queued + its tail, at most 7)."""
+    speaker = HeldSpeaker()
+    kwargs.setdefault("barge_in", barge_listener())
+    assistant, _, rec = assistant_for(
+        fake_vad,
+        vad_settings,
+        matcher,
+        stt,
+        FakeWake({3}),
+        speaker=speaker,
+        input_gain_db=GAIN_DB,
+        voice_meter=voice_by_level,
+        answer_echo_tail_ms=80 * deaf_frames - 160,
+        **kwargs,
+    )
+    assistant.intake.noise = NoiseSettings()
+    return assistant, speaker, rec
+
+
+async def the_question_then(
+    assistant: Assistant,
+    speaker: HeldSpeaker,
+    deaf: list[np.ndarray],
+    heard: list[np.ndarray],
+    seen: list[bool],
+    played: int = 10,
+    at_deaf: Mapping[int, Callable[[], object]] | None = None,
+) -> AsyncIterator[np.ndarray]:
+    """The request; the question plays for `played` frames with its echo at ECHO_DBFS; then the
+    answer window: `deaf`, then `heard`. `seen`: whether each deaf frame and the first one
+    heard were deaf. `at_deaf`: what to do before the deaf frame of that index."""
+    for f in several(SILENCE, 3) + several(VOICE, 10):
+        yield f
+    async for f in until(assistant, lambda: assistant.state is State.SPEAKING):
+        yield f
+    for f in raw(ECHO_DBFS, played):
+        yield f
+    speaker.go.set()
+    async for f in until(assistant, lambda: asked(assistant, speaker)):
+        yield f
+    for i, f in enumerate([*deaf, *heard]):
+        if at_deaf and i in at_deaf:
+            at_deaf[i]()
+        yield f
+        if i <= len(deaf):
+            seen.append(assistant.own_sound.own_for_answer)
+
+
+async def test_the_echo_in_the_deaf_start_stays_out_and_the_voice_is_kept(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Caso 6: the deaf start holds the question's echo at the level measured while it played,
+    then the user's "sì" begins. Only the voice goes to Whisper, with the rest heard after it; the
+    echo before it is not voice lost, and the yes runs (before T6: its head lost, deaf_answer)."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    deaf = [*raw(ECHO_DBFS, 3), *raw(VOICE_DBFS, 4)]
+    assistant, speaker, rec = answering(fake_vad, vad_settings, matcher, stt, len(deaf))
+    seen: list[bool] = []
+
+    heard = [*raw(VOICE_DBFS, 2), *several(SILENCE, 30)]
+    await play(assistant, the_question_then(assistant, speaker, deaf, heard, seen))
+
+    assert seen == [True] * len(deaf) + [False]
+    assert rec.closed == [7]
+    assert stt.heard == ["chiudi la finestra", "sì"]
+    assert voiced(stt.audio[1]) == [-30] * 6  # the 4 kept and the 2 heard, no echo
+    answer = assistant.history[1]
+    assert (answer["deaf_kept_ms"], answer["deaf_floor_dbfs"]) == (320, -40.0)
+
+
+async def test_the_hole_inside_the_word_of_21_20_01_keeps_it_whole(
+    fake_vad, vad_settings, matcher, caplog
+) -> None:
+    """Caso 7: the «Confermo.» of 16/11 21:20:01 was all in the deaf start, with 80 ms at -46
+    inside the word. The bridge keeps all of it, not only its last 160 ms."""
+    stt = HeardStt(["chiudi la finestra", "Confermo."])
+    deaf = [frame for level in PROFILE_21_20_01 for frame in raw(level)]
+    assistant, speaker, rec = answering(fake_vad, vad_settings, matcher, stt, len(deaf))
+    seen: list[bool] = []
+
+    with caplog.at_level(logging.INFO, logger="claudio.app"):
+        steps = the_question_then(assistant, speaker, deaf, several(SILENCE, 30), seen)
+        await play(assistant, steps)
+
+    assert seen == [True] * len(deaf) + [False]
+    assert voiced(stt.audio[1]) == [-34, -33, -46, -30, -33]
+    assert rec.closed == [7]
+    assert assistant.history[1]["deaf_kept_ms"] == 400
+    assert (
+        "Tengo la risposta cominciata mentre non ascoltavo (400 ms, sopra -40 dBFS)" in caplog.text
+    )
+
+
+async def test_a_yes_ended_while_deaf_runs(fake_vad, vad_settings, matcher, tmp_path) -> None:
+    """The whole «sì» fell in the deaf start, the echo of the beep after it: heard from its
+    kept frames, it runs. The .deaf.wav stays all the deaf audio; its note says what was
+    kept and over which floor."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
+    sink = UtteranceRecorder(tmp_path)
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), audio_sink=sink
+    )
+    seen: list[bool] = []
+
+    await play(assistant, the_question_then(assistant, speaker, deaf, several(SILENCE, 30), seen))
+
+    assert seen == [True] * len(deaf) + [False]
+    assert stt.heard == ["chiudi la finestra", "sì"]
+    assert voiced(stt.audio[1]) == [-30] * 3
+    assert rec.closed == [7]
+    answer = assistant.history[1]
+    assert (answer["deaf_kept_ms"], answer["deaf_floor_dbfs"]) == (240, -40.0)
+    note = note_of(tmp_path, answer["audio_file"])
+    assert (note["deaf_kept_ms"], note["deaf_floor_dbfs"]) == (240, -40.0)
+    deaf_wav, _ = sf.read(tmp_path / answer["audio_file"].replace(".wav", ".deaf.wav"))
+    assert voiced(deaf_wav.astype(np.float32))[-7:] == [-50, -30, -30, -30, -50, -50, -50]
+
+
+async def test_a_non_under_the_floor_is_lost_and_never_a_yes(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Caso 8: «non confermo» with the «non» under the floor (-45, over the echo): only
+    «confermo» is kept, the «non» stays lost voice and the answer is deaf_answer, asked again."""
+    stt = HeardStt(["chiudi la finestra", "Confermo."])
+    deaf = [*raw(ECHO_DBFS), *raw(-45.0, 2), *raw(VOICE_DBFS, 4)]
+    assistant, speaker, rec = answering(fake_vad, vad_settings, matcher, stt, len(deaf))
+    seen: list[bool] = []
+
+    heard = [*raw(VOICE_DBFS), *several(SILENCE, 30)]
+    await play(assistant, the_question_then(assistant, speaker, deaf, heard, seen))
+
+    assert seen == [True] * len(deaf) + [False]
+    assert voiced(stt.audio[1]) == [-30] * 5
+    assert rec.closed == []
+    answer = assistant.history[1]
+    assert (answer["intake"], answer["deaf_kept_ms"]) == ("deaf_answer", 320)
+    assert speaker.spoken[1] == "Non ho capito. Chiudi la finestra?"
+
+
+@pytest.mark.parametrize(
+    ("options", "played"),
+    [
+        pytest.param({"barge_in": None}, 10, id="no listener over the reply"),
+        pytest.param({}, 0, id="a question too short to measure"),
+    ],
+)
+async def test_without_the_echo_measured_nothing_deaf_is_kept(
+    fake_vad, vad_settings, matcher, options, played: int
+) -> None:
+    """Caso 6: no floor (no barge-in, or the question played under REPLY_ECHO_MIN_MS): the
+    deaf start keeps nothing, as before T6: a «sì» ended in it is lost."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
+    assistant, speaker, rec = answering(fake_vad, vad_settings, matcher, stt, len(deaf), **options)
+    seen: list[bool] = []
+    floors: list[float | None] = []
+
+    def at_window() -> None:
+        floors.append(None if assistant.reply_echo is None else assistant.reply_echo.floor())
+
+    steps = the_question_then(
+        assistant, speaker, deaf, several(SILENCE, 50), seen, played, {0: at_window}
+    )
+    await play(assistant, steps)
+
+    assert floors == [None]
+    assert seen == [True] * len(deaf) + [False]
+    assert stt.heard == ["chiudi la finestra"]
+    assert rec.closed == []
+    assert "deaf_kept_ms" not in assistant.history[1]
+
+
+async def test_the_conversation_window_keeps_its_own_way(fake_vad, vad_settings, matcher) -> None:
+    """Only the answer window keeps its deaf voice over the echo: in the conversation window a
+    phrase ended while deaf stays lost, as before (_join_deaf joins only a phrase going on)."""
+    stt = HeardStt(["apri chrome", "che ore sono"])
+    deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
+    assistant, speaker, _ = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), conversation_s=3.0
+    )
+    seen: list[bool] = []
+
+    await play(assistant, the_question_then(assistant, speaker, deaf, several(SILENCE, 50), seen))
+
+    assert seen == [True] * len(deaf) + [False]
+    assert assistant.history[1]["wake_word"] == CONVERSATION
+    assert stt.heard == ["apri chrome"]
+    assert "deaf_kept_ms" not in assistant.history[1]

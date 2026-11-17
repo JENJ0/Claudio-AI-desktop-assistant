@@ -15,10 +15,10 @@ from typing import Any
 import numpy as np
 
 from claudio.audio.own_sound import OwnSound
-from claudio.audio.reply_echo import ReplyEcho
+from claudio.audio.reply_echo import BRIDGE_FRAMES, ReplyEcho, recent_stretch
 from claudio.audio.ring_buffer import RingBuffer
 from claudio.audio.vad import Endpointer, EndpointEvent
-from claudio.audio.vad import dbfs as level_dbfs
+from claudio.audio.watch import loudest_dbfs
 from claudio.config import NoiseSettings
 from claudio.echo import echo_around_name, is_echo, recent_reply
 from claudio.intake import (
@@ -63,7 +63,7 @@ from claudio.resume import (
 )
 from claudio.router.normalizer import heard_wake_word, normalize, only_wake_words
 from claudio.stt.recovery import CommandRecovery
-from claudio.system import HIDDEN, OFF, PAUSE, SystemControl
+from claudio.system import HIDDEN, OFF, ON, PAUSE, SystemControl
 from claudio.tts.sentence_splitter import joined_reply
 from claudio.wakeword.verifier import clipped_name, unclear
 
@@ -285,6 +285,8 @@ class Assistant:
         # What the window heard while deaf, and what it was for this window (metrics).
         self._deaf: deque[np.ndarray] = deque(maxlen=DEAF_FRAMES)
         self._deaf_heard = np.zeros(0, dtype=np.float32)
+        # The answer window kept the end of its deaf start: what came before it (None: none).
+        self._deaf_lost: np.ndarray | None = None
         self._interrupted = False  # the reply being spoken was cut short by "basta"
         # A spoken request is being transcribed or answered and nothing has been said yet: the
         # microphone listens as it does over the reply. Typed requests and announcements never.
@@ -330,6 +332,7 @@ class Assistant:
         responder.can_resume = self._can_resume
         self.system.subscribe(self._forget_rest_when_off)  # also from the tray menu
         self.system.subscribe(self._end_questions_when_silenced)
+        self.system.subscribe(self._drop_deaf_when_switched)
         self._kept_after_empty = False  # the window already outlived one empty phrase
         self._listened = 0  # samples the window heard before its phrase began
         # Frames heard since the last phrase went to Whisper: if it was someone talking, they
@@ -694,6 +697,17 @@ class Assistant:
             if not self.endpointer.started:
                 self._deaf.append(frame)  # kept: the phrase may have begun in it
             return
+        frames = [frame]
+        if window == FOLLOW_UP and not self._listened:  # the first frame the window hears
+            frames = [*self._deaf_voice_kept(self._interaction), frame]
+        for heard in frames:
+            if self.state is not State.LISTENING:  # the phrase already ended
+                break
+            self._hear(heard)
+
+    def _hear(self, frame: np.ndarray) -> None:
+        """One frame the window listens to: the Endpointer, and what its event starts."""
+        assert self._interaction is not None
         if not self.endpointer.started:
             self._listened += len(frame)
         event = self.endpointer.process(frame)
@@ -731,8 +745,9 @@ class Assistant:
         the beep: echo_tail_ms goes mostly on the speakers' delay, 0.17-0.41 s on 30/10).
         When the voice was there as soon as the window listened, the loud end of the deaf
         frames is its start. Only a voice louder than CLAUDIO's echo can be: the reply's end
-        never goes to Whisper. Never in the window that answers "Confermi?": there a "sì"
-        lost to the deafness only leaves the action undone."""
+        never goes to Whisper. Never in the window that answers "Confermi?": that one keeps
+        its deaf voice before its first frame heard, over the question's echo
+        (_deaf_voice_kept)."""
         if not self._deaf:
             return
         frames = list(self._deaf)
@@ -756,19 +771,35 @@ class Assistant:
             floor = max(floor, self._echo_dbfs + ECHO_MARGIN_DB)
         kept: list[np.ndarray] = []
         for frame in reversed(frames):
-            audio = frame.astype(np.float32) / 32768.0
-            win = self.endpointer.vad.window_size
-            loudest = max(
-                (
-                    float(np.dot(w, w)) / len(w)
-                    for w in np.split(audio, range(win, len(audio), win))
-                ),
-                default=0.0,
-            )
-            if self._before_gain(level_dbfs(loudest)) < floor:
+            if self._before_gain(loudest_dbfs(frame)) < floor:
                 break
-            kept.append(audio)
+            kept.append(frame.astype(np.float32) / 32768.0)
         return np.concatenate(kept[::-1]) if kept else np.zeros(0, dtype=np.float32)
+
+    def _deaf_voice_kept(self, inter: Interaction) -> list[np.ndarray]:
+        """The answer window's deaf frames to hear before its first frame heard (G5 D2): the
+        most recent stretch clearly over the question's echo, before the gain (ReplyEcho), so
+        a voice that goes on and a «sì» that ended while deaf are heard whole. Only the deaf
+        audio before it is lost (deaf_answer). None without a measured echo (caso 6) or off
+        (caso 12)."""
+        floor = self.reply_echo.floor() if self.reply_echo is not None else None
+        if floor is None or not self._deaf or self.system.off:
+            return []
+        frames = list(self._deaf)
+        levels = [self._before_gain(loudest_dbfs(frame)) for frame in frames]
+        stretch = recent_stretch(levels, floor, BRIDGE_FRAMES)
+        kept, lost = frames[stretch.start : stretch.stop], frames[: stretch.start]
+        kept_ms = round(sum(map(len, kept)) * 1000 / self.endpointer.sample_rate)
+        inter.info["deaf_kept_ms"], inter.info["deaf_floor_dbfs"] = kept_ms, round(floor, 1)
+        if kept:
+            audio = np.concatenate(lost) if lost else np.zeros(0, dtype=np.int16)
+            self._deaf_lost = audio.astype(np.float32) / 32768.0
+            log.info(
+                "Tengo la risposta cominciata mentre non ascoltavo (%d ms, sopra %.0f dBFS)",
+                kept_ms,
+                floor,
+            )
+        return kept
 
     async def _handle_utterance(self, audio: np.ndarray) -> None:
         inter = self._interaction
@@ -1421,6 +1452,7 @@ class Assistant:
         self._listened = 0
         self._deaf.clear()
         self._deaf_heard = np.zeros(0, dtype=np.float32)
+        self._deaf_lost = None
         self._prewake = np.zeros(0, dtype=np.float32)
         self._recent.clear()
         self.endpointer.reset(timeout_s=self.conversation_s if conversation else None)
@@ -2016,6 +2048,12 @@ class Assistant:
         if what in (OFF, PAUSE):
             self.responder.cancel_pending()
 
+    def _drop_deaf_when_switched(self, what: str) -> None:
+        """Off or on again (voice or tray) inside a window's deaf start: its frames so far go
+        (caso 12). On again, they were heard while off: none reaches Whisper or a file."""
+        if what in (OFF, ON):
+            self._deaf.clear()
+
     def _forget_rest_when_off(self, what: str) -> None:
         if what == OFF:
             self._unsaid_rest = None
@@ -2198,7 +2236,7 @@ class Assistant:
     def _note_request_wav(self, inter: Interaction, deaf: np.ndarray) -> None:
         """Beside the request's WAV: Whisper's prompt and the gain it was captured with (read
         from inter.info: AutoGain has already moved on, for the next request), and the deaf
-        start of a window's phrase with its length."""
+        start of a window's phrase with its length, and what of it the answer window kept."""
         meta: dict[str, Any] = {
             "whisper_prompt": inter.whisper_prompt,
             "gain_db": inter.info.get("gain_db", self.input_gain_db),
@@ -2206,6 +2244,9 @@ class Assistant:
         deaf_ms = self._save_deaf(inter, deaf)
         if deaf_ms is not None:
             meta["deaf_ms"] = deaf_ms
+        for key in ("deaf_kept_ms", "deaf_floor_dbfs"):
+            if key in inter.info:
+                meta[key] = inter.info[key]
         self._note_wav(self.audio_sink, inter.info.get("audio_file"), **meta)
 
     def _save_deaf(self, inter: Interaction, deaf: np.ndarray) -> int | None:
@@ -2234,10 +2275,11 @@ class Assistant:
         except Exception:
             log.exception("Impossibile salvare la nota accanto al WAV %s", name)
 
-    def _deaf_voice_ms(self) -> int | None:
-        """How much voice the window's deaf start held (None: not measured). Only for windows
-        that opened deaf. Does not clear what was heard: `_measure_deaf` does, at the end."""
-        deaf = self._deaf_audio()
+    def _deaf_voice_ms(self, deaf: np.ndarray | None = None) -> int | None:
+        """How much voice the window's deaf start held, or `deaf` (None: not measured). Only
+        for windows that opened deaf. Does not clear what was heard: `_measure_deaf` does, at
+        the end."""
+        deaf = self._deaf_audio() if deaf is None else deaf
         if not deaf.size or self.voice_meter is None:
             return None
         try:
@@ -2249,10 +2291,10 @@ class Assistant:
     def _deaf_voice_before_answer(self, info: dict[str, Any]) -> int:
         """The voice lost while deaf before an answer in the window right after a question: its
         head may be missing ("no, aspetta" heard from "aspetta"). A later answer, through a new
-        wake word, had no deaf stretch."""
+        wake word, had no deaf stretch. What the answer window kept of it is not lost."""
         if not self.responder.awaiting or info.get("wake_word") not in (CONVERSATION, FOLLOW_UP):
             return 0
-        return self._deaf_voice_ms() or 0
+        return self._deaf_voice_ms(self._deaf_lost) or 0
 
     def _deaf_audio(self) -> np.ndarray:
         """What the window heard while deaf (float32): taken when the phrase began, else the
@@ -2268,6 +2310,7 @@ class Assistant:
         voice = self._deaf_voice_ms()
         self._deaf.clear()
         self._deaf_heard = np.zeros(0, dtype=np.float32)
+        self._deaf_lost = None
         if voice is not None:
             inter.info["deaf_speech_ms"] = voice
         return deaf

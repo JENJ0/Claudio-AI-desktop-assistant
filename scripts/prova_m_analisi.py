@@ -51,6 +51,7 @@ from claudio.audio.capture import apply_gain
 from claudio.audio.earcons import make_earcons
 from claudio.audio.own_sound import OwnSound
 from claudio.audio.player import resample
+from claudio.audio.reply_echo import recent_stretch  # one definition (Ruling 13)
 from claudio.audio.vad import Endpointer, EndpointEvent, SileroVad, VoiceMeter, dbfs
 from claudio.audio.watch import loudest_dbfs as frame_dbfs  # one definition (Ruling 8)
 from claudio.config import (
@@ -442,20 +443,6 @@ def shipped_tail_ms(c: ConversationSettings, output: str) -> int:
 # -- G5 D2: the deaf frames kept over the reply's echo -------------------------------------
 
 
-def recent_stretch(levels: Sequence[float], floor: float, bridge: int) -> range:
-    """The most recent stretch of frames at or over `floor`: back from the last one over it,
-    across runs of up to `bridge` frames under it (a short hole inside a word). Empty: none."""
-    over = [i for i, level in enumerate(levels) if level >= floor]
-    if not over:
-        return range(0)
-    start = over[-1]
-    for i in reversed(over[:-1]):
-        if start - i - 1 > bridge:
-            break
-        start = i
-    return range(start, over[-1] + 1)
-
-
 @dataclass(frozen=True)
 class Speaking:
     """The frames heard while the question played, as D2 reads them (T5, T7)."""
@@ -571,12 +558,11 @@ def audio_of(frames: Sequence[np.ndarray]) -> np.ndarray:
 def loud_end(deaf: list[np.ndarray], ears: Ears, gain_db: float, floor_dbfs: float) -> np.ndarray:
     """Assistant._loud_end on the deaf frames, with `floor_dbfs` (this turn's echo + margin,
     before the gain) for the echo heard over the reply.
-    shortcut: its four attributes on a stand-in, not a whole Assistant; upgrade if _loud_end
+    shortcut: its three attributes on a stand-in, not a whole Assistant; upgrade if _loud_end
     becomes a function of its own."""
     stand_in = SimpleNamespace(
         barge_in=ears.barge_in,
         _echo_dbfs=floor_dbfs - ECHO_MARGIN_DB,  # _loud_end adds its margin back
-        endpointer=ears.endpointer,
         _before_gain=lambda level: level - gain_db,
     )
     return Assistant._loud_end(cast(Assistant, stand_in), deaf)

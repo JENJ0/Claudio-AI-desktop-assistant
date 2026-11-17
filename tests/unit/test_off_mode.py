@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import soundfile as sf
 
 from claudio.app import Assistant, State
 from claudio.audio.recorder import UtteranceRecorder
@@ -47,6 +48,18 @@ from tests.unit.test_conversation import (
     talk,
 )
 from tests.unit.test_listening_it1 import CueSpeaker, say_over_the_reply, slicing_barge
+from tests.unit.test_own_sound import (
+    ECHO_DBFS,
+    SILENCE,
+    VOICE_DBFS,
+    HeardStt,
+    answering,
+    levels_of,
+    play,
+    raw,
+    several,
+    the_question_then,
+)
 
 # --- the words: Whisper's spellings of the same sounds ------------------------------------
 
@@ -1009,6 +1022,40 @@ async def test_the_turn_on_in_the_window_keeps_nothing_of_its_deaf_start(
         for row in assistant.history
         if row.get("audio_file") and row is not turn_on
     }
+
+
+@pytest.mark.parametrize("on_again", [True, False], ids=["off and on again", "off"])
+async def test_a_voice_heard_while_off_in_the_deaf_start_is_never_kept(
+    fake_vad, vad_settings, matcher, tmp_path: Path, on_again: bool
+) -> None:
+    """Caso 12 (G5 D2, T6): the tray switches Claudio off as the answer window opens, and on
+    again (or not) before it listens. A voice in the deaf start, over the question's echo, was
+    heard while off: it never reaches Whisper nor the .deaf.wav, and nothing is kept."""
+    stt = HeardStt(["chiudi la finestra", f"sì, {WORD}"])
+    deaf = [*raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 4)]
+    sink = UtteranceRecorder(tmp_path)
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), audio_sink=sink
+    )
+    system = assistant.system
+    switches = {0: lambda: system.apply("off")}
+    if on_again:
+        switches[5] = lambda: system.apply("on")  # two deaf frames heard while on after it
+    seen: list[bool] = []
+
+    steps = the_question_then(assistant, speaker, deaf, several(SILENCE, 50), seen, 10, switches)
+    await play(assistant, steps)
+
+    assert seen == [True] * len(deaf) + [False]
+    assert system.off is not on_again
+    assert stt.heard == ["chiudi la finestra"]
+    assert rec.closed == []
+    assert not assistant.history[1].get("deaf_kept_ms")
+    deaf_wavs = list(tmp_path.glob("*.deaf.wav"))
+    assert bool(deaf_wavs) is on_again  # off: nothing saved; on again: the frames heard on
+    for deaf_wav in deaf_wavs:
+        audio, _ = sf.read(deaf_wav, dtype="float32")
+        assert max(levels_of(audio)) < VOICE_DBFS - 10, deaf_wav.name  # the echo at most
 
 
 async def test_what_whisper_heard_before_the_tray_turned_claudio_on_does_not_stay(

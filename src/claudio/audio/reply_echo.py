@@ -5,6 +5,7 @@ clearly louder than that echo."""
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -14,6 +15,23 @@ from claudio.audio.watch import loudest_dbfs
 # A reply must have played this long for its echo to give a floor (Ruling 4 and 6: the 12
 # monitor questions of prova M).
 REPLY_ECHO_MIN_MS = 400
+# Frames (80 ms) under the floor a kept stretch goes across: the least that keeps whole the
+# «Confermo.» of 16/11 21:20:01, with one frame at -46 inside the word (T0, the user's card).
+BRIDGE_FRAMES = 1
+
+
+def recent_stretch(levels: Sequence[float], floor: float, bridge: int) -> range:
+    """The most recent stretch of frames at or over `floor`: back from the last one over it,
+    across runs of up to `bridge` frames under it (a short hole inside a word). Empty: none."""
+    over = [i for i, level in enumerate(levels) if level >= floor]
+    if not over:
+        return range(0)
+    start = over[-1]
+    for i in reversed(over[:-1]):
+        if start - i - 1 > bridge:
+            break
+        start = i
+    return range(start, over[-1] + 1)
 
 
 class ReplyEcho:
