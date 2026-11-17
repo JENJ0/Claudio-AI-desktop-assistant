@@ -91,6 +91,24 @@ def test_every_other_microphone_has_its_own_raw_levels(mics) -> None:
     assert in_use == [-120.0, -90.3, -84.3]  # the values 0, 1, 2 of the headset, before the gain
 
 
+def test_the_microphone_in_use_is_named_while_its_stream_is_open(mics) -> None:
+    """R1's log line names the microphone it leaves."""
+    mics()
+    mic = auto()
+    assert mic.watch is not None
+
+    async def named() -> str:
+        frames = mic.frames()
+        await frames.__anext__()
+        assert mic.watch is not None
+        name = mic.watch.in_use_name
+        await frames.aclose()
+        return name
+
+    assert asyncio.run(named()) == WINDOWS_MIC
+    assert mic.watch.in_use_name == ""
+
+
 @pytest.mark.parametrize(
     ("failures", "picked", "opened"),
     [(0, 1, [1, 15, 20]), (1, 1, [1, None, 15, 20]), (0, 3, [3, 15, 20])],

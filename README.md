@@ -321,6 +321,16 @@ With `input_device = "auto"` CLAUDIO uses Windows' microphone and also keeps eve
 in shared mode, only to read its level: Windows shows them as in use, and another app cannot open
 them in exclusive mode. Bluetooth "Hands-Free" microphones are never held open that way (it would
 switch the headphones to hands-free, mono and low quality); chosen in Windows, they work as usual.
+When the microphone in use stays silent (switched off or muted) for 2 s while another one hears
+someone speak, CLAUDIO moves to that one; it goes back to Windows' microphone once that one hears
+a voice again, 0.8 s after the phrase ends (going back mid-phrase would lose it). Both wait until
+CLAUDIO is idle. A microphone chosen in Windows is always followed.
+
+Known limit: CLAUDIO does not go back to Windows' microphone when it cannot watch it: a Bluetooth
+"Hands-Free" one, one with no WASAPI entry, or one whose WASAPI stream keeps failing (CLAUDIO
+then uses it through MME). It stays on the microphone it moved to until Windows changes
+microphone or that one fails. A microphone plugged in after the streams opened is watched only
+from the next reopen.
 
 Without `OUTPUT_DEVICE` CLAUDIO speaks through whatever output Windows is using at that moment:
 if you switch it while CLAUDIO runs (headphones, monitor, speakers), the next sentence already

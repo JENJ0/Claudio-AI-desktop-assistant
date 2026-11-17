@@ -53,6 +53,7 @@ class MicrophoneWatch:
         self.in_use: deque[Level] = deque(maxlen=self._maxlen)
         self.levels: dict[int, deque[Level]] = {}  # every other microphone, by device index
         self.names: dict[int, str] = {}
+        self.in_use_name = ""  # the microphone in use, while its stream is open
         self._opened_at = 0.0
         self._reported = True  # nothing open, nothing to tell
 
@@ -70,6 +71,7 @@ class MicrophoneWatch:
         import sounddevice as sd
 
         stack.callback(self._forget)  # runs last: once every stream here is closed
+        self.in_use_name = device_name(description)
         self._opened_at, self._reported = time.monotonic(), False
         try:
             candidates = candidate_inputs()
@@ -125,7 +127,7 @@ class MicrophoneWatch:
     def _forget(self) -> None:
         """The streams are closed: their levels go with them."""
         self.in_use.clear()
-        self.levels, self.names = {}, {}
+        self.levels, self.names, self.in_use_name = {}, {}, ""
         self._reported = True
 
 

@@ -439,6 +439,15 @@ def announce_after(ready: asyncio.Future[None], assistant: Any) -> Callable[[str
     return say
 
 
+def free_to_switch(assistant: Any) -> Callable[[], bool]:
+    """capture.may_switch: a switch of microphone waits for Claudio to be idle, and not checking
+    a wake word (still IDLE then). Off and paused are idle too: the switch is what lets him hear
+    "accenditi" again."""
+    from claudio.app import State
+
+    return lambda: assistant.state is State.IDLE and not assistant.checking_wake
+
+
 def build_base_synth(settings: Settings) -> tuple[Any, str]:
     from claudio.tts.speaker import PiperSynth, voice_path
 
@@ -904,6 +913,7 @@ async def run_assistant(
             settings.resolve(settings.data_dir) / "microphone_effects.json",
         )
         capture.on_device_name = effects.check
+    capture.may_switch = free_to_switch(assistant)
     run = asyncio.create_task(assistant.run(capture.frames()))
     closer = asyncio.create_task(close_when_idle(assistant, system, run))
     try:

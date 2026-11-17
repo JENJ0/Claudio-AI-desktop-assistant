@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from claudio.audio import capture, watch
+from claudio.audio.switching import Switch
 
 
 class FakeSd(types.ModuleType):
@@ -229,6 +230,150 @@ def test_auto_opens_the_windows_microphone_without_probing(fake_sd, monkeypatch)
     asyncio.run(take(1, mic))
     assert picked == [("", "Webcam C270")]
     assert sd.devices == [1]  # one stream only: nothing probed
+
+
+# -- input_device = "auto": a switch of microphone of its own (R1, R3) --
+
+HEADSET_NAME = "Microfono (Wireless Stereo Headset)"
+WEBCAM_NAME = "Microfono (Logi C270 HD WebCam)"
+
+
+class ScriptedChooser:
+    """MicrophoneChooser's place in frames(): one answer per frame, then no switch."""
+
+    def __init__(self, *switches: Switch | None) -> None:
+        self.switches = list(switches)
+        self.asked: list[tuple[int | None, bool]] = []  # (windows, free) at every frame
+        self.forgotten = 0
+
+    def choose(self, windows: int | None, free: bool) -> Switch | None:
+        self.asked.append((windows, free))
+        return self.switches.pop(0) if self.switches else None
+
+    def forget(self) -> None:
+        self.forgotten += 1
+
+
+TO_WEBCAM = Switch(15, WEBCAM_NAME, f"Passo al microfono {WEBCAM_NAME}: muto")
+BACK = Switch(None, HEADSET_NAME, f"Torno al microfono di Windows {HEADSET_NAME}: di nuovo vivo")
+
+
+def switching(
+    fake_sd, monkeypatch, *switches: Switch | None, windows: list[str] | None = None
+) -> tuple[FakeSd, capture.AudioCapture, ScriptedChooser, list[str]]:
+    """input_device = "auto" on the headset (Windows' one, index 1); `windows`: what Windows
+    says at every check, then "USB" (index 20)."""
+    sd = fake_sd(failures=0)
+    indexes = {"Cuffie": 1, "USB": 20}
+    monkeypatch.setattr(capture, "pick_device", lambda spec, kind, default=None: indexes[default])
+    if windows is not None:
+        monkeypatch.setattr(capture, "FOLLOW_S", 0.0)
+    names = iter(windows or [])
+    mic = capture.AudioCapture(
+        16000, 4, device="auto", windows_default=lambda: next(names, "USB" if windows else "Cuffie")
+    )
+    chooser = ScriptedChooser(*switches)
+    mic.chooser = chooser  # type: ignore[assignment]
+    told: list[str] = []
+    mic.on_switch = told.append
+    return sd, mic, chooser, told
+
+
+def test_a_mute_microphone_is_left_for_the_one_chosen_without_a_rescan(
+    fake_sd, monkeypatch, caplog
+) -> None:
+    """R1: the same device list (no re-scan: it can cost the player a sentence); the notice
+    hook hears the whole name once the new stream is open."""
+    sd, mic, chooser, told = switching(fake_sd, monkeypatch, TO_WEBCAM)
+    with caplog.at_level(logging.INFO, logger=capture.__name__):
+        frames = asyncio.run(take(3, mic))
+    assert [int(f[0]) for f in frames] == [1, 2, 0]  # the frame it was found on is dropped
+    assert sd.devices == [1, 15] and sd.rescans == 0
+    assert told == [WEBCAM_NAME]
+    assert chooser.asked[:2] == [(None, True), (1, True)]  # then away: Windows' one is 1
+    assert any(r.getMessage() == TO_WEBCAM.reason for r in caplog.records)
+
+
+def test_away_from_windows_microphone_it_is_watched_for_going_back(fake_sd, monkeypatch) -> None:
+    """What R3 reads: the index frames() names as Windows' one is a watched microphone."""
+    _, mic, chooser, _ = switching(fake_sd, monkeypatch, TO_WEBCAM)
+    monkeypatch.setattr(watch, "candidate_inputs", lambda: [1, 15, 20])
+    monkeypatch.setattr(watch, "describe_device", lambda index, kind: f"Mic {index} (WASAPI)")
+    monkeypatch.setattr(watch, "stream_settings", lambda index: None)
+    watched: list[list[int]] = []
+    choose = chooser.choose
+
+    def spy(windows: int | None, free: bool) -> Switch | None:
+        assert mic.watch is not None
+        watched.append(sorted(mic.watch.levels))
+        return choose(windows, free)
+
+    chooser.choose = spy  # type: ignore[method-assign]
+    asyncio.run(take(2, mic))
+    assert watched[:2] == [[15, 20], [1, 20]]  # on the headset; away on the webcam
+    assert chooser.asked[1] == (1, True)
+
+
+def test_back_to_windows_microphone_is_a_switch_too(fake_sd, monkeypatch) -> None:
+    """R3: Windows' microphone opened again by Windows' name, told like a switch."""
+    sd, mic, chooser, told = switching(fake_sd, monkeypatch, TO_WEBCAM, BACK)
+    asyncio.run(take(4, mic))
+    assert sd.devices == [1, 15, 1] and sd.rescans == 0
+    assert told == [WEBCAM_NAME, HEADSET_NAME]
+    assert chooser.asked[2] == (None, True)
+    assert chooser.forgotten == 3  # at every open: a switch waiting named the old streams
+
+
+def test_a_switch_waits_until_claudio_is_free(fake_sd, monkeypatch) -> None:
+    _, mic, chooser, _ = switching(fake_sd, monkeypatch)
+    mic.may_switch = lambda: False
+    asyncio.run(take(3, mic))
+    assert chooser.asked == [(None, False)] * 3
+
+
+def test_windows_changing_microphone_while_away_is_followed_without_a_notice(
+    fake_sd, monkeypatch
+) -> None:
+    """Case 3: Claudio left the headset for the webcam, then the user picks the USB microphone in
+    Windows: that one opens and is the new preference; he chose it, nothing is said."""
+    sd, mic, chooser, told = switching(
+        fake_sd, monkeypatch, TO_WEBCAM, windows=["Cuffie", "Cuffie", "Cuffie"]
+    )
+    asyncio.run(take(4, mic))
+    assert sd.devices == [1, 15, 20] and sd.rescans == 1
+    assert told == [WEBCAM_NAME]
+    assert chooser.asked[1:] == [(None, True)] * (len(chooser.asked) - 1)
+
+
+def test_a_chosen_microphone_that_fails_goes_back_to_windows_one(fake_sd, monkeypatch) -> None:
+    """Not a notice (it never opened), and not PortAudio's own default: Windows' WASAPI
+    microphone did not fail."""
+    sd, mic, chooser, told = switching(fake_sd, monkeypatch, TO_WEBCAM)
+    sd.bad_devices = {15}
+    asyncio.run(take(3, mic))
+    assert sd.devices == [1, 15, 1]
+    assert told == []
+    assert chooser.asked[1] == (None, True)
+
+
+def test_only_auto_switches_on_its_own() -> None:
+    assert capture.AudioCapture(16000, 4, device="").chooser is None
+    assert capture.AudioCapture(16000, 4, device="auto").chooser is not None
+
+
+def test_claudio_is_free_for_a_switch_only_when_idle() -> None:
+    """run_assistant's wiring of capture.may_switch; off and paused are idle too. Whisper
+    checking a wake word leaves the state IDLE: not free, the phrase is being listened to."""
+    from claudio.__main__ import free_to_switch
+    from claudio.app import State
+
+    assistant = types.SimpleNamespace(state=State.SPEAKING, checking_wake=False)
+    free = free_to_switch(assistant)
+    assert free() is False
+    assistant.state = State.IDLE
+    assert free() is True
+    assistant.checking_wake = True
+    assert free() is False
 
 
 # -- input_device = "auto": the microphones worth listening to --

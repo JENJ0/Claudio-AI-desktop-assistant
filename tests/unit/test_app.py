@@ -942,6 +942,24 @@ async def test_second_chance_never_wakes_a_busy_assistant(
     assert row["superseded"] is True and "audio_file" not in row and "rejected" not in row
 
 
+async def test_a_wake_word_check_in_progress_is_told_while_the_state_is_still_idle(
+    fake_vad, vad_settings, make_frames, tmp_path
+) -> None:
+    """capture.may_switch: no switch of microphone while Whisper listens to the phrase."""
+    gate = threading.Event()
+    check = SecondChance("il gatto dorme", gate=gate)
+    assistant, _ = with_second_chance(fake_vad, vad_settings, check, tmp_path)
+    assert not assistant.checking_wake
+    for frame in make_frames("silence", 2400):
+        assistant.clock.t += 0.08
+        await assistant.handle_frame(frame)
+        await asyncio.sleep(0)  # lets the second chance start (it waits on the gate)
+    assert assistant.state is State.IDLE and assistant.checking_wake
+    gate.set()
+    await assistant.wait_idle()
+    assert not assistant.checking_wake
+
+
 async def test_going_busy_counts_ahead_of_no_voice(
     fake_vad, vad_settings, make_frames, tmp_path
 ) -> None:

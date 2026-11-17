@@ -357,6 +357,12 @@ class Assistant:
             log.debug("Stato: %s -> %s", self.state, state)
             self.state = state
 
+    @property
+    def checking_wake(self) -> bool:
+        """Whisper is checking a wake word or a near miss: the state is still IDLE, but the
+        phrase is being listened to."""
+        return self._checking
+
     async def run(self, frames: AsyncIterator[np.ndarray]) -> None:
         log.info("Pronto: in ascolto della wake word")
         try:

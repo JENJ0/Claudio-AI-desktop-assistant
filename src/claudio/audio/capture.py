@@ -21,6 +21,7 @@ from claudio.audio.devices import (
     stream_settings,
 )
 from claudio.audio.level import soft_limit
+from claudio.audio.switching import MicrophoneChooser, Switch
 from claudio.audio.watch import MicrophoneWatch
 
 log = logging.getLogger(__name__)
@@ -74,8 +75,15 @@ class AudioCapture:
         self.windows_default = (
             (windows_default or WindowsDefaultInput()) if follows_windows else None
         )
-        # "auto" only: the other microphones stay open for their level, all the time.
+        # "auto" only: the other microphones stay open for their level, all the time, and
+        # decide when to leave the one in use (R1) and go back to Windows' one (R3).
         self.watch = MicrophoneWatch(sample_rate, block_size) if device == AUTO else None
+        self.chooser = MicrophoneChooser(self.watch) if self.watch is not None else None
+        # Whether Claudio is free for such a switch: run_assistant ties it to the idle state.
+        self.may_switch: Callable[[], bool] = lambda: True
+        # Told the whole name of the microphone such a switch opened (never Windows' own
+        # change): the notice. None: nobody needs it.
+        self.on_switch: Callable[[str], None] | None = None
         self._rescan_failures = 0  # _initialize failed this many times in a row
 
     def _windows_default(self) -> str | None:
@@ -128,6 +136,22 @@ class AudioCapture:
         )
         return description
 
+    def _opened(self, switch: Switch | None) -> None:
+        """After every open: a switch waiting named the old streams; R1's or R3's is told."""
+        if self.chooser is not None:
+            self.chooser.forget()
+        if switch is not None and self.on_switch is not None:
+            self.on_switch(switch.name)
+
+    def _switch(self, windows: int | None) -> Switch | None:
+        """R1 or R3 on this frame, once Claudio is free (logged); None: stay on this one."""
+        if self.chooser is None:
+            return None
+        switch = self.chooser.choose(windows, self.may_switch())
+        if switch is not None:
+            log.info("%s", switch.reason)
+        return switch
+
     async def frames(self) -> AsyncIterator[np.ndarray]:
         import sounddevice as sd
 
@@ -137,11 +161,15 @@ class AudioCapture:
         portaudio_default = False  # the WASAPI default failed once: use PortAudio's (MME)
         lost_at: float | None = None  # when the microphone went missing
         retries = 0
+        chosen: int | None = None  # the microphone R1 moved to; None: Windows' one
+        switch: Switch | None = None  # R1 or R3 found it: told once the new stream is open
         while True:
             index: int | None = None
             opened_on = self._windows_default()
             try:
-                index = self._pick_index(opened_on, portaudio_default)
+                index = self._pick_index(opened_on, portaudio_default) if chosen is None else chosen
+                # Away from Windows' microphone: R3 listens to it to go back.
+                windows = None if chosen is None else self._pick_index(opened_on, False)
                 # The watched microphones close with this block: before any re-scan or reopen.
                 with (
                     contextlib.ExitStack() as watched,
@@ -158,6 +186,8 @@ class AudioCapture:
                     description = self._announce(index)
                     if self.watch is not None:
                         self.watch.open(watched, index, description)
+                    self._opened(switch)
+                    switch = None
                     checked = time.monotonic()
                     while True:
                         # No frame for 2 s means the device stopped delivering audio.
@@ -170,6 +200,9 @@ class AudioCapture:
                             if now and now != opened_on:
                                 log.info("Microfono di Windows cambiato: %s", now)
                                 break  # the stream reopens on the new one
+                        switch = self._switch(windows)
+                        if switch is not None:
+                            break  # the stream reopens on the one chosen
                         if lost_at is not None:  # back only once audio flows again
                             log.info(
                                 "Microfono di nuovo disponibile dopo %.0f s",
@@ -177,7 +210,11 @@ class AudioCapture:
                             )
                             lost_at, retries = None, 0
                         yield frame
+                if switch is not None:  # no re-scan: it can cost the player a sentence
+                    chosen = switch.index
+                    continue
                 # Windows' microphone changed: re-scan, a just-plugged one is not listed yet.
+                chosen = None  # Windows' choice is the new preference (case 3)
                 portaudio_default = False
                 sd._terminate()
                 sd._initialize()
@@ -187,9 +224,11 @@ class AudioCapture:
                 if (
                     self.windows_default is not None
                     and index is not None
+                    and chosen is None  # Windows' WASAPI microphone failed, not one R1 chose
                     and isinstance(exc, sd.PortAudioError)
                 ):
                     portaudio_default = True
+                chosen = switch = None  # after an error, Windows' one: the indexes may change
                 await asyncio.sleep(RETRY_S)
                 # Re-scan devices so a re-plugged USB microphone is found again.
                 self._rescan(sd)
