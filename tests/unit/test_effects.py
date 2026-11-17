@@ -8,12 +8,13 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Awaitable
 from pathlib import Path
 
 import pytest
 
 from claudio.audio.effects import Effect, EffectsGuard, find_endpoint, spoken_name
-from claudio.system import SystemControl
+from claudio.system import OFF, ON, PAUSE, RESUME, SystemControl
 from tests.unit.test_app import FakeStt, build
 
 NS = "{6F64ADBF-8211-11E2-8C70-2C27D7F001FA}"
@@ -434,6 +435,129 @@ async def test_an_unreadable_state_file_starts_again(tmp_path, caplog, content) 
         await make_guard(tmp_path, FakeReader([Effect(NS, True)]), said).run(HEADSET)
     assert said == [TOLD_NS]
     assert any("illeggibile" in w for w in lines(caplog, logging.WARNING))
+
+
+# --- the notice of a switch Claudio made on his own (capture.on_switch) -----------------------
+
+NAMES = {"C270": "alla webcam", "Wireless Stereo Headset": "alle cuffie"}  # config.py's default
+
+
+def ready_now() -> asyncio.Future[None]:
+    ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    ready.set_result(None)  # "Sono pronto." said
+    return ready
+
+
+async def test_a_switch_is_said_with_the_microphone_spoken_name() -> None:
+    from claudio.__main__ import announce_after, switch_notice
+
+    assistant = Announcer()
+    notice = switch_notice(announce_after(ready_now(), assistant), assistant.system, NAMES)
+    notice(HEADSET)
+    await asyncio.sleep(0.02)
+    assert assistant.said == ["Passo alle cuffie."]
+
+
+@pytest.mark.parametrize(
+    ("full_name", "names", "target"),
+    [
+        (HEADSET, NAMES, "alle cuffie"),
+        (WEBCAM, NAMES, "alla webcam"),
+        ("Microfono (2- USB Audio Device)", NAMES, "al microfono USB Audio Device"),
+        (WEBCAM, {"c270 hd": "alla webcam"}, "alla webcam"),  # any case
+        # The first key in the table's order, not the first one in the name.
+        (HEADSET, {"Headset": "alle cuffie", "Wireless": "al wireless"}, "alle cuffie"),
+    ],
+)
+def test_a_microphone_is_named_by_the_table_first(full_name, names, target) -> None:
+    from claudio.__main__ import switch_target
+
+    assert switch_target(full_name, names) == target
+
+
+@pytest.mark.parametrize("silenced", ["off", "paused"])
+async def test_a_switch_while_off_or_paused_is_only_logged(
+    fake_vad, vad_settings, caplog, silenced
+) -> None:
+    """Not said, not even after "accenditi" or "svegliati" (Assistant.announce would wait)."""
+    from claudio.__main__ import announce_after, switch_notice
+
+    assistant, _, speaker, _ = build(fake_vad, vad_settings, FakeStt(), set())
+    notice = switch_notice(announce_after(ready_now(), assistant), assistant.system, NAMES)
+    setattr(assistant.system, silenced, True)
+    with caplog.at_level(logging.INFO):
+        notice(HEADSET)
+    setattr(assistant.system, silenced, False)
+    await asyncio.sleep(0.15)  # Assistant.announce looks every 50 ms
+    assert speaker.spoken == []
+    assert any("Passo alle cuffie." in line for line in lines(caplog, logging.INFO))
+
+
+async def test_two_switches_before_the_notice_say_only_the_last() -> None:
+    """Case 5: both wait for "Sono pronto."; the first named a microphone already left."""
+    from claudio.__main__ import announce_after, switch_notice
+
+    assistant = Announcer()
+    ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    notice = switch_notice(announce_after(ready, assistant), assistant.system, NAMES)
+    notice(WEBCAM)
+    await asyncio.sleep(0.02)
+    notice(HEADSET)
+    ready.set_result(None)
+    await asyncio.sleep(0.02)
+    assert assistant.said == ["Passo alle cuffie."]
+
+
+async def test_a_switch_while_off_drops_the_notice_still_waiting() -> None:
+    from claudio.__main__ import announce_after, switch_notice
+
+    assistant = Announcer()
+    ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    notice = switch_notice(announce_after(ready, assistant), assistant.system, NAMES)
+    notice(WEBCAM)  # waits for "Sono pronto."
+    await asyncio.sleep(0.02)
+    assistant.system.off = True
+    notice(HEADSET)
+    assistant.system.off = False
+    ready.set_result(None)
+    await asyncio.sleep(0.02)
+    assert assistant.said == []
+    assert not ready.cancelled()
+
+
+@pytest.mark.parametrize(("silence", "back"), [(OFF, ON), (PAUSE, RESUME)])
+async def test_a_notice_waiting_when_claudio_goes_off_or_paused_is_never_said(
+    fake_vad, vad_settings, silence, back
+) -> None:
+    """Switched while on, the notice waits for a reply to end; "spegniti" (or the pause) comes
+    first: not said after "accenditi" (or "svegliati") either."""
+    from claudio.__main__ import announce_after, switch_notice
+    from claudio.app import State
+
+    assistant, _, speaker, _ = build(fake_vad, vad_settings, FakeStt(), set())
+    notice = switch_notice(announce_after(ready_now(), assistant), assistant.system, NAMES)
+    assistant.state = State.SPEAKING  # a reply: the notice waits for it
+    notice(HEADSET)
+    await asyncio.sleep(0.1)
+    assistant.system.apply(silence)
+    assistant.state = State.IDLE
+    await asyncio.sleep(0.1)
+    assistant.system.apply(back)
+    await asyncio.sleep(0.15)  # Assistant.announce looks every 50 ms
+    assert speaker.spoken == []
+
+
+async def test_the_switch_notice_never_raises(caplog) -> None:
+    """It runs inside the capture's error handling: an exception there reads as a lost
+    microphone, and the stream would reopen over and over."""
+    from claudio.__main__ import switch_notice
+
+    def broken_say(text: str) -> Awaitable[bool]:
+        raise RuntimeError("voce rotta")
+
+    with caplog.at_level(logging.ERROR):
+        switch_notice(broken_say, SystemControl(), NAMES)(HEADSET)
+    assert len(lines(caplog, logging.ERROR)) == 1
 
 
 # --- the endpoint of the microphone PortAudio opened -----------------------------------------

@@ -439,6 +439,57 @@ def announce_after(ready: asyncio.Future[None], assistant: Any) -> Callable[[str
     return say
 
 
+SWITCH_NOTICE = "Passo {target}."
+
+
+def switch_target(full_name: str, names: dict[str, str]) -> str:
+    """How the notice names a microphone: the first key of `names` (in its order) found in its
+    Windows name, any case; otherwise "al microfono" and the device in it."""
+    from claudio.audio.effects import spoken_name
+
+    name = full_name.casefold()
+    return next(
+        (said for key, said in names.items() if key.casefold() in name),
+        f"al microfono {spoken_name(full_name)}",
+    )
+
+
+def switch_notice(
+    say: Callable[[str], Awaitable[bool]], system: SystemControl, names: dict[str, str]
+) -> Callable[[str], None]:
+    """capture.on_switch: says the microphone Claudio moved to on his own, with `say`
+    (announce_after). Off or paused at the switch: only the log, never later; going off or
+    paused drops the notice not said yet, and so does a newer switch. Never raises: it runs
+    inside the capture's error handling, where an exception reads as a lost microphone."""
+    from claudio.system import OFF, PAUSE
+
+    waiting: list[asyncio.Future[bool]] = []  # the last notice, referenced or it may be collected
+
+    def drop_when_silenced(what: str) -> None:
+        """Never said after "accenditi" or "svegliati"."""
+        if what not in (OFF, PAUSE) or not waiting:
+            return
+        if waiting.pop().cancel():  # False: said already
+            log.info("Avviso del cambio di microfono non detto: spento o in pausa")
+
+    system.subscribe(drop_when_silenced)
+
+    def notice(full_name: str) -> None:
+        try:
+            if waiting:
+                waiting.pop().cancel()  # it named a microphone already left
+            text = SWITCH_NOTICE.format(target=switch_target(full_name, names))
+            if system.off or system.paused:
+                log.info("Avviso non detto, spento o in pausa: %s", text)
+                return
+            log.info("Avviso a voce: %s", text)
+            waiting.append(asyncio.ensure_future(say(text)))  # a task on the running loop
+        except Exception:
+            log.exception("Avviso del cambio di microfono non riuscito")
+
+    return notice
+
+
 def free_to_switch(assistant: Any) -> Callable[[], bool]:
     """capture.may_switch: a switch of microphone waits for Claudio to be idle, and not checking
     a wake word (still IDLE then). Off and paused are idle too: the switch is what lets him hear
@@ -914,6 +965,9 @@ async def run_assistant(
         )
         capture.on_device_name = effects.check
     capture.may_switch = free_to_switch(assistant)
+    capture.on_switch = switch_notice(
+        announce_after(ready, assistant), system, settings.audio.microphone_names
+    )
     run = asyncio.create_task(assistant.run(capture.frames()))
     closer = asyncio.create_task(close_when_idle(assistant, system, run))
     try:

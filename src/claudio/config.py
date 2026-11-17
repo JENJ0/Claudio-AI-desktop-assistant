@@ -40,6 +40,19 @@ class AudioSettings(BaseModel):
     beep_volume: float = Field(0.25, ge=0, le=1)
     input_gain_db: float = Field(0.0, ge=0, le=30)  # digital boost (the start, with auto_gain)
     auto_gain: bool = True  # Claudio adjusts input_gain_db itself after every request
+    # How a switch of microphone made on his own is said ("Passo alle cuffie."): part of the
+    # microphone's Windows name = the words after "Passo". The first key found in the name (any
+    # case, in this order) wins; a microphone with none is "al microfono" and its name.
+    microphone_names: dict[str, str] = Field(
+        default_factory=lambda: {"C270": "alla webcam", "Wireless Stereo Headset": "alle cuffie"}
+    )
+
+    @field_validator("microphone_names")
+    @classmethod
+    def _microphone_names(cls, value: dict[str, str]) -> dict[str, str]:
+        if any(not name.strip() for name in value):
+            raise ValueError("microphone_names: un nome vuoto varrebbe per ogni microfono")
+        return value
 
     @property
     def block_size(self) -> int:

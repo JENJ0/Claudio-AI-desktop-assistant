@@ -3,7 +3,27 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from claudio.config import DEFAULT_CONFIG, ConfigError, PcSettings, Settings, load_settings
+from claudio.config import (
+    DEFAULT_CONFIG,
+    AudioSettings,
+    ConfigError,
+    PcSettings,
+    Settings,
+    load_settings,
+)
+
+
+def test_microphone_names_say_the_headset_and_the_webcam() -> None:
+    names = {"C270": "alla webcam", "Wireless Stereo Headset": "alle cuffie"}
+    assert AudioSettings().microphone_names == names
+    assert load_settings(DEFAULT_CONFIG).audio.microphone_names == names
+
+
+@pytest.mark.parametrize("key", ["", "  "])
+def test_microphone_names_refuse_a_blank_name(key: str) -> None:
+    """A blank part is in every microphone's name: every switch would be said the same."""
+    with pytest.raises(ValidationError, match="microphone_names"):
+        AudioSettings(microphone_names={key: "alle cuffie"})
 
 
 @pytest.mark.parametrize("names", [[""], ["notepad", "  "]])

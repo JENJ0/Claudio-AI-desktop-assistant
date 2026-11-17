@@ -18,6 +18,10 @@ output_sample_rate = 24000 # Kokoro; Piper (22050 Hz) is resampled
 beep_volume = 0.25
 input_gain_db = 0.0        # digital boost of the microphone, in dB (where auto_gain starts)
 auto_gain = true           # Claudio adjusts the boost itself after every request, per microphone
+# A switch of microphone made on his own ("auto") is said: "Passo alle cuffie.". Part of the
+# microphone's Windows name (any case; the first one found, in this order) = the words after
+# "Passo"; any other microphone: "Passo al microfono <its name>.".
+microphone_names = { "C270" = "alla webcam", "Wireless Stereo Headset" = "alle cuffie" }
 
 # Wake words: any of the models below wakes CLAUDIO, each with its own threshold.
 # "hey_claudio" is trained on the user's voice (scripts/wakeword/, models/wakeword/hey_claudio.onnx,

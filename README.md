@@ -325,6 +325,10 @@ When the microphone in use stays silent (switched off or muted) for 2 s while an
 someone speak, CLAUDIO moves to that one; it goes back to Windows' microphone once that one hears
 a voice again, 0.8 s after the phrase ends (going back mid-phrase would lose it). Both wait until
 CLAUDIO is idle. A microphone chosen in Windows is always followed.
+Every move of its own is said ("Passo alla webcam.", "Passo alle cuffie."), also the way back to
+Windows' microphone when the one it moved to fails; a move made while off or paused is only
+logged. `microphone_names` in `[audio]` says how a microphone is named (part of its Windows name =
+the words after "Passo"); any other is "Passo al microfono" and its name.
 
 Known limit: CLAUDIO does not go back to Windows' microphone when it cannot watch it: a Bluetooth
 "Hands-Free" one, one with no WASAPI entry, or one whose WASAPI stream keeps failing (CLAUDIO

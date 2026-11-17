@@ -356,6 +356,53 @@ def test_a_chosen_microphone_that_fails_goes_back_to_windows_one(fake_sd, monkey
     assert chooser.asked[1] == (None, True)
 
 
+def test_a_chosen_microphone_lost_in_use_is_told_going_back_to_windows_one(
+    fake_sd, monkeypatch
+) -> None:
+    """the user 17/11: the webcam R1 moved to is unplugged; back on Windows' microphone, said like
+    a switch once that one opens, even after more failed tries (a 2 s test: no frame for 2 s)."""
+    sd, mic, _, told = switching(fake_sd, monkeypatch, TO_WEBCAM)
+    sd.values_of[15] = ()  # the webcam opens, then nothing comes
+    names = {1: HEADSET_NAME, 15: WEBCAM_NAME}
+    monkeypatch.setattr(
+        capture, "describe_device", lambda index, kind: f"{names[index]} (Windows WASAPI)"
+    )
+    fails = [ValueError("nessun microfono")]
+
+    def pick(spec, kind, default=None):
+        if sd.devices == [1, 15] and fails:  # the first try to go back fails
+            raise fails.pop()
+        return 1
+
+    monkeypatch.setattr(capture, "pick_device", pick)
+    asyncio.run(take(3, mic))
+    assert sd.devices == [1, 15, 1]
+    assert told == [WEBCAM_NAME, HEADSET_NAME]
+
+
+def test_windows_own_microphone_failing_is_not_told(fake_sd, monkeypatch) -> None:
+    """Windows' microphone fails and opens again: nothing changed for the user."""
+    sd, mic, _, told = switching(fake_sd, monkeypatch)
+    sd.failures = 1
+    asyncio.run(take(1, mic))
+    assert sd.devices == [1, None]  # PortAudio's default after the WASAPI one failed
+    assert told == []
+
+
+async def test_a_switch_is_said_and_following_windows_is_not(fake_sd, monkeypatch) -> None:
+    """Case 3 at the voice: "Passo alla webcam." for R1; the user's change in Windows, nothing."""
+    from claudio.__main__ import announce_after, switch_notice
+    from tests.unit.test_effects import NAMES, Announcer, ready_now
+
+    sd, mic, _, _ = switching(fake_sd, monkeypatch, TO_WEBCAM, windows=["Cuffie"] * 3)
+    assistant = Announcer()
+    mic.on_switch = switch_notice(announce_after(ready_now(), assistant), assistant.system, NAMES)
+    await take(4, mic)
+    await asyncio.sleep(0.02)
+    assert sd.devices == [1, 15, 20]
+    assert assistant.said == ["Passo alla webcam."]
+
+
 def test_only_auto_switches_on_its_own() -> None:
     assert capture.AudioCapture(16000, 4, device="").chooser is None
     assert capture.AudioCapture(16000, 4, device="auto").chooser is not None
