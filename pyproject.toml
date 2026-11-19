@@ -73,6 +73,7 @@ default-groups = ["dev", "gpu"]  # without a GPU: uv sync --no-group gpu
 line-length = 100
 target-version = "py311"
 src = ["src", "tests", "scripts"]
+extend-exclude = ["piani"]  # private plans repo: .ignore keeps it searchable, so ruff would see it
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
