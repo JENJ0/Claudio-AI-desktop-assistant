@@ -8,7 +8,7 @@ import pytest
 from claudio.app import PREWAKE_S, WAKE_CHECK_S, Assistant, State
 from claudio.audio.vad import Endpointer
 from claudio.metrics import MetricsWriter
-from claudio.wakeword.verifier import clipped_name
+from claudio.wakeword.verifier import after_clipped_name, clipped_name
 from tests.unit.test_app import AudioClock, FakeSpeaker, FakeStt, SecondChance, run_frames
 from tests.unit.test_user_test_fixes import ClaudioWake, OnlyCommands, WeakWake
 
@@ -31,6 +31,25 @@ RATE = 16000
 )
 def test_clipped_name(text: str, clipped: bool) -> None:
     assert clipped_name(text) is clipped
+
+
+@pytest.mark.parametrize(
+    ("text", "clipped"),
+    [
+        ("La audio...", True),  # 19/11 15:52:04, claudio 0.50: a real name (S ter, clip 01)
+        ("La audio, apri Chrome.", True),
+        ("la radio", False),
+        ("La studio.", False),
+        ("l'aula", False),
+        ("Apri la audio", False),  # only at the start of the text
+    ],
+)
+def test_la_before_a_clipped_name(text: str, clipped: bool) -> None:
+    assert clipped_name(text) is clipped
+
+
+def test_the_words_after_la_audio() -> None:
+    assert after_clipped_name("La audio, apri Chrome.") == "apri chrome"
 
 
 def assistant_with(wake, heard: str, tmp_path, fake_vad, vad_settings):

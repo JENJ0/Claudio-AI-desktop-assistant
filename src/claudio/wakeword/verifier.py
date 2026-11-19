@@ -40,7 +40,13 @@ def unclear(text: str) -> bool:
 # What Whisper makes of a "Claudio" with a soft or cut "C" (the user's logs, 25-26/10): "l'audio",
 # "audio", "fraudio". Two edits away at most: "radio" and "studio" (three) are not the name.
 CLIPPED_MAX_EDITS = 2
-CLIPPED_LEAD = frozenset({"l", "e"})  # "l'audio", "e l'audio" (a fast "hey")
+CLIPPED_LEAD = frozenset(
+    {
+        "l",  # "l'audio"
+        "e",  # "e l'audio" (a fast "hey")
+        "la",  # 19/11 15:52:04, claudio 0.50: Whisper wrote "La audio..." for the name
+    }
+)
 
 
 def clipped_name(text: str) -> bool:
