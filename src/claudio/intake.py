@@ -252,8 +252,10 @@ class RequestFilter:
             return Decision(Kind.FALSE_WAKE, text, "name_not_heard")
         if self._is_answer(text, responder):  # "No, Claudio." is a no, not the name alone
             return self._answer(text, heard)
-        if only_wake_words(text) and not heard.relistened:
+        if only_wake_words(text) and self._relistens(text, heard, responder):
             return Decision(Kind.RELISTEN, text)
+        if only_wake_words(text) and self._false_wake(text, heard, responder):  # a lone "Ehi!"
+            return Decision(Kind.FALSE_WAKE, text, "name_not_heard")
         if not text or only_wake_words(text):
             return Decision(Kind.EMPTY, text)
         if self._false_wake(text, heard, responder):
@@ -276,6 +278,13 @@ class RequestFilter:
     @staticmethod
     def _is_answer(text: str, responder: Responder) -> bool:
         return responder.awaiting and parse_answer(text) is not Answer.UNCLEAR
+
+    @staticmethod
+    def _relistens(text: str, heard: Heard, responder: Responder) -> bool:
+        """Only the wake word: the request is still to come, listened for once. A lone greeting
+        is not the name (18/11 21:54:05: hey_claudio 0.69 on "Ehi!", and the phrase after it
+        went to Claude): it listens again only while a question is open."""
+        return not heard.relistened and (heard_wake_word(text) or responder.awaiting)
 
     def is_request(self, text: str, responder: Responder) -> bool:
         """Heard in the conversation window: a command, or (with Claude) a phrase that sounds

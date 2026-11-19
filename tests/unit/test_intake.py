@@ -249,6 +249,33 @@ def test_no_with_the_name_is_unchanged_without_an_open_question() -> None:
     assert decide("Ok Claudio.").kind is Kind.RELISTEN
 
 
+@pytest.mark.parametrize("text", ["Ehi!", "Ehi."])
+def test_a_lone_greeting_on_a_wake_is_a_false_wake(text: str) -> None:
+    f = RequestFilter(verify_wake=True)  # as shipped: only a checked wake is a false one
+    decision = decide(text, f=f)  # 18/11 21:54:05: hey_claudio 0.69 on "Ehi!"
+    assert decision.kind is Kind.FALSE_WAKE and decision.reason == "name_not_heard"
+
+
+def test_a_lone_greeting_in_the_conversation_window_is_empty() -> None:
+    f = RequestFilter(verify_wake=True)
+    assert decide("Ehi!", f=f, wake_word=CONVERSATION).kind is Kind.EMPTY
+
+
+def test_a_lone_greeting_after_whisper_heard_the_name_is_empty() -> None:
+    f = RequestFilter(verify_wake=True)
+    assert decide("Ehi.", f=f, second_chance=True).kind is Kind.EMPTY
+
+
+def test_a_greeting_with_the_name_still_listens_again() -> None:
+    assert decide("Ehi Claudio.").kind is Kind.RELISTEN
+
+
+def test_a_lone_greeting_while_a_question_is_open_is_unchanged() -> None:
+    responder = Commands()
+    responder.awaiting = True
+    assert decide("Ehi.", responder).kind is Kind.RELISTEN
+
+
 def test_an_answer_is_never_noise() -> None:
     responder = Commands()
     responder.awaiting = True

@@ -1069,6 +1069,28 @@ async def test_only_the_wake_word_listens_again(fake_vad, vad_settings, make_fra
     assert assistant.state is State.IDLE and wake.resets == 1
 
 
+async def test_a_lone_greeting_does_not_listen_again(fake_vad, vad_settings, make_frames) -> None:
+    # 18/11 21:54:05: hey_claudio 0.69 on "Ehi!", and the phrase after it, without the name,
+    # went to Claude
+    stt = FakeStt(text=["Ehi!", "Non mi ha tolto le cose in tempo."], delay=0.2)
+    assistant, _, speaker, _ = build(fake_vad, vad_settings, stt, {1})
+    responder = LiteralResponder()  # "Ehi!" is no command: the wake is checked for the name
+    assistant.responder = responder
+    assistant.intake.verify_wake = True  # as shipped: only a checked wake is a false one
+    frames = (
+        make_frames("silence", 80)
+        + make_frames("speech", 400)
+        + make_frames("silence", 480)  # end of the first phrase
+        + make_frames("speech", 800)  # the phrase after it, said during the transcription
+        + make_frames("silence", 800)
+    )
+    await run_frames(assistant, frames)
+    assert responder.seen == [] and speaker.spoken == []
+    (row,) = assistant.history
+    assert row["outcome"] == "false_wake"
+    assert assistant.state is State.IDLE
+
+
 async def test_what_was_held_stops_at_the_timeout(fake_vad, vad_settings, make_frames) -> None:
     """ "Hey Claudio." took Whisper longer than the timeout, and only silence was held: the
     window times out in the middle of those frames, and the rest are not listened to."""
