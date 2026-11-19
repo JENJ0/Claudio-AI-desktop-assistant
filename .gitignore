@@ -18,7 +18,7 @@ build/
 models/*
 !models/.gitkeep
 # The report of IT-2 step 0 quotes the logs: local only, the repo is public.
-piani/*
+piani/
 logs/*
 !logs/.gitkeep
 data/*
