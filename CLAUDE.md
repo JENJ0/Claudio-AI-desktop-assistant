@@ -90,6 +90,9 @@ Ordine e perimetro dei lavori: `piani/ROADMAP.md`; dove un piano dice un ordine 
 
 - Non leggere file grossi (`models/`, `uv.lock`, log interi): usa `grep`/`tail` o le righe precise.
 - Un thread per fase di `piani/ROADMAP.md`; il contesto passa tramite i piani e la memoria.
+- Non proporre un thread nuovo prima di 500k token di contesto: si continua nello stesso.
+  Avvisa the user a 500k e di nuovo a 700k. Il conteggio si misura dal file della sessione
+  (`usage` dell'ultima risposta: input + cache letta + cache scritta), non si stima.
 
 ## graphify
 
