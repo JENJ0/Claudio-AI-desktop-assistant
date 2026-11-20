@@ -1996,10 +1996,11 @@ class Assistant:
         if level_dbfs < floor:
             return False
         log.info(
-            "Risposta sopra la domanda: %r (%.0f dBFS prima del guadagno, soglia %.0f)",
+            "Risposta sopra la domanda: %r (%.0f dBFS prima del guadagno, soglia %.0f)%s",
             self._kept(text),
             level_dbfs,
             floor,
+            " (frase prima)" if early else "",  # rule A, not T7
         )
         if early:  # R1: it answered the question, though the cut may come before it plays
             self._asked_over = question_sentences(asked)[-1]

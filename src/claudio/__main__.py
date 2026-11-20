@@ -509,7 +509,8 @@ def free_to_rescan(assistant: Any) -> Callable[[], bool]:
     """capture.may_rescan: after a microphone error the re-scan waits only while Claudio's own
     sound plays (a reply from its first sample to its last, an announcement, a beep): it closes
     PortAudio under the player. Listening it runs at once: with no microphone no frame comes to
-    end the listening, so waiting for idle would leave Claudio deaf for good."""
+    end the listening, so waiting for idle would leave Claudio deaf for good. After Windows'
+    change it waits for both: idle comes back while the cancel beep is still written."""
     return lambda: not assistant.own_sound.playing
 
 

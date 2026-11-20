@@ -83,8 +83,9 @@ class AudioCapture:
         # Whether Claudio is free for such a switch, or for the re-scan a change of Windows'
         # microphone may need: run_assistant ties it to the idle state.
         self.may_switch: Callable[[], bool] = lambda: True
-        # Whether the re-scan after a microphone error may run now: run_assistant ties it to
-        # Claudio not speaking (listening never ends with no microphone: idle would never come).
+        # Whether a re-scan may run now (after a microphone error; with may_switch, after Windows'
+        # change): run_assistant ties it to Claudio not speaking (listening never ends with no
+        # microphone: idle would never come).
         self.may_rescan: Callable[[], bool] = lambda: True
         # Told the whole name of the microphone such a switch opened, or Windows' one opened
         # after R1's failed (never Windows' own change): the notice. None: nobody needs it.
@@ -164,10 +165,11 @@ class AudioCapture:
 
     def _windows_changed(self, now: str, told: bool) -> tuple[bool, bool]:
         """Windows' microphone is now `now`: (reopen, rescan). A listed one opens at once; one
-        not listed yet (just plugged) needs a re-scan, and that waits for Claudio to be free: it
-        closes PortAudio under the player too (19/11 15:52, a reply lost). `told`: logged."""
+        not listed yet (just plugged) needs a re-scan, and that waits for Claudio to be free and
+        silent: it closes PortAudio under the player too (19/11 15:52, a reply lost; idle comes
+        back while the cancel beep is still written). `told`: logged."""
         rescan = not self._listed(now)
-        reopen = not rescan or self.may_switch()
+        reopen = not rescan or (self.may_switch() and self.may_rescan())
         if not told:
             log.info("Microfono di Windows cambiato: %s", now)
             if not reopen:

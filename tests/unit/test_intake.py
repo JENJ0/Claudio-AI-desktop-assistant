@@ -262,9 +262,10 @@ def test_a_lone_greeting_in_the_conversation_window_is_empty() -> None:
     assert decide("Ehi!", f=f, wake_word=CONVERSATION).kind is Kind.EMPTY
 
 
-def test_a_lone_greeting_after_whisper_heard_the_name_is_empty() -> None:
+@pytest.mark.parametrize("heard_by", ["second_chance", "name_heard"])
+def test_a_lone_greeting_after_whisper_heard_the_name_is_empty(heard_by: str) -> None:
     f = RequestFilter(verify_wake=True)
-    assert decide("Ehi.", f=f, second_chance=True).kind is Kind.EMPTY
+    assert decide("Ehi.", f=f, **{heard_by: True}).kind is Kind.EMPTY
 
 
 def test_a_greeting_with_the_name_still_listens_again() -> None:

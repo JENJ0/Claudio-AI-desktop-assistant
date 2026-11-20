@@ -1954,6 +1954,7 @@ async def test_a_yes_or_no_said_over_the_question_answers_it_at_once(
 
     logged = f"Risposta sopra la domanda: {said!r} (-30 dBFS prima del guadagno, soglia -42)"
     assert logged in caplog.text
+    assert "frase prima" not in caplog.text  # T7, not rule A
     assert assistant.history[1]["wake_word"] == BARGE_IN
     assert rec.closed == closed
     assert not assistant.responder.awaiting
@@ -2005,7 +2006,8 @@ async def test_a_yes_said_over_the_sentence_before_the_question_answers_it(
         await play(assistant, over_the_sentence_before(assistant, speaker, first))
 
     assert len(over) == 1
-    assert "Risposta sopra la domanda: 'Sì.'" in caplog.text
+    logged = "Risposta sopra la domanda: 'Sì.' (-30 dBFS prima del guadagno, soglia -42)"
+    assert f"{logged} (frase prima)" in caplog.text  # rule A, told apart from T7 in the log
     assert assistant.history[1]["wake_word"] == BARGE_IN  # the question was cut
     assert stt.heard == ["chiudi la finestra", "Sì."]
     assert rec.closed == [7]

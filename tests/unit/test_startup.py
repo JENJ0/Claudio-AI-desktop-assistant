@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
 import threading
 import time
 
@@ -142,6 +144,36 @@ def test_preload_lets_one_thread_import_at_a_time(monkeypatch) -> None:
     for thread in threads:
         thread.join(timeout=5)
     assert events == ["in", "out"] * 2 * len(entry.PRELOAD)
+
+
+# A fresh process: this one may have imported scipy already.
+NEW_SCIPY_AFTER_PRELOAD = """
+import sys
+from claudio.__main__ import preload
+
+def scipy_modules():
+    return {m for m in sys.modules if m.split(".")[0] == "scipy"}
+
+preload()
+before = scipy_modules()
+import openwakeword.model
+print(sorted(scipy_modules() - before))
+"""
+
+
+def test_preload_brings_every_scipy_module_the_wake_word_imports() -> None:
+    """Ruling 16: the lock holds only because scipy.signal brings every scipy module that
+    openwakeword and sklearn import. An update of scipy or sklearn in uv.lock could reopen the
+    race; this catches it."""
+    done = subprocess.run(
+        [sys.executable, "-c", NEW_SCIPY_AFTER_PRELOAD],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[]"
 
 
 async def test_run_text_acts_for_real(tmp_path, monkeypatch) -> None:

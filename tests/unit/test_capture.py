@@ -627,6 +627,24 @@ def test_an_unlisted_windows_microphone_waits_until_claudio_is_free(
     assert sum("cambiato" in m for m in told) == 1 and sum("rimandata" in m for m in told) == 1
 
 
+def test_an_unlisted_windows_microphone_waits_for_claudio_s_sound_to_stop_too(
+    fake_sd, monkeypatch, caplog
+) -> None:
+    """Idle is not enough: the cancel beep is still being written after the window ends and
+    idle comes back, and a re-scan then would close PortAudio under that write."""
+    sd = fake_sd(failures=0)
+    sd.values = (0, 1, 2, 3, 4)
+    monkeypatch.setattr(capture, "FOLLOW_S", 0.0)
+    names = iter(["Webcam C270"])
+    mic = capture.AudioCapture(16000, 4, device="", windows_default=lambda: next(names, "Nuovo"))
+    mic.may_rescan = lambda: False  # may_switch stays True: idle, the beep still playing
+    with caplog.at_level(logging.INFO, logger=capture.__name__):
+        asyncio.run(take(4, mic))
+    assert sd.opened == 1 and sd.rescans == 0 and sd.initializes == 0
+    told = [r.getMessage() for r in caplog.records]
+    assert sum("rimandata: Claudio è occupato" in m for m in told) == 1
+
+
 def listed_change(fake_sd, monkeypatch) -> tuple[FakeSd, capture.AudioCapture]:
     """Windows moves from the webcam (index 1) to the headset (2), one PortAudio lists: the
     stream reopens on it without a re-scan."""
