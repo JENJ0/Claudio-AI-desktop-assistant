@@ -72,13 +72,13 @@ Ordine e perimetro dei lavori: `piani/ROADMAP.md`; dove un piano dice un ordine 
 ## Metodo di lavoro
 
 - Una fase alla volta. Prima di scrivere codice proponi un piano breve e aspetta la mia approvazione.
-- Ogni gruppo si chiude con test automatici (pytest) e la sua prova a mano. Mostra diff e test e aspetta il mio ok; poi commit e push sul ramo. Al rilascio: gate di rilascio, PR verso `main` con CI verde, poi il tag di versione (v0.4.2, v0.4.3...).
+- Ogni gruppo si chiude con test automatici (pytest) e la sua prova a mano. Un diff che realizza una scelta già presa (un piano approvato, una scelta fatta su card) si committa in locale senza chiedere, dopo test e revisione, e si mostra dopo. Le card servono solo per le scelte che contano e spettano a the user: comportamento di Claudio, sicurezza, costi, alternative valide, azioni distruttive o irreversibili (the user, 20/11/2026). Il push sul ramo si chiede sempre. Al rilascio: gate di rilascio, PR verso `main` con CI verde, poi il tag di versione (v0.4.2, v0.4.3...).
 - Dopo ogni gruppo fermati: riassumi cosa è stato fatto, i costi stimati, la latenza misurata e i rischi, poi aspetta la mia revisione.
 - Mantieni aggiornati README.md e CHANGELOG.md.
 - Un agente in esecuzione da oltre 30 minuti va controllato a 30 minuti e poi ogni 10: processi attivi (anche shell, non solo Python), file cambiati, report. Un messaggio che dice «sta aspettando» non è una prova.
 - Le prove a mano di the user stanno tutte in un file del passo (`piani/<passo>-prove.md`), passo passo con comandi ed esito atteso, aggiornato a ogni gruppo. Quelle aperte sono elencate in `piani/prove-da-fare.md`: tienilo allineato.
 - Se una scelta tecnica ha alternative valide, presentale con pro, contro e costi prima di decidere.
-- I piani (`piani/`) non stanno in questo repository: hanno un repository Git loro, privato, dentro `piani/` (scelta di the user, 19/11/2026). Le modifiche ai piani si committano lì (`git -C piani ...`), con il diff su card come per il codice; una modifica che riporta solo ciò che the user ha già approvato su card (decisioni, esiti, consegne), senza nient'altro, si committa senza chiedere e il diff si mostra dopo (the user, 20/11/2026). Il file `.ignore` li tiene visibili alla ricerca.
+- I piani (`piani/`) non stanno in questo repository: hanno un repository Git loro, privato, dentro `piani/` (scelta di the user, 19/11/2026). Le modifiche ai piani si committano lì (`git -C piani ...`), con la stessa regola del codice: senza card se riportano o realizzano scelte già prese, e il diff si mostra dopo. Il file `.ignore` li tiene visibili alla ricerca.
 - Misura sempre la latenza (fine del parlato → primo campione udibile, per percorso: locale, conferma, Claude; `m1_ms` e `m2_ms` restano per continuità) e il costo per richiesta.
 
 ## Ambiente
