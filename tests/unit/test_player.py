@@ -7,9 +7,10 @@ import numpy as np
 import pytest
 
 import claudio.audio.player as player_module
-from claudio.audio.player import DUCK_RAMP_S, AudioPlayer
+from claudio.audio.player import DUCK_RAMP_S, REOPEN_STEP_S, REOPEN_WAIT_S, AudioPlayer
 
-DEVICES = {"Cuffie (Wireless Stereo Headset)": 5, "Odyssey G80SD (NVIDIA High Definition)": 7}
+HEADSET, MONITOR = "Cuffie (Wireless Stereo Headset)", "Odyssey G80SD (NVIDIA High Definition)"
+DEVICES = {HEADSET: 5, MONITOR: 7}
 
 
 class FakeStream:
@@ -101,6 +102,75 @@ def test_wasapi_default_that_does_not_open_falls_back(fake_audio, monkeypatch) -
     player.start()
     player.write(np.zeros(100, np.int16))
     assert [s.device for s in fake_audio.opened] == [None]
+
+
+# --- the capture re-scanning the devices restarts PortAudio under the player --------------
+
+
+def not_initialized(*args) -> None:
+    """What sounddevice raises between the capture's sd._terminate() and sd._initialize()."""
+    import sounddevice as sd
+
+    raise sd.PortAudioError("PortAudio not initialized [PaErrorCode -10000]")
+
+
+def failing(times: int, then):
+    """`then`, except that its first `times` calls find PortAudio not initialized."""
+    left = [times]
+
+    def call(*args):
+        if left[0] > 0:
+            left[0] -= 1
+            not_initialized()
+        return then(*args)
+
+    return call
+
+
+def test_portaudio_restarting_under_a_write_is_waited_for(fake_audio, monkeypatch, caplog) -> None:
+    # 19/11 15:52:23: the capture re-scanned while the reply was playing
+    slept: list[float] = []
+    monkeypatch.setattr(player_module.time, "sleep", slept.append)
+    player = AudioPlayer(22050, windows_default=lambda: HEADSET)
+    player.start()
+    fake_audio.opened[0].write = not_initialized  # the re-scan took the open stream away
+    monkeypatch.setattr(player_module, "pick_output", failing(2, lambda spec, name: DEVICES[name]))
+    samples = np.zeros(100, np.int16)
+    with caplog.at_level("WARNING"):
+        assert player.write(samples) is True
+    assert slept == [REOPEN_STEP_S, REOPEN_STEP_S]
+    assert len(fake_audio.opened) == 2 and fake_audio.opened[0].closed
+    assert fake_audio.opened[-1].written == len(samples)  # the piece went out on the new stream
+    assert sum("riapro il dispositivo" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_portaudio_that_never_comes_back_raises_after_the_wait(fake_audio, monkeypatch) -> None:
+    import sounddevice as sd
+
+    slept: list[float] = []
+    monkeypatch.setattr(player_module.time, "sleep", slept.append)
+    player = AudioPlayer(22050, windows_default=lambda: HEADSET)
+    player.start()
+    fake_audio.opened[0].write = not_initialized
+    monkeypatch.setattr(player_module, "pick_output", not_initialized)
+    with pytest.raises(sd.PortAudioError):
+        player.write(np.zeros(100, np.int16))
+    assert sum(slept) == pytest.approx(REOPEN_WAIT_S)
+
+
+def test_the_windows_output_checked_while_portaudio_restarts_is_waited_for(
+    fake_audio, monkeypatch
+) -> None:
+    monkeypatch.setattr(player_module.time, "sleep", lambda s: None)
+    current = [HEADSET]
+    player = AudioPlayer(22050, windows_default=lambda: current[0])
+    player.start()
+    current[0] = MONITOR  # changed in Windows: write() looks it up with sd.query_devices()
+    monkeypatch.setattr(
+        player_module, "match_endpoint", failing(1, lambda name, kind: DEVICES.get(name))
+    )
+    assert player.write(np.zeros(100, np.int16)) is True
+    assert [s.device for s in fake_audio.opened] == [5, 7] and fake_audio.opened[1].written == 100
 
 
 # --- a reply lowered while a voice talks over it (ducking) fades, never steps -------------

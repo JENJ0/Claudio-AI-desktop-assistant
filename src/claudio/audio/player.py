@@ -26,6 +26,10 @@ CHUNK_S = 0.1  # audio is queued in slices this long, so that a sentence can be 
 # sounds like a quick fade, not a click, and the duck to 0.3 (56 ms) is over within the
 # first 100 ms slice after it is asked: the reply goes down as soon as it did before.
 DUCK_RAMP_S = 0.08
+# The capture re-scanning the devices restarts PortAudio (sd._terminate(), sd._initialize()):
+# a reopen meanwhile finds it not initialized, so it tries again every step for this long.
+REOPEN_WAIT_S = 1.0
+REOPEN_STEP_S = 0.05
 
 
 def resample(audio: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
@@ -136,12 +140,18 @@ class AudioPlayer:
         """Blocking: returns when the audio has been queued to the device. With `cancel`,
         it is queued in CHUNK_S slices and stops as soon as the event is set ("basta");
         returns False when it was cut short."""
+        import sounddevice as sd
+
         audio = resample(audio, sample_rate or self.sample_rate, self.sample_rate)
         data = np.ascontiguousarray(audio, dtype=np.int16)
         step = max(1, int(self.sample_rate * CHUNK_S)) if cancel is not None else len(data)
         with self._lock:
             if self.windows_default is not None:
-                self._follow_default()
+                try:
+                    self._follow_default()
+                except sd.PortAudioError as exc:  # the devices looked up while PortAudio restarts
+                    log.warning("Uscita audio non disponibile (%s): riapro il dispositivo", exc)
+                    self._reopen()
             if self._stream is None:
                 self.start()
             if cancel is not None and self._ends_at <= self.clock():
@@ -191,11 +201,26 @@ class AudioPlayer:
     def _write(self, data: np.ndarray) -> None:
         try:
             self._stream.write(data)
-        except Exception as exc:  # device unplugged: reopen once and retry
+        except Exception as exc:  # device unplugged, or PortAudio restarted: reopen and retry
             log.warning("Uscita audio non disponibile (%s): riapro il dispositivo", exc)
-            self.close()
-            self.start()
+            self._reopen()
             self._stream.write(data)
+
+    def _reopen(self) -> None:
+        """Close and open again: at once, then every REOPEN_STEP_S while PortAudio restarts,
+        for REOPEN_WAIT_S at most; the last failure is raised."""
+        import sounddevice as sd
+
+        self.close()
+        steps = round(REOPEN_WAIT_S / REOPEN_STEP_S)
+        for step in range(steps + 1):
+            try:
+                self.start()
+                return
+            except sd.PortAudioError:
+                if step == steps:
+                    raise
+                time.sleep(REOPEN_STEP_S)
 
     def close(self) -> None:
         if self._stream is not None:
