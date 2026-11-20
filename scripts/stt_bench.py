@@ -535,9 +535,7 @@ def scribe_words(score: Score, i: int) -> str:
 def new_scribe(settings: Settings, names: bool) -> Scribe:
     """The one Scribe client of the run; `names`: the names on this PC go as keyterms."""
     if settings.elevenlabs_api_key is None:
-        raise SystemExit(
-            "ELEVENLABS_API_KEY manca in .env: segui la guida V0 in piani/IT-2-passo-0b-prove.md"
-        )
+        raise SystemExit("ELEVENLABS_API_KEY manca in .env: vedi .env.example")
     terms: list[str] = []
     if names:
         from claudio.__main__ import build_vocabulary

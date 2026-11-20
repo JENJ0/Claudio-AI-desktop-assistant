@@ -163,7 +163,7 @@ def main() -> int:
 
     key = (dotenv_values(PROJECT_ROOT / ".env").get("ELEVENLABS_API_KEY") or "").strip()
     if not key:
-        print("ELEVENLABS_API_KEY manca in .env: segui la guida V0 in piani/IT-2-passo-0b-prove.md")
+        print("ELEVENLABS_API_KEY manca in .env: vedi .env.example")
         return 1
     OUT.mkdir(parents=True, exist_ok=True)
     timeout = httpx2.Timeout(args.timeout, connect=5.0)

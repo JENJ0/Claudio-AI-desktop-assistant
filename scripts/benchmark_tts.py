@@ -304,9 +304,7 @@ def run_elevenlabs(reps: int) -> None:
 
     settings = load_settings()
     if settings.elevenlabs_api_key is None:
-        raise SystemExit(
-            "ELEVENLABS_API_KEY manca in .env: segui la guida V0 in piani/IT-2-passo-0b-prove.md"
-        )
+        raise SystemExit("ELEVENLABS_API_KEY manca in .env: vedi .env.example")
     key = settings.elevenlabs_api_key.get_secret_value()
     tts = settings.tts
     chars = sum(len(s) for s in SENTENCES) * reps * ONLINE_ENDPOINTS

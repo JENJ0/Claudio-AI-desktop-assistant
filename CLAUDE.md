@@ -67,7 +67,7 @@ Costruire "Claudio", un assistente vocale per Windows in Python che:
 
 ## Fasi
 
-Ordine e perimetro dei lavori: `piani/ROADMAP.md`; dove un piano dice un ordine diverso, vale la roadmap. Il dettaglio di ogni gruppo sta nei piani elencati nella sezione 5 della roadmap.
+Ordine e perimetro dei lavori: `piani/ROADMAP.md`; dove un piano dice un ordine diverso, vale la roadmap. Il dettaglio di ogni gruppo sta nel file della sua versione (`piani/v0.4.2.md`, `piani/v0.4.3.md`): l'elenco è nella sezione «Dove sta il dettaglio» della roadmap.
 
 ## Metodo di lavoro
 
@@ -76,9 +76,9 @@ Ordine e perimetro dei lavori: `piani/ROADMAP.md`; dove un piano dice un ordine 
 - Dopo ogni gruppo fermati: riassumi cosa è stato fatto, i costi stimati, la latenza misurata e i rischi, poi aspetta la mia revisione.
 - Mantieni aggiornati README.md e CHANGELOG.md.
 - Un agente in esecuzione da oltre 30 minuti va controllato a 30 minuti e poi ogni 10: processi attivi (anche shell, non solo Python), file cambiati, report. Un messaggio che dice «sta aspettando» non è una prova.
-- Le prove a mano di the user stanno tutte in un file del passo (`piani/<passo>-prove.md`), passo passo con comandi ed esito atteso, aggiornato a ogni gruppo. Quelle aperte sono elencate in `piani/prove-da-fare.md`: tienilo allineato.
+- Le prove a mano di the user ancora aperte stanno tutte in `piani/prove.md`, passo passo con comandi ed esito atteso, aggiornato a ogni gruppo. A prova fatta l'esito va in poche righe nel file della versione (`piani/v<versione>.md`) e la guida esce da `prove.md`.
 - Se una scelta tecnica ha alternative valide, presentale con pro, contro e costi prima di decidere.
-- I piani (`piani/`) non stanno in questo repository: hanno un repository Git loro, privato, dentro `piani/` (scelta di the user, 19/11/2026). Le modifiche ai piani si committano lì (`git -C piani ...`), con la stessa regola del codice: senza card se riportano o realizzano scelte già prese, e il diff si mostra dopo. Il file `.ignore` li tiene visibili alla ricerca.
+- I piani (`piani/`) non stanno in questo repository: hanno un repository Git loro, privato, dentro `piani/` (scelta di the user, 19/11/2026). Le modifiche ai piani si committano lì (`git -C piani ...`), con la stessa regola del codice: senza card se riportano o realizzano scelte già prese, e il diff si mostra dopo. Il file `.ignore` li tiene visibili alla ricerca. Sono cinque file (roadmap, un file per versione, prove aperte, la pagina «Claudio spiegato») più `piani/lavoro/`, che tiene solo il piano dei task del sottogruppo aperto e si svuota alla sua chiusura.
 - Misura sempre la latenza (fine del parlato → primo campione udibile, per percorso: locale, conferma, Claude; `m1_ms` e `m2_ms` restano per continuità) e il costo per richiesta.
 
 ## Ambiente
