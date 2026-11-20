@@ -3,7 +3,7 @@ fake models and the microphone's frames as the clock (see timeline.py).
 
 The checklist is LiveKit's tests/test_agent_session.py (no code taken from it). A test that is
 red today asserts what the plan or the user wants and carries `xfail(strict=True)` with its group
-of piani/v0.4.2.md, so the group that fixes it sees it turn green."""
+of piani/v0.4.2-affidabilita.md, so the group that fixes it sees it turn green."""
 
 from __future__ import annotations
 
