@@ -436,6 +436,7 @@ def build(
     window_s: float = 1.0,
     speaker: FakeSpeaker | None = None,
     barge_in: BargeIn | None = None,
+    stt: FakeStt | None = None,
 ):
     rec = Recorder()
     speaker = speaker or FakeSpeaker()
@@ -443,7 +444,7 @@ def build(
     assistant = Assistant(
         FakeWake({3}),
         Endpointer(fake_vad, vad_settings),
-        FakeStt(texts),
+        stt or FakeStt(texts),
         r,
         speaker,
         clock=AudioClock(),
@@ -716,6 +717,164 @@ async def test_a_request_over_the_reply_stops_it_and_is_answered(
     # Then the cut reply goes on (the user, 25/10): nothing of it had played in the fake.
     assert speaker.spoken[-1] == "Dicevo: Sono le 14 e 5." and second["resumed"] is True
     assert second["reply"] == "Oggi è domenica 18 ottobre 2026."  # the log keeps the answer
+
+
+# --- D3: the name alone while CLAUDIO already listens beeps and listens -------------------
+
+CHROME = [["cmd", "/c", "start", "", "chrome"]]
+
+
+async def test_the_name_alone_in_the_window_beeps_and_listens(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    # 19/11 15:56:54: "Claudio?" in the window was an empty request, with no beep
+    assistant, speaker, rec, _ = build(
+        fake_vad, vad_settings, matcher, ["che ore sono", "Claudio.", "apri chrome"]
+    )
+    await talk(assistant, make_frames, speaker, requests=3)
+    # The wake word's, the window's, the name's own, the window's after "apri chrome", its end.
+    assert speaker.beeps == ["wake", "wake", "wake", "wake", "cancel"]
+    assert rec.ran == CHROME
+    assert "empty" not in [r["outcome"] for r in assistant.history]
+
+
+async def test_the_name_alone_over_the_reply_beeps_and_listens(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    speaker = LongSpeaker()
+    assistant, _, rec, _ = build(
+        fake_vad,
+        vad_settings,
+        matcher,
+        ["che ore sono", "Claudio.", "apri chrome"],
+        speaker=speaker,
+        barge_in=barge(vad_settings, ["Claudio."]),
+    )
+
+    def listens_after_the_names_beep() -> bool:
+        return (
+            speaker.beeps == ["wake", "wake"]  # the wake word's, then the name's own
+            and assistant.state is State.LISTENING
+            and not assistant.own_sound.playing
+        )
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in make_frames("silence", 240) + make_frames("speech", 640):
+            yield f
+        async for f in until(assistant, lambda: assistant.state is State.SPEAKING):
+            yield f
+        for f in make_frames("speech", 480) + make_frames("silence", 800):  # "Claudio."
+            yield f
+        async for f in until(assistant, listens_after_the_names_beep):
+            yield f
+        for f in make_frames("speech", 640) + make_frames("silence", 4000):  # "apri chrome"
+            yield f
+
+    await play(assistant, steps())
+    assert speaker.cut
+    first, second = list(assistant.history)[:2]
+    assert first["outcome"] == "interrupted" and first["barge_in"] == "Claudio."
+    assert second["wake_word"] == "barge_in" and second["relisten"] == "Claudio."
+    assert second["text"] == "apri chrome" and second["outcome"] == "ok"
+    assert rec.ran == CHROME
+
+
+class SwitchedAtTheWindow(FakeSpeaker):
+    """The tray switches CLAUDIO off, or pauses it, as the conversation window beeps."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.at_the_window: Callable[[], object] = lambda: None
+
+    async def beep(self, kind: str = "wake") -> None:
+        await super().beep(kind)
+        if self.beeps == ["wake", "wake"]:  # the wake word's, then the window's
+            self.at_the_window()
+
+
+@pytest.mark.parametrize(
+    ("switch", "beeps"),
+    [("off", ["wake", "wake"]), ("pause", ["wake", "wake", "cancel"])],
+)
+async def test_the_name_alone_in_the_window_while_off_or_paused_gets_no_beep(
+    fake_vad, vad_settings, make_frames, matcher, switch: str, beeps: list[str]
+) -> None:
+    speaker = SwitchedAtTheWindow()
+    assistant, _, rec, _ = build(
+        fake_vad,
+        vad_settings,
+        matcher,
+        ["che ore sono", "Claudio.", "apri chrome"],
+        speaker=speaker,
+    )
+    speaker.at_the_window = lambda: assistant.system.apply(switch)
+    await talk(assistant, make_frames, speaker, requests=3)
+    assert speaker.beeps == beeps  # no beep for the name; paused, the window's end still beeps
+    assert rec.ran == []
+
+
+class BusyStt(FakeStt):
+    """FakeStt busy on the lone name until `done` is set: what is said meanwhile is held, as
+    while Whisper transcribes."""
+
+    def __init__(self, texts: list[str]) -> None:
+        super().__init__(texts)
+        self.done = threading.Event()
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        text = super().transcribe(audio)
+        if text == "Claudio.":
+            self.done.wait(2)
+        return text
+
+
+@pytest.mark.parametrize("while_transcribing", [True, False], ids=["while transcribing", "after"])
+async def test_the_request_after_the_name_alone_in_the_window_is_heard_whole(
+    fake_vad, vad_settings, make_frames, matcher, while_transcribing: bool
+) -> None:
+    """The window is deaf to CLAUDIO's own sound; the name's beep is not: like after a real wake
+    word, the request is heard over it, begun while Whisper heard the name or just after."""
+    stt = BusyStt(["che ore sono", "Claudio.", "apri chrome"])
+    assistant, speaker, rec, _ = build(
+        fake_vad, vad_settings, matcher, stt.texts, window_s=5.0, stt=stt
+    )
+    assistant.own_sound.tail_ms = 400  # as shipped (echo_tail_ms)
+    said: list[np.ndarray] = []  # the request's voice, all of it
+
+    def relistened() -> bool:
+        inter = assistant._interaction
+        return inter is not None and "relisten" in inter.info
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in make_frames("silence", 240) + make_frames("speech", 640):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):  # the window
+            yield f
+        name = make_frames("silence", 800) + make_frames("speech", 400)  # "Claudio."
+        for f in [*name, *make_frames("silence", 480)]:
+            yield f
+        if while_transcribing:  # the request begins while Whisper is busy on the name
+            said.extend(make_frames("speech", 320))
+            for f in said:
+                yield f
+        stt.done.set()
+        gap = said[-1] if while_transcribing else SILENCE
+        for _ in range(50):  # until it listens again: the request goes on, or not begun yet
+            if relistened():
+                break
+            if while_transcribing:
+                said.append(gap)
+            yield gap
+        rest = make_frames("speech", 1280)  # over the name's beep and its tail
+        said.extend(rest)
+        for f in [*rest, *make_frames("silence", 1600)]:  # past long_end_silence_ms
+            yield f
+
+    await play(assistant, steps())
+    assert assistant.history[1]["relisten"] == "Claudio."
+    assert speaker.beeps[:3] == ["wake", "wake", "wake"]  # the name's own beep played
+    assert len(stt.heard[2]) >= sum(map(len, said))  # none of the request was lost
+    assert rec.ran == CHROME
 
 
 async def test_resume_s_zero_never_resumes(fake_vad, vad_settings, make_frames, matcher) -> None:

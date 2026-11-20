@@ -732,13 +732,15 @@ class Assistant:
     def _on_listen(self, frame: np.ndarray, own: bool = False) -> None:
         """`own`: CLAUDIO's own sound may be in the frame. A window that opened after CLAUDIO
         spoke (the conversation, the answer to "Confermi?") does not hear it: the end of the
-        reply and the beep are still in the room. After a wake word the user may already be
-        talking over the beep: that phrase is heard whole."""
+        reply and the beep are still in the room. After a wake word, or the name alone said
+        in the conversation window, the user may already be talking over the beep: that phrase is
+        heard whole."""
         assert self._interaction is not None
         window = self._interaction.info.get("wake_word")
         if window == FOLLOW_UP:
             own = own and self.own_sound.own_for_answer  # the answer window has a shorter tail
-        if own and window in (CONVERSATION, FOLLOW_UP):
+        name_again = window == CONVERSATION and "relisten" in self._interaction.info
+        if own and window in (CONVERSATION, FOLLOW_UP) and not name_again:
             if not self.endpointer.started:
                 self._deaf.append(frame)  # kept: the phrase may have begun in it
             return
@@ -2080,7 +2082,9 @@ class Assistant:
 
     def _relisten(self, inter: Interaction, segments: Sequence[Segment]) -> None:
         """The phrase was only the wake word (said again, or its tail after an early detection):
-        listen for the request, starting from what was heard while transcribing."""
+        listen for the request, starting from what was heard while transcribing. Said while
+        CLAUDIO already listened (the conversation window, a barge-in) it is a new call: its beep.
+        After a real wake word it is the wake word's own tail: no second beep."""
         log.info("Solo la wake word: ascolto la richiesta")
         inter.info["relisten"] = inter.info.pop("text")
         inter.info["relisten_logprob"] = round(
@@ -2090,6 +2094,8 @@ class Assistant:
             inter.marks.pop(stage, None)
         self._prewake = np.concatenate((self._prewake, self.endpointer.listened()))  # saved WAV
         self.endpointer.reset()
+        if inter.info.get("wake_word") in (CONVERSATION, BARGE_IN) and not self._silenced():
+            self._beep("wake")  # off or paused only the system commands count: no beep
         self._listen_to_held()
 
     def _continue(self, inter: Interaction, audio: np.ndarray, text: str) -> None:

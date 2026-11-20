@@ -283,7 +283,11 @@ class RequestFilter:
     def _relistens(text: str, heard: Heard, responder: Responder) -> bool:
         """Only the wake word: the request is still to come, listened for once. A lone greeting
         is not the name (18/11 21:54:05: hey_claudio 0.69 on "Ehi!", and the phrase after it
-        went to Claude): it listens again only while a question is open."""
+        went to Claude): it listens again only while a question is open. While CLAUDIO already
+        listens (the conversation window, a barge-in) the name is a new call, every time it is
+        said (19/11 15:56:54: "Claudio?" said again was an empty request)."""
+        if heard.wake_word in (CONVERSATION, BARGE_IN) and heard_wake_word(text):
+            return True
         return not heard.relistened and (heard_wake_word(text) or responder.awaiting)
 
     def is_request(self, text: str, responder: Responder) -> bool:

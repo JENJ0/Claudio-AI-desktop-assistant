@@ -11,6 +11,7 @@ import pytest
 
 from claudio.config import NoiseSettings
 from claudio.intake import (
+    BARGE_IN,
     CONVERSATION,
     NEVER_GUESSED,
     Decision,
@@ -274,6 +275,13 @@ def test_a_lone_greeting_while_a_question_is_open_is_unchanged() -> None:
     responder = Commands()
     responder.awaiting = True
     assert decide("Ehi.", responder).kind is Kind.RELISTEN
+
+
+@pytest.mark.parametrize("wake_word", [CONVERSATION, BARGE_IN])
+def test_the_name_alone_while_already_listening_listens_again_every_time(wake_word: str) -> None:
+    assert decide("Claudio.", wake_word=wake_word).kind is Kind.RELISTEN
+    # 19/11 15:56:54
+    assert decide("Claudio?", wake_word=wake_word, relistened=True).kind is Kind.RELISTEN
 
 
 def test_an_answer_is_never_noise() -> None:
