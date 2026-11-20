@@ -61,11 +61,11 @@ from claudio.resume import (
     remainder,
     worth_resuming,
 )
-from claudio.router.normalizer import heard_wake_word, normalize, only_wake_words
+from claudio.router.normalizer import heard_wake_word, normalize, only_wake_words, said_in
 from claudio.safety.confirmation import Answer, parse_answer
 from claudio.stt.recovery import CommandRecovery
 from claudio.system import HIDDEN, OFF, ON, PAUSE, SystemControl
-from claudio.tts.sentence_splitter import joined_reply
+from claudio.tts.sentence_splitter import SentenceSplitter, joined_reply
 from claudio.wakeword.verifier import clipped_name, unclear
 
 log = logging.getLogger(__name__)
@@ -189,6 +189,20 @@ def ends_question(piece: str, question: str) -> bool:
     said = normalize(piece, drop_fillers=False).split()
     asked = normalize(question, drop_fillers=False).split()
     return bool(said) and asked[-len(said) :] == said
+
+
+def question_sentences(question: str) -> list[str]:
+    """`question` in the sentences the voice says: the last one asks it."""
+    splitter = SentenceSplitter(max_chars=len(question) + 1)
+    return splitter.feed(question) + splitter.flush()
+
+
+def before_question(piece: str, question: str) -> bool:
+    """`piece` ends what `question` says before its last sentence, the one that asks: an answer
+    begun over it counts as one begun over the question (rule A, G5 D3: in the S bis the user's
+    «Confermo.» began there twice)."""
+    sentences = question_sentences(question)
+    return len(sentences) > 1 and ends_question(piece, " ".join(sentences[:-1]))
 
 
 class Assistant:
@@ -319,6 +333,9 @@ class Assistant:
         self._barge_reset_at = 0
         self._phrase_from = 0
         self._phrase_piece = ""
+        # The question's sentence an answer begun over the one before took over before it
+        # played (rule A, R1): the cut of the reply counts it as heard.
+        self._asked_over = ""
         # The phrase over the question still going when it ended: before the answer window's
         # deaf frames, how long its head that did not fit lasted (ms), and the frames heard
         # before it since the listener last started over (Ruling 20).
@@ -1592,12 +1609,13 @@ class Assistant:
 
     def _piece_playing(self) -> str:
         """The piece of the reply playing now ("": nothing plays).
-        shortcut: caso 10's boundary is early. A piece counts from when its first block goes to
-        the player, not when it is heard, and a phrase from its START, 300 ms after the voice
-        began: the real boundary is about 0.5-0.7 s before «Confermi?» (m3). With the fallback
-        voice in groups (Voice, Kokoro: jack_group_chars) «Chiudo Blocco note. Confermi?» is one
-        piece, so a «sì» over its first sentence counts (m2). Upgrade when a live session shows
-        a «sì» meant for the sentence before the question taken as its answer."""
+        shortcut: the boundary of an answer over the question (rule A, G5 D3: from the sentence
+        right before it) is early. A piece counts from when its first block goes to the player,
+        not when it is heard, and a phrase from its START, 300 ms after the voice began; with
+        the fallback voice in groups (Voice, Kokoro: jack_group_chars) the piece before may hold
+        more sentences. The S bis (19/11) showed two answers begun 1.45 and 0.56 s before
+        «Confermi?», over the sentence before (caso 10 lost both). Upgrade when a live session
+        shows an answer begun earlier still, or a «sì» over the sentence before not meant as one."""
         played = self.speaker.played
         return played[-1] if self.state is State.SPEAKING and played else ""
 
@@ -1960,17 +1978,19 @@ class Assistant:
             return ""
 
     def _answers_question(self, text: str, dbfs: float | None, piece: str) -> bool:
-        """A yes or a no to the question waiting, begun while its own sentence played and
-        clearly louder than its echo, before the gain (G5 D2, T7): its answer, whatever its
-        words share with the question ("Confermo." and "Confermi?"). Level 3 only with its
-        explicit words. Begun over the sentence before (caso 10), or on an output never
-        measured (Ruling 17), it is judged as before."""
+        """A yes or a no to the question waiting, begun while its own sentence or the one right
+        before it played (G5 D3, rule A) and clearly louder than its echo, before the gain (G5
+        D2, T7): its answer, whatever its words share with the question ("Confermo." and
+        "Confermi?"). Level 3 only with its explicit words. Begun earlier (caso 10), or on an
+        output never measured (Ruling 17), it is judged as before."""
         question = self.responder.question_waiting
         floor = self._answer_floor(self._output_playing())
         if not text or question is None or floor is None or dbfs is None:
             return False
         asked, level = question
-        if not ends_question(piece, asked) or parse_answer(text, level) is Answer.UNCLEAR:
+        over = ends_question(piece, asked)
+        early = not over and before_question(piece, asked)
+        if not (over or early) or parse_answer(text, level) is Answer.UNCLEAR:
             return False
         level_dbfs = self._before_gain(dbfs)
         if level_dbfs < floor:
@@ -1981,7 +2001,17 @@ class Assistant:
             level_dbfs,
             floor,
         )
+        if early:  # R1: it answered the question, though the cut may come before it plays
+            self._asked_over = question_sentences(asked)[-1]
         return True
+
+    def _played_and_asked(self) -> list[str]:
+        """What the cut reply played, and the question's sentence an answer begun over the one
+        before took over (R1, G5 D3): it was answered, so rule 6 does not ask it again."""
+        played, asked, self._asked_over = list(self.speaker.played), self._asked_over, ""
+        if asked and not said_in(asked, " ".join(played)):
+            played.append(asked)
+        return played
 
     def _go_on_asked(self, audio: np.ndarray, text: str, dbfs: float | None) -> None:
         """ "continua" said over a reply (the user, 13/11): with an older reply still waiting, this
@@ -2215,8 +2245,9 @@ class Assistant:
             if sounding:
                 self._sound_ended()
             handle = None
+            heard = self._played_and_asked()  # also clears what R1 kept, whatever the end
             if self._interrupted and not resumed:  # before the stream is closed
-                handle = self.responder.reply_cut(list(self.speaker.played))
+                handle = self.responder.reply_cut(heard)
                 if handle is not None and not self._back_to_rest and self._may_be_story(drained):
                     self._unsaid_rest = None  # a newer Claude story: the older text is stale
             kept = self._takeover is not None and self.barge_in and self.barge_in.resume_s > 0
@@ -2440,6 +2471,9 @@ class Assistant:
         self._set_state(State.SPEAKING)
 
     def _finish(self, outcome: str) -> None:
+        # R1's mark ends with its request: an answer judged at the handover (_wait_for_checks)
+        # set it after the reply's cut, when the question had played whole.
+        self._asked_over = ""
         inter = self._interaction
         if inter is not None:
             inter.mark("done")

@@ -240,12 +240,14 @@ class ClaudeBrain:
 
     @property
     def question_waiting(self) -> tuple[str, int] | None:
-        """The question that action waits on, as it was said ("Confermi?", or the action read
-        out first), and its level. None: no action waits."""
+        """The question that action waits on, as the reply said it with the sentences before
+        it ("Chiudo Chrome. Confermi?": an answer begun over the one right before counts, G5
+        D3), and its level. None: no action waits."""
         if not self.awaiting:
             return None
         assert self._action is not None
-        return self._action.turn.asked, self._action.level
+        turn = self._action.turn
+        return joined_reply(turn.parts[turn.reply_from :]) or turn.asked, self._action.level
 
     def cancel_pending(self, cut: bool = False) -> None:
         """A request is over (it runs at the end of every one, not only after a cut): the

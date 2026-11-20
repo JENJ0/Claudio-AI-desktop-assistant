@@ -686,6 +686,26 @@ async def test_claudes_question_waiting_is_the_one_it_said_with_its_level(
     assert r.question_waiting is None and b.question_waiting is None
 
 
+async def test_claudes_question_waiting_holds_the_sentence_said_before_it(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    """G5 D3, rule A: an answer begun over the sentence said right before «Confermi?» counts,
+    so the question waiting holds that sentence too, as the router's question does."""
+    close = use("close_window", window="chrome")
+    client = ScriptedClient(
+        (["Chiudo Chrome."], "tool_use", [text("Chiudo Chrome."), close]),
+        (["Fatto."], "end_turn", []),
+    )
+    b = acting_brain(pricing, client, tools)
+    r = routed(b, matcher, system)
+    r.fallback_question = lambda: b.question_waiting
+
+    said = await say(r, "chiudi chrome")
+
+    assert said == "Chiudo Chrome. Confermi?"
+    assert r.question_waiting == ("Chiudo Chrome. Confermi?", 2)
+
+
 async def test_the_row_keeps_the_name_cancel_and_claude_is_no_command(
     pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
 ) -> None:

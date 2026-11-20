@@ -16,9 +16,18 @@ import pytest
 from claudio.app import Assistant, BargeIn, State, ends_question
 from claudio.audio.recorder import UtteranceRecorder
 from claudio.audio.vad import Endpointer, EndpointEvent
-from claudio.config import ConversationSettings, NoiseSettings, VadSettings, load_settings
+from claudio.brain.claude import ClaudeBrain
+from claudio.config import (
+    ConversationSettings,
+    NoiseSettings,
+    PcSettings,
+    VadSettings,
+    load_settings,
+)
+from claudio.cost.pricing import load_pricing
 from claudio.intake import BARGE_IN, FOLLOW_UP, Segment
 from claudio.metrics import Interaction
+from claudio.pc.tools import PcTools
 from claudio.router.actions import MEDIA_KEYS
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import LocalResponder
@@ -26,6 +35,7 @@ from claudio.safety.confirmation import ASK_LEVEL_3
 from claudio.tts.speaker import StreamingSpeaker
 from tests.unit.test_actions import Recorder, run
 from tests.unit.test_app import AudioClock, FakeSpeaker, FakeStt, FakeWake
+from tests.unit.test_cost import PRICES
 from tests.unit.test_own_sound import (
     ECHO_DBFS,
     GAIN_DB,
@@ -1981,27 +1991,265 @@ async def test_a_yes_from_the_tv_over_the_question_on_the_headset_runs_nothing(
     assert rec.closed == []
 
 
-async def test_a_yes_said_over_the_sentence_before_the_question_is_left_alone(
+async def test_a_yes_said_over_the_sentence_before_the_question_answers_it(
     fake_vad, vad_settings, matcher, caplog
 ) -> None:
-    """Caso 10: a «sì» said over «Chiudo Blocco note.», before «Confermi?» began, is no answer
-    yet: left alone as before (one word, no name), the question goes on and nothing runs."""
+    """Rule A (G5 D3, the user 20/11; caso 10 before): a «sì» begun over «Chiudo Blocco note.», the
+    sentence right before «Confermi?», answers the question as one begun over it: the question
+    stops and the window closes. In the S bis both «Confermo.» began there and were lost."""
     stt = HeardStt(["chiudi la finestra", "Sì."])
     assistant, speaker, rec, over = asking(fake_vad, vad_settings, matcher, stt, ["Sì."])
     first = [*raw(VOICE_DBFS, 5), *several(SILENCE, 8)]
 
     with caplog.at_level(logging.INFO, logger="claudio.app"):
+        await play(assistant, over_the_sentence_before(assistant, speaker, first))
+
+    assert len(over) == 1
+    assert "Risposta sopra la domanda: 'Sì.'" in caplog.text
+    assert assistant.history[1]["wake_word"] == BARGE_IN  # the question was cut
+    assert stt.heard == ["chiudi la finestra", "Sì."]
+    assert rec.closed == [7]
+
+
+async def over_the_sentence_before(
+    assistant: Assistant, speaker: PieceSpeaker, frames: list[np.ndarray]
+) -> AsyncIterator[np.ndarray]:
+    """The request, `frames` while the reply's first piece plays, then silence. No wait for an
+    answer window, unlike over_the_question: an answer taken there runs, and none opens."""
+    for f in several(SILENCE, 3) + several(VOICE, 10):
+        yield f
+    async for f in until(assistant, lambda: len(speaker.played) >= 1):
+        yield f
+    for f in frames:
+        yield f
+    for f in several(SILENCE, 40):
+        speaker.next()  # a question said again plays on: a wrong verdict fails, never hangs
+        yield f
+
+
+CLAUDE_ASKED = ("Chiudo il Blocco note.", "Confermi?")  # Claude's own sentence, then its question
+
+
+class ClaudeAsks:
+    """Claude's question as the brain arms it: `said` is the reply that asks it, the sentence
+    before «Confermi?» included (question_waiting, G5 D3); the next phrase is its answer."""
+
+    def __init__(self, said: str, level: int = 2) -> None:
+        self.said, self.level = said, level
+        self.armed = False
+        self.answers: list[str] = []
+
+    async def __call__(self, text: str) -> AsyncGenerator[str, None]:
+        if self.armed:
+            self.armed = False
+            self.answers.append(text)
+            yield "Fatto."
+            return
+        self.armed = True
+        yield self.said
+
+    def question(self) -> tuple[str, int] | None:
+        return (self.said, self.level) if self.armed else None
+
+    def cancel(self, cut: bool) -> None:
+        self.armed = False
+
+
+def claude_asking(
+    fake_vad, vad_settings, matcher, claude: ClaudeAsks, said: str, held: tuple[str, ...]
+) -> tuple[Assistant, PieceSpeaker, HeardStt]:
+    """`asking` with Claude's question instead of the router's: the request goes to Claude,
+    which asks `claude.said` in the pieces `held`; both Whispers write `said` for the answer."""
+    stt = HeardStt(["chiudi il blocco note", said])
+    assistant, speaker, _, _ = asking(fake_vad, vad_settings, matcher, stt, [said], held=held)
+    r = assistant.responder
+    assert isinstance(r, LocalResponder)
+    r.fallback, r.fallback_question, r.fallback_cancel = claude, claude.question, claude.cancel
+    r.fallback_awaiting = lambda: claude.armed
+    return assistant, speaker, stt
+
+
+def wire_claude(assistant: Assistant, brain: ClaudeBrain) -> None:
+    """The responder's hooks into the real brain, as __main__.build_responder sets them."""
+    r = assistant.responder
+    assert isinstance(r, LocalResponder)
+    r.fallback, r.fallback_cancel, r.fallback_cut = brain.ask, brain.cancel_pending, brain.reply_cut
+    r.fallback_awaiting = lambda: brain.awaiting
+    r.fallback_question = lambda: brain.question_waiting
+    r.fallback_repeats, r.fallback_stop = brain.repeats_waiting, brain.stop_acting
+    r.fallback_dropped = brain.dropped_action
+
+
+async def test_a_confermo_over_claudes_sentence_before_its_question_runs_it(
+    fake_vad, vad_settings, matcher, caplog, tmp_path: Path
+) -> None:
+    """S bis 15:59:58: «Confermo.» began over the sentence Claude said right before «Confermi?»
+    (level 2): left alone as caso 10, it also raised the floor over the user's own voice, and the
+    «Confermo.» said again after the question was lost too. Rule A: it answers the question at
+    once; R1: though the cut came before «Confermi?» played, the question counts as heard (rule
+    6 would have asked it again) and Claude runs the action."""
+    # Here, not at the top: both modules import this one.
+    from tests.unit import test_pc_tools as pc
+    from tests.unit.test_claude_brain import ScriptedClient
+
+    desk = pc.FakeDesktop()
+    tools = PcTools(desk, PcSettings(), home=tmp_path)
+    close = pc.use("close_window", window="chrome")
+    client = ScriptedClient(
+        (["Chiudo Chrome."], "tool_use", [pc.text("Chiudo Chrome."), close]),
+        (["Chiusa."], "end_turn", [pc.text("Chiusa.")]),
+    )
+    brain = pc.acting_brain(load_pricing(PRICES), client, tools)
+    stt = HeardStt(["chiudi il blocco note", "Confermo."])
+    assistant, speaker, _, _ = asking(
+        fake_vad, vad_settings, matcher, stt, ["Confermo."], held=("Chiudo Chrome.", "Confermi?")
+    )
+    wire_claude(assistant, brain)
+    first = [*raw(ECHO_DBFS, 6), *raw(VOICE_DBFS, 5), *several(SILENCE, 8)]
+
+    try:
+        with caplog.at_level(logging.INFO):
+            await play(assistant, over_the_sentence_before(assistant, speaker, first))
+    finally:
+        tools.close()
+
+    assert "Risposta sopra la domanda: 'Confermo.'" in caplog.text
+    assert "Conferma non sentita" not in caplog.text
+    assert assistant.history[1]["wake_word"] == BARGE_IN
+    assert pc.closed(desk)
+
+
+async def test_a_question_cut_over_its_sentence_before_by_no_answer_is_still_unheard(
+    fake_vad, vad_settings, matcher, caplog
+) -> None:
+    """R1 only for an answer rule A took: on an output never measured (Ruling 17) «Claudio,
+    sì.» over «Chiudo Blocco note.» is no answer over the question, it takes over by its name.
+    The reply is cut before «Confermi?» played: the question was not heard and is said again
+    (rule 6), nothing runs."""
+    stt = HeardStt(["chiudi la finestra", "Claudio, sì."])
+    assistant, speaker, rec, _ = asking(
+        fake_vad, vad_settings, matcher, stt, ["Claudio, sì."], output="Altoparlanti (Realtek(R))"
+    )
+    first = [*raw(ECHO_DBFS, 6), *raw(VOICE_DBFS, 5), *several(SILENCE, 8)]
+
+    with caplog.at_level(logging.INFO):
         steps = over_the_question(
-            assistant, speaker, [first, several(SILENCE, 6)], several(SILENCE, 50)
+            assistant, speaker, [first, raw(ECHO_DBFS, 6)], several(SILENCE, 30)
         )
         await play(assistant, steps)
 
-    assert len(over) == 1  # its words were checked, as before
+    assert "Risposta sopra la domanda" not in caplog.text
+    assert "Domanda non sentita: la ripeto (close_window)" in caplog.text
+    assert speaker.spoken.count("Chiudo Blocco note. Confermi?") == 2
+    assert rec.closed == []
+
+
+async def test_an_answer_judged_after_the_question_ended_leaves_no_question_to_later_cuts(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """R1's mark lives only in the request that took the answer. A «sì» said over «Chiudo Blocco
+    note.» whose check ends after the question played is judged at the handover, still as
+    rule A: the question was heard whole and nothing is cut. Its mark must not reach the next
+    request (it starts clean, whether it replies or is dropped) nor its reply's cut: else a
+    later question cut before its «Confermi?» would count as heard (Ruling 10)."""
+    gate = threading.Event()
+
+    def transcribe(audio: np.ndarray) -> str:
+        gate.wait(2)  # the check ends once the question has played
+        return "Sì."
+
+    stt = HeardStt(["chiudi la finestra", "Sì."])
+    assistant, speaker, rec, _ = asking(fake_vad, vad_settings, matcher, stt, [])
+    assert assistant.barge_in is not None
+    assistant.barge_in.transcribe = transcribe
+    cuts: list[list[str]] = []
+    at_takeover: list[str] = []
+    played_and_asked, listen_to_takeover = (
+        assistant._played_and_asked,
+        assistant._listen_to_takeover,
+    )
+
+    def spy_cut() -> list[str]:
+        cuts.append(played_and_asked())
+        return cuts[-1]
+
+    def spy_takeover() -> None:
+        at_takeover.append(assistant._asked_over)
+        listen_to_takeover()
+
+    assistant._played_and_asked = spy_cut  # type: ignore[method-assign]
+    assistant._listen_to_takeover = spy_takeover  # type: ignore[method-assign]
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: len(speaker.played) >= 1):
+            yield f
+        for f in [*raw(VOICE_DBFS, 5), *several(SILENCE, 5)]:  # the «sì», its check held
+            yield f
+        speaker.next()
+        async for f in until(assistant, lambda: len(speaker.played) >= 2):
+            yield f
+        speaker.next()  # «Confermi?» played whole: the reply is over
+        for f in several(SILENCE, 3):
+            yield f
+        gate.set()
+        for f in several(SILENCE, 40):
+            speaker.next()
+            yield f
+
+    await play(assistant, steps())
+
+    assert rec.closed == [7]  # the answer counted
+    stale = [cut for cut in cuts[1:] if "Confermi?" in cut]  # the replies after the question's
+    assert (at_takeover, stale) == ([""], [])
+
+
+async def test_a_plain_yes_over_the_sentence_before_a_level_3_question_is_no_answer(
+    fake_vad, vad_settings, matcher, caplog
+) -> None:
+    """Rule A keeps the question's level: over the sentence right before «Dì confermo per
+    procedere.» a plain «sì» is no answer at level 3, as over the question itself."""
+    claude = ClaudeAsks(f"Cancello il file. {ASK_LEVEL_3}", level=3)
+    assistant, speaker, _ = claude_asking(
+        fake_vad, vad_settings, matcher, claude, "Sì.", ("Cancello il file.", ASK_LEVEL_3)
+    )
+    first = [*raw(ECHO_DBFS, 6), *raw(VOICE_DBFS, 5), *several(SILENCE, 8)]
+
+    with caplog.at_level(logging.INFO, logger="claudio.app"):
+        steps = over_the_question(
+            assistant, speaker, [first, raw(ECHO_DBFS, 6)], several(SILENCE, 50)
+        )
+        await play(assistant, steps)
+
     assert "Risposta sopra la domanda" not in caplog.text
     assert assistant.history[1]["wake_word"] == FOLLOW_UP  # the question was not cut
-    assert speaker.beeps[:2] == ["wake", "wake"]  # nothing going on: the window's beep
-    assert stt.heard == ["chiudi la finestra"]
-    assert rec.closed == []
+    assert claude.answers == []
+
+
+async def test_an_answer_begun_two_sentences_before_the_question_is_left_alone(
+    fake_vad, vad_settings, matcher, caplog
+) -> None:
+    """Caso 10's boundary under rule A: «Confermo.» begun over «Va bene.», two sentences before
+    «Confermi?», is no answer yet: left alone, the question goes on, Claude gets nothing."""
+    claude = ClaudeAsks("Va bene. Chiudo il Blocco note. Confermi?")
+    assistant, speaker, _ = claude_asking(
+        fake_vad, vad_settings, matcher, claude, "Confermo.", ("Va bene.", *CLAUDE_ASKED)
+    )
+    first = [*raw(ECHO_DBFS, 6), *raw(VOICE_DBFS, 5), *several(SILENCE, 8)]
+
+    with caplog.at_level(logging.INFO, logger="claudio.app"):
+        steps = over_the_question(
+            assistant,
+            speaker,
+            [first, raw(ECHO_DBFS, 6), raw(ECHO_DBFS, 6)],
+            several(SILENCE, 50),
+        )
+        await play(assistant, steps)
+
+    assert "Risposta sopra la domanda" not in caplog.text
+    assert assistant.history[1]["wake_word"] == FOLLOW_UP
+    assert claude.answers == []
 
 
 async def test_an_echo_as_loud_as_the_voice_written_confermo_is_left_alone(
@@ -2073,9 +2321,10 @@ async def test_a_yes_waiting_behind_the_check_of_the_echo_still_answers(
 async def test_a_yes_waiting_behind_a_check_keeps_the_piece_it_began_over(
     fake_vad, vad_settings, matcher
 ) -> None:
-    """Q4, caso 10 for a phrase waiting its turn: a «sì» said over «Chiudo Blocco note.» waits
-    behind the check of an earlier phrase; meanwhile «Confermi?» plays and another voice begins
-    over it. Once judged, the «sì» keeps the piece it began over: no answer yet, nothing runs."""
+    """Q4, caso 10 for a phrase waiting its turn (rule A's boundary): a «sì» said over «Va
+    bene.», two sentences before «Confermi?», waits behind the check of an earlier phrase;
+    meanwhile the sentence right before and «Confermi?» play and another voice begins over the
+    question. Once judged, the «sì» keeps the piece it began over: no answer yet, nothing runs."""
     gate = threading.Event()
     written = iter(["Zio Bell'Antonio.", "Sì."])
 
@@ -2083,8 +2332,10 @@ async def test_a_yes_waiting_behind_a_check_keeps_the_piece_it_began_over(
         gate.wait(2)
         return next(written, "")
 
-    stt = HeardStt(["chiudi la finestra", "Sì."])
-    assistant, speaker, rec, _ = asking(fake_vad, vad_settings, matcher, stt, [])
+    claude = ClaudeAsks("Va bene. Chiudo il Blocco note. Confermi?")
+    assistant, speaker, stt = claude_asking(
+        fake_vad, vad_settings, matcher, claude, "Sì.", ("Va bene.", *CLAUDE_ASKED)
+    )
     assert assistant.barge_in is not None
     assistant.barge_in.transcribe = transcribe
 
@@ -2097,9 +2348,10 @@ async def test_a_yes_waiting_behind_a_check_keeps_the_piece_it_began_over(
             yield f
         for f in [*raw(-25.0, 5), *several(SILENCE, 5)]:  # the «sì», waiting its turn
             yield f
-        speaker.next()
-        async for f in until(assistant, lambda: len(speaker.played) >= 2):
-            yield f
+        for n in (2, 3):
+            speaker.next()
+            async for f in until(assistant, lambda n=n: len(speaker.played) >= n):
+                yield f
         for f in raw(-25.0, 5):  # another voice begins over «Confermi?»
             yield f
         gate.set()
@@ -2111,8 +2363,8 @@ async def test_a_yes_waiting_behind_a_check_keeps_the_piece_it_began_over(
 
     await play(assistant, steps())
 
-    assert stt.heard == ["chiudi la finestra"]
-    assert rec.closed == []
+    assert stt.heard == ["chiudi il blocco note"]
+    assert claude.answers == []
 
 
 async def test_a_phrase_still_going_when_the_question_ends_is_answered_once(
