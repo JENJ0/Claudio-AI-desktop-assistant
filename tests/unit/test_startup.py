@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 import pytest
@@ -71,6 +72,76 @@ def test_spend_counter_works_after_a_threaded_load(tmp_path) -> None:
     )
     assert loaded["claude"] is not None
     tracker.check()  # raised sqlite3.ProgrammingError when opened in the loader thread
+
+
+async def test_the_scipy_loaders_preload_before_their_work(tmp_path, monkeypatch) -> None:
+    """17/11, 18/11 and 19/11: the wake word and voice threads imported scipy at the same time
+    and the start fell on a half-made scipy module. Whisper and Claude do not wait for it."""
+    from claudio import __main__ as entry
+    from claudio.audio import vad
+    from claudio.stt import transcriber
+    from claudio.wakeword import detector
+
+    calls: list[str] = []
+    tasks: dict = {}
+
+    class Stop(Exception):
+        pass
+
+    def fake_load_all(given, parallel=True):
+        tasks.update(given)
+        raise Stop  # run_assistant goes no further: the loaders run below, with fakes
+
+    def fake(name: str):
+        return lambda *args, **kwargs: calls.append(name)
+
+    monkeypatch.setattr(entry, "load_all", fake_load_all)
+    monkeypatch.setattr(entry, "preload", fake("preload"))
+    monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
+    monkeypatch.setattr(entry, "build_speaker", fake("voce"))
+    monkeypatch.setattr(entry, "build_responder", fake("claude"))
+    monkeypatch.setattr(transcriber, "WhisperTranscriber", fake("whisper"))
+    monkeypatch.setattr(vad, "SileroVad", fake("vad"))
+    monkeypatch.setattr(detector, "OpenWakeWordDetector", fake("wake word"))
+    base = _with_engine("kokoro")  # no Voice worker started
+    settings = base.model_copy(update={"startup": base.startup.model_copy(update={"tray": False})})
+    with pytest.raises(Stop):
+        await entry.run_assistant(settings, tmp_path)
+    order: dict[str, list[str]] = {}
+    for name, load in tasks.items():
+        calls.clear()
+        load()
+        order[name] = list(calls)
+    assert order == {
+        "whisper": ["whisper"],
+        "wake word": ["preload", "vad", "wake word"],
+        "voce": ["preload", "voce"],
+        "claude": ["claude"],
+    }
+
+
+def test_preload_lets_one_thread_import_at_a_time(monkeypatch) -> None:
+    from claudio import __main__ as entry
+
+    events: list[str] = []
+    together = threading.Barrier(2, timeout=5)
+
+    def slow_import(name: str) -> None:
+        events.append("in")
+        time.sleep(0.05)
+        events.append("out")
+
+    def loader() -> None:
+        together.wait()  # both loaders reach preload at the same moment
+        entry.preload()
+
+    monkeypatch.setattr(entry, "import_module", slow_import)
+    threads = [threading.Thread(target=loader) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+    assert events == ["in", "out"] * 2 * len(entry.PRELOAD)
 
 
 async def test_run_text_acts_for_real(tmp_path, monkeypatch) -> None:

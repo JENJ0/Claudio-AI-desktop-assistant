@@ -7,9 +7,11 @@ import asyncio
 import contextlib
 import logging
 import sys
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor, wait
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -55,6 +57,9 @@ CHAT_DB = "claudio.db"  # in data_dir: every conversation, shown by `claudio --u
 BARGE_LEAD_MS = 250  # kept before a voice heard over the reply: its soft first sound
 CLOSE_POLL_S = 0.5  # how often close_when_idle looks for "chiuditi"
 CLOSE_GRACE_S = 1.0  # a microphone sends a frame every 80 ms: this long means none is coming
+# Wake word and voice threads imported scipy together; the start fell 17/11, 18/11, 19/11.
+PRELOAD: tuple[str, ...] = ("scipy.signal",)  # brings scipy.stats and scipy.spatial too
+PRELOAD_LOCK = threading.Lock()  # taken by the wake word and voice loaders only
 
 
 def build_tracker(settings: Settings) -> CostTracker:
@@ -613,6 +618,23 @@ def startup_notices(
     return notices
 
 
+def preload(modules: tuple[str, ...] = PRELOAD) -> None:
+    """Import `modules` one loader at a time: the loaders that use scipy call this first."""
+    with PRELOAD_LOCK:
+        for name in modules:
+            import_module(name)
+
+
+def after_preload(load: Callable[[], Any]) -> Callable[[], Any]:
+    """`load` as a loader that runs preload() before its own work."""
+
+    def run() -> Any:
+        preload()
+        return load()
+
+    return run
+
+
 def load_all(tasks: dict[str, Callable[[], Any]], parallel: bool = True) -> dict[str, Any]:
     """Run the loaders, at the same time when `parallel` (threads: the models load in C code
     that releases the GIL, so they overlap), and log how long each took. An error is raised
@@ -852,13 +874,15 @@ async def run_assistant(
     loaded = load_all(
         {
             "whisper": lambda: WhisperTranscriber(settings.stt, models / "whisper"),
-            "wake word": lambda: (
-                SileroVad(models / "vad" / "silero_vad.onnx", settings.audio.sample_rate),
-                OpenWakeWordDetector(
-                    settings.wakeword, models / "wakeword", settings.audio.block_size
-                ),
+            "wake word": after_preload(
+                lambda: (
+                    SileroVad(models / "vad" / "silero_vad.onnx", settings.audio.sample_rate),
+                    OpenWakeWordDetector(
+                        settings.wakeword, models / "wakeword", settings.audio.block_size
+                    ),
+                )
             ),
-            "voce": lambda: build_speaker(settings, jack, start_player=False),
+            "voce": after_preload(lambda: build_speaker(settings, jack, start_player=False)),
             "claude": lambda: build_responder(
                 settings, ActionContext.real(), system, chat_window, tracker
             ),
