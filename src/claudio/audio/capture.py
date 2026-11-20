@@ -16,6 +16,7 @@ from claudio.audio.devices import (
     WindowsDefaultInput,
     describe_device,
     device_name,
+    match_endpoint,
     microphone_key,
     pick_device,
     stream_settings,
@@ -79,8 +80,12 @@ class AudioCapture:
         # decide when to leave the one in use (R1) and go back to Windows' one (R3).
         self.watch = MicrophoneWatch(sample_rate, block_size) if device == AUTO else None
         self.chooser = MicrophoneChooser(self.watch) if self.watch is not None else None
-        # Whether Claudio is free for such a switch: run_assistant ties it to the idle state.
+        # Whether Claudio is free for such a switch, or for the re-scan a change of Windows'
+        # microphone may need: run_assistant ties it to the idle state.
         self.may_switch: Callable[[], bool] = lambda: True
+        # Whether the re-scan after a microphone error may run now: run_assistant ties it to
+        # Claudio not speaking (listening never ends with no microphone: idle would never come).
+        self.may_rescan: Callable[[], bool] = lambda: True
         # Told the whole name of the microphone such a switch opened, or Windows' one opened
         # after R1's failed (never Windows' own change): the notice. None: nobody needs it.
         self.on_switch: Callable[[str], None] | None = None
@@ -153,6 +158,22 @@ class AudioCapture:
             log.info("%s", switch.reason)
         return switch
 
+    def _listed(self, name: str | None) -> bool:
+        """Whether PortAudio already knows Windows' microphone `name`: then no re-scan is needed."""
+        return name is not None and match_endpoint(name, "input") is not None
+
+    def _windows_changed(self, now: str, told: bool) -> tuple[bool, bool]:
+        """Windows' microphone is now `now`: (reopen, rescan). A listed one opens at once; one
+        not listed yet (just plugged) needs a re-scan, and that waits for Claudio to be free: it
+        closes PortAudio under the player too (19/11 15:52, a reply lost). `told`: logged."""
+        rescan = not self._listed(now)
+        reopen = not rescan or self.may_switch()
+        if not told:
+            log.info("Microfono di Windows cambiato: %s", now)
+            if not reopen:
+                log.info("Nuova scansione dei dispositivi rimandata: Claudio è occupato")
+        return reopen, rescan
+
     async def frames(self) -> AsyncIterator[np.ndarray]:
         import sounddevice as sd
 
@@ -160,6 +181,7 @@ class AudioCapture:
         queue: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=self.queue_size)
         callback = self._frame_callback(loop, queue)
         portaudio_default = False  # the WASAPI default failed once: use PortAudio's (MME)
+        stale = False  # Windows' change reopened with no re-scan: its index may be an old one
         lost_at: float | None = None  # when the microphone went missing
         retries = 0
         chosen: int | None = None  # the microphone R1 moved to; None: Windows' one
@@ -192,6 +214,8 @@ class AudioCapture:
                     self._opened(switch.name if switch is not None else back)
                     switch, away = None, chosen is not None
                     checked = time.monotonic()
+                    told: str | None = None  # Windows' change already logged, still waiting
+                    rescan = False
                     while True:
                         # No frame for 2 s means the device stopped delivering audio.
                         frame = await asyncio.wait_for(queue.get(), timeout=2.0)
@@ -201,8 +225,10 @@ class AudioCapture:
                             checked = time.monotonic()
                             now = self._windows_default()
                             if now and now != opened_on:
-                                log.info("Microfono di Windows cambiato: %s", now)
-                                break  # the stream reopens on the new one
+                                reopen, rescan = self._windows_changed(now, now == told)
+                                if reopen:
+                                    break  # the stream reopens on the new one
+                                told = now  # on this stream until Claudio is free
                         switch = self._switch(windows)
                         if switch is not None:
                             break  # the stream reopens on the one chosen
@@ -213,14 +239,17 @@ class AudioCapture:
                             )
                             lost_at, retries = None, 0
                         yield frame
-                if switch is not None:  # no re-scan: it can cost the player a sentence
+                # A re-scan can cost the player a sentence: never for a switch (R1, R3), and for
+                # Windows' change only to one not listed yet, with Claudio free.
+                if switch is not None:
                     chosen = switch.index
                     continue
-                # Windows' microphone changed: re-scan, a just-plugged one is not listed yet.
                 chosen, away = None, False  # Windows' choice is the new preference (case 3)
                 portaudio_default = False
-                sd._terminate()
-                sd._initialize()
+                stale = not rescan
+                if rescan:
+                    sd._terminate()
+                    sd._initialize()
             except (sd.PortAudioError, TimeoutError, ValueError) as exc:
                 lost_at = _warn_missing(exc, lost_at, retries)
                 retries += 1
@@ -228,13 +257,18 @@ class AudioCapture:
                     self.windows_default is not None
                     and index is not None
                     and chosen is None  # Windows' WASAPI microphone failed, not one R1 chose
+                    and not stale  # an old index needs a re-scan, not MME's extra latency
                     and isinstance(exc, sd.PortAudioError)
                 ):
                     portaudio_default = True
                 chosen = switch = None  # after an error, Windows' one: the indexes may change
                 await asyncio.sleep(RETRY_S)
-                # Re-scan devices so a re-plugged USB microphone is found again.
-                self._rescan(sd)
+                if self.may_rescan():
+                    # Re-scan devices so a re-plugged USB microphone is found again.
+                    self._rescan(sd)
+                    stale = False
+                elif retries == 1:  # speaking: tried again on the same list; told once per loss
+                    log.info("Nuova scansione dei dispositivi rimandata: Claudio sta parlando")
 
     def _rescan(self, sd: Any) -> None:
         """Read the device list again. A failing re-scan is one more try lost (the open that

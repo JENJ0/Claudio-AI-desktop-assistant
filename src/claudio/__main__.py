@@ -500,6 +500,14 @@ def free_to_switch(assistant: Any) -> Callable[[], bool]:
     return lambda: assistant.state is State.IDLE and not assistant.checking_wake
 
 
+def free_to_rescan(assistant: Any) -> Callable[[], bool]:
+    """capture.may_rescan: after a microphone error the re-scan waits only while Claudio's own
+    sound plays (a reply from its first sample to its last, an announcement, a beep): it closes
+    PortAudio under the player. Listening it runs at once: with no microphone no frame comes to
+    end the listening, so waiting for idle would leave Claudio deaf for good."""
+    return lambda: not assistant.own_sound.playing
+
+
 def build_base_synth(settings: Settings) -> tuple[Any, str]:
     from claudio.tts.speaker import PiperSynth, voice_path
 
@@ -968,6 +976,7 @@ async def run_assistant(
         )
         capture.on_device_name = effects.check
     capture.may_switch = free_to_switch(assistant)
+    capture.may_rescan = free_to_rescan(assistant)
     capture.on_switch = switch_notice(
         announce_after(ready, assistant), system, settings.audio.microphone_names
     )

@@ -30,7 +30,7 @@ class FakeSd(types.ModuleType):
         self.rescan_failures = 0  # how many re-scans fail
         self.initializes = 0  # how many times PortAudio was started again
         self.initialize_failures = 0  # how many of those fail
-        self.bad_devices: set[int] = set()  # the ones that never open
+        self.bad_devices: set[int | None] = set()  # the ones that never open
         sd = self
 
         class InputStream:
@@ -73,6 +73,7 @@ def fake_sd(monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(capture, "pick_device", lambda spec, kind, default=None: 1)
         monkeypatch.setattr(capture, "describe_device", lambda index, kind: "Webcam C270")
         monkeypatch.setattr(capture, "stream_settings", lambda index: None)
+        monkeypatch.setattr(capture, "match_endpoint", lambda name, kind: None)  # not listed
         monkeypatch.setattr(capture, "RETRY_S", 0.0)
         monkeypatch.setattr(watch, "candidate_inputs", lambda: [])  # no other microphone
         return sd
@@ -423,6 +424,22 @@ def test_claudio_is_free_for_a_switch_only_when_idle() -> None:
     assert free() is False
 
 
+def test_claudio_lets_a_rescan_run_unless_his_own_sound_plays() -> None:
+    """run_assistant's wiring of capture.may_rescan: a reply, an announcement or a beep holds a
+    re-scan back; listening or idle do not. The echo tail is not waited for: it is counted in
+    microphone frames, which a lost microphone does not deliver."""
+    from claudio.__main__ import free_to_rescan
+    from claudio.audio.own_sound import OwnSound
+
+    assistant = types.SimpleNamespace(own_sound=OwnSound(16000, tail_ms=500))
+    free = free_to_rescan(assistant)
+    assert free() is True
+    assistant.own_sound.started()
+    assert free() is False
+    assistant.own_sound.ended(queued_s=0.2)
+    assert free() is True
+
+
 # -- input_device = "auto": the microphones worth listening to --
 
 
@@ -562,6 +579,141 @@ def test_a_rescan_that_fails_after_a_change_of_microphone_is_tried_again(
         frames = asyncio.run(take(1, mic))
     assert len(frames) == 1 and sd.opened == 2 and sd.rescans == 2
     assert ["Microfono non disponibile" in r.getMessage() for r in caplog.records] == [True]
+
+
+# -- a re-scan only when needed, and only with Claudio free (19/11 15:52: one while Claudio
+# spoke closed PortAudio under the player, and the reply was lost) --
+
+
+def test_a_listed_windows_microphone_is_followed_without_a_rescan(fake_sd, monkeypatch) -> None:
+    """PortAudio already lists the new one: it opens at once, even with Claudio busy, and
+    PortAudio is left alone."""
+    sd = fake_sd(failures=0)
+    monkeypatch.setattr(capture, "match_endpoint", lambda name, kind: 1)
+    monkeypatch.setattr(capture, "FOLLOW_S", 0.0)
+    names = iter(["Webcam C270"])
+    mic = capture.AudioCapture(16000, 4, device="", windows_default=lambda: next(names, "Cuffie"))
+    mic.may_switch = lambda: False
+    asyncio.run(take(4, mic))
+    assert sd.opened == 2 and sd.rescans == 0 and sd.initializes == 0
+
+
+def test_an_unlisted_windows_microphone_waits_until_claudio_is_free(
+    fake_sd, monkeypatch, caplog
+) -> None:
+    """Not listed yet (just plugged): the old stream goes on until Claudio is free, then the
+    re-scan; the wait is logged once, not at every check."""
+    sd = fake_sd(failures=0)
+    sd.values = (0, 1, 2, 3, 4, 5)
+    monkeypatch.setattr(capture, "FOLLOW_S", 0.0)
+    busy = [True]
+    names = iter(["Webcam C270"])
+    mic = capture.AudioCapture(16000, 4, device="", windows_default=lambda: next(names, "Nuovo"))
+    mic.may_switch = lambda: not busy[0]
+    seen: list[tuple[int, int]] = []  # (sd.opened, sd.rescans) at every frame
+
+    async def run() -> None:
+        async for _ in mic.frames():
+            seen.append((sd.opened, sd.rescans))
+            busy[0] = len(seen) < 3
+            if len(seen) == 5:
+                return
+
+    with caplog.at_level(logging.INFO, logger=capture.__name__):
+        asyncio.run(run())
+    assert seen[:3] == [(1, 0)] * 3  # still on the old stream, PortAudio untouched
+    assert sd.opened == 2 and sd.rescans == 1
+    told = [r.getMessage() for r in caplog.records]
+    assert sum("cambiato" in m for m in told) == 1 and sum("rimandata" in m for m in told) == 1
+
+
+def listed_change(fake_sd, monkeypatch) -> tuple[FakeSd, capture.AudioCapture]:
+    """Windows moves from the webcam (index 1) to the headset (2), one PortAudio lists: the
+    stream reopens on it without a re-scan."""
+    sd = fake_sd(failures=0)
+    monkeypatch.setattr(capture, "match_endpoint", lambda name, kind: 1)
+    monkeypatch.setattr(capture, "FOLLOW_S", 0.0)
+    indexes = {"Webcam C270": 1, "Cuffie": 2}
+    monkeypatch.setattr(capture, "pick_device", lambda spec, kind, default=None: indexes[default])
+    names = iter(["Webcam C270"])
+    mic = capture.AudioCapture(16000, 4, device="", windows_default=lambda: next(names, "Cuffie"))
+    return sd, mic
+
+
+def test_a_listed_microphone_that_fails_to_open_is_rescanned_once_free(
+    fake_sd, monkeypatch
+) -> None:
+    """Listed by an index gone stale (unplugged and plugged back in): it fails until a re-scan,
+    which waits for Claudio's voice to stop. Meanwhile it is tried again on the old list, never
+    on PortAudio's default (MME: more latency); after the re-scan, WASAPI again. No loop."""
+    sd, mic = listed_change(fake_sd, monkeypatch)
+    stale_until_rescanned(sd, 2)
+    quiet = iter([False, False])  # speaking at the first two failures
+    mic.may_rescan = lambda: next(quiet, True)
+    asyncio.run(take(4, mic))
+    assert sd.devices == [1, 2, 2, 2, 2] and sd.rescans == 1
+
+
+def test_a_stale_index_is_rescanned_back_to_wasapi_not_mme(fake_sd, monkeypatch) -> None:
+    """Claudio not speaking: one re-scan and the fresh WASAPI index. PortAudio's default would
+    open too, and stay, with its latency, until Windows changes microphone again."""
+    sd, mic = listed_change(fake_sd, monkeypatch)
+    stale_until_rescanned(sd, 2)
+    asyncio.run(take(4, mic))
+    assert sd.devices == [1, 2, 2] and sd.rescans == 1
+
+
+def test_a_microphone_failing_on_a_fresh_list_moves_to_mme(fake_sd, monkeypatch) -> None:
+    """After the re-scan the list is fresh: the WASAPI microphone failing again is broken, not
+    stale, and PortAudio's default takes over as before."""
+    sd, mic = listed_change(fake_sd, monkeypatch)
+    sd.bad_devices = {2}
+
+    async def bounded() -> None:
+        await asyncio.wait_for(take(4, mic), timeout=1.0)  # never MME: TimeoutError
+
+    asyncio.run(bounded())
+    assert sd.devices == [1, 2, 2, None] and sd.rescans == 2
+
+
+def test_a_lost_microphone_is_not_rescanned_while_claudio_speaks(fake_sd) -> None:
+    """A re-scan closes PortAudio under the player: none under Claudio's voice, one as soon as
+    it stops."""
+    sd = fake_sd(failures=3)
+    quiet = iter([False, False, True])
+    mic = capture.AudioCapture(16000, 4, device="C270")
+    mic.may_switch = lambda: False  # not idle either: only the voice holds a re-scan back
+    mic.may_rescan = lambda: next(quiet, True)
+    asyncio.run(take(3, mic))
+    assert sd.rescans == 1  # before D3: one per failure
+
+
+def test_a_microphone_lost_while_claudio_listens_is_rescanned_at_once(fake_sd) -> None:
+    """Listening ends only with frames: with the microphone lost it never would, and a re-scan
+    waiting for Claudio to be idle left him deaf for good. Not speaking, the re-scan comes at
+    the first failed try."""
+    sd = fake_sd(failures=0)
+    stale_until_rescanned(sd, 1)
+    mic = capture.AudioCapture(16000, 4, device="C270")
+    mic.may_switch = lambda: False  # listening, and no frame comes to end it
+
+    async def bounded() -> None:
+        await asyncio.wait_for(take(1, mic), timeout=1.0)  # deaf for good: TimeoutError
+
+    asyncio.run(bounded())
+    assert sd.opened == 2 and sd.rescans == 1
+
+
+def stale_until_rescanned(sd: FakeSd, *devices: int | None) -> None:
+    """`devices` fail to open until PortAudio reads the device list again."""
+    sd.bad_devices = set(devices)
+    initialize = sd._initialize
+
+    def rescanned() -> None:
+        sd.bad_devices.clear()
+        initialize()
+
+    sd._initialize = rescanned  # type: ignore[method-assign]
 
 
 def take_or_error(sd: FakeSd, n: int = 1) -> tuple[list[np.ndarray], Exception | None]:
