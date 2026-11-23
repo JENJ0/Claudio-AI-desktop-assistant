@@ -521,12 +521,22 @@ def seg(text: str, no_speech: float = 0.01, logprob: float = -0.2, ratio: float 
     )
 
 
+class FeatureExtractor:
+    """hear_name() windows the audio before Whisper hears it: only the shape matters here."""
+
+    nb_max_frames = 3000
+
+    def __call__(self, audio: np.ndarray) -> np.ndarray:
+        return np.zeros((80, 100), np.float32)
+
+
 class WhisperModel:
     """The model under the real WhisperTranscriber: each pass writes the next of `phrases`, and
     each short look of the second chance the next of `names`; then nothing."""
 
     def __init__(self, phrases: Sequence[object], names: Sequence[object] = ()) -> None:
         self.phrases, self.names = list(phrases), list(names)
+        self.feature_extractor = FeatureExtractor()
 
     def transcribe(self, audio: np.ndarray, **kwargs):
         heard = self.names if kwargs["max_new_tokens"] == QUICK_NEW_TOKENS else self.phrases

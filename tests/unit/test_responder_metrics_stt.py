@@ -1,6 +1,7 @@
 import json
 import re
 
+import numpy as np
 import pytest
 
 from claudio.metrics import Interaction, MetricsWriter, percentile, summarize
@@ -201,6 +202,12 @@ def test_an_ordinary_request_takes_one_pass() -> None:
 class FakeWhisper:
     def __init__(self, text: str = " Apri Chrome.") -> None:
         self.calls, self.text = 0, text
+        # hear_name() windows and encodes the audio first: only the shapes matter here
+        self.feature_extractor = lambda audio: np.zeros((80, 100), np.float32)
+        self.feature_extractor.nb_max_frames = 3000
+
+    def encode(self, features):
+        return features
 
     def transcribe(self, audio, **kwargs):
         from faster_whisper.transcribe import get_compression_ratio
@@ -362,3 +369,45 @@ def test_from_log_groups_latency_by_path(tmp_path, capsys) -> None:
     assert any(
         line.split()[:2] == ["Claude", "m1_ms"] and "n=2" in line for line in out.splitlines()
     )
+
+
+class EncodingWhisper(FakeWhisper):
+    """Says each of `texts` in turn, and asks the encoder for the audio's window as faster-whisper
+    does; the encoder calls that really reach it are counted."""
+
+    def __init__(self, texts: list[str]) -> None:
+        super().__init__()
+        self.texts, self.encoded = list(texts), []
+
+    def encode(self, features):
+        self.encoded.append(object())
+        return self.encoded[-1]
+
+    def transcribe(self, audio, **kwargs):
+        from faster_whisper.audio import pad_or_trim
+
+        self.text = self.texts.pop(0)
+        self.encode(pad_or_trim(self.feature_extractor(audio)[:, :99]))  # the hook, when set
+        return super().transcribe(audio, **kwargs)
+
+
+def test_hear_name_asked_again_without_the_prompt_encodes_once() -> None:
+    """The first look is a piece of the prompt: the second, without it, must reuse the encoder
+    pass, and the scorer must work on that same pass."""
+    from claudio.config import SttSettings
+
+    prompt = "Claudio, apri la calcolatrice e il blocco note"
+    stt = make_stt()
+    stt.settings = SttSettings(initial_prompt=prompt)
+    model = stt._model = EncodingWhisper([prompt, "Claudio."])
+    scored = []
+    stt._fit = lambda encoded, words: scored.append(encoded) or []
+    speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
+
+    heard = stt.hear_name(speech)
+    heard.fit(["Claudio."])
+
+    assert heard.text == "Claudio."
+    assert model.kwargs["initial_prompt"] is None  # the second pass had no prompt
+    assert len(model.encoded) == 1  # one encoder pass for the whole call
+    assert scored == model.encoded  # and the scorer works on that one

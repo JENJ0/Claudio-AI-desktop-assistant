@@ -9,6 +9,7 @@ CI runs this on Windows with Whisper `small` on CPU, the configured fallback mod
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -18,6 +19,7 @@ from claudio.audio.player import resample
 from claudio.audio.vad import Endpointer, EndpointEvent, SileroVad
 from claudio.config import load_settings
 from claudio.router.matcher import CommandMatcher, load_commands
+from claudio.stt.recovery import NO_FIT
 from claudio.tts.speaker import PiperSynth
 
 pytestmark = pytest.mark.slow
@@ -122,3 +124,49 @@ def test_roundtrip_speech_to_command(synth: Any) -> None:
     assert not stt.transcribe(np.zeros(16000 * 2, dtype=np.float32))  # silence -> nothing
     hiss = np.random.default_rng(0).standard_normal(16000 * 2).astype(np.float32) * 0.003
     print(f"hiss -> {stt.transcribe(hiss)!r}")  # informative: v0.1.1 tunes no_speech filters
+
+
+@pytest.fixture(scope="module")
+def whisper() -> Any:
+    from claudio.stt.transcriber import WhisperTranscriber
+
+    name = whisper_model()
+    if name is None:
+        pytest.skip("nessun modello Whisper scaricato")
+    return WhisperTranscriber(
+        SETTINGS.stt.model_copy(update={"model": name, "fallback_model": name}), WHISPER_DIR
+    )
+
+
+@pytest.mark.skipif(whisper_model() is None, reason="nessun modello Whisper scaricato")
+def test_hear_name_is_the_quick_transcription_with_a_scorer(
+    synth: Any, whisper: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stt = whisper
+    audio = resample(synth.synthesize("Claudio."), synth.sample_rate, 16000)
+    audio = audio.astype(np.float32) / 32768
+    assert stt._encoded is None
+    # a decode that encodes by itself: the text hear_name must reproduce
+    reference = stt._decode(audio, stt.settings.initial_prompt, quick=True)[0]
+
+    encodes: list[int] = []
+    original = type(stt._model).encode
+
+    def counting(model: Any, features: Any) -> Any:
+        encodes.append(1)
+        return original(model, features)
+
+    monkeypatch.setattr(type(stt._model), "encode", counting)
+    heard = stt.hear_name(audio)
+    fits = heard.fit(["Claudio.", "Grazie."])
+
+    assert len(encodes) == 1
+    assert heard.text == reference
+    assert all(math.isfinite(f.mean) for f in fits)
+
+
+@pytest.mark.skipif(whisper_model() is None, reason="nessun modello Whisper scaricato")
+def test_hear_name_on_silence_is_empty_and_unscored(whisper: Any) -> None:
+    heard = whisper.hear_name(np.zeros(40000, np.float32))
+    assert heard.text == ""
+    assert heard.fit(["Claudio."]) == [NO_FIT]

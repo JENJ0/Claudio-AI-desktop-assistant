@@ -215,12 +215,27 @@ class WhisperTranscriber:
         with its "C" cut by the headset's gate came out "Grazie." without a prompt and
         "Claudio" with it (30/10: 11 of 11 against 6 of 11, no name in 90 phrases without
         one); the voice meter keeps silence and clicks from Whisper."""
-        if audio.size == 0 or float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) < MIN_RMS:
-            if not quick:
-                self.last_segments, self.last_prompt = [], ""
+        if quick:
+            return self.hear_name(audio).text
+        if not audible(audio):
+            self.last_segments, self.last_prompt = [], ""
             return ""  # silence: Whisper would invent something ("Buon appetito!")
         audio = audio.astype(np.float32, copy=False)
-        prompt = self.settings.initial_prompt if quick else self.prompt()
+        text, self.last_segments, self.last_prompt = self._heard(audio, self.prompt(), quick=False)
+        return text
+
+    def _heard(
+        self,
+        audio: np.ndarray,
+        prompt: str,
+        quick: bool,
+        encoded: tuple[np.ndarray, Any] | None = None,
+    ) -> tuple[str, list[Segment], str]:
+        """The one rule for what is heard: a pass, asked again without the prompt when the text
+        is a piece of it, then the known hallucinations out. Gives the text, the segments and
+        the prompt of the pass that produced it. `encoded` (window, encoder output): reused by
+        both passes, so that the encoder runs once."""
+        self._encoded = encoded
         text, kept = self._decode(audio, prompt, quick)
         if text and prompt and is_prompt_echo(text, prompt):
             # Whisper repeats its prompt on unclear audio, but "alza il volume" is also a
@@ -230,13 +245,12 @@ class WhisperTranscriber:
                 self._logged(text),
             )
             prompt = ""  # the pass that produced the text
+            self._encoded = encoded  # _decode() cleared it
             text, kept = self._decode(audio, prompt, quick)
-        if not quick:  # the second chance must not overwrite the request's own figures
-            self.last_segments, self.last_prompt = kept, prompt
         if text and is_hallucination(text):
             log.info("Trascrizione scartata (allucinazione nota): %r", self._logged(text))
-            return ""
-        return text
+            text = ""
+        return text, kept, prompt
 
     def _decode(self, audio: np.ndarray, prompt: str, quick: bool) -> tuple[str, list[Segment]]:
         """One Whisper pass: the text of the segments that are not silence or a loop, and
@@ -330,6 +344,18 @@ class WhisperTranscriber:
         if text and is_hallucination(text):
             log.info("Seconda trascrizione scartata (allucinazione nota): %r", self._logged(text))
             text = ""
+        return SecondHearing(text, functools.partial(self._fit, encoded))
+
+    def hear_name(self, audio: np.ndarray) -> SecondHearing:
+        """The wake word's check: what transcribe(quick=True) says (the shipped prompt, a short
+        look, the request's own segments untouched) and the scorer of any text on the same
+        encoder pass."""
+        if not audible(audio):
+            return SecondHearing("", lambda texts: [NO_FIT] * len(texts))
+        audio = audio.astype(np.float32, copy=False)
+        window = self._window(audio)
+        encoded = type(self._model).encode(self._model, window)
+        text, _, _ = self._heard(audio, self.settings.initial_prompt, True, (window, encoded))
         return SecondHearing(text, functools.partial(self._fit, encoded))
 
     def _window(self, audio: np.ndarray) -> np.ndarray:
