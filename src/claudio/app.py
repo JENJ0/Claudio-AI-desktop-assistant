@@ -140,9 +140,10 @@ class BargeIn:
     # A voice over a question, or in its answer window's deaf start, counts only this many dB
     # over the question's echo measured while it played (ReplyEcho), and never under min_dbfs.
     answer_over_echo_db: float = 10.0
-    # Only when the question came out of one of these outputs (part of the name, any case):
-    # prova M measured their echo. Elsewhere such a voice is left as before G5 D2 (Ruling 17).
-    answer_over_echo_outputs: tuple[str, ...] = ()
+    # Only on these (microphone, output) pairs, part of each name in any case: the microphone in
+    # use and the output the question came out of. Prova M measured their echo; on any other
+    # pair such a voice is left as before G5 D2 (Ruling 17).
+    answer_over_echo_pairs: tuple[tuple[str, str], ...] = ()
     duck_volume: float = 0.3
     needs_name: bool = False
     echo_similarity: float = 70.0
@@ -1065,12 +1066,12 @@ class Assistant:
         between _finish and _listen_*: for that moment CLAUDIO looks IDLE to announce,
         handle_typed and close_when_idle."""
         going = Going([])
-        if follow_up and self._measured_output(self._sound_output):
+        if follow_up and self._measured_pair(self._sound_output):
             # Also a question under REPLY_ECHO_MIN_MS (no floor): its phrase going on is never
             # judged as left over the reply, it is voice lost and the answer is asked again
             # (m5): the safe way.
             going = await self._going_at_handover()
-        else:  # also a question on an output never measured: as before G5 D2 (Ruling 17)
+        else:  # also a question on a pair never measured: as before G5 D2 (Ruling 17, D4)
             await self._judge_stranded()
         route = self.responder.last_route
         if route and route is not route_before:  # else it never reached the router
@@ -1953,19 +1954,22 @@ class Assistant:
         if self.reply_echo is not None and dbfs is not None:
             self.reply_echo.echo_phrase(self._before_gain(dbfs))
 
-    def _measured_output(self, output: str) -> bool:
-        """`output` (a name, "": unknown) is one prova M measured the question's echo on: part
-        of its name in BargeIn.answer_over_echo_outputs, any case (Ruling 17)."""
+    def _measured_pair(self, output: str) -> bool:
+        """The microphone in use now and `output` (a name, "": unknown) are a pair prova M
+        measured the question's echo on: part of each name in BargeIn.answer_over_echo_pairs,
+        any case (Ruling 17, D4). A microphone without a name is never measured. The pairs'
+        microphone part is short: the app knows only its first 31 characters (microphone_key)."""
+        microphone = (self._microphone() or "").casefold()
         name = output.casefold()
-        outputs = self.barge_in.answer_over_echo_outputs if self.barge_in is not None else ()
-        return any(key.casefold() in name for key in outputs)
+        pairs = self.barge_in.answer_over_echo_pairs if self.barge_in is not None else ()
+        return any(mic.casefold() in microphone and out.casefold() in name for mic, out in pairs)
 
     def _answer_floor(self, output: str) -> float | None:
         """The level a voice over the question, or in its answer window's deaf start, must
         reach before the gain (ReplyEcho), when it came out of `output`. None: no echo measured,
-        or measured on an output whose echo prova M never saw (it may be louder): that voice
-        is left as before G5 D2."""
-        if self.reply_echo is None or not self._measured_output(output):
+        or measured on a microphone and output pair whose echo prova M never saw (it may be
+        louder): that voice is left as before G5 D2."""
+        if self.reply_echo is None or not self._measured_pair(output):
             return None
         return self.reply_echo.floor()
 
@@ -2603,6 +2607,8 @@ class Assistant:
             inter.info["deaf_speech_ms"] = voice
         return deaf
 
+    # shortcut: the name comes from AutoGain; with the automatic gain off no pair is measured,
+    # upgrade by letting the capture tell the app
     def _microphone(self) -> str | None:
         """The microphone AutoGain is following now (None: no automatic gain)."""
         return getattr(self.level, "microphone", None)

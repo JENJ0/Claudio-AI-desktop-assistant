@@ -40,6 +40,7 @@ from tests.unit.test_own_sound import (
     ECHO_DBFS,
     GAIN_DB,
     HEADSET,
+    HEADSET_MIC,
     LEVEL_3,
     MONITOR,
     SILENCE,
@@ -49,6 +50,7 @@ from tests.unit.test_own_sound import (
     asked,
     assistant_for,
     barge_listener,
+    named_gain,
     play,
     raw,
     several,
@@ -1710,11 +1712,11 @@ def asking(
     output: str = MONITOR,
     **kwargs,
 ) -> tuple[Assistant, PieceSpeaker, Recorder, list[np.ndarray]]:
-    """the user asks for an action with the microphone boosted by GAIN_DB; the reply comes out of
-    `output` (by default the monitor, measured in prova M). The listener over the reply is the
-    shipped one (a new request over it needs the name) and its Whisper writes `over`, phrase
-    by phrase; the answer window is deaf for 7 frames. Also returns the audio that Whisper over
-    the reply heard."""
+    """the user asks for an action into the headset's microphone boosted by GAIN_DB; the reply comes
+    out of `output` (by default the monitor: a pair measured in prova M). The listener over the
+    reply is the shipped one (a new request over it needs the name) and its Whisper writes
+    `over`, phrase by phrase; the answer window is deaf for 7 frames. Also returns the audio
+    that Whisper over the reply heard."""
     speaker = PieceSpeaker(*held)
     speaker.output_name = output
     listener = barge_listener()
@@ -1734,6 +1736,7 @@ def asking(
         FakeWake({3}),
         speaker=speaker,
         barge_in=listener,
+        level=named_gain(HEADSET_MIC, GAIN_DB),
         input_gain_db=GAIN_DB,
         voice_meter=voice_by_level,
         answer_echo_tail_ms=80 * 7 - 160,

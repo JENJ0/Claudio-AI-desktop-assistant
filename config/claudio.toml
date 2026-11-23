@@ -197,10 +197,17 @@ barge_in_min_dbfs = -42.0  # the voice must be this loud BEFORE the microphone's
 # to 5.4 dB over the question's measured echo; 10 leaves 4.6 dB over it, with the same results
 # on M as 6. The echo measured on M was -56 dBFS at most, so the floor there was -42.
 answer_over_echo_db = 10.0
-# Only on the outputs prova M measured that echo on (part of the name, any case: the output the
-# question came out of). Anywhere else a voice over the question, or in that deaf start, is left
-# as before (Ruling 17): an echo never measured may be louder than the floor.
-answer_over_echo_outputs = ["Odyssey G80SD", "Wireless Stereo Headset"]
+# Only on the [microphone, output] pairs prova M (16-17/11) measured that echo on: the headset's
+# microphone with the monitor and with the headset (part of each name, any case: the microphone
+# in use, the output the question came out of). On any other pair a voice over the question, or
+# in that deaf start, is left as before (Ruling 17): an echo never measured may be louder than
+# the floor. The webcam with the monitor is not measured (D4, 23/11: its echo -28/-32 dBFS
+# against -56 on M). The microphone part is short: the app knows only a microphone's first 31
+# characters ("Microfono (2- Wireless Stereo H", microphone_key).
+answer_over_echo_pairs = [
+    ["Wireless Stereo", "Odyssey G80SD"],
+    ["Wireless Stereo", "Wireless Stereo Headset"],
+]
 barge_in_vad = 0.6         # speech probability needed while speaking (stricter than [vad] threshold)
 barge_in_min_speech_ms = 300  # voice this long before anything happens (a cough is shorter)
 resume_s = 60.0            # a reply cut by a question goes on after the answer ("Dicevo: ..."); 0 = never

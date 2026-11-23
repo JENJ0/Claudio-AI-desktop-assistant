@@ -34,7 +34,7 @@ from tests.unit.test_app import (
     FakeWake,
     NotingSink,
 )
-from tests.unit.test_safety import responder
+from tests.unit.test_safety import responder, say
 
 FRAME = 1280  # 80 ms at 16 kHz
 SILENCE = np.zeros(FRAME, dtype=np.int16)
@@ -422,13 +422,17 @@ def test_a_deaf_start_that_cannot_be_written_keeps_the_request(
 class MovingGain:
     """A level control whose gain changes when it observes a request (as AutoGain does)."""
 
-    microphone = "mic"
-
-    def __init__(self, gain_db: float, after_observe: float) -> None:
-        self.gain_db, self._after = gain_db, after_observe
+    def __init__(self, gain_db: float, after_observe: float, microphone: str = "mic") -> None:
+        self.gain_db, self._after, self.microphone = gain_db, after_observe, microphone
 
     def observe(self, stats: Mapping[str, float]) -> None:
         self.gain_db = self._after
+
+
+def named_gain(microphone: str | None, gain_db: float) -> MovingGain | None:
+    """AutoGain naming the microphone in use, its gain held at `gain_db`. None: no automatic
+    gain, so the microphone has no name."""
+    return None if microphone is None else MovingGain(gain_db, gain_db, microphone)
 
 
 async def test_a_far_answer_twice_never_becomes_the_reference(fake_vad, vad_settings, matcher):
@@ -1071,6 +1075,11 @@ async def test_an_echo_longer_than_the_answer_tail_never_glues_to_a_quick_yes(
 
 MONITOR = "Odyssey G80SD (NVIDIA High Definition Audio) (Windows WASAPI)"
 HEADSET = "Altoparlanti (Wireless Stereo Headset) (Windows WASAPI)"  # the PULSE 3D
+# The real names (logs of 21 and 23/11, data/audio_level.json): the microphones as AutoGain gets
+# them (microphone_key: the first 31 characters), the headset's output whole.
+HEADSET_MIC = "Microfono (2- Wireless Stereo H"
+WEBCAM_MIC = "Microfono (Logi C270 HD WebCam)"
+HEADSET_OUT = "Altoparlanti (2- Wireless Stereo Headset)"
 BEEP = tone(1200, 880.0)  # the "wake" beep as the microphone hears it: no word in it
 BEEP_TAIL = tone(300, 880.0)  # its echo, weaker
 
@@ -1304,8 +1313,8 @@ def at_dbfs(dbfs: float, n: int = 1) -> list[np.ndarray]:
 
 def barge_listener() -> BargeIn:
     """The listener over the reply as __main__.build_barge_in makes it with the shipped
-    [conversation]: START after 300 ms of voice, 550 ms of pre-roll, the outputs whose echo
-    prova M measured. Whisper writes nothing."""
+    [conversation]: START after 300 ms of voice, 550 ms of pre-roll, the microphone and output
+    pairs whose echo prova M measured. Whisper writes nothing."""
     settings = VadSettings(
         threshold=0.6,
         min_speech_ms=300,
@@ -1314,14 +1323,21 @@ def barge_listener() -> BargeIn:
         pre_roll_ms=550,
         max_utterance_s=1.45,
     )
-    measured = tuple(ConversationSettings().answer_over_echo_outputs)
+    measured = tuple(ConversationSettings().answer_over_echo_pairs)
     return BargeIn(
-        Endpointer(FakeVad(), settings), lambda audio: "", answer_over_echo_outputs=measured
+        Endpointer(FakeVad(), settings), lambda audio: "", answer_over_echo_pairs=measured
     )
 
 
-def speaking(fake_vad, vad_settings, matcher: CommandMatcher, **kwargs) -> Assistant:
-    """CLAUDIO with a reply that has just started to sound, the listener over it on."""
+def speaking(
+    fake_vad,
+    vad_settings,
+    matcher: CommandMatcher,
+    microphone: str | None = HEADSET_MIC,
+    **kwargs,
+) -> Assistant:
+    """CLAUDIO with a reply that has just started to sound, the listener over it on, heard by
+    `microphone` (None: no automatic gain)."""
     assistant, _, _ = assistant_for(
         fake_vad,
         vad_settings,
@@ -1329,6 +1345,7 @@ def speaking(fake_vad, vad_settings, matcher: CommandMatcher, **kwargs) -> Assis
         EchoStt([], echo=""),
         FakeWake(set()),
         barge_in=barge_listener(),
+        level=named_gain(microphone, kwargs.get("input_gain_db", 0.0)),
         **kwargs,
     )
     assistant._reset_barge_listener()  # as _on_first_audio does
@@ -1583,12 +1600,13 @@ def answering(
     stt: EchoStt,
     deaf_frames: int,
     output: str = MONITOR,
+    microphone: str | None = HEADSET_MIC,
     **kwargs,
 ) -> tuple[Assistant, HeldSpeaker, Recorder]:
-    """the user asks "chiudi la finestra" with the microphone boosted by GAIN_DB; the question
-    comes out of `output` (the monitor, measured in prova M), the listener over the reply
-    measures its echo, and the answer window is deaf for `deaf_frames` frames (160 ms still
-    queued + its tail, at most 7)."""
+    """the user asks "chiudi la finestra" into `microphone` (None: no automatic gain) boosted by
+    GAIN_DB; the question comes out of `output` (the monitor: with the headset's microphone,
+    a pair prova M measured), the listener over the reply measures its echo, and the answer
+    window is deaf for `deaf_frames` frames (160 ms still queued + its tail, at most 7)."""
     speaker = HeldSpeaker()
     speaker.output_name = output
     kwargs.setdefault("barge_in", barge_listener())
@@ -1599,6 +1617,7 @@ def answering(
         stt,
         FakeWake({3}),
         speaker=speaker,
+        level=named_gain(microphone, GAIN_DB),
         input_gain_db=GAIN_DB,
         voice_meter=voice_by_level,
         answer_echo_tail_ms=80 * deaf_frames - 160,
@@ -1616,15 +1635,17 @@ async def the_question_then(
     seen: list[bool],
     played: int = 10,
     at_deaf: Mapping[int, Callable[[], object]] | None = None,
+    question: list[np.ndarray] | None = None,
 ) -> AsyncIterator[np.ndarray]:
-    """The request; the question plays for `played` frames with its echo at ECHO_DBFS; then the
-    answer window: `deaf`, then `heard`. `seen`: whether each deaf frame and the first one
-    heard were deaf. `at_deaf`: what to do before the deaf frame of that index."""
+    """The request; the question plays for `played` frames with its echo at ECHO_DBFS (or
+    while the microphone hears `question`); then the answer window: `deaf`, then `heard`.
+    `seen`: whether each deaf frame and the first one heard were deaf. `at_deaf`: what to do
+    before the deaf frame of that index."""
     for f in several(SILENCE, 3) + several(VOICE, 10):
         yield f
     async for f in until(assistant, lambda: assistant.state is State.SPEAKING):
         yield f
-    for f in raw(ECHO_DBFS, played):
+    for f in raw(ECHO_DBFS, played) if question is None else question:
         yield f
     speaker.go.set()
     async for f in until(assistant, lambda: asked(assistant, speaker)):
@@ -1790,20 +1811,33 @@ async def test_without_the_echo_measured_nothing_deaf_is_kept(
 
 
 @pytest.mark.parametrize(
-    ("output", "kept"),
-    [(MONITOR, True), (HEADSET.upper(), True), ("Altoparlanti (Realtek(R) Audio)", False)],
-    ids=["monitor", "headset, any case", "an output never measured"],
+    ("microphone", "output", "kept"),
+    [
+        (HEADSET_MIC, MONITOR, True),
+        (HEADSET_MIC, HEADSET_OUT, True),
+        ("MICROFONO (2- WIRELESS STEREO H", "odyssey g80sd (nvidia)", True),
+        ("Microfono (Wireless Stereo Head", MONITOR, True),  # the dongle in its other port
+        (WEBCAM_MIC, MONITOR, False),  # the user's usual pair without the headset: never measured
+        (WEBCAM_MIC, HEADSET_OUT, False),
+        (HEADSET_MIC, "Altoparlanti (Bluetooth)", False),
+        (HEADSET_MIC, "", False),  # the output's name could not be read
+        (None, MONITOR, False),  # no automatic gain: the microphone has no name
+        ("", MONITOR, False),
+    ],
 )
-async def test_the_deaf_voice_is_kept_only_on_an_output_prova_m_measured(
-    fake_vad, vad_settings, matcher, output: str, kept: bool
+async def test_the_deaf_voice_is_kept_only_on_a_pair_prova_m_measured(
+    fake_vad, vad_settings, matcher, microphone: str | None, output: str, kept: bool
 ) -> None:
-    """Ruling 17: on an output whose echo prova M never measured the floor proves nothing (its
-    echo may be louder): the deaf start keeps nothing, as before G5 D2, though the echo was
-    measured while the question played. The output is the one the question came out of, read
-    by part of its name in any case, as the answer tail by output."""
+    """Ruling 17 and D4 (23/11): on a microphone and output pair whose echo prova M never
+    measured the floor proves nothing (its echo may be louder): the deaf start keeps nothing,
+    as before G5 D2, though the echo was measured while the question played. The microphone is
+    the one AutoGain follows, the output the one the question came out of, both read by part
+    of their name in any case."""
     stt = HeardStt(["chiudi la finestra", "sì"])
     deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
-    assistant, speaker, rec = answering(fake_vad, vad_settings, matcher, stt, len(deaf), output)
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), output, microphone
+    )
     seen: list[bool] = []
 
     await play(assistant, the_question_then(assistant, speaker, deaf, several(SILENCE, 50), seen))
@@ -1811,6 +1845,70 @@ async def test_the_deaf_voice_is_kept_only_on_an_output_prova_m_measured(
     assert seen == [True] * len(deaf) + [False]
     assert rec.closed == ([7] if kept else [])
     assert ("deaf_kept_ms" in assistant.history[1]) is kept
+
+
+async def test_on_the_webcam_nothing_said_over_the_question_is_its_answer(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """21/11 01:50:16 (M2): the echo of the second question, begun on the sentence before
+    it, was taken as a "no" at a floor of -42. The pair was never measured."""
+    assistant = speaking(fake_vad, vad_settings, matcher, microphone=WEBCAM_MIC)
+    assistant.speaker.output_name = MONITOR
+    await hear(assistant, at_dbfs(ECHO_DBFS, 6))  # 480 ms of the question's echo: floor -40
+    await say(assistant.responder, "chiudi la finestra")  # its question waits for the answer
+    piece = "Confermi?"  # the question's own sentence
+    level = assistant.level
+    assert isinstance(level, MovingGain)
+
+    assert assistant._answer_floor(MONITOR) is None
+    assert assistant._answers_question("no", VOICE_DBFS, piece) is False
+    level.microphone = HEADSET_MIC  # a pair prova M measured: the rule still holds there
+    assert assistant._answers_question("no", VOICE_DBFS, piece) is True
+
+
+async def test_on_the_webcam_a_phrase_going_at_the_questions_end_is_not_voice_lost(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """23/11 11:37:58 (M4): the echo still going when "Confermi?" ended (800 ms) counted as
+    voice lost, and the answer said 2.8 s later was a deaf_answer."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    deaf = several(SILENCE, 7)
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), microphone=WEBCAM_MIC
+    )
+    # The echo grows into a voice for the listener, under the floor (-40), going at the end.
+    question = [*raw(ECHO_DBFS, 10), *raw(-41.0, 10)]
+    heard = [*raw(VOICE_DBFS, 5), *several(SILENCE, 30)]
+
+    steps = the_question_then(assistant, speaker, deaf, heard, [], question=question)
+    await play(assistant, steps)
+
+    assert rec.closed == [7]
+    assert assistant.history[1].get("intake") != "deaf_answer"
+    assert assistant._going_lost_ms == 0
+
+
+async def test_a_microphone_changed_before_the_answer_window_keeps_no_deaf_voice(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """The headset goes mute after the question and the capture moves to the webcam: the
+    answer window's pair was never measured."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
+    assistant, speaker, rec = answering(fake_vad, vad_settings, matcher, stt, len(deaf))
+    level = assistant.level
+    assert isinstance(level, MovingGain)
+
+    def to_the_webcam() -> None:
+        level.microphone = WEBCAM_MIC
+
+    steps = the_question_then(
+        assistant, speaker, deaf, several(SILENCE, 50), [], at_deaf={0: to_the_webcam}
+    )
+    await play(assistant, steps)
+
+    assert rec.closed == []
+    assert "deaf_kept_ms" not in assistant.history[1]
 
 
 async def test_the_conversation_window_keeps_its_own_way(fake_vad, vad_settings, matcher) -> None:

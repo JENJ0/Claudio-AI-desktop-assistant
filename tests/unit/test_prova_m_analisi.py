@@ -20,6 +20,7 @@ from claudio.metrics import Interaction
 from claudio.safety.confirmation import ASK_LEVEL_2, ASK_LEVEL_3, LEVEL_CONFIRM, LEVEL_EXPLICIT
 from tests.conftest import FakeVad
 from tests.unit import test_app
+from tests.unit.test_own_sound import HEADSET_MIC, named_gain
 
 SCRIPTS = PROJECT_ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -1154,7 +1155,7 @@ async def test_the_answer_window_keeps_the_simulations_frames(case: str) -> None
         lambda audio: "",
         min_dbfs=c.barge_in_min_dbfs,
         answer_over_echo_db=c.answer_over_echo_db,
-        answer_over_echo_outputs=tuple(c.answer_over_echo_outputs),
+        answer_over_echo_pairs=tuple(c.answer_over_echo_pairs),
     )
     assistant = Assistant(
         test_app.FakeWake(set()),
@@ -1164,7 +1165,7 @@ async def test_the_answer_window_keeps_the_simulations_frames(case: str) -> None
         test_app.FakeSpeaker(),
         clock=test_app.AudioClock(),
         barge_in=barge,
-        input_gain_db=gain,
+        level=named_gain(HEADSET_MIC, gain),  # prova M's microphone, at the gain it heard
     )
     assistant._reset_barge_listener()  # as the reply's first sound does
     assistant._set_state(State.SPEAKING)
@@ -1290,8 +1291,8 @@ def test_the_barge_settings_are_mains() -> None:
 
     barge = build_barge_in(settings, None)
     assert pa.barge_vad_settings(settings) == barge.endpointer.settings
-    # Ruling 17: the outputs whose echo prova M measured reach the shipped listener.
-    assert barge.answer_over_echo_outputs == tuple(settings.conversation.answer_over_echo_outputs)
+    # Ruling 17, D4: the microphone and output pairs prova M measured reach the shipped listener.
+    assert barge.answer_over_echo_pairs == tuple(settings.conversation.answer_over_echo_pairs)
 
 
 def test_script_imports_no_action_or_brain() -> None:

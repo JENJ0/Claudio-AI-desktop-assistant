@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from claudio.audio.devices import microphone_key
 from claudio.config import (
     DEFAULT_CONFIG,
     AudioSettings,
@@ -13,12 +14,17 @@ from claudio.config import (
     load_settings,
 )
 
+MEASURED_PAIRS = [
+    ("Wireless Stereo", "Odyssey G80SD"),
+    ("Wireless Stereo", "Wireless Stereo Headset"),
+]
 
-def test_answers_over_the_echo_hold_only_on_the_outputs_prova_m_measured() -> None:
-    """Ruling 17 (G5 D2): the monitor and the PULSE 3D headset, shipped and by default."""
-    measured = ["Odyssey G80SD", "Wireless Stereo Headset"]
-    assert ConversationSettings().answer_over_echo_outputs == measured
-    assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_outputs == measured
+
+def test_answers_over_the_echo_hold_only_on_the_pairs_prova_m_measured() -> None:
+    """D4 (23/11): the headset's microphone with the monitor and with the headset, shipped
+    and by default. The webcam with the monitor was never measured."""
+    assert ConversationSettings().answer_over_echo_pairs == MEASURED_PAIRS
+    assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_pairs == MEASURED_PAIRS
 
 
 def test_the_margin_over_the_echo_is_prova_ms_by_default() -> None:
@@ -28,11 +34,33 @@ def test_the_margin_over_the_echo_is_prova_ms_by_default() -> None:
     assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_db == 10.0
 
 
-@pytest.mark.parametrize("names", [[""], ["Odyssey G80SD", "  "]])
-def test_answers_over_the_echo_refuse_a_blank_output(names: list[str]) -> None:
-    """A blank part is in every output's name: any output would count as measured."""
-    with pytest.raises(ValidationError, match="answer_over_echo_outputs"):
-        ConversationSettings(answer_over_echo_outputs=names)
+@pytest.mark.parametrize(
+    ("device", "measured"),
+    [
+        ("Microfono (2- Wireless Stereo Headset) (Windows WASAPI)", True),
+        ("Microfono (Wireless Stereo Headset) (Windows WASAPI)", True),  # the dongle's other port
+        ("Microfono (Logi C270 HD WebCam) (Windows WASAPI)", False),
+    ],
+)
+def test_the_measured_microphone_fits_in_the_name_the_app_knows(
+    device: str, measured: bool
+) -> None:
+    """D4 (23/11): the app knows only a microphone's first 31 characters (microphone_key, as
+    AutoGain gets it). A pair's microphone part must be in what is left of the headset's name,
+    or the rule dies in silence, and in no pair for the webcam's."""
+    key = microphone_key(device).casefold()
+    pairs = ConversationSettings().answer_over_echo_pairs
+    assert any(microphone.casefold() in key for microphone, _ in pairs) is measured
+
+
+@pytest.mark.parametrize(
+    "pairs",
+    [[("", "Odyssey G80SD")], [("Wireless Stereo Headset", "  ")], [("Wireless Stereo Headset",)]],
+)
+def test_answers_over_the_echo_refuse_a_pair_without_both_names(pairs: list) -> None:
+    """A blank part is in every name: any microphone or output would count as measured."""
+    with pytest.raises(ValidationError, match="answer_over_echo_pairs"):
+        ConversationSettings(answer_over_echo_pairs=pairs)
 
 
 def test_microphone_names_say_the_headset_and_the_webcam() -> None:

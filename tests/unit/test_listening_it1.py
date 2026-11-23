@@ -19,11 +19,13 @@ from tests.unit.test_app import AudioClock, FakeWake
 from tests.unit.test_conversation import LongSpeaker, build
 from tests.unit.test_own_sound import (
     FRAME,
+    HEADSET_MIC,
     MONITOR,
     SILENCE,
     VOICE,
     EchoStt,
     assistant_for,
+    named_gain,
     play,
     several,
     tone,
@@ -286,13 +288,14 @@ async def test_a_phrase_still_going_over_a_question_answers_it(
     fake_vad, vad_settings, make_frames, matcher: CommandMatcher, output: str, window: str
 ) -> None:
     """The reply ended on "Confermi?" with a phrase still being said over it: the phrase goes
-    on without the beep of a window for the answer, and the action stays armed for it. On an
-    output whose echo prova M measured it goes before the answer window's deaf start (T7,
-    Ruling 16), and that window opens without its beep too (the user, T7 fix round 1)."""
+    on without the beep of a window for the answer, and the action stays armed for it. On a
+    microphone and output pair whose echo prova M measured (the headset's microphone) it goes
+    before the answer window's deaf start (T7, Ruling 16), and that window opens without its
+    beep too (the user, T7 fix round 1)."""
     speaker = CueSpeaker()
     speaker.output_name = output
     barge = slicing_barge(vad_settings, lambda audio: "Claudio, sì.")
-    barge.answer_over_echo_outputs = tuple(ConversationSettings().answer_over_echo_outputs)
+    barge.answer_over_echo_pairs = tuple(ConversationSettings().answer_over_echo_pairs)
     assistant, _, rec, _ = build(
         fake_vad,
         vad_settings,
@@ -302,6 +305,7 @@ async def test_a_phrase_still_going_over_a_question_answers_it(
         speaker=speaker,
         barge_in=barge,
     )
+    assistant.level = named_gain(HEADSET_MIC, 0.0)
 
     def end_the_reply(n: int) -> None:
         if n == 13:
