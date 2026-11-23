@@ -19,6 +19,15 @@ NEAR_MISS_FLOOR = 0.15  # default for WakeWordSettings.near_miss_floor
 # The models read the features of the last 16 frames, each made from ~0.76 s of audio: 25
 # frames of silence (2 s) leave nothing of what came before in what they read.
 FLUSH_FRAMES = 25
+_HISS_STD = 10 ** (-70 / 20) * 32768  # RMS -70 dBFS on int16, about 10.4
+
+
+def room_hiss(samples: int, seed: int = 0) -> np.ndarray:
+    """A faint fixed hiss (-70 dBFS) for padding and silent blocks in the measuring scripts.
+
+    Digital zeros blind openWakeWord: 3/50 takes heard against 46/50 with a hiss (19/11)."""
+    noise = np.random.default_rng(seed).normal(0.0, _HISS_STD, samples)
+    return np.round(noise).astype(np.int16)
 
 
 def find_wakeword_model(model: str, wakeword_dir: Path) -> Path:

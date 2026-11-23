@@ -26,6 +26,7 @@ from claudio.audio.own_sound import OwnSound
 from claudio.config import PROJECT_ROOT, Settings, load_settings
 from claudio.intake import CONVERSATION, FOLLOW_UP
 from claudio.pc.tools import App
+from claudio.wakeword.detector import room_hiss
 from tests.conftest import FakeVad
 from tests.unit.test_app import FakeStt
 from tests.unit.test_claude_brain import (
@@ -141,12 +142,12 @@ def test_replay_feeds_the_whole_wav_in_blocks(harness: rg.Harness, tmp_path: Pat
     sf.write(wav, samples, SR, subtype="PCM_16")
     outcome = rg.replay_clip(harness, rg.load_clip(wav))
     fed = np.concatenate(harness.wake.frames)  # type: ignore[attr-defined]
-    silence = np.zeros(rg.SILENCE_S * SR, np.int16)
+    silence = room_hiss(rg.SILENCE_S * SR, seed=2)  # the lead is the fixed hiss, never zeros
     tail = math.ceil(rg.tail_s(harness.settings) * SR)
     assert all(len(f) == block and f.dtype == np.int16 for f in harness.wake.frames)  # type: ignore[attr-defined]
     assert np.array_equal(fed[: len(silence)], silence)
     assert np.array_equal(fed[len(silence) : len(silence) + len(samples)], samples)
-    assert not fed[len(silence) + len(samples) :].any()
+    assert np.abs(fed[len(silence) + len(samples) :]).max() < 100  # only hiss (peak ~52)
     assert len(fed) >= len(silence) + len(samples) + tail
     assert len(fed) - (len(silence) + len(samples) + tail) < block
     assert tail > harness.settings.vad.no_speech_timeout_s * SR  # a wake with nothing said closes
@@ -1355,7 +1356,7 @@ def test_the_wake_fires_on_the_recorded_frame(settings: Settings, tmp_path: Path
     for prewake_ms in (160, 100, 1000):
         audio, fire_at = rg.clip_parts(rg.load_clip(wav), settings, prewake_ms)
         assert fire_at is not None
-        starts = int(np.flatnonzero(audio)[0])  # where the WAV begins
+        starts = int(np.flatnonzero(np.abs(audio) > 500)[0])  # the WAV begins above the hiss
         assert fire_at * block - starts == round(prewake_ms * SR / 1000)  # the live offset
     # and the wake object really sees it on that frame
     armed = rg.GateWake()
@@ -1689,7 +1690,8 @@ def test_the_next_wav_starts_on_the_first_frame_the_follow_up_hears(
             return real(assistant, frame, own)
         before = len(assistant._deaf)
         real(assistant, frame, own)
-        heard.append((bool(frame.any()), len(assistant._deaf) > before))
+        voiced = bool(np.abs(frame).max() > 500)  # voice is above the hiss
+        heard.append((voiced, len(assistant._deaf) > before))
 
     monkeypatch.setattr(Assistant, "_on_listen", spy)  # the class: each scene builds a new one
     scene = [

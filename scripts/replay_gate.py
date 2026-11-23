@@ -27,11 +27,12 @@ and PC tools built by `build_responder`. What is not:
 - Scenes: clips with the same `scene` run one after another on one Assistant, so the
   conversation window opens for real after a reply (`conversation`, `follow_up` rows have no
   wake word). A window's WAV starts at the first frame it listened to, not at its opening: the
-  deaf frames are not saved. So after a clip digital zeros are fed until its phrase has ended
-  and the window is no longer deaf, then the next WAV starts. A later clip with a live wake
-  point first waits for idle and quiet: the wake word is never asked while a window is open, so
-  live its window had closed. A phrase or a window that outlasts its limit fails its clip and
-  stops the scene. Barge-in is not tried (no frame is fed while the Assistant speaks).
+  deaf frames are not saved. So after a clip a faint hiss (`room_hiss`, -70 dBFS, fixed seed)
+  is fed until its phrase has ended and the window is no longer deaf, then the next WAV starts.
+  A later clip with a live wake point first waits for idle and quiet: the wake word is never
+  asked while a window is open, so live its window had closed. A phrase or a window that
+  outlasts its limit fails its clip and stops the scene.
+  Barge-in is not tried (no frame is fed while the Assistant speaks).
 - A fresh memory store, speaker, recorder and clock for every scene.
 - The feed WAITS for the Assistant between frames, which production never does. LIMIT: a
   detection of `claudio` (confirm = true) goes through Whisper's second chance while production
@@ -40,8 +41,8 @@ and PC tools built by `build_responder`. What is not:
   chances to hear the name than live), `_prewake` is cut at the detection, `_held` stays empty
   and the "superseded" branch cannot happen. `--paced` is a control for this wait (determinism
   mode only) and no more: one frame per 80 ms by the wall clock, no wait, the Assistant's real
-  clock. Both modes still share digital zeros around the WAV, a system that starts on, no pending
-  state and FakeSpeaker, so neither is "as live".
+  clock. Both modes still share a faint hiss (`room_hiss`, -70 dBFS, fixed seed) around the WAV,
+  a system that starts on, no pending state and FakeSpeaker, so neither is "as live".
 - Time is logical: the clock moves by one block per frame and the feed waits for the Assistant
   to settle (transcribing, replying, speaking, wake checks) before the next frame. Latency
   figures in a replay row mean nothing.
@@ -106,6 +107,7 @@ from benchmark_latency import ReplayWake  # noqa: E402
 from claudio.app import State  # noqa: E402
 from claudio.config import Settings, load_settings  # noqa: E402
 from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP  # noqa: E402
+from claudio.wakeword.detector import room_hiss  # noqa: E402
 
 if TYPE_CHECKING:
     from claudio.app import Assistant
@@ -816,8 +818,8 @@ def clip_parts(
         lead += (-(lead + prewake)) % block
         fire_at = (lead + prewake) // block
     trail = math.ceil((tail_s(settings) if trail_s is None else trail_s) * rate)
-    padded = np.concatenate((np.zeros(lead, np.int16), audio, np.zeros(trail, np.int16)))
-    return np.concatenate((padded, np.zeros(-len(padded) % block, np.int16))), fire_at
+    padded = np.concatenate((room_hiss(lead, seed=2), audio, room_hiss(trail, seed=3)))
+    return np.concatenate((padded, room_hiss(-len(padded) % block, seed=4))), fire_at
 
 
 def clip_audio(clip: Clip, settings: Settings) -> np.ndarray:
@@ -1299,18 +1301,18 @@ def idle_and_quiet(assistant: Assistant) -> bool:
 
 
 async def silence_while(harness: Harness, waiting: Callable[[], bool], limit_s: float) -> Any:
-    """Silent blocks while `waiting()`, no longer than `limit_s`: the caller reads how it ended."""
+    """Hiss blocks (`room_hiss`) while `waiting()`, at most `limit_s`: the caller reads the end."""
     settings = harness.settings
     block = settings.audio.block_size
     for _ in range(math.ceil(limit_s * settings.audio.sample_rate / block)):
         if not waiting():
             return
-        async for frame in frames(harness, np.zeros(block, np.int16)):
+        async for frame in frames(harness, room_hiss(block, seed=5)):
             yield frame
 
 
 async def end_phrase(harness: Harness) -> Any:
-    """Silent blocks until the phrase just fed has ended and the window it opened listens. The
+    """Hiss blocks until the phrase just fed has ended and the window it opened listens. The
     next WAV starts at the first frame its window listened to (`_on_listen` returns on a deaf
     frame before the endpointer, and `_finish` saves only what the endpointer heard): fed during
     the deaf time it would lose its start; any silence after that would count twice."""
@@ -1322,7 +1324,7 @@ async def end_phrase(harness: Harness) -> Any:
 
 
 async def until_idle(harness: Harness) -> Any:
-    """Silent blocks until the window still open has closed by itself and its beep is over."""
+    """Hiss blocks until the window still open has closed by itself and its beep is over."""
     assistant, limit_s = harness.assistant, idle_limit_s(harness.settings)
     async for frame in silence_while(harness, lambda: not idle_and_quiet(assistant), limit_s):
         yield frame
