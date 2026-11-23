@@ -1935,9 +1935,9 @@ class Assistant:
         elif self._says_stop(text):
             self._stop_reply(text, with_echo=True)
         else:
-            if self._heard_echo and dbfs is not None:
+            if self._heard_echo and dbfs is not None and not self._echo_free():
                 # How loud the speakers come back, before the gain: quieter voices no longer
-                # lower the reply.
+                # lower the reply. Where none comes back it was a voice (23/11: the user's, -30).
                 echo = self._before_gain(dbfs)
                 self._echo_dbfs = max(self._echo_dbfs or echo, echo)
             self._left_alone(dbfs)
@@ -2062,6 +2062,13 @@ class Assistant:
             w not in said and self.responder.is_stop(w)
             for w in normalize(text, drop_fillers=False).split()
         )
+
+    def _echo_free(self) -> bool:
+        """The microphone and output in use now are a pair prova M measured, and that output's
+        answer tail is 0 ms: CLAUDIO's voice never reaches the microphone (the headset, D4).
+        Only for the echo's level: the text check stays (round the neck its echo may come back)."""
+        output = self._output_playing()
+        return self._measured_pair(output) and self._answer_tail_on(output) == 0
 
     def _is_echo(self, text: str, reply: str | None = None) -> bool:
         """`text` is what CLAUDIO itself is saying (or `reply`, what it has just said), heard

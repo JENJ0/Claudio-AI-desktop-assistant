@@ -1927,3 +1927,75 @@ async def test_the_conversation_window_keeps_its_own_way(fake_vad, vad_settings,
     assert assistant.history[1]["wake_word"] == CONVERSATION
     assert stt.heard == ["apri chrome"]
     assert "deaf_kept_ms" not in assistant.history[1]
+
+
+# --- in the headset a voice taken for the echo is not the echo's level (G5 D4, Task 2) -----
+
+PLAYING = "Ecco il Blocco note in primo piano."  # 23/11 11:48:27, headset + headset
+OVER_IT = "Chiudi il blocco note."  # the user's request, said over it: taken for the echo
+
+
+def saying_it(
+    fake_vad, vad_settings, matcher, microphone: str, output: str, reply: str = PLAYING
+) -> Assistant:
+    """CLAUDIO saying `reply` out of `output`, heard by `microphone`, with the answer tails as
+    claudio.toml ships them: 0 ms on the headset, 200 on any other output."""
+    assistant = speaking(
+        fake_vad,
+        vad_settings,
+        matcher,
+        microphone=microphone,
+        answer_echo_tail_ms=200,
+        answer_echo_tail_by_output={"Wireless Stereo Headset": 0},
+    )
+    assistant.speaker.output_name = output
+    assistant.speaker.played.append(reply)
+    assistant._reply_parts = [reply]
+    return assistant
+
+
+@pytest.mark.parametrize(
+    ("microphone", "output"),
+    [(HEADSET_MIC, HEADSET_OUT), (HEADSET_MIC, MONITOR), (WEBCAM_MIC, MONITOR)],
+)
+async def test_the_replys_own_command_heard_back_is_its_echo_on_every_pair(
+    fake_vad, vad_settings, matcher, microphone: str, output: str
+) -> None:
+    """With the headset round the neck its echo may reach the microphone: "Apro Chrome." and
+    "Alzo il volume." are level-1 commands, and only the text check stops them."""
+    assistant = saying_it(fake_vad, vad_settings, matcher, microphone, output, "Apro Chrome.")
+
+    assert assistant._is_echo("Apro Chrome.") is True
+
+
+async def heard_over_it(assistant: Assistant, dbfs: float) -> None:
+    """OVER_IT heard over the reply at `dbfs`: the listener hands it to Whisper, then to
+    _judge_barge_in."""
+    barge = assistant.barge_in
+    assert barge is not None
+    barge.transcribe = lambda audio: OVER_IT
+    assistant._interaction = Interaction(clock=assistant.clock)
+    assistant._start_barge_check(np.ones(1600, dtype=np.float32), barge, dbfs)
+    await asyncio.gather(*assistant._checks)
+
+
+@pytest.mark.parametrize(
+    ("microphone", "output", "kept"),
+    [
+        (HEADSET_MIC, HEADSET_OUT, False),  # measured, answer tail 0: no echo comes back
+        (HEADSET_MIC, MONITOR, True),  # measured, but the monitor's echo is real (tail 200 ms)
+        (WEBCAM_MIC, MONITOR, True),  # never measured
+        (HEADSET_MIC, "", True),  # the output's name could not be read
+    ],
+)
+async def test_only_where_no_echo_comes_back_a_voice_taken_for_echo_leaves_the_echo_level(
+    fake_vad, vad_settings, matcher, microphone: str, output: str, kept: bool
+) -> None:
+    """23/11 11:48:27, headset + headset: "Chiudi il blocco note." taken for the echo set
+    _echo_dbfs to -30 for the rest of the session: the user's quieter voices no longer lowered a
+    reply."""
+    assistant = saying_it(fake_vad, vad_settings, matcher, microphone, output)
+
+    await heard_over_it(assistant, VOICE_DBFS)
+
+    assert (assistant._echo_dbfs is not None) is kept
