@@ -15,6 +15,8 @@ import pytest
 import soundfile as sf
 
 from claudio.app import DEAF_FRAMES, Assistant, BargeIn, State
+from claudio.audio.devices import microphone_key
+from claudio.audio.level import AutoGain
 from claudio.audio.own_sound import OwnSound
 from claudio.audio.recorder import UtteranceRecorder
 from claudio.audio.vad import Endpointer
@@ -1937,7 +1939,7 @@ OVER_IT = "Chiudi il blocco note."  # the user's request, said over it: taken fo
 
 
 def saying_it(
-    fake_vad, vad_settings, matcher, microphone: str, output: str, reply: str = PLAYING
+    fake_vad, vad_settings, matcher, microphone: str | None, output: str, reply: str = PLAYING
 ) -> Assistant:
     """CLAUDIO saying `reply` out of `output`, heard by `microphone`, with the answer tails as
     claudio.toml ships them: 0 ms on the headset, 200 on any other output."""
@@ -1969,6 +1971,26 @@ async def test_the_replys_own_command_heard_back_is_its_echo_on_every_pair(
     assert assistant._is_echo("Apro Chrome.") is True
 
 
+async def test_the_real_auto_gain_names_the_microphone_the_pair_is_judged_on(
+    fake_vad, vad_settings, matcher, tmp_path: Path
+) -> None:
+    """The microphone AutoGain follows after use(microphone_key(...)) is what _measured_pair
+    reads: the headset's is measured, the webcam's is not. Headset + headset: the phrase
+    without a name stays ignored."""
+    assistant = saying_it(fake_vad, vad_settings, matcher, HEADSET_MIC, HEADSET_OUT)
+    auto = AutoGain(0.0, lambda gain_db: None, state_file=tmp_path / "level.json")
+    assistant.level = auto
+
+    auto.use(microphone_key("Microfono (2- Wireless Stereo Headset) (Windows WASAPI)"))
+    assert assistant._measured_pair(MONITOR) is True
+    assert assistant._measured_pair(HEADSET_OUT) is True
+    await heard_over_it(assistant, VOICE_DBFS)
+    assert assistant._takeover is None
+
+    auto.use(microphone_key("Microfono (Logi C270 HD WebCam) (Windows WASAPI)"))
+    assert assistant._measured_pair(MONITOR) is False
+
+
 async def heard_over_it(assistant: Assistant, dbfs: float) -> None:
     """OVER_IT heard over the reply at `dbfs`: the listener hands it to Whisper, then to
     _judge_barge_in."""
@@ -1986,11 +2008,13 @@ async def heard_over_it(assistant: Assistant, dbfs: float) -> None:
         (HEADSET_MIC, HEADSET_OUT, False),  # measured, answer tail 0: no echo comes back
         (HEADSET_MIC, MONITOR, True),  # measured, but the monitor's echo is real (tail 200 ms)
         (WEBCAM_MIC, MONITOR, True),  # never measured
+        (WEBCAM_MIC, HEADSET_OUT, True),  # the headset's output, but a microphone never measured
+        (None, HEADSET_OUT, True),  # no automatic gain: the microphone has no name
         (HEADSET_MIC, "", True),  # the output's name could not be read
     ],
 )
 async def test_only_where_no_echo_comes_back_a_voice_taken_for_echo_leaves_the_echo_level(
-    fake_vad, vad_settings, matcher, microphone: str, output: str, kept: bool
+    fake_vad, vad_settings, matcher, microphone: str | None, output: str, kept: bool
 ) -> None:
     """23/11 11:48:27, headset + headset: "Chiudi il blocco note." taken for the echo set
     _echo_dbfs to -30 for the rest of the session: the user's quieter voices no longer lowered a

@@ -10,15 +10,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from rapidfuzz import fuzz
 
 from claudio.__main__ import build_responder
 from claudio.brain.claude import CUT_NOTE, NOT_RUN_NOTE, ClaudeBrain
-from claudio.config import PcSettings, load_settings
+from claudio.config import DEFAULT_CONFIG, PcSettings, load_settings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.pc.tools import PcTools
 from claudio.router.actions import MEDIA_KEYS, ActionRunner
 from claudio.router.command_tool import NAME, CommandTool
 from claudio.router.matcher import CommandMatcher, load_commands
+from claudio.router.normalizer import normalize
 from claudio.router.responder import LocalResponder
 from claudio.safety.confirmation import (
     ASK_AGAIN,
@@ -124,7 +126,7 @@ async def test_the_question_names_the_command(tool: CommandTool, tmp_path: Path)
         q = await verbose.question([call(NAME, command="shutdown")])
     finally:
         verbose.close()
-    assert q == "Mi chiudo. Confermi?"  # "spegniti" is off now, "chiuditi" closes
+    assert q == "Mi chiudo. Confermi?"  # the question reads the command in the first person
 
 
 async def test_garbled_request_runs_the_command_and_says_its_reply(
@@ -739,18 +741,25 @@ async def test_the_row_keeps_the_name_cancel_and_claude_is_no_command(
     assert r.last_route["answer"] == "name" and "command" not in r.last_route
 
 
-def test_a_question_read_back_is_never_a_command_or_a_yes(
-    tool: CommandTool, matcher: CommandMatcher
-) -> None:
+def test_a_question_read_back_is_never_a_command_or_a_yes(tool: CommandTool) -> None:
     """The echo of the first or the second question must not run the command it asks about:
     "Spegniti?" heard back is "spegniti" (matcher 100, said again). Claude reads the system
-    commands in the first person, so the question is not the command."""
+    commands in the first person, so the question is not the command. Runs on the delivered
+    threshold: lowering it in the configuration must fail here."""
+    threshold = load_settings(DEFAULT_CONFIG).router.fuzzy_threshold
+    commands = load_commands(COMMANDS_FILE)
+    matcher = CommandMatcher(commands, threshold)
+    tool = CommandTool(commands, tool.actions, threshold)
     asked = [
         args for cmd_id in tool.commands if tool.level(args := {"command": cmd_id}) >= LEVEL_CONFIRM
     ]
     assert {a["command"] for a in asked} >= {"pause", "off", "shutdown"}
     for args in asked:
         reading = tool.phrase(args)
+        farthest = max(
+            fuzz.ratio(normalize(reading), normalize(p)) for p in tool.command(args).phrases
+        )
+        assert farthest < threshold, (reading, farthest)
         level = tool.level(args)
         again = ASK_AGAIN_EXPLICIT if level >= LEVEL_EXPLICIT else ASK_AGAIN
         for heard in (

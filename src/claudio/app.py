@@ -858,7 +858,8 @@ class Assistant:
         frames, the phrase over the question still going when it ended (T7). The audio before
         and after the stretch is lost (deaf_answer: a «no» after a «sì» counts, I3), with the
         voice heard before that phrase (Ruling 20). Nothing ([]) without a measured echo (caso
-        6), on an output whose echo prova M never measured (Ruling 17) or off (caso 12)."""
+        6), on a microphone and output pair whose echo prova M never measured (Ruling 17) or off
+        (caso 12)."""
         floor = self._answer_floor(self._sound_output)  # the question's, as its answer tail
         going, self._going = self._going, []
         heard_before, self._going_before = self._going_before, []
@@ -1986,7 +1987,7 @@ class Assistant:
         before it played (G5 D3, rule A) and clearly louder than its echo, before the gain (G5
         D2, T7): its answer, whatever its words share with the question ("Confermo." and
         "Confermi?"). Level 3 only with its explicit words. Begun earlier (caso 10), or on an
-        output never measured (Ruling 17), it is judged as before."""
+        microphone and output pair never measured (Ruling 17), it is judged as before."""
         question = self.responder.question_waiting
         floor = self._answer_floor(self._output_playing())
         if not text or question is None or floor is None or dbfs is None:
@@ -2065,8 +2066,9 @@ class Assistant:
 
     def _echo_free(self) -> bool:
         """The microphone and output in use now are a pair prova M measured, and that output's
-        answer tail is 0 ms: CLAUDIO's voice never reaches the microphone (the headset, D4).
-        Only for the echo's level: the text check stays (round the neck its echo may come back)."""
+        answer tail is 0 ms: with the headset on the head CLAUDIO's voice does not reach the
+        microphone (D4); round the neck it may come back, so the text echo check stays. Only for
+        the echo's level."""
         output = self._output_playing()
         return self._measured_pair(output) and self._answer_tail_on(output) == 0
 

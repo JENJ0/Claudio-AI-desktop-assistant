@@ -2447,6 +2447,7 @@ async def test_a_phrase_waiting_behind_a_stale_check_is_stale_too(
     assistant, _, _, r = build(
         fake_vad, vad_settings, matcher, ["x"], speaker=speaker, barge_in=listener
     )
+    assistant.level = named_gain(HEADSET_MIC, 0.0)  # a measured pair: the rule is armed
     await say(r, "chiudi la finestra")  # the question waits for its answer
     assistant._interaction = Interaction(clock=assistant.clock)
     assistant._reset_barge_listener()  # the question sounds: its echo is measured
