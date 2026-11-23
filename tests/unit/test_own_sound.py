@@ -23,6 +23,7 @@ from claudio.config import ConversationSettings, NoiseSettings, VadSettings
 from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP, Decision, Kind
 from claudio.metrics import Interaction
 from claudio.router.matcher import Command, CommandMatcher
+from claudio.safety.confirmation import ASK_AGAIN
 from claudio.tts.speaker import StreamingSpeaker
 from tests.conftest import FakeVad
 from tests.unit.test_actions import Recorder
@@ -294,7 +295,7 @@ async def test_a_yes_with_voice_lost_while_deaf_runs_nothing(
     assert (rec.closed == [7]) is runs
     if not runs:
         assert assistant.history[1]["intake"] == "deaf_answer"
-        assert speaker.spoken[1] == "Non ho capito. Chiudi la finestra?"
+        assert speaker.spoken[1] == ASK_AGAIN.format(what="Chiudi la finestra")
         assert assistant.history[1]["asked_again"] is True
         assert assistant.history[1]["deaf_speech_ms"] == deaf_ms
 
@@ -1747,7 +1748,7 @@ async def test_a_non_under_the_floor_is_lost_and_never_a_yes(
     assert rec.closed == []
     answer = assistant.history[1]
     assert (answer["intake"], answer["deaf_kept_ms"]) == ("deaf_answer", 320)
-    assert speaker.spoken[1] == "Non ho capito. Chiudi la finestra?"
+    assert speaker.spoken[1] == ASK_AGAIN.format(what="Chiudi la finestra")
 
 
 @pytest.mark.parametrize(

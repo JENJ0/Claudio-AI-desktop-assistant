@@ -32,11 +32,13 @@ CANCELLED = "Va bene, non lo faccio."
 NOT_UNDERSTOOD = "Non ho capito: non lo faccio."
 # The one second chance of an answer not heard: `what` is the action, read out, with no
 # closing punctuation of its own. No "sì o no" (the user, 16/11): the answer word no longer ends
-# the question. Known limit, accepted: it ends with `what`, outside text (a window title); a
-# last word that is a yes word ("Conferma", "OK") whose echo outlasts the deaf tail counts as a
-# yes, the same margin as "Confermi?" (>= 224 ms in M).
-ASK_AGAIN = "Non ho capito. {what}?"
-ASK_AGAIN_EXPLICIT = "Non ho capito. {what}. Dì confermo per procedere."
+# the question. The action alone (the user, 23/11): the words "Non ho capito" carried a no ("non", its
+# echo cancelled twice on 21/11) and a local command ("ripeti"). Known limit, accepted: it
+# ends with `what`, outside text (a window title); a last word that is a yes word ("Conferma",
+# "OK") whose echo outlasts the deaf tail counts as a yes, the same margin as "Confermi?"
+# (>= 224 ms in M).
+ASK_AGAIN = "{what}?"
+ASK_AGAIN_EXPLICIT = "{what}. Dì confermo per procedere."
 
 # Normalised (lowercase, no accents or punctuation). A refusal anywhere, also in the name's
 # lead-in, wins over a yes.

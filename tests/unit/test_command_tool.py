@@ -20,6 +20,14 @@ from claudio.router.actions import MEDIA_KEYS, ActionRunner
 from claudio.router.command_tool import NAME, CommandTool
 from claudio.router.matcher import CommandMatcher, load_commands
 from claudio.router.responder import LocalResponder
+from claudio.safety.confirmation import (
+    ASK_AGAIN,
+    ASK_AGAIN_EXPLICIT,
+    LEVEL_CONFIRM,
+    LEVEL_EXPLICIT,
+    Answer,
+    parse_answer,
+)
 from claudio.system import SystemControl
 from tests.conftest import COMMANDS_FILE
 from tests.unit.test_actions import Recorder
@@ -116,7 +124,7 @@ async def test_the_question_names_the_command(tool: CommandTool, tmp_path: Path)
         q = await verbose.question([call(NAME, command="shutdown")])
     finally:
         verbose.close()
-    assert q == "Chiuditi. Confermi?"  # "spegniti" is off now, "chiuditi" closes
+    assert q == "Mi chiudo. Confermi?"  # "spegniti" is off now, "chiuditi" closes
 
 
 async def test_garbled_request_runs_the_command_and_says_its_reply(
@@ -269,12 +277,13 @@ ASKED_02_11 = (
     "Spegnermi? Va bene, amico, ma il mondo perderà il suo assistente. Confermi che mi spengo?"
 )
 NOT_UNDERSTOOD_IT = "Non ho capito: non lo faccio."
+CLOSE_YOUTUBE = 'Chiudo la finestra "YouTube - Google Chrome"'
 
 
-async def unclear_twice(b: ClaudeBrain, said: str) -> str:
-    """An answer not understood is asked once more (Task 3); the second time it cancels."""
+async def unclear_twice(b: ClaudeBrain, said: str, asked: str) -> str:
+    """An answer not understood is asked once more, as `asked`; the second time it cancels."""
     first = "".join([c async for c in b.ask(said)])
-    assert first.startswith("Non ho capito. "), first
+    assert first == asked, first
     return "".join([c async for c in b.ask(said)])
 
 
@@ -307,7 +316,7 @@ async def test_the_repeat_reaches_the_brain_through_the_router(
     b = acting_brain(pricing, client, tools)
     r = routed(b, matcher, system)
     asked = "".join([c async for c in r.respond("Ehi Claudio, spenitri.")])
-    assert asked == "Spegniti. Confermi?"  # nothing said before it: the action is read out
+    assert asked == "Mi spengo. Confermi?"  # nothing said before it: the action is read out
     assert "".join([c async for c in r.respond("Claudio, spegni.")]) == OFF_REPLY
     assert system.off and len(client.calls) == 1
 
@@ -315,12 +324,12 @@ async def test_the_repeat_reaches_the_brain_through_the_router(
 async def test_the_waiting_command_said_exactly_is_the_yes_not_a_new_request(
     matcher: CommandMatcher, pricing: Pricing, tools: PcTools, system: SystemControl
 ) -> None:
-    """An exact local command ("spegniti") over Claude's own "Spegniti. Confermi?" says the
+    """An exact local command ("spegniti") over Claude's own "Mi spengo. Confermi?" says the
     waiting command again: the yes, not a cancel followed by the local command."""
     client = waiting(use(NAME, command="off", last=True))
     b = acting_brain(pricing, client, tools)
     r = routed(b, matcher, system)
-    assert await say(r, "Ehi Claudio, spenitri.") == "Spegniti. Confermi?"
+    assert await say(r, "Ehi Claudio, spenitri.") == "Mi spengo. Confermi?"
     assert await say(r, "spegniti") == OFF_REPLY
     assert system.off and b.last_call["confirm"] == "yes"
     assert len(client.calls) == 1
@@ -404,7 +413,7 @@ async def test_what_is_not_the_waiting_command_is_no_yes(
     client = waiting(use(NAME, command="off", last=True))
     b = acting_brain(pricing, client, tools)
     await ask(b, "parole confuse")
-    assert await unclear_twice(b, said) == NOT_UNDERSTOOD_IT
+    assert await unclear_twice(b, said, ASK_AGAIN.format(what="Mi spengo")) == NOT_UNDERSTOOD_IT
     assert not system.off and not system.paused
     assert len(client.calls) == 1
 
@@ -428,31 +437,41 @@ async def test_a_longer_phrase_without_the_name_no_longer_replaces_the_waiting_c
     b = acting_brain(pricing, client, tools)
     await ask(b, "parole confuse")
     said = "spegni la luce della cucina per favore"
-    assert await unclear_twice(b, said) == NOT_UNDERSTOOD_IT
+    assert await unclear_twice(b, said, ASK_AGAIN.format(what="Mi spengo")) == NOT_UNDERSTOOD_IT
     assert not system.off and len(client.calls) == 1
 
 
 @pytest.mark.parametrize(
-    "calls",
+    ("calls", "what"),
     [
-        [use(NAME, command="off", last=True), use("open_app", name="spotify")],
-        [use(NAME, command="off"), use(NAME, command="shutdown")],
-        [use(NAME, command="off", last=True), use(NAME, command="off", last=True)],
+        ([use(NAME, command="off", last=True), use("open_app", name="spotify")], "Mi spengo"),
+        ([use(NAME, command="off"), use(NAME, command="shutdown")], "Mi spengo, poi mi chiudo"),
+        (
+            [use(NAME, command="off", last=True), use(NAME, command="off", last=True)],
+            "Mi spengo, poi mi spengo",
+        ),
     ],
 )
 async def test_an_action_of_several_calls_is_never_a_repeat(
-    pricing: Pricing, tools: PcTools, system: SystemControl, calls: list[SimpleNamespace]
+    pricing: Pricing,
+    tools: PcTools,
+    system: SystemControl,
+    calls: list[SimpleNamespace],
+    what: str,
 ) -> None:
     b = acting_brain(pricing, waiting(*calls), tools)
     await ask(b, "parole confuse")
-    assert await unclear_twice(b, "spegniti") == NOT_UNDERSTOOD_IT
+    assert await unclear_twice(b, "spegniti", ASK_AGAIN.format(what=what)) == NOT_UNDERSTOOD_IT
     assert not system.off and not system.stopping
 
 
 async def test_saying_another_tool_again_is_no_yes(pricing: Pricing, tools: PcTools) -> None:
     b = acting_brain(pricing, waiting(use("close_window", window="chrome")), tools)
     await ask(b, "chiudi chrome")
-    assert await unclear_twice(b, "chiudi chrome") == NOT_UNDERSTOOD_IT
+    assert (
+        await unclear_twice(b, "chiudi chrome", ASK_AGAIN.format(what=CLOSE_YOUTUBE))
+        == NOT_UNDERSTOOD_IT
+    )
     assert not [d for d in tools.desktop.done if d[0] == "close"]
     # Not even a tool whose argument is called "command" too and names one of ours.
     assert not tools.repeats([call("run_command", command="off")], "spegniti")
@@ -469,7 +488,8 @@ async def test_a_repeat_never_stands_in_for_the_explicit_confirmation(
         call_off = ([], "tool_use", [use(NAME, command="off", last=True)])
         b = acting_brain(pricing, ScriptedClient(call_off, call_off), tools)
         await ask(b, "parole confuse")
-        assert await unclear_twice(b, "spegniti") == NOT_UNDERSTOOD_IT
+        again = ASK_AGAIN_EXPLICIT.format(what="Mi spengo")
+        assert await unclear_twice(b, "spegniti", again) == NOT_UNDERSTOOD_IT
         assert not system.off
         await ask(b, "parole confuse")
         assert await ask(b, "confermo") == OFF_REPLY  # it did wait for the explicit word
@@ -611,7 +631,10 @@ async def test_a_long_unclear_phrase_without_the_name_asks_once_then_cancels(
     client = waiting(use("close_window", window="chrome"))
     b = acting_brain(pricing, client, tools)
     await ask(b, "chiudi chrome")
-    assert await unclear_twice(b, "Si apre il blocco note.") == NOT_UNDERSTOOD_IT
+    assert (
+        await unclear_twice(b, "Si apre il blocco note.", ASK_AGAIN.format(what=CLOSE_YOUTUBE))
+        == NOT_UNDERSTOOD_IT
+    )
     assert len(client.calls) == 1
 
 
@@ -624,7 +647,7 @@ async def test_the_name_over_the_second_question_cancels_it_too(
     )
     r = routed(acting_brain(pricing, client, tools), matcher, system)
     await say(r, "chiudi chrome")
-    assert (await say(r, "boh forse")).startswith("Non ho capito. ")
+    assert await say(r, "boh forse") == ASK_AGAIN.format(what=CLOSE_YOUTUBE)
     reply = await say(r, "Claudio, che ore sono")
     assert reply.startswith("Va bene, non lo faccio. ") and r.last_route["command"] == "tell_time"
     assert len(client.calls) == 1 and not r.awaiting
@@ -714,3 +737,43 @@ async def test_the_row_keeps_the_name_cancel_and_claude_is_no_command(
     await say(r, "chiudi chrome")
     await say(r, "Certo. Hey Claudio.")
     assert r.last_route["answer"] == "name" and "command" not in r.last_route
+
+
+def test_a_question_read_back_is_never_a_command_or_a_yes(
+    tool: CommandTool, matcher: CommandMatcher
+) -> None:
+    """The echo of the first or the second question must not run the command it asks about:
+    "Spegniti?" heard back is "spegniti" (matcher 100, said again). Claude reads the system
+    commands in the first person, so the question is not the command."""
+    asked = [
+        args for cmd_id in tool.commands if tool.level(args := {"command": cmd_id}) >= LEVEL_CONFIRM
+    ]
+    assert {a["command"] for a in asked} >= {"pause", "off", "shutdown"}
+    for args in asked:
+        reading = tool.phrase(args)
+        level = tool.level(args)
+        again = ASK_AGAIN_EXPLICIT if level >= LEVEL_EXPLICIT else ASK_AGAIN
+        for heard in (
+            f"{reading}. Confermi?",
+            reading,
+            f"{reading}?",
+            f"{reading}.",
+            again.format(what=reading),
+            again.format(what=reading).rstrip("?"),
+        ):
+            assert matcher.match(heard) is None, heard
+            assert not tool.said_again(args, heard), heard
+            assert parse_answer(heard, level) is not Answer.YES, heard
+
+
+@pytest.mark.parametrize("echo", ["Mi spengo?", "Mi spengo."])
+async def test_the_echo_of_the_switch_off_question_does_not_switch_off(
+    pricing: Pricing, tools: PcTools, system: SystemControl, echo: str
+) -> None:
+    """Claude reads "off" in the first person in both questions: heard back, neither is the
+    command, and the second echo cancels."""
+    client = waiting(use(NAME, command="off", last=True))
+    b = acting_brain(pricing, client, tools)
+    assert await ask(b, "parole confuse") == "Mi spengo. Confermi?"
+    assert await unclear_twice(b, echo, "Mi spengo?") == NOT_UNDERSTOOD_IT
+    assert not system.off and len(client.calls) == 1

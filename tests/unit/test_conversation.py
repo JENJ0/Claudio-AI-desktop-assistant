@@ -31,7 +31,7 @@ from claudio.pc.tools import PcTools
 from claudio.router.actions import MEDIA_KEYS
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import LocalResponder
-from claudio.safety.confirmation import ASK_LEVEL_3
+from claudio.safety.confirmation import ASK_AGAIN, ASK_LEVEL_3
 from claudio.tts.speaker import StreamingSpeaker
 from tests.unit.test_actions import Recorder, run
 from tests.unit.test_app import AudioClock, FakeSpeaker, FakeStt, FakeWake
@@ -1792,7 +1792,7 @@ async def test_the_question_waiting_is_the_one_last_said_with_its_level(matcher)
 
     assert none is None
     assert first == ("Chiudo Blocco note. Confermi?", 2)
-    assert again == ("Non ho capito. Chiudi la finestra?", 2)
+    assert again == (ASK_AGAIN.format(what="Chiudi la finestra"), 2)
     assert r.question_waiting is None
 
 
@@ -2488,7 +2488,7 @@ async def test_a_no_cut_off_before_the_kept_stretch_is_never_a_yes(
     assert rec.closed == []
     answer = assistant.history[1]
     assert (answer["intake"], answer["deaf_kept_ms"]) == ("deaf_answer", 320)
-    assert speaker.spoken[1] == "Non ho capito. Chiudi la finestra?"
+    assert speaker.spoken[1] == ASK_AGAIN.format(what="Chiudi la finestra")
 
 
 @pytest.mark.parametrize(

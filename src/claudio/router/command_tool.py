@@ -28,6 +28,16 @@ from claudio.safety.confirmation import LEVEL_CONFIRM, YES_WORDS
 NAME = "claudio_command"
 ACTIONS = frozenset({"media_key", "chat", "system", "tell_spend"})
 NOT_OFFERED = frozenset({"resume"})  # params "do": Claude is never asked while paused
+# How Claudio reads a system command in its question (params "do"): in the first person, so
+# the echo of the question is not the command itself ("Spegniti?" heard back switches it off).
+# Each reading must stay under the said_again threshold against its command's phrases (the
+# invariant test checks it).
+FIRST_PERSON = {
+    "pause": "entro in pausa",
+    "off": "mi spengo",
+    "on": "mi riaccendo",
+    "shutdown": "mi chiudo",
+}
 MAX_NUMBER = 50  # as ActionRunner: one volume press is 2 %
 
 
@@ -88,11 +98,15 @@ class CommandTool:
         return max(cmd.level, LEVEL_CONFIRM) if cmd.action == "system" else cmd.level
 
     def phrase(self, args: Mapping[str, Any]) -> str:
-        """How the user would say the command, for the confirmation question."""
+        """How Claudio reads the command in its confirmation question: a system command in the
+        first person ("mi spengo"), any other as the user would say it. Not the user's words for the
+        system ones: heard back as the echo, they would be the command."""
         try:
             cmd = self.command(args)
         except UnknownCommand:
             return str(args.get("command", ""))
+        if cmd.action == "system" and cmd.params.get("do") in FIRST_PERSON:
+            return FIRST_PERSON[cmd.params["do"]]
         return cmd.phrases[0]
 
     def said_again(self, args: Mapping[str, Any], text: str) -> bool:

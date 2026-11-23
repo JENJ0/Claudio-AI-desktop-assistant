@@ -39,6 +39,7 @@ from claudio.pc.tools import DEFINITIONS, LEVELS, App, PcTools, ToolCall, Window
 from claudio.protocols import CUT_SHORT
 from claudio.resume import DrainedStream
 from claudio.router.matcher import CommandMatcher
+from claudio.safety.confirmation import ASK_AGAIN, ASK_AGAIN_EXPLICIT
 from tests.unit.test_claude_brain import (
     API_SAID,
     NETWORK_SAID,
@@ -593,7 +594,11 @@ async def test_level_2_asks_and_runs_after_a_yes(
     assert client.calls[1]["messages"][0]["content"].endswith("scrivi ciao su chrome")
 
 
-@pytest.mark.parametrize(("answer", "reply"), [("no", "Va bene"), ("boh forse", "Non ho capito")])
+WINDOW_NAMED = 'Chiudo la finestra "YouTube - Google Chrome"'
+SECOND_QUESTION = ASK_AGAIN.format(what=WINDOW_NAMED)
+
+
+@pytest.mark.parametrize(("answer", "reply"), [("no", "Va bene"), ("boh forse", SECOND_QUESTION)])
 async def test_anything_but_yes_cancels(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, answer: str, reply: str
 ) -> None:
@@ -3753,9 +3758,6 @@ async def test_a_cut_after_a_yes_keeps_the_question_heard_before(
 
 # --- Task 3: an answer not heard is asked once more; the name cancels --------------------
 
-WINDOW_NAMED = 'Chiudo la finestra "YouTube - Google Chrome"'
-SECOND_QUESTION = f"Non ho capito. {WINDOW_NAMED}?"
-
 
 def closing_chrome(pricing: Pricing, tools: PcTools, *later: Any) -> ClaudeBrain:
     """Haiku asks to close Chrome, then says what `later` scripts."""
@@ -3799,7 +3801,7 @@ async def test_the_second_question_is_in_the_turn_and_a_yes_after_it_runs(
     await ask(b, "chiudi chrome")
     await ask(b, "")
     assert await ask(b, "sì") == "Chiusa."
-    assert b._history[-1][1].count("Non ho capito") == 1  # the question is in the history once
+    assert b._history[-1][1].count(SECOND_QUESTION) == 1  # the question is in the history once
     assert closed(desk)
 
 
@@ -3841,7 +3843,7 @@ async def test_level_3_asks_again_with_the_explicit_words(
     monkeypatch.setattr(tools, "level", lambda c: 3)
     b = closing_chrome(pricing, tools)
     await ask(b, "chiudi chrome")
-    assert await ask(b, "") == f"Non ho capito. {WINDOW_NAMED}. Dì confermo per procedere."
+    assert await ask(b, "") == ASK_AGAIN_EXPLICIT.format(what=WINDOW_NAMED)
 
 
 async def test_hey_claudio_si_confirms(pricing: Pricing, tools: PcTools) -> None:
@@ -4016,7 +4018,6 @@ async def test_a_yes_before_the_question_played_has_it_said_again_and_a_second_y
     assert b.awaiting  # kept, not dropped
     again = await ask(b, "Claudio, sì")
     assert again.endswith("Confermi?") and again.startswith("Scrivo")  # read out, not a repeat
-    assert "Non ho capito" not in again  # it was a clear yes: the question was never heard
     assert not typed(desk) and b.awaiting
     assert await ask(b, "sì") == "Scritto."
     assert len(typed(desk)) == 1
@@ -4030,7 +4031,8 @@ async def test_an_unheard_question_said_again_still_allows_one_real_second_quest
     b.reply_cut([])
     b.stop_acting()
     assert "Scrivo" in await ask(b, "sì")  # the unheard question again: not counted
-    assert (await ask(b, "boh")).startswith("Non ho capito")  # the second question
+    second = ASK_AGAIN.format(what=f'Scrivo "{"p" * 80}..." in "YouTube - Google Chrome"')
+    assert await ask(b, "boh") == second  # the second question
     assert (await ask(b, "boh")) == "Non ho capito: non lo faccio."  # and no third
     assert not b.awaiting and not typed(desk)
 

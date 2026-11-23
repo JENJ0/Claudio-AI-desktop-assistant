@@ -14,6 +14,7 @@ from claudio.cost.pricing import Pricing, load_pricing
 from claudio.intake import short_request
 from claudio.pc.tools import PcTools, ToolCall
 from claudio.router.matcher import CommandMatcher
+from claudio.safety.confirmation import ASK_AGAIN_EXPLICIT
 from tests.unit.test_claude_brain import FakeClient, Monotonic, ScriptedClient, hybrid, say
 from tests.unit.test_cost import PRICES, tracker
 from tests.unit.test_pc_screen_terminal import command
@@ -105,7 +106,9 @@ async def test_a_long_unclear_phrase_does_not_replace_the_pending_action(
     client = ScriptedClient(([], "tool_use", [command()]))
     b = acting_brain(pricing, client, tools)
     await ask(b, "quali programmi usano più memoria")
-    assert (await ask(b, "che ore sono adesso in Giappone")).startswith("Non ho capito. ")
+    assert await ask(b, "che ore sono adesso in Giappone") == ASK_AGAIN_EXPLICIT.format(
+        what="Per vedere i programmi che usano più memoria: il comando è nella chat"
+    )
     assert await ask(b, "che ore sono adesso in Giappone") == "Non ho capito: non lo faccio."
     assert not [d for d in desk.done if d[0] == "command"] and not b.awaiting
     assert len(client.calls) == 1

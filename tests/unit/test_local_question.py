@@ -20,7 +20,7 @@ from claudio.memory.voice import MemoryVoice
 from claudio.router.actions import NO_WINDOW, ActionRunner, Target
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import LocalResponder
-from claudio.safety.confirmation import ACTION_TTL_S
+from claudio.safety.confirmation import ACTION_TTL_S, ASK_AGAIN, ASK_AGAIN_EXPLICIT
 from tests.unit.test_actions import Recorder
 from tests.unit.test_app import AudioClock, FakeSpeaker, FakeStt, FakeWake
 from tests.unit.test_claude_brain import FakeClient, Monotonic
@@ -353,8 +353,8 @@ async def test_the_system_commands_leave_nothing_in_claudes_history(
 
 # --- Task 3: an answer not heard is asked once more; the name cancels --------------------
 
-CLOSE_AGAIN = "Non ho capito. Chiudi la finestra?"
-WIPE_AGAIN = "Non ho capito. Dimentica tutto. Dì confermo per procedere."
+CLOSE_AGAIN = ASK_AGAIN.format(what="Chiudi la finestra")
+WIPE_AGAIN = ASK_AGAIN_EXPLICIT.format(what="Dimentica tutto")
 
 
 @pytest.mark.parametrize("blank", ["", "boh, forse"])
@@ -408,7 +408,7 @@ async def test_the_second_question_waits_a_full_ttl(matcher: CommandMatcher) -> 
 async def test_level_3_asks_again_with_the_explicit_words(matcher: CommandMatcher) -> None:
     r = local(matcher, Recorder(), Monotonic())
     await say(r, "dimentica tutto")
-    assert await say(r, "") == "Non ho capito. Dimentica tutto. Dì confermo per procedere."
+    assert await say(r, "") == WIPE_AGAIN
 
 
 async def test_a_clear_confermo_still_runs_after_a_second_question(

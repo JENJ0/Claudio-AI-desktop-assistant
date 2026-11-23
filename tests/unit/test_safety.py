@@ -13,7 +13,17 @@ from claudio.audio.vad import Endpointer
 from claudio.router.actions import ActionRunner
 from claudio.router.matcher import Command, CommandMatcher, Match, load_commands
 from claudio.router.responder import LocalResponder
-from claudio.safety.confirmation import Answer, parse_answer, question
+from claudio.safety.confirmation import (
+    ASK_AGAIN,
+    ASK_AGAIN_EXPLICIT,
+    ASK_LEVEL_2,
+    ASK_LEVEL_3,
+    LEVEL_CONFIRM,
+    LEVEL_EXPLICIT,
+    Answer,
+    parse_answer,
+    question,
+)
 from tests.unit.test_actions import Recorder
 from tests.unit.test_app import AudioClock, FakeSpeaker, FakeStt, FakeWake
 
@@ -307,7 +317,7 @@ async def test_level_2_refused_or_unclear_does_nothing(matcher: CommandMatcher) 
     await say(r, "chiudi la finestra")
     assert await say(r, "no") == "Va bene, non lo faccio."
     await say(r, "chiudi la finestra")
-    assert await say(r, "apri chrome") == "Non ho capito. Chiudi la finestra?"
+    assert await say(r, "apri chrome") == ASK_AGAIN.format(what="Chiudi la finestra")
     assert await say(r, "apri chrome") == "Non ho capito: non lo faccio."  # the second time
     assert rec.closed == [] and rec.ran == []  # Chrome was not opened either
     assert r.last_route["answer"] == "unclear"
@@ -433,9 +443,30 @@ def test_a_greeting_before_the_yes_is_still_a_yes() -> None:
 
 
 def test_the_second_question_has_its_words() -> None:
-    from claudio.safety.confirmation import ASK_AGAIN, ASK_AGAIN_EXPLICIT
-
-    assert ASK_AGAIN.format(what="Chiudo Chrome") == "Non ho capito. Chiudo Chrome?"
+    assert ASK_AGAIN.format(what="Chiudo Chrome") == "Chiudo Chrome?"
     assert ASK_AGAIN_EXPLICIT.format(what="Cancello tutto") == (
-        "Non ho capito. Cancello tutto. Dì confermo per procedere."
+        "Cancello tutto. Dì confermo per procedere."
     )
+
+
+@pytest.mark.parametrize(
+    ("question", "level"),
+    [
+        (ASK_LEVEL_2, LEVEL_CONFIRM),
+        (ASK_LEVEL_3, LEVEL_EXPLICIT),
+        (ASK_AGAIN.format(what="Xyz"), LEVEL_CONFIRM),
+        (ASK_AGAIN_EXPLICIT.format(what="Xyz"), LEVEL_EXPLICIT),
+    ],
+)
+def test_a_question_heard_back_whole_is_never_its_own_answer(question: str, level: int) -> None:
+    """21/11 01:50:16: the echo of "Non ho capito ..." was a no ("non"). The fixed words of
+    every question are neither a yes nor a no, with or without the "?" Whisper may drop."""
+    assert parse_answer(question, level) is Answer.UNCLEAR
+    assert parse_answer(question.rstrip("?"), level) is Answer.UNCLEAR
+
+
+def test_the_second_question_is_no_local_command(matcher: CommandMatcher) -> None:
+    """ "non ho capito" is a phrase of "ripeti" (commands.toml): heard back, the old second
+    question asked for a repeat."""
+    assert matcher.match(ASK_AGAIN.format(what="Xyz")) is None
+    assert matcher.match(ASK_AGAIN_EXPLICIT.format(what="Xyz")) is None

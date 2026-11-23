@@ -16,7 +16,7 @@ from claudio.cost.pricing import Pricing, load_pricing
 from claudio.intake import Decision, Kind
 from claudio.metrics import Interaction
 from claudio.router.matcher import CommandMatcher
-from claudio.safety.confirmation import CANCELLED, NOT_UNDERSTOOD
+from claudio.safety.confirmation import ASK_AGAIN, CANCELLED, NOT_UNDERSTOOD
 from tests.unit import test_timeline
 from tests.unit.test_actions import Recorder
 from tests.unit.test_claude_brain import HANDOFF, Monotonic, ScriptedClient, ask, brain
@@ -403,7 +403,7 @@ async def test_the_first_question_by_name_still_allows_the_second_question(
     r = local(matcher, rec, clock)
     await say(r, "chiudi la finestra")
     await say(r, "Claudio, chiudi la finestra")
-    assert await say(r, "boh") == "Non ho capito. Chiudi la finestra?"
+    assert await say(r, "boh") == ASK_AGAIN.format(what="Chiudi la finestra")
     assert r.awaiting
 
 
