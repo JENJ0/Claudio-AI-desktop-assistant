@@ -402,3 +402,92 @@ async def test_name_before_reads_only_the_text(fake_vad, vad_settings, make_fram
     await run_frames(assistant, request(make_frames))
     assert spy.asked == []
     assert assistant.history[-1]["wake_check"] == "Hey Claudio."
+
+
+# --- the relisten after a forced wake (W, task 6) ---------------------------------------------
+
+
+class NamedSpy(NoCommands):
+    """Records the `named` flag each request reaches the responder with."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.named: list[bool] = []
+
+    async def respond(self, text: str, named: bool = False):
+        self.named.append(named)
+        async for part in super().respond(text, named=named):
+            yield part
+
+
+def forced_wake_assistant(fake_vad, vad_settings, phrases: list[str], awaiting: bool = False):
+    model, name_fit, confirmed, score = HEY
+    responder = NamedSpy()
+    responder.awaiting = awaiting
+    assistant = Assistant(
+        ScoredWake({20: score}, model=model),
+        Endpointer(fake_vad, vad_settings),
+        FakeStt(phrases, delay=0.2),
+        responder,
+        FakeSpeaker(),
+        clock=AudioClock(),
+        second_chance=SecondChance("Grazie.", fit=ScoreSpy(-2.0, -2.5, -2.5)),
+        confirm_below=0.7,
+        always_confirm=confirmed,
+        name_fit_texts=NAME_TEXTS,
+        name_fit=name_fit,
+    )
+    assistant.intake.verify_wake = True
+    return assistant, responder
+
+
+async def say_twice(assistant: Assistant, make_frames) -> None:
+    """The wake, a phrase, and the second one said while Whisper (0.2 s a pass) is on the first."""
+    phrase = make_frames("speech", 800) + make_frames("silence", 800)
+    await run_frames(assistant, make_frames("silence", 2400) + phrase + phrase)
+    await assistant.wait_idle()
+
+
+async def test_the_request_after_a_forced_wake_is_not_named(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    assistant, responder = forced_wake_assistant(
+        fake_vad, vad_settings, ["Grazie.", "che ore sono"]
+    )
+    await say_twice(assistant, make_frames)
+    assert responder.seen == ["che ore sono"]
+    assert responder.named == [False]  # the name was only scored: the phrase is not named
+    assert assistant.history[-1]["relisten"] == "Grazie."
+
+
+async def test_a_forced_wake_empty_twice_relistens_only_once(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    assistant, responder = forced_wake_assistant(fake_vad, vad_settings, ["", ""])
+    await say_twice(assistant, make_frames)
+    assert responder.seen == []
+    assert assistant.history[-1]["relisten"] == ""  # listened again once, then as today
+    assert assistant.history[-1]["outcome"] == "empty"
+
+
+@pytest.mark.parametrize("yes", ["sì", "confermo"])  # a level 2 yes, an explicit level 3 yes
+async def test_a_forced_wake_never_confirms_an_open_question(
+    fake_vad, vad_settings, make_frames, yes: str
+) -> None:
+    """Open question, forced wake, an empty phrase, the relisten, then the yes: no action."""
+    assistant, responder = forced_wake_assistant(fake_vad, vad_settings, ["", yes], awaiting=True)
+    await say_twice(assistant, make_frames)
+    row = assistant.history[-1]
+    assert responder.seen == []
+    assert row["relisten"] == "" and row["outcome"] == "false_wake"
+
+
+async def test_a_forced_wake_with_grazie_and_an_open_question_is_a_false_wake(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    assistant, responder = forced_wake_assistant(
+        fake_vad, vad_settings, ["Grazie.", "sì"], awaiting=True
+    )
+    await say_twice(assistant, make_frames)
+    row = assistant.history[-1]
+    assert responder.seen == [] and "relisten" not in row and row["outcome"] == "false_wake"

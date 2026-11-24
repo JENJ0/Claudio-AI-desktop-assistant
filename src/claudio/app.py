@@ -1212,6 +1212,7 @@ class Assistant:
             relistened="relisten" in info,
             continued="continued_from" in info,
             second_chance="second_chance" in info,
+            name_scored="name_scored" in info,
             speech_dbfs=speech_dbfs,
             segments=segments,
             deaf_voice_ms=self._deaf_voice_before_answer(info),
@@ -1281,7 +1282,7 @@ class Assistant:
     def _relistened_sure(self, info: dict[str, Any], heard: Heard) -> bool:
         """The name of a lone-name phrase counts over an open question only if Whisper was sure
         of it: a hallucinated "Ehi Claudio." must not cancel the question."""
-        if not heard.relistened:
+        if not heard.relistened or heard.name_scored:  # a scored name is a weaker one
             return False
         noise = self.intake.noise or NoiseSettings()
         sure = info.get("relisten_logprob", 0.0) >= noise.name_min_logprob

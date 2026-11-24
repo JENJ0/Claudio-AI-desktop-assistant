@@ -19,7 +19,7 @@ from claudio.config import NoiseSettings
 from claudio.protocols import Responder
 from claudio.router.normalizer import heard_wake_word, normalize, only_wake_words
 from claudio.safety.confirmation import Answer, parse_answer
-from claudio.wakeword.verifier import wake_confirmed
+from claudio.wakeword.verifier import unclear, wake_confirmed
 
 CONVERSATION = "conversation"  # the wake_word of a phrase heard in the conversation window
 # The wake_word of a request said over CLAUDIO's reply: close to the microphone and already
@@ -173,6 +173,7 @@ class Heard:
     name_sure: bool = True  # the lone name passed the weakest-segment gate (set by the Assistant)
     second_chance: bool = False  # Whisper already heard the name in a near miss
     name_heard: bool = False  # Whisper heard the name in the wake word audio itself
+    name_scored: bool = False  # woke on the forced score of the name: Whisper wrote no name
     speech_dbfs: float | None = None  # loudest 32 ms of speech; None: not measured
     segments: Sequence[Segment] = ()  # empty: Whisper's confidence is not known
     continued: bool = False  # already waited once for the rest of a phrase left halfway
@@ -252,6 +253,8 @@ class RequestFilter:
             return Decision(Kind.FALSE_WAKE, text, "name_not_heard")
         if self._is_answer(text, responder):  # "No, Claudio." is a no, not the name alone
             return self._answer(text, heard)
+        if heard.name_scored and not heard.relistened and unclear(text):  # the request is next
+            return Decision(Kind.RELISTEN, text)
         if only_wake_words(text) and self._relistens(text, heard, responder):
             return Decision(Kind.RELISTEN, text)
         if only_wake_words(text) and self._false_wake(text, heard, responder):  # a lone "Ehi!"

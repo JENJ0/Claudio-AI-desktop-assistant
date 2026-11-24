@@ -594,3 +594,48 @@ def test_interjections_are_not_words() -> None:
     assert content_words("Mm-hmm.") == 0
     assert content_words("Ehm, che ore sono?") == 3
     assert content_words("aspetta un attimo") == 3
+
+
+# -- a forced wake (W, task 6): the name was scored, not written --
+
+
+def forced(text: str, responder=None, **heard):
+    """A phrase after a wake the forced name score opened: only the wake word's own sound."""
+    f = RequestFilter(verify_wake=True, noise=NOISE)
+    return decide(text, responder, f=f, name_scored=True, name_sure=False, **heard)
+
+
+@pytest.mark.parametrize("text", ["Grazie.", ""])
+def test_after_a_forced_wake_an_unclear_phrase_relistens(text: str) -> None:
+    assert forced(text).kind is Kind.RELISTEN
+
+
+def test_after_a_forced_wake_a_phrase_without_the_name_is_a_false_wake() -> None:
+    assert forced("ok vediamo").kind is Kind.FALSE_WAKE
+
+
+def test_after_a_forced_wake_a_command_is_kept() -> None:
+    assert forced("apri chrome").kind is Kind.ANSWER
+
+
+@pytest.mark.parametrize("relistened", [False, True])
+@pytest.mark.parametrize("text", ["sì", "confermo", "Grazie."])  # level 2 yes, level 3 yes
+def test_a_forced_wake_never_answers_an_open_question(text: str, relistened: bool) -> None:
+    """The filter sees only that a question is open: its level is the same to it."""
+    responder = Commands()
+    responder.awaiting = True
+    assert forced(text, responder, relistened=relistened).kind is Kind.FALSE_WAKE
+
+
+@pytest.mark.parametrize(("relistened", "kind"), [(False, Kind.RELISTEN), (True, Kind.EMPTY)])
+def test_a_forced_wake_with_an_open_question_and_no_words_listens_once(
+    relistened: bool, kind: Kind
+) -> None:
+    responder = Commands()
+    responder.awaiting = True
+    assert forced("", responder, relistened=relistened).kind is kind
+
+
+def test_only_one_relisten_after_a_forced_wake() -> None:
+    assert forced("Grazie.").kind is Kind.RELISTEN
+    assert forced("", relistened=True).kind is Kind.EMPTY
