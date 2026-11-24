@@ -718,7 +718,12 @@ class Assistant:
             self._on_wake(name, score, wake_unclear=text, **info)
             return
         forced = await self._forced_score(name, score, hearing, info)
-        if forced and self.state is State.IDLE and self.system.off is off:  # unchanged meanwhile
+        if self.state is not State.IDLE or self.system.off is not off:  # changed while scoring
+            self._log_near_miss(
+                name, score, heard, off=off, second_chance=text, superseded=True, **info
+            )
+            return
+        if forced:
             # Whisper wrote something else, but the sound is the name: only the listening opens,
             # the request still has to carry the name or a command (verify).
             log.info(
@@ -742,12 +747,14 @@ class Assistant:
         fit_min, score_min = self.name_fit[name]
         if score < score_min:
             return False
+        start = self.clock()
         try:
             async with self._stt_lock:
                 fits = await asyncio.to_thread(hearing.fit, self.name_fit_texts)
         except Exception:
             log.exception("Punteggio forzato del nome non riuscito")
             return False
+        info["name_fit_ms"] = round((self.clock() - start) * 1000)
         best = max((f.mean for f in fits), default=NO_FIT.mean)
         if not math.isfinite(best):
             return False

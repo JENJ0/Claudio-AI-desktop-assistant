@@ -24,7 +24,8 @@ _HISS_STD = 10 ** (-70 / 20) * 32768  # RMS -70 dBFS on int16, about 10.4
 
 
 def room_hiss(samples: int, seed: int = 0) -> np.ndarray:
-    """A faint fixed hiss (-70 dBFS) for padding and silent blocks in the measuring scripts.
+    """A faint fixed hiss (-70 dBFS) for padding and silent blocks in the measuring scripts and
+    for reset()'s flush.
 
     Digital zeros blind openWakeWord: 3/50 takes heard against 46/50 with a hiss (19/11)."""
     noise = np.random.default_rng(seed).normal(0.0, _HISS_STD, samples)

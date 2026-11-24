@@ -32,8 +32,8 @@ name_fit_texts = ["Claudio.", "Ehi Claudio.", "Ehi, Claudio."]  # the forced sco
 near_miss_floor = 0.15     # a score between this and the threshold is a missed wake word (logged)
 # 0.7 (the user, 23/11, measure W): hey_claudio wakes unchecked only from here. Of 50 takes each, the name alone
 # was heard 31 (37 with 0.45), "Ehi Claudio" 48 (49); noises woke it 16 of 270 (44 with 0.45).
-confirm_below = 0.7        # a wake scoring below this beeps only if Whisper hears the name (~130 ms more with turbo, more with large-v3)
-second_chance = true       # after one, Whisper listens to the last 2.5 s (~130 ms with turbo) and wakes CLAUDIO if it hears the name
+confirm_below = 0.7        # a wake scoring below this beeps only if Whisper hears the name or the forced score of the name reaches name_fit_min (~130 ms more with turbo, more with large-v3)
+second_chance = true       # after one, Whisper listens to 2.5 s ending 200 ms after the detection (~130 ms with turbo) and wakes CLAUDIO if it hears the name
 unclear_min = 1.0          # 1 = off. A "claudio" this strong heard by Whisper as nothing or "Grazie." wakes, then the request needs the name or a command.
                            # Off since the second chance has the prompt (30/10: 12 of 12 names heard; the one "Grazie." wake was a false one)
 off_threshold_boost = 0.1  # while off ("spegniti") every wake threshold is this much higher; Whisper must hear the name (or "accenditi")

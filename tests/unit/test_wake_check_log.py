@@ -6,6 +6,7 @@ the first frame over the threshold (the replay gave 0.97 one frame later)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from pathlib import Path
@@ -444,7 +445,9 @@ def forced_wake_assistant(fake_vad, vad_settings, phrases: list[str], awaiting: 
 async def say_twice(assistant: Assistant, make_frames) -> None:
     """The wake, a phrase, and the second one said while Whisper (0.2 s a pass) is on the first."""
     phrase = make_frames("speech", 800) + make_frames("silence", 800)
-    await run_frames(assistant, make_frames("silence", 2400) + phrase + phrase)
+    await run_frames(assistant, make_frames("silence", 2400))  # run() ends after the check
+    assert assistant.state is State.LISTENING
+    await run_frames(assistant, phrase + phrase)
     await assistant.wait_idle()
 
 
@@ -491,3 +494,124 @@ async def test_a_forced_wake_with_grazie_and_an_open_question_is_a_false_wake(
     await say_twice(assistant, make_frames)
     row = assistant.history[-1]
     assert responder.seen == [] and "relisten" not in row and row["outcome"] == "false_wake"
+
+
+# --- the final review's fixes (W, 24/11) -------------------------------------------------------
+
+
+class KindSink(NotingSink):
+    """A rejected-audio sink that remembers which kind each WAV was saved as."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.saved: list[str] = []
+
+    def __call__(self, audio: np.ndarray, outcome: str) -> str:
+        self.saved.append(outcome)
+        return super().__call__(audio, outcome)
+
+
+def read_rows(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+async def test_a_strong_wake_while_the_check_waits_wakes_once(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    wake = ScoredWake({20: 0.5, 21: 0.9})  # weak, then strong on the next block
+    assistant, _ = weak_assistant(fake_vad, vad_settings, wake, "Ehi Claudio.")
+    frames = make_frames("silence", 80 * 120)  # past the no-speech timeout
+    for frame in frames[:22]:
+        await assistant.handle_frame(frame)
+    await asyncio.gather(*assistant._checks)  # Whisper ends long before the timeout
+    await feed(assistant, frames[22:])
+    assert assistant.speaker.beeps == ["wake", "cancel"]  # never a second wake
+
+
+async def test_the_tray_turning_on_during_the_forced_score_keeps_nothing_heard_off(
+    fake_vad, vad_settings, make_frames, tmp_path: Path
+) -> None:
+    system = SystemControl()
+    system.apply("off")
+
+    class TurnsOn(ScoreSpy):
+        def __call__(self, texts):
+            system.apply("on")  # the tray, while the forced score runs
+            return super().__call__(texts)
+
+    sink = KindSink()
+    assistant = scoring_assistant(
+        fake_vad,
+        vad_settings,
+        HEY,
+        "Grazie.",
+        TurnsOn(-9.0, -9.0, -9.0),  # under the minimum: it would be a no_name WAV
+        system=system,
+        rejected_sink=sink,
+        metrics=MetricsWriter(tmp_path / "m.jsonl"),
+    )
+    await feed(assistant, make_frames("silence", 2400))
+    (row,) = read_rows(tmp_path / "m.jsonl")
+    assert sink.saved == [] and row["superseded"] is True
+    assert "Grazie" not in json.dumps(row)  # what was said while off does not stay
+
+
+async def test_the_state_leaving_idle_during_the_forced_score_is_not_a_negative(
+    fake_vad, vad_settings, make_frames, tmp_path: Path
+) -> None:
+    holder: dict[str, Assistant] = {}
+
+    class WakesMeanwhile(ScoreSpy):
+        def __call__(self, texts):
+            holder["a"].state = State.LISTENING  # the model woke CLAUDIO meanwhile
+            return super().__call__(texts)
+
+    sink = KindSink()
+    assistant = scoring_assistant(
+        fake_vad,
+        vad_settings,
+        HEY,
+        "Grazie.",
+        WakesMeanwhile(-2.0, -2.0, -2.0),  # over the minimum: a real name
+        rejected_sink=sink,
+        metrics=MetricsWriter(tmp_path / "m.jsonl"),
+    )
+    holder["a"] = assistant
+    for frame in make_frames("silence", 2400)[:25]:
+        await assistant.handle_frame(frame)
+    await asyncio.gather(*assistant._checks)
+    (row,) = read_rows(tmp_path / "m.jsonl")
+    assert sink.saved == [] and row["superseded"] is True and "rejected" not in row
+
+
+async def test_the_forced_score_is_timed_where_it_is_asked(
+    fake_vad, vad_settings, make_frames, tmp_path: Path
+) -> None:
+    low = scoring_assistant(
+        fake_vad, vad_settings, HEY, "Grazie.", ScoreSpy(-2.5, -2.6, -2.7),
+        metrics=MetricsWriter(tmp_path / "low.jsonl"),
+    )  # fmt: skip
+    await feed(low, make_frames("silence", 2400))
+    (row,) = read_rows(tmp_path / "low.jsonl")
+    assert isinstance(row["name_fit_ms"], int)
+    high = scoring_assistant(fake_vad, vad_settings, HEY, "Grazie.", ScoreSpy(-2.0, -2.1, -2.2))
+    await feed(high, make_frames("silence", 2400))
+    assert high._interaction is not None
+    assert isinstance(high._interaction.info["name_fit_ms"], int)
+    asked_not = scoring_assistant(
+        fake_vad, vad_settings, HEY, "Grazie.", ScoreSpy(-2.0), name_fit={},
+        metrics=MetricsWriter(tmp_path / "none.jsonl"),
+    )  # fmt: skip
+    await feed(asked_not, make_frames("silence", 2400))
+    (row,) = read_rows(tmp_path / "none.jsonl")
+    assert "name_fit_ms" not in row and "name_fit" not in row
+
+
+async def test_a_forced_score_exactly_at_the_minimum_wakes(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    assistant = scoring_assistant(
+        fake_vad, vad_settings, HEY, "Grazie.", ScoreSpy(-2.2, -2.2, -2.2)
+    )
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.LISTENING

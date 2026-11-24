@@ -108,18 +108,59 @@ class NoisyResetModel:
 
 
 def fake_detector(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: type
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    model: type,
+    models: list[WakeWordModel] | None = None,
+    files: tuple[str, ...] = ("claudio.onnx", "hey_claudio.onnx"),
 ) -> OpenWakeWordDetector:
-    for name in ("claudio.onnx", "hey_claudio.onnx", *FEATURE_MODELS):
+    for name in (*files, *FEATURE_MODELS):
         (tmp_path / name).write_bytes(b"x")
     monkeypatch.setattr("openwakeword.model.Model", model)
     settings = WakeWordSettings(
-        models=[
+        models=models
+        or [
             WakeWordModel(name="hey_claudio", threshold=0.3),
             WakeWordModel(name="claudio", threshold=0.25, confirm=True),
         ]
     )
     return OpenWakeWordDetector(settings, tmp_path)
+
+
+def test_name_fit_lists_only_the_models_with_a_minimum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    detector = fake_detector(
+        tmp_path,
+        monkeypatch,
+        NoisyResetModel,
+        models=[
+            WakeWordModel(name="hey_claudio", threshold=0.3, name_fit_min=-2.2),
+            WakeWordModel(
+                name="claudio",
+                threshold=0.25,
+                confirm=True,
+                name_fit_min=-3.0,
+                name_fit_score_min=0.5,
+            ),
+        ],
+    )
+    assert detector.name_fit == {"hey_claudio": (-2.2, 0.0), "claudio": (-3.0, 0.5)}
+    plain = fake_detector(tmp_path, monkeypatch, NoisyResetModel)
+    assert plain.name_fit == {}  # no minimum: the model never wakes on the forced score
+
+
+def test_name_fit_key_is_the_file_stem_of_a_versioned_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    detector = fake_detector(
+        tmp_path,
+        monkeypatch,
+        NoisyResetModel,
+        models=[WakeWordModel(name="hey_claudio", threshold=0.3, name_fit_min=-2.2)],
+        files=("hey_claudio_v2.onnx",),
+    )
+    assert detector.name_fit == {"hey_claudio_v2": (-2.2, 0.0)}  # openWakeWord names it by stem
 
 
 def test_reset_leaves_no_noise_for_the_microphone(
