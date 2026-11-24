@@ -820,7 +820,12 @@ def clip_parts(
         fire_at = (lead + prewake) // block
     trail = math.ceil((tail_s(settings) if trail_s is None else trail_s) * rate)
     padded = np.concatenate((room_hiss(lead, seed=2), audio, room_hiss(trail, seed=3)))
-    return np.concatenate((padded, room_hiss(-len(padded) % block, seed=4))), fire_at
+    # The block alignment repeats the clip's own tail (reversed): it adds neither a synthetic
+    # hiss burst, which Whisper read as a word in the next scene (13 dB over true silence turned
+    # "Sii porti." into "Sì Claudio."), nor zeros the WAV does not already have. The zeros some
+    # corpus WAVs end with are left to plan B (Whisper on recordings) or G10.
+    align = np.resize(audio[::-1], -len(padded) % block)
+    return np.concatenate((padded, align)), fire_at
 
 
 def clip_audio(clip: Clip, settings: Settings) -> np.ndarray:

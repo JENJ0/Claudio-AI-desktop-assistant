@@ -148,11 +148,28 @@ def test_replay_feeds_the_whole_wav_in_blocks(harness: rg.Harness, tmp_path: Pat
     assert all(len(f) == block and f.dtype == np.int16 for f in harness.wake.frames)  # type: ignore[attr-defined]
     assert np.array_equal(fed[: len(silence)], silence)
     assert np.array_equal(fed[len(silence) : len(silence) + len(samples)], samples)
-    assert np.abs(fed[len(silence) + len(samples) :]).max() < 100  # only hiss (peak ~52)
+    after = fed[len(silence) + len(samples) :]
+    assert np.abs(after[:tail]).max() < 100  # the trailing silence: only hiss (peak ~52)
     assert len(fed) >= len(silence) + len(samples) + tail
     assert len(fed) - (len(silence) + len(samples) + tail) < block
     assert tail > harness.settings.vad.no_speech_timeout_s * SR  # a wake with nothing said closes
     assert outcome.woke is False
+
+
+def test_the_block_alignment_is_the_clips_own_audio_reversed(
+    settings: Settings, tmp_path: Path
+) -> None:
+    block = settings.audio.block_size
+    samples = (np.arange(10 * block - 500) % 20000 + 1).astype(np.int16)  # never zero
+    wav = tmp_path / "clip.wav"
+    sf.write(wav, samples, SR, subtype="PCM_16")
+    audio = rg.clip_audio(rg.load_clip(wav), settings)
+    tail = math.ceil(rg.tail_s(settings) * SR)
+    used = rg.SILENCE_S * SR + len(samples) + tail
+    pad = -used % block
+    assert pad > 0 and len(audio) == used + pad  # there is something to align
+    assert np.array_equal(audio[used:], np.resize(samples[::-1], pad))  # the clip's, not hiss
+    assert not np.array_equal(audio[used:], room_hiss(pad, seed=4))
 
 
 def test_a_clip_that_never_settles_is_an_error_not_a_hang(
@@ -226,6 +243,30 @@ def test_build_assistant_passes_the_settings(settings: Settings) -> None:
     assert assistant.conversation_s == 7.5
     assert assistant.continue_s == 0.75
     assert assistant.clock is clock
+
+
+def test_build_assistant_passes_the_name_fit(settings: Settings) -> None:
+    import claudio.__main__ as entry
+    from claudio.router.matcher import CommandMatcher, load_commands
+    from claudio.system import SystemControl
+
+    class FittingWake(CountingWake):
+        name_fit: ClassVar[dict[str, tuple[float, float]]] = {"hey_claudio": (-2.2, 0.0)}
+
+    matcher = CommandMatcher(load_commands(settings.resolve(settings.router.commands_file)), 85)
+    responder = SimpleNamespace(fallback=None, fallback_guess=None, matcher=matcher, heard=None)
+    assistant = entry.build_assistant(
+        settings,
+        wake=FittingWake(),  # type: ignore[arg-type]
+        vad=FakeVad(),  # type: ignore[arg-type]
+        wake_vad=FakeVad(),  # type: ignore[arg-type]
+        transcriber=FakeStt(),  # type: ignore[arg-type]
+        responder=responder,  # type: ignore[arg-type]
+        speaker=SimpleNamespace(),  # type: ignore[arg-type]
+        system=SystemControl(),
+    )
+    assert assistant.name_fit == {"hey_claudio": (-2.2, 0.0)}
+    assert assistant.name_fit_texts == tuple(settings.wakeword.name_fit_texts) != ()
 
 
 def test_build_assistant_without_a_clock_keeps_the_assistants_own(settings: Settings) -> None:
