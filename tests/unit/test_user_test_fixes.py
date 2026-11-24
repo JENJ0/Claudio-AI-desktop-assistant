@@ -71,7 +71,7 @@ async def test_weak_wake_with_the_name_or_a_command_wakes(
     command was already said, before the model fired: what the second chance heard is the
     request, answered without waiting for another phrase."""
     assistant, speaker = weak(fake_vad, vad_settings, tmp_path, heard)
-    await run_frames(assistant, make_frames("silence", 2400))
+    await run_frames(assistant, make_frames("silence", 2640))  # +3 blocks for the check's wait
     assert speaker.beeps[0] == "wake"
     if heard == "Hey Claudio.":  # only the name: the request comes next
         assert assistant.state is State.LISTENING and assistant._interaction is not None

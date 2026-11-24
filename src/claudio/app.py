@@ -77,6 +77,7 @@ LEAD_IN_S = PREWAKE_S  # one breath: how much of the audio before the detection 
 # What Whisper hears to check the name. The "claudio" model fires late, on the next word when
 # the user speaks in one breath: in 1.5 s the "C" was cut off and Whisper wrote "l'audio" (25/10).
 WAKE_CHECK_S = 2.5
+WAKE_CHECK_DELAY_S = 0.2  # the check's clip ends this long after the block that started it
 QUIET_SPEECH_DBFS = -30.0  # loudest 32 ms of a phrase below this: the microphone is too quiet
 HISTORY_MAX = 200  # finished interactions kept in memory
 WHILE_SPEAKING_S = 3600.0  # the barge-in listener never times out while CLAUDIO speaks
@@ -405,6 +406,12 @@ class Assistant:
         # detections it dropped while Whisper listened.
         self._check_detected = False
         self._late: list[float] = []
+        # A check waits for WAKE_CHECK_DELAY_S of audio after its detection (the end of the
+        # name is not yet in the clip when the model fires): what it was started by, the
+        # audio it will hear and how much of the 200 ms is still to come.
+        self._waiting: tuple[str, float, bool] | None = None  # name, score, off at the detection
+        self._wait_audio: list[np.ndarray] = []
+        self._wait_keep = self._wait_left = 0
         self._checks: set[asyncio.Task[None]] = set()
         self._stt_lock = asyncio.Lock()  # Whisper is used by one thing at a time
         self._recent = RingBuffer(int(endpointer.sample_rate * WAKE_CHECK_S))
@@ -448,6 +455,8 @@ class Assistant:
             await self.wait_idle()
 
     async def handle_frame(self, frame: np.ndarray) -> None:
+        if self._waiting is not None and self.state is not State.IDLE:
+            self._start_check()  # no more idle frames to wait for: the check hears what it has
         own = self.own_sound.in_frame(len(frame))  # CLAUDIO's own sound may be in it
         if self.state == State.IDLE:
             self._on_idle_frame(frame, own)
@@ -490,7 +499,9 @@ class Assistant:
             return
         if isinstance(self.wake, StrictWake):
             self.wake.strict = self.system.off
-        self._recent.append(frame.astype(np.float32) / 32768.0)
+        heard_now = frame.astype(np.float32) / 32768.0
+        self._recent.append(heard_now)
+        self._wait_for_check(heard_now)
         detection = self.wake.process(frame)
         if self.system.off and self.second_chance is None:
             # Off without Whisper's check: only a clear wake (the strict threshold) gets the
@@ -594,17 +605,38 @@ class Assistant:
         if self.second_chance is None or self._checking:
             self._log_near_miss(name, score, heard)
             return
-        self._checking = True
+        self._checking = True  # from now on: no second check, the microphone stays
         self._check_detected, self._late = detected, []
-        task = asyncio.create_task(self._second_chance(name, score, heard))
+        delay = int(self.endpointer.sample_rate * WAKE_CHECK_DELAY_S)
+        self._waiting = (name, score, self.system.off)  # the state when it was heard
+        self._wait_audio, self._wait_keep, self._wait_left = [heard], len(heard) + delay, delay
+
+    def _wait_for_check(self, heard_now: np.ndarray) -> None:
+        if self._waiting is None:
+            return
+        self._wait_audio.append(heard_now)
+        self._wait_left -= len(heard_now)
+        if self._wait_left <= 0:
+            self._start_check()
+
+    def _start_check(self) -> None:
+        """Whisper listens to the 2.5 s that end WAKE_CHECK_DELAY_S after the detection (a
+        block may bring more than that: the excess is cut)."""
+        assert self._waiting is not None
+        name, score, off = self._waiting
+        self._waiting = None
+        audio = np.concatenate(self._wait_audio)[: self._wait_keep]
+        self._wait_audio = []
+        clip = audio[-self._recent.capacity :]
+        task = asyncio.create_task(self._second_chance(name, score, clip, off))
         self._checks.add(task)
         task.add_done_callback(self._checks.discard)
 
-    async def _second_chance(self, name: str, score: float, heard: np.ndarray) -> None:
+    async def _second_chance(self, name: str, score: float, heard: np.ndarray, off: bool) -> None:
         """One second chance at a time: the next waits until this one has decided (the
         closed list while off included)."""
         try:
-            await self._hear_second_chance(name, score, heard)
+            await self._hear_second_chance(name, score, heard, off)
         finally:
             self._checking = False
 
@@ -626,8 +658,9 @@ class Assistant:
             info["wake_voice_ms"] = voice
         return text, voice, info
 
-    async def _hear_second_chance(self, name: str, score: float, heard: np.ndarray) -> None:
-        off = self.system.off  # the state when it was heard, not after Whisper's pass
+    async def _hear_second_chance(
+        self, name: str, score: float, heard: np.ndarray, off: bool
+    ) -> None:
         text, voice, info = await self._hear_name(heard)
         if self._late and max(self._late) > score:
             info["wake_peak"] = round(max(self._late), 3)
@@ -2730,6 +2763,8 @@ class Assistant:
         return False
 
     async def wait_idle(self) -> None:
+        if self._waiting is not None:  # the frames ended: nothing more to wait for
+            self._start_check()
         if self._checks:
             await asyncio.gather(*self._checks, return_exceptions=True)
         # A request that listened again has started a new task: wait for that one too.

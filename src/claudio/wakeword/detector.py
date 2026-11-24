@@ -19,6 +19,7 @@ NEAR_MISS_FLOOR = 0.15  # default for WakeWordSettings.near_miss_floor
 # The models read the features of the last 16 frames, each made from ~0.76 s of audio: 25
 # frames of silence (2 s) leave nothing of what came before in what they read.
 FLUSH_FRAMES = 25
+FLUSH_SEED = 1  # fixed: the same flush every time, so a run can be repeated
 _HISS_STD = 10 ** (-70 / 20) * 32768  # RMS -70 dBFS on int16, about 10.4
 
 
@@ -68,7 +69,10 @@ class OpenWakeWordDetector:
         self._strict = False
         self.strict_thresholds = raised(self.thresholds, settings.off_threshold_boost)
         self.names = [m.name.replace("_", " ") for m in settings.models]
-        self._silence = np.zeros(frame_size, dtype=np.int16)
+        # One fixed hiss, a different slice for each flushed frame (reset())
+        self._hiss = room_hiss(frame_size * FLUSH_FRAMES, seed=FLUSH_SEED).reshape(
+            FLUSH_FRAMES, frame_size
+        )
         # Models checked by Whisper on every detection (by openWakeWord's name for them).
         self.confirmed = frozenset(
             p.stem for p, m in zip(paths, settings.models, strict=True) if m.confirm
@@ -117,11 +121,13 @@ class OpenWakeWordDetector:
         """Forget the last ~2 s of audio so the same wake word cannot fire twice. The model's
         own reset() fills what it reads with the features of 4 s of random noise (openWakeWord
         0.6.0, AudioFeatures.reset): ~0.5 s later that noise woke CLAUDIO on silence (30/10:
-        4 false wakes with prewake_ms 480, 19 of 100 quiet stretches). The silence goes in
-        after it, so the models read only silence when the microphone takes over."""
+        4 false wakes with prewake_ms 480, 19 of 100 quiet stretches). A faint hiss goes in
+        after it, so the models read only quiet when the microphone takes over. A hiss, not
+        digital zeros: zeros blind "claudio" right after a conversation (23/11, measure W: 9
+        takes heard in 50 after zeros, 48 in 50 after the hiss)."""
         self._model.reset()
-        for _ in range(FLUSH_FRAMES):
-            self._model.predict(self._silence)
+        for frame in self._hiss:
+            self._model.predict(frame)
         self._near_miss.reset()
 
 

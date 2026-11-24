@@ -448,7 +448,8 @@ async def test_going_busy_during_the_closed_list_stops_the_second_chance(
         metrics=MetricsWriter(tmp_path / "metrics.jsonl"),
     )
     system.apply("off")
-    await assistant.handle_frame(make_frames("speech", 80)[0])
+    for frame in make_frames("speech", 80)[:1] + make_frames("silence", 240):  # + the 200 ms wait
+        await assistant.handle_frame(frame)
     for _ in range(500):
         if reached.is_set():
             break

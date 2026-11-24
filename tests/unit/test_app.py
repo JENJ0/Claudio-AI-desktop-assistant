@@ -983,7 +983,7 @@ async def test_going_busy_counts_ahead_of_no_voice(
         wake_min_voice_ms=96,
         rejected_sink=lambda audio, kind: saved.append(kind) or f"{kind}.wav",
     )
-    for frame in make_frames("silence", 1600):  # the near miss is on the last one
+    for frame in make_frames("silence", 1840):  # near miss on the 20th, +3 for the wait
         await assistant.handle_frame(frame)
     for _ in range(500):
         if reached.is_set():

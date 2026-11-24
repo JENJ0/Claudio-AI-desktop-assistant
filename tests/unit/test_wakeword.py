@@ -13,6 +13,7 @@ from claudio.wakeword.detector import (
     OpenWakeWordDetector,
     best_detection,
     find_wakeword_model,
+    room_hiss,
 )
 
 THRESHOLDS = {"hey_claudio": 0.5, "claudio": 0.7}
@@ -180,3 +181,40 @@ def test_the_log_says_which_thresholds_are_in_use(
         "Wake word sotto soglia: hey_claudio 0.31 (soglia 0.40)",
         "Wake word, soglie normali: hey_claudio 0.30, claudio 0.25",
     ]
+
+
+class RecordingModel:
+    """Keeps the frames given to the model after its last reset()."""
+
+    given: ClassVar[list[np.ndarray]] = []
+
+    def __init__(self, **_kwargs: object) -> None:
+        pass
+
+    def reset(self) -> None:
+        type(self).given = []
+
+    def predict(self, frame: np.ndarray) -> dict[str, float]:
+        type(self).given.append(frame.copy())
+        return {"hey_claudio": 0.0, "claudio": 0.0}
+
+
+def test_reset_flushes_a_faint_hiss_not_zeros(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """23/11 (measure W): after digital zeros the "claudio" model heard 9 takes in 50, after a
+    -70 dBFS hiss 48 in 50. Its reset() must leave the models reading a hiss, not zeros."""
+    detector = fake_detector(tmp_path, monkeypatch, RecordingModel)
+    detector.reset()
+    flushed = np.concatenate(RecordingModel.given).astype(np.float64)
+    assert len(RecordingModel.given) == FLUSH_FRAMES and np.any(flushed != 0)
+    assert 20 * np.log10(np.sqrt(np.mean(flushed**2)) / 32768) == pytest.approx(-70, abs=1)
+
+
+def test_more_hiss_after_a_reset_wakes_no_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    detector = fake_detector(tmp_path, monkeypatch, NoisyResetModel)
+    detector.reset()
+    hiss = room_hiss(1280 * (NoisyResetModel.WINDOW + 4), seed=7)
+    assert all(detector.process(hiss[i : i + 1280]) is None for i in range(0, len(hiss), 1280))

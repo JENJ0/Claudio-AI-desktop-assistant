@@ -272,12 +272,18 @@ class FiringWake(CountingWake):
         self.n = 0
         self.harness: rg.Harness | None = None
         self.checking_during: list[bool] = []  # per frame: was a second chance pending?
+        self._seen: set[object] = set()  # the checks pending at the previous frame
 
     def process(self, frame: np.ndarray) -> tuple[str, float] | None:
         super().process(frame)
         self.n += 1
         if self.harness is not None:
-            self.checking_during.append(bool(self.harness.assistant._checks))
+            # The frame that starts a check (it waits 3 blocks after its detection) reaches the
+            # detector with the new task already pending: only a check that was pending at the
+            # previous frame too is one the feed went on through.
+            pending = set(self.harness.assistant._checks)
+            self.checking_during.append(bool(pending & self._seen))
+            self._seen = pending
         return ("claudio", 0.9) if self.n in self.fire_at else None
 
 
