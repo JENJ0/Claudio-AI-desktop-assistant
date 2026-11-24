@@ -15,7 +15,9 @@ import pytest
 
 from claudio.app import WAKE_CHECK_S, Assistant, State
 from claudio.audio.vad import Endpointer
+from claudio.config import DEFAULT_CONFIG, load_settings
 from claudio.metrics import MetricsWriter
+from claudio.stt.recovery import Fit
 from claudio.system import SystemControl
 from tests.unit.test_app import (
     AudioClock,
@@ -23,9 +25,12 @@ from tests.unit.test_app import (
     FakeSpeaker,
     FakeStt,
     FakeWake,
+    NotingSink,
     SecondChance,
     run_frames,
 )
+from tests.unit.test_app_verify_closed_list import request
+from tests.unit.test_app_verify_closed_list import setup as verified_setup
 
 LOGGER = "claudio.app"
 RISING = {20: 0.28, 21: 0.97, 22: 0.95}  # frame -> score: 23:25:43 on 13/11, as replayed
@@ -123,14 +128,19 @@ BLOCK = 1280
 class ScoredWake(FakeWake):
     """Detections of "hey_claudio" at the given scores, by call number."""
 
-    def __init__(self, scores: dict[int, float], miss_on: set[int] | None = None) -> None:
+    def __init__(
+        self,
+        scores: dict[int, float],
+        miss_on: set[int] | None = None,
+        model: str = "hey_claudio",
+    ) -> None:
         super().__init__(set(), miss_on=miss_on)
-        self.scores = scores
+        self.scores, self.model = scores, model
 
     def process(self, frame: np.ndarray) -> tuple[str, float] | None:
         super().process(frame)
         score = self.scores.get(self.calls)
-        return None if score is None else ("hey_claudio", score)
+        return None if score is None else (self.model, score)
 
     def pop_near_miss(self) -> tuple[str, float] | None:
         return ("hey_claudio", 0.2) if self.calls in self.miss_on else None
@@ -249,3 +259,146 @@ async def test_the_tray_switching_off_while_the_check_waits(
         await assistant.handle_frame(frame)
     await assistant.wait_idle()
     assert assistant.state is State.IDLE and assistant.speaker.beeps == []
+
+
+# --- the forced score of the name (W, task 5): a name Whisper did not write still wakes ----
+
+NAME_TEXTS = ("Claudio.", "Ehi Claudio.", "Ehi, Claudio.")
+HEY = ("hey_claudio", {"hey_claudio": (-2.2, 0.0)}, frozenset[str](), 0.5)
+CLAUDIO = ("claudio", {"claudio": (-3.0, 0.5)}, frozenset({"claudio"}), 0.6)
+
+
+class ScoreSpy:
+    """The forced score of Whisper's three name texts: their means, and every ask."""
+
+    def __init__(self, *means: float) -> None:
+        self.means, self.asked = means, []
+
+    def __call__(self, texts) -> list[Fit]:
+        self.asked.append(tuple(texts))
+        return [Fit(mean * 3, mean) for mean in self.means]
+
+
+def scoring_assistant(
+    fake_vad, vad_settings, case, heard: str, spy: ScoreSpy, score: float | None = None, **options
+):
+    model, name_fit, confirmed, default_score = case
+    wake = ScoredWake({20: default_score if score is None else score}, model=model)
+    options.setdefault("name_fit_texts", NAME_TEXTS)
+    options.setdefault("name_fit", name_fit)
+    return Assistant(
+        wake,
+        Endpointer(fake_vad, vad_settings),
+        FakeStt(),
+        NoCommands(),
+        FakeSpeaker(),
+        clock=AudioClock(),
+        second_chance=SecondChance(heard, fit=spy),
+        confirm_below=0.7,
+        always_confirm=confirmed,
+        **options,
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "means", "best"),
+    [(HEY, (-2.9, -2.0, -2.5), -2.0), (CLAUDIO, (-3.4, -2.8, -2.9), -2.8)],
+)
+async def test_a_lone_name_written_grazie_wakes_on_its_forced_score(
+    fake_vad, vad_settings, make_frames, case, means, best: float
+) -> None:
+    spy = ScoreSpy(*means)
+    assistant = scoring_assistant(fake_vad, vad_settings, case, "Grazie.", spy)
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.LISTENING and assistant._interaction is not None
+    info = assistant._interaction.info
+    assert info["name_scored"] == best and "second_chance" not in info
+    assert spy.asked == [NAME_TEXTS]  # the best of the three, on the one encoder pass
+
+
+@pytest.mark.parametrize(("score", "wakes"), [(0.5, True), (0.49, False)])
+async def test_claudio_needs_its_model_score_too(
+    fake_vad, vad_settings, make_frames, score: float, wakes: bool
+) -> None:
+    spy = ScoreSpy(-2.9, -2.9, -2.9)
+    assistant = scoring_assistant(fake_vad, vad_settings, CLAUDIO, "Grazie.", spy, score=score)
+    await feed(assistant, make_frames("silence", 2400))
+    assert (assistant.state is State.LISTENING) is wakes
+    assert bool(spy.asked) is wakes  # under the score minimum it is not even asked
+
+
+async def test_a_forced_score_below_the_minimum_stays_rejected_with_its_score(
+    fake_vad, vad_settings, make_frames, tmp_path: Path
+) -> None:
+    hey = scoring_assistant(
+        fake_vad,
+        vad_settings,
+        HEY,
+        "Grazie.",
+        ScoreSpy(-2.5, -2.6, -2.7),
+        metrics=MetricsWriter(tmp_path / "m.jsonl"),
+    )
+    await feed(hey, make_frames("silence", 2400))
+    assert hey.state is State.IDLE
+    (line,) = (tmp_path / "m.jsonl").read_text(encoding="utf-8").splitlines()
+    row = json.loads(line)
+    assert row["rejected"] == "no_name" and row["name_fit"] == -2.5 and "name_scored" not in row
+    # "claudio" writes no row (a noisy model): the score is in its WAV's note
+    sink = NotingSink()
+    claudio = scoring_assistant(
+        fake_vad, vad_settings, CLAUDIO, "Grazie.", ScoreSpy(-3.1, -3.4, -3.2), rejected_sink=sink
+    )
+    await feed(claudio, make_frames("silence", 2400))
+    assert claudio.state is State.IDLE
+    ((_, meta),) = sink.notes
+    assert meta["name_fit"] == -3.1
+
+
+@pytest.mark.parametrize("case", [HEY, CLAUDIO])
+async def test_the_forced_score_is_not_asked_when_the_name_is_written(
+    fake_vad, vad_settings, make_frames, case
+) -> None:
+    spy = ScoreSpy(-1.0, -1.0, -1.0)
+    assistant = scoring_assistant(fake_vad, vad_settings, case, "Ehi Claudio.", spy)
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.LISTENING and spy.asked == []
+    assert assistant._interaction is not None
+    assert "name_scored" not in assistant._interaction.info
+
+
+@pytest.mark.parametrize("case", [HEY, CLAUDIO])
+async def test_without_name_fit_nothing_changes(fake_vad, vad_settings, make_frames, case) -> None:
+    spy = ScoreSpy(-1.0, -1.0, -1.0)
+    assistant = scoring_assistant(fake_vad, vad_settings, case, "Grazie.", spy, name_fit={})
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.IDLE and spy.asked == []
+
+
+def test_the_shipped_name_fit_values() -> None:
+    wakeword = load_settings(DEFAULT_CONFIG).wakeword
+    by_name = {m.name: m for m in wakeword.models}
+    assert by_name["hey_claudio"].name_fit_min == -2.2
+    assert by_name["hey_claudio"].name_fit_score_min == 0.0
+    assert (by_name["claudio"].name_fit_min, by_name["claudio"].name_fit_score_min) == (-3.0, 0.5)
+    assert wakeword.name_fit_texts == list(NAME_TEXTS)
+
+
+async def test_off_a_forced_score_only_ticks(fake_vad, vad_settings, make_frames) -> None:
+    system = SystemControl()
+    system.apply("off")
+    assistant = scoring_assistant(
+        fake_vad, vad_settings, HEY, "Grazie.", ScoreSpy(-2.0, -2.1, -2.2), system=system
+    )
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.LISTENING
+    assert assistant.speaker.beeps == ["tick"]  # never the wake beep
+
+
+async def test_name_before_reads_only_the_text(fake_vad, vad_settings, make_frames) -> None:
+    """The request said after a pause: the wake audio is only read, never scored."""
+    assistant, _, _, _ = verified_setup(fake_vad, vad_settings, "Come ti chiami?")
+    spy = ScoreSpy(-1.0, -1.0, -1.0)
+    assistant.second_chance = SecondChance("Hey Claudio.", fit=spy)
+    await run_frames(assistant, request(make_frames))
+    assert spy.asked == []
+    assert assistant.history[-1]["wake_check"] == "Hey Claudio."

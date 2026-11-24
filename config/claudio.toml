@@ -28,6 +28,7 @@ microphone_names = { "C270" = "alla webcam", "Wireless Stereo Headset" = "alle c
 # not in Git). Its threshold comes from scripts/benchmark_wakeword.py. "claudio" alone (below)
 # is weaker: Whisper confirms each of its detections. v0.1.0 used the pre-trained "hey_jarvis".
 [wakeword]
+name_fit_texts = ["Claudio.", "Ehi Claudio.", "Ehi, Claudio."]  # the forced score of the name (name_fit_min of each model): the best of these counts
 near_miss_floor = 0.15     # a score between this and the threshold is a missed wake word (logged)
 # 0.7 (the user, 23/11, measure W): hey_claudio wakes unchecked only from here. Of 50 takes each, the name alone
 # was heard 31 (37 with 0.45), "Ehi Claudio" 48 (49); noises woke it 16 of 270 (44 with 0.45).
@@ -42,6 +43,7 @@ verify = true              # drop a wake when Whisper did not hear the name at t
 [[wakeword.models]]
 name = "hey_claudio"
 threshold = 0.30           # benchmark on the user's 50 takes: 44 heard, 0 false wakes in the room noise
+name_fit_min = -2.2        # a name Whisper wrote as something else ("Grazie.") still wakes if its forced score (mean log-probability of the name texts) reaches this
 
 # "Claudio" alone (the user, 23/10): the model is weak (9 takes in 50 at 0.5, ~60 false wakes an
 # hour), so every detection is checked by Whisper (~130 ms with turbo, more with large-v3): it
@@ -51,6 +53,8 @@ threshold = 0.30           # benchmark on the user's 50 takes: 44 heard, 0 false
 name = "claudio"
 threshold = 0.25
 confirm = true
+name_fit_min = -3.0        # the forced score of the name, as for hey_claudio ...
+name_fit_score_min = 0.5   # ... but only from this score of the model itself: "claudio" fires on noise
 
 [vad]
 threshold = 0.4            # speech probability to count a window as speech (lower = more sensitive)

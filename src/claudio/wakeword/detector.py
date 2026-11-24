@@ -77,6 +77,11 @@ class OpenWakeWordDetector:
         self.confirmed = frozenset(
             p.stem for p, m in zip(paths, settings.models, strict=True) if m.confirm
         )
+        # The forced score of the name wakes only these: name -> (name_fit_min, score minimum).
+        self.name_fit: dict[str, tuple[float, float]] = {}
+        for p, m in zip(paths, settings.models, strict=True):
+            if m.name_fit_min is not None:
+                self.name_fit[p.stem] = (m.name_fit_min, m.name_fit_score_min)
         near = {k: v for k, v in self.thresholds.items() if k not in self.confirmed}
         self._near_miss = NearMissTracker(near, settings.near_miss_floor)
         # A new Model starts from the same random-noise features as its reset()

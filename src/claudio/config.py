@@ -65,6 +65,12 @@ class WakeWordModel(BaseModel):
     # Every detection of this model is checked by Whisper first (the name must be heard): for
     # a model that fires often on noise, like "claudio" alone. No near misses are logged.
     confirm: bool = False
+    # The check wakes on the forced score of the name when Whisper wrote something else
+    # ("Grazie." for a lone "Claudio."): the best mean log-probability of the name texts (stt/
+    # recovery.Fit.mean) must reach this. None = this model never wakes on it.
+    name_fit_min: float | None = None
+    # The model's own score must reach this too, for the forced score to count.
+    name_fit_score_min: float = Field(0.0, ge=0, le=1)
 
 
 class WakeWordSettings(BaseModel):
@@ -75,6 +81,10 @@ class WakeWordSettings(BaseModel):
     # A peak between this and the threshold is a missed wake word: it is logged and, with
     # second_chance, Whisper listens to the last 2.5 s and wakes CLAUDIO if it hears the name.
     near_miss_floor: float = Field(0.15, gt=0, lt=1)
+    # The texts the forced score of the name is asked for (the best of them counts).
+    name_fit_texts: list[str] = Field(
+        default_factory=lambda: ["Claudio.", "Ehi Claudio.", "Ehi, Claudio."]
+    )
     # A wake scoring below this is confirmed by Whisper first (the second chance, ~130 ms with
     # turbo, more with large-v3):
     # a weak detection on Claudio's own voice or the TV stays silent. 0 = off.

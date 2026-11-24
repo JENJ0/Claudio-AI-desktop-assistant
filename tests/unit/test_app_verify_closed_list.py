@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from claudio.stt.recovery import NO_FIT, SecondHearing
 from tests.unit.test_app import FakeResponder, FakeStt, build, run_frames
 
 
@@ -138,7 +139,7 @@ async def test_request_after_a_pause_is_kept_when_the_wake_audio_has_the_name(
 
     def quick(audio):
         heard.append(len(audio))
-        return "Hey Claudio."
+        return SecondHearing("Hey Claudio.", lambda texts: [NO_FIT] * len(texts))
 
     assistant.second_chance = quick
     await run_frames(assistant, request(make_frames))
@@ -152,7 +153,7 @@ async def test_wake_audio_without_the_name_is_still_a_false_wake(
     fake_vad, vad_settings, make_frames
 ) -> None:
     assistant, speaker, responder, _ = setup(fake_vad, vad_settings, "come stai?")
-    assistant.second_chance = lambda audio: "Hey, ciao,"
+    assistant.second_chance = lambda audio: SecondHearing("Hey, ciao,", lambda texts: [NO_FIT])
     await run_frames(assistant, request(make_frames))
     assert speaker.spoken == [] and responder.seen == []
     assert assistant.history[-1]["outcome"] == "false_wake"
@@ -161,6 +162,6 @@ async def test_wake_audio_without_the_name_is_still_a_false_wake(
 async def test_commands_skip_the_wake_audio_check(fake_vad, vad_settings, make_frames) -> None:
     assistant, speaker, _, _ = setup(fake_vad, vad_settings, "apri chrome")
     calls: list[int] = []
-    assistant.second_chance = lambda audio: calls.append(1) or ""
+    assistant.second_chance = lambda audio: calls.append(1) or SecondHearing("", lambda texts: [])
     await run_frames(assistant, request(make_frames))
     assert calls == [] and speaker.spoken == ["Apro Chrome."]

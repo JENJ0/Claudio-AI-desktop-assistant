@@ -15,6 +15,7 @@ import pytest
 from claudio.app import Assistant, State
 from claudio.audio.vad import Endpointer
 from claudio.metrics import Interaction, MetricsWriter
+from claudio.stt.recovery import NO_FIT, Fit, SecondHearing
 from claudio.system import SystemControl
 from claudio.tts.sentence_splitter import split_stream
 
@@ -59,6 +60,10 @@ class FakeStt:
         if self.error:
             raise RuntimeError("CUDA esplosa")
         return self.texts[min(len(self.heard), len(self.texts)) - 1]
+
+    def hear_name(self, audio: np.ndarray) -> SecondHearing:
+        """The wake word's check, wired by the real startup: the text, nothing scored."""
+        return SecondHearing(self.transcribe(audio), lambda texts: [NO_FIT] * len(texts))
 
 
 class FakeResponder:
@@ -570,17 +575,23 @@ class SecondChance:
     """Stands for Whisper listening to the last 2.5 s after a near miss."""
 
     def __init__(
-        self, text: str = "", error: bool = False, gate: threading.Event | None = None
+        self,
+        text: str = "",
+        error: bool = False,
+        gate: threading.Event | None = None,
+        fit: Callable[[Sequence[str]], list[Fit]] | None = None,
     ) -> None:
         self.text, self.error, self.gate, self.heard = text, error, gate, []
+        # The forced score of any text on the same audio: nothing fits unless a test says so.
+        self.fit = fit or (lambda texts: [NO_FIT] * len(texts))
 
-    def __call__(self, audio: np.ndarray) -> str:
+    def __call__(self, audio: np.ndarray) -> SecondHearing:
         self.heard.append(audio)
         if self.gate is not None:
             self.gate.wait(5)  # runs in a worker thread, like Whisper
         if self.error:
             raise RuntimeError("CUDA esplosa")
-        return self.text
+        return SecondHearing(self.text, self.fit)
 
 
 def with_second_chance(fake_vad, vad_settings, check: SecondChance, tmp_path):

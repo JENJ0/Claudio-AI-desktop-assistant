@@ -49,6 +49,7 @@ class CountingWake:
     """Never fires: keeps the frames it was given."""
 
     confirmed: frozenset[str] = frozenset()
+    name_fit: ClassVar[dict[str, tuple[float, float]]] = {}
     names: ClassVar[list[str]] = ["claudio"]
 
     def __init__(self) -> None:

@@ -796,11 +796,7 @@ def build_assistant(
         audio_sink=audio_sink,
         level=level,
         system=system,
-        second_chance=(
-            (lambda audio: transcriber.transcribe(audio, quick=True))
-            if settings.wakeword.second_chance
-            else None
-        ),
+        second_chance=(transcriber.hear_name if settings.wakeword.second_chance else None),
         conversation_s=settings.conversation.window_s,
         barge_in=build_barge_in(settings, transcriber) if settings.conversation.barge_in else None,
         verify_wake=settings.wakeword.verify,
@@ -813,6 +809,8 @@ def build_assistant(
         noise=settings.noise,
         confirm_below=settings.wakeword.confirm_below,
         always_confirm=wake.confirmed,
+        name_fit_texts=tuple(settings.wakeword.name_fit_texts),
+        name_fit=wake.name_fit,
         unclear_min=settings.wakeword.unclear_min,
         stt_segments=lambda: transcriber.last_segments,
         unsure_logprob=settings.stt.unsure_logprob if responder.fallback else None,

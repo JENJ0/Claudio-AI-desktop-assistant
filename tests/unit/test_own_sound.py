@@ -26,6 +26,7 @@ from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP, Decision, Kind
 from claudio.metrics import Interaction
 from claudio.router.matcher import Command, CommandMatcher
 from claudio.safety.confirmation import ASK_AGAIN
+from claudio.stt.recovery import NO_FIT, SecondHearing
 from claudio.tts.speaker import StreamingSpeaker
 from tests.conftest import FakeVad
 from tests.unit.test_actions import Recorder
@@ -699,9 +700,9 @@ async def test_the_second_chance_never_hears_claudio(fake_vad, vad_settings) -> 
     reply. If that said the name ("Sono Claudio"), CLAUDIO woke itself."""
     heard: list[np.ndarray] = []
 
-    def second_chance(audio: np.ndarray) -> str:
+    def second_chance(audio: np.ndarray) -> SecondHearing:
         heard.append(audio)
-        return ""
+        return SecondHearing("", lambda texts: [NO_FIT] * len(texts))
 
     wake = FakeWake(set(), miss_on={1})
     speaker = FakeSpeaker()

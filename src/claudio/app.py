@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
+import math
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
@@ -63,7 +64,7 @@ from claudio.resume import (
 )
 from claudio.router.normalizer import heard_wake_word, normalize, only_wake_words, said_in
 from claudio.safety.confirmation import Answer, parse_answer
-from claudio.stt.recovery import CommandRecovery
+from claudio.stt.recovery import NO_FIT, CommandRecovery, SecondHearing
 from claudio.system import HIDDEN, OFF, ON, PAUSE, SystemControl
 from claudio.tts.sentence_splitter import SentenceSplitter, joined_reply
 from claudio.wakeword.verifier import clipped_name, unclear
@@ -220,7 +221,7 @@ class Assistant:
         audio_sink: Callable[[np.ndarray, str], str | None] | None = None,
         level: LevelControl | None = None,
         system: SystemControl | None = None,
-        second_chance: Callable[[np.ndarray], str] | None = None,
+        second_chance: Callable[[np.ndarray], SecondHearing] | None = None,
         conversation_s: float = 0.0,
         barge_in: BargeIn | None = None,
         verify_wake: bool = False,
@@ -231,6 +232,8 @@ class Assistant:
         noise: NoiseSettings | None = None,
         confirm_below: float = 0.0,
         always_confirm: frozenset[str] = frozenset(),
+        name_fit_texts: tuple[str, ...] = (),
+        name_fit: Mapping[str, tuple[float, float]] | None = None,
         unclear_min: float = 1.0,
         stt_segments: Callable[[], Sequence[Segment]] | None = None,
         unsure_logprob: float | None = None,
@@ -301,6 +304,10 @@ class Assistant:
         self.confirm_below = confirm_below
         # Wake word models whose every detection Whisper checks ("claudio" alone: noisy).
         self.always_confirm = always_confirm
+        # The forced score of the name wakes a model when Whisper wrote something else: the
+        # texts to score, and per model (name_fit_min, the model's own score minimum).
+        self.name_fit_texts = name_fit_texts
+        self.name_fit = dict(name_fit or {})
         self.unclear_min = unclear_min
         # audio -> Whisper's n-best: tried on a request no command understands.
         self.closed_list = closed_list
@@ -536,9 +543,10 @@ class Assistant:
         log.info("Wake word rilevata: %s (%.2f)", name, score)
         if not self.system.off:
             self._beep("wake")
-        elif "second_chance" in info:
-            # Off, a soft tick once Whisper heard the name: "I heard you, say accenditi"
-            # (the user 30/10). Never on the model's score alone, which fires on noise.
+        elif "second_chance" in info or "name_scored" in info:
+            # Off, a soft tick once Whisper heard the name (or the sound scored as it):
+            # "I heard you, say accenditi" (the user 30/10). Never on the model's score alone,
+            # which fires on noise.
             self._beep("tick")
         recent = self._recent.get()
         self._prewake = recent[-int(PREWAKE_S * self.endpointer.sample_rate) :]
@@ -640,28 +648,32 @@ class Assistant:
         finally:
             self._checking = False
 
-    async def _hear_name(self, heard: np.ndarray) -> tuple[str, int | None, dict[str, Any]]:
-        """What Whisper wrote of `heard` ("" if it failed or there was no voice to ask it
+    async def _hear_name(
+        self, heard: np.ndarray
+    ) -> tuple[SecondHearing, int | None, dict[str, Any]]:
+        """What Whisper heard of `heard` (nothing if it failed or there was no voice to ask it
         about), the voice meter's reading and the row's fields for both."""
         assert self.second_chance is not None
-        text, start, voice = "", self.clock(), None
+        hearing = SecondHearing("", lambda texts: [NO_FIT] * len(texts))
+        start, voice = self.clock(), None
         try:
             if self.voice_meter is not None:
                 voice = await asyncio.to_thread(self.voice_meter, heard)
             if voice is None or voice >= self.wake_min_voice_ms:
                 async with self._stt_lock:
-                    text = await asyncio.to_thread(self.second_chance, heard)
+                    hearing = await asyncio.to_thread(self.second_chance, heard)
         except Exception:
             log.exception("Seconda possibilità non riuscita")
         info: dict[str, Any] = {"second_chance_ms": round((self.clock() - start) * 1000)}
         if voice is not None:
             info["wake_voice_ms"] = voice
-        return text, voice, info
+        return hearing, voice, info
 
     async def _hear_second_chance(
         self, name: str, score: float, heard: np.ndarray, off: bool
     ) -> None:
-        text, voice, info = await self._hear_name(heard)
+        hearing, voice, info = await self._hear_name(heard)
+        text = hearing.text
         if self._late and max(self._late) > score:
             info["wake_peak"] = round(max(self._late), 3)
         # A weak detection said fast often loses the name ("apri cancolatrice"): a command
@@ -705,8 +717,42 @@ class Assistant:
             log.info("Whisper non ha capito %r (punteggio %.2f): ascolto e verifico", text, score)
             self._on_wake(name, score, wake_unclear=text, **info)
             return
+        forced = await self._forced_score(name, score, hearing, info)
+        if forced and self.state is State.IDLE and self.system.off is off:  # unchanged meanwhile
+            # Whisper wrote something else, but the sound is the name: only the listening opens,
+            # the request still has to carry the name or a command (verify).
+            log.info(
+                "%s sentito %r (%s): attivo sul punteggio forzato %.2f",
+                *self._check_words(name, score, text, info),
+                info["name_fit"],
+            )
+            self._on_wake(name, score, name_scored=info["name_fit"], **info)
+            return
         log.info("%s sentito %r (%s): niente da fare", *self._check_words(name, score, text, info))
         self._log_near_miss(name, score, heard, second_chance=text, rejected="no_name", **info)
+
+    async def _forced_score(
+        self, name: str, score: float, hearing: SecondHearing, info: dict[str, Any]
+    ) -> bool:
+        """Whisper did not write the name: the best forced score of the name texts on the same
+        audio, put in `info["name_fit"]`; True if it reaches the model's minimum. Asked only
+        for a model with a minimum whose own score is high enough (the encoder is in use)."""
+        if name not in self.name_fit or not self.name_fit_texts:
+            return False
+        fit_min, score_min = self.name_fit[name]
+        if score < score_min:
+            return False
+        try:
+            async with self._stt_lock:
+                fits = await asyncio.to_thread(hearing.fit, self.name_fit_texts)
+        except Exception:
+            log.exception("Punteggio forzato del nome non riuscito")
+            return False
+        best = max((f.mean for f in fits), default=NO_FIT.mean)
+        if not math.isfinite(best):
+            return False
+        info["name_fit"] = round(best, 3)
+        return best >= fit_min
 
     def _check_words(
         self, name: str, score: float, text: str, info: dict[str, Any]
@@ -765,7 +811,8 @@ class Assistant:
         if sink is not None:
             try:
                 audio_file = sink(heard, kind)
-                self._note_wav(sink, audio_file, gain_db=self._gain_db())
+                meta = {"name_fit": info["name_fit"]} if "name_fit" in info else {}
+                self._note_wav(sink, audio_file, gain_db=self._gain_db(), **meta)
             except Exception:
                 log.exception("Impossibile salvare l'audio della wake word mancata")
         if noisy:
@@ -1443,7 +1490,7 @@ class Assistant:
         start = self.clock()
         try:
             async with self._stt_lock:
-                text = await asyncio.to_thread(self.second_chance, self._wake_audio)
+                text = (await asyncio.to_thread(self.second_chance, self._wake_audio)).text
         except Exception:
             log.exception("Verifica della wake word non riuscita")
             return False

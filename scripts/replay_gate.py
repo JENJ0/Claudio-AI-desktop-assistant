@@ -89,7 +89,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from dataclasses import astuple, dataclass, field, fields
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))  # `tests` (FakeSpeaker, Recorder) is importable
@@ -510,6 +510,7 @@ class GateWake(ReplayWake):
     """ReplayWake for the gate: re-armed for each clip, with the attribute the Assistant reads."""
 
     confirmed: frozenset[str] = frozenset()  # score 1.0: no second chance (see the docstring)
+    name_fit: ClassVar[dict[str, tuple[float, float]]] = {}  # no forced score of the name here
 
     def __init__(self) -> None:
         super().__init__(0)  # frames start at 1: it never fires until armed
@@ -533,7 +534,7 @@ class Detections:
         if check is None:
             return
 
-        def counted(audio: np.ndarray) -> str:
+        def counted(audio: np.ndarray) -> Any:
             self.second_chances += 1  # runs in a worker thread: one int, only read at the end
             return check(audio)
 

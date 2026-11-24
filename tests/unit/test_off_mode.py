@@ -26,6 +26,7 @@ from claudio.router.actions import ActionRunner
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import LocalResponder
 from claudio.session_log import CONSOLE_FORMAT, ConversationLog
+from claudio.stt.recovery import NO_FIT, SecondHearing
 from claudio.stt.transcriber import QUICK_NEW_TOKENS, WhisperTranscriber
 from claudio.system import SystemControl
 from claudio.wakeword.detector import best_detection, raised
@@ -197,9 +198,10 @@ class Heard:
     def __init__(self, texts: list[str]) -> None:
         self.texts, self.calls = texts, 0
 
-    def __call__(self, audio: np.ndarray) -> str:
+    def __call__(self, audio: np.ndarray) -> SecondHearing:
         self.calls += 1
-        return self.texts[min(self.calls, len(self.texts)) - 1]
+        text = self.texts[min(self.calls, len(self.texts)) - 1]
+        return SecondHearing(text, lambda texts: [NO_FIT] * len(texts))
 
 
 def build(
@@ -619,7 +621,7 @@ def on_disk(
     (disk / "session").mkdir(exist_ok=True)
     options.setdefault(
         "second_chance",
-        (lambda audio: stt.transcribe(audio, quick=True)) if names is not None else None,
+        stt.hear_name if names is not None else None,
     )
     return Assistant(
         wake or StrictOnsetWake(),
@@ -1112,9 +1114,9 @@ async def test_what_whisper_heard_before_the_tray_turned_claudio_on_does_not_sta
 ) -> None:
     """The second chance's audio was heard while off; the state changed during its pass."""
 
-    def hears(audio: np.ndarray) -> str:
+    def hears(audio: np.ndarray) -> SecondHearing:
         assistant.system.apply("on")
-        return f"Claudio, lo {WORD}"
+        return SecondHearing(f"Claudio, lo {WORD}", lambda texts: [NO_FIT] * len(texts))
 
     assistant = on_disk(disk, fake_vad, vad_settings, matcher, second_chance=hears)
     assistant.system.apply("off")
