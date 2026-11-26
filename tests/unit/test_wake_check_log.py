@@ -380,8 +380,26 @@ def test_the_shipped_name_fit_values() -> None:
     by_name = {m.name: m for m in wakeword.models}
     assert by_name["hey_claudio"].name_fit_min == -2.2
     assert by_name["hey_claudio"].name_fit_score_min == 0.0
-    assert (by_name["claudio"].name_fit_min, by_name["claudio"].name_fit_score_min) == (-3.0, 0.5)
+    assert (by_name["claudio"].name_fit_min, by_name["claudio"].name_fit_score_min) == (-2.75, 0.5)
     assert wakeword.name_fit_texts == list(NAME_TEXTS)
+
+
+@pytest.mark.parametrize(
+    ("forced", "state"), [(-2.807, State.IDLE), (-2.800, State.IDLE), (-2.05, State.LISTENING)]
+)
+async def test_the_empty_beeps_of_26_11_no_longer_wake_claudio(
+    fake_vad, vad_settings, make_frames, forced: float, state: State
+) -> None:
+    shipped = {m.name: m for m in load_settings(DEFAULT_CONFIG).wakeword.models}["claudio"]
+    case = (
+        "claudio",
+        {"claudio": (shipped.name_fit_min, shipped.name_fit_score_min)},
+        frozenset({"claudio"}),
+        0.6,
+    )
+    assistant = scoring_assistant(fake_vad, vad_settings, case, "Grazie.", ScoreSpy(forced))
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is state
 
 
 async def test_off_a_forced_score_only_ticks(fake_vad, vad_settings, make_frames) -> None:

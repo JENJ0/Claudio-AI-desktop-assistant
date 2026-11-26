@@ -53,7 +53,10 @@ name_fit_min = -2.2        # a name Whisper wrote as something else ("Grazie.") 
 name = "claudio"
 threshold = 0.25
 confirm = true
-name_fit_min = -3.0        # the forced score of the name, as for hey_claudio ...
+# 26/11 (W2, the user): was -3.0; two empty forced wakes (-2.807, -2.800) now stay out, the best rejected
+# was -3.274, the real names of W bis sit between -0.44 and -2.05; offline (samples/wake_check/checks3.csv,
+# "claudio" only) the bare name goes from 15 to 13 of 50, "Ehi Claudio" from 18 to 16.
+name_fit_min = -2.75       # the forced score of the name, as for hey_claudio ...
 name_fit_score_min = 0.5   # ... but only from this score of the model itself: "claudio" fires on noise
 
 [vad]
