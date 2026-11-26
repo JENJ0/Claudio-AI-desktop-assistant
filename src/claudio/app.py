@@ -62,7 +62,14 @@ from claudio.resume import (
     remainder,
     worth_resuming,
 )
-from claudio.router.normalizer import heard_wake_word, normalize, only_wake_words, said_in
+from claudio.router.normalizer import (
+    GREETINGS,
+    heard_wake_word,
+    normalize,
+    only_wake_words,
+    said_in,
+    split_at_wake_word,
+)
 from claudio.safety.confirmation import Answer, parse_answer
 from claudio.stt.recovery import NO_FIT, CommandRecovery, SecondHearing
 from claudio.system import HIDDEN, OFF, ON, PAUSE, SystemControl
@@ -1151,9 +1158,35 @@ class Assistant:
         inter.mark("stt_done")
         inter.info["text"] = text
         log.info("Trascritto: %r", self._kept(text))
+        text = self._drop_echo_before_name(text, inter)
         if "closed_list_from" in inter.info:
             segments = []  # a known command now: the first pass's doubts no longer apply
         return text, segments
+
+    def _drop_echo_before_name(self, text: str, inter: Interaction) -> str:
+        """A request born from an interruption starts on the echo of the reply ("Ciao anche a te.
+        Ehi Claudio."): what comes before the name, when the reply has just said it, is left out.
+        Never when a local command understands the phrase or what is left: the cut makes none."""
+        if inter.info.get("wake_word") != BARGE_IN or "relisten" in inter.info:
+            return text  # after the relisten the audio is new: it has no echo to cut
+        if self.responder.awaiting:
+            return text  # a yes or a no to the open question may look like its words
+        before, rest = split_at_wake_word(text)
+        understands = self.responder.understands
+        if not before or not self._is_echo(before, self._said):
+            return text
+        if understands(text) or understands(rest):
+            return text
+        # Only the name is left: it is the whole request unless a greeting leads it ("Ehi Claudio").
+        if (
+            only_wake_words(rest)
+            and normalize(rest.split()[0], drop_fillers=False) not in GREETINGS
+        ):
+            return text
+        log.info("Tolgo l'eco della risposta prima del nome: %r", self._kept(before))
+        inter.info["echo_before_name"] = self._kept(before)
+        inter.info["text"] = rest
+        return rest
 
     async def _reply_to(
         self,
@@ -1284,14 +1317,15 @@ class Assistant:
         if decision.reason and not decision.dropped and decision.kind is not Kind.CONTINUE:
             info["intake"] = decision.reason  # quiet_answer, deaf_answer, unsure_yes: not counted
             log.info("Risposta non sentita (%s), la scarto: %r", decision.reason, self._kept(text))
-        if not echo and self._may_recover(decision, heard):
+        cut = "echo_before_name" in info and "relisten" not in info  # its audio still has the echo
+        if not echo and not cut and self._may_recover(decision, heard):
             recovered = await self._recover_command(audio, decision.text, inter)
             if recovered is not None:
                 return replace(recovered, named=named)
         if decision.dropped:
             recovery = await self._recover(decision, heard, inter) or decision
             return replace(recovery, named=named)
-        if decision.kind is Kind.ANSWER:
+        if decision.kind is Kind.ANSWER and not cut:
             precalled = await self._precall(audio, decision, heard, inter)
             if precalled is not None:
                 return replace(precalled, named=named)

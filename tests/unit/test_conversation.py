@@ -25,7 +25,7 @@ from claudio.config import (
     load_settings,
 )
 from claudio.cost.pricing import load_pricing
-from claudio.intake import BARGE_IN, FOLLOW_UP, Segment
+from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP, Segment
 from claudio.metrics import Interaction
 from claudio.pc.tools import PcTools
 from claudio.router.actions import MEDIA_KEYS
@@ -1317,6 +1317,205 @@ async def test_the_echo_in_the_conversation_window_is_dropped(
     assert speaker.spoken == ["Sono le 14 e 5."]  # its own echo got no answer
     rows = list(assistant.history)
     assert [r["outcome"] for r in rows] == ["ok", "conversation_end"]
+
+
+class UnderstandsOnly:
+    """A responder that understands exactly the phrases it is given."""
+
+    awaiting = False
+    answer_expected = False
+
+    def __init__(self, *phrases: str) -> None:
+        self.phrases = set(phrases)
+
+    def understands(self, text: str, memory: bool = True) -> bool:
+        return text in self.phrases
+
+
+def echo_before_name(
+    fake_vad,
+    vad_settings,
+    matcher,
+    text: str,
+    wake_word: str = BARGE_IN,
+    understands=(),
+    reply: str = "Ciao anche a te! Come posso aiutarti?",
+    awaiting: bool = False,
+    relistened: bool = False,
+):
+    """What `_drop_echo_before_name` makes of `text`, said over `reply` to a responder that
+    understands only `understands`."""
+    speaker = FakeSpeaker()
+    assistant, _, _, _ = build(
+        fake_vad, vad_settings, matcher, ["x"], speaker=speaker, barge_in=barge(vad_settings, [])
+    )
+    speaker.played = [reply]
+    assistant._said = reply
+    assistant.responder = UnderstandsOnly(*understands)  # type: ignore[assignment]
+    assistant.responder.awaiting = awaiting  # type: ignore[attr-defined]
+    inter = Interaction(clock=assistant.clock, info={"wake_word": wake_word})
+    if relistened:
+        inter.info["relisten"] = "Claudio."
+    return assistant._drop_echo_before_name(text, inter), inter.info
+
+
+async def test_a_request_over_the_reply_drops_the_echo_before_the_name(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    speaker = LongSpeaker()
+    assistant, _, rec, _ = build(
+        fake_vad,
+        vad_settings,
+        matcher,
+        ["che ore sono", "Sono le 14 e 5. Ehi Claudio.", "apri chrome"],
+        speaker=speaker,
+        barge_in=barge(vad_settings, ["Claudio."]),
+    )
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in make_frames("silence", 240) + make_frames("speech", 640):
+            yield f
+        async for f in until(assistant, lambda: assistant.state is State.SPEAKING):
+            yield f
+        for f in make_frames("speech", 480) + make_frames("silence", 800):
+            yield f
+        async for f in until(assistant, lambda: speaker.beeps == ["wake", "wake"]):
+            yield f
+        for f in make_frames("speech", 640) + make_frames("silence", 4000):  # "apri chrome"
+            yield f
+
+    await play(assistant, steps())
+    second = list(assistant.history)[1]
+    assert second["wake_word"] == "barge_in" and second["echo_before_name"] == "Sono le 14 e 5."
+    assert second["relisten"] == "Ehi Claudio."  # nothing of the echo reaches Claude
+    assert second["text"] == "apri chrome" and rec.ran == CHROME
+
+
+def test_words_before_the_name_the_reply_did_not_say_stay(fake_vad, vad_settings, matcher) -> None:
+    text = "Scusa, Claudio, che tempo fa?"
+    kept, info = echo_before_name(fake_vad, vad_settings, matcher, text)
+    assert kept == text and "echo_before_name" not in info
+
+
+def test_the_echo_after_the_name_is_left_alone(fake_vad, vad_settings, matcher) -> None:
+    text = "Claudio, come posso aiutarti?"
+    kept, info = echo_before_name(fake_vad, vad_settings, matcher, text)
+    assert kept == text and "echo_before_name" not in info
+
+
+def test_only_a_request_born_from_an_interruption_drops_the_echo(
+    fake_vad, vad_settings, matcher
+) -> None:
+    text = "Ciao anche a te. Ehi Claudio."
+    for wake_word in ("hey_claudio", CONVERSATION, FOLLOW_UP):
+        kept, info = echo_before_name(fake_vad, vad_settings, matcher, text, wake_word)
+        assert kept == text and "echo_before_name" not in info
+    kept, info = echo_before_name(fake_vad, vad_settings, matcher, text)
+    assert kept == "Ehi Claudio." and info["echo_before_name"] == "Ciao anche a te."
+
+
+def test_the_echo_before_the_name_never_makes_a_local_command(
+    fake_vad, vad_settings, matcher
+) -> None:
+    chrome = "Vuoi che apra Chrome?"
+    whole = "Apri Chrome, ehi Claudio."
+    kept, _ = echo_before_name(
+        fake_vad, vad_settings, matcher, whole, understands=[whole], reply=chrome
+    )
+    assert kept == whole  # a command today stays as it is
+    text = "Ciao anche a te. Claudio, apri chrome"
+    kept, _ = echo_before_name(
+        fake_vad, vad_settings, matcher, text, understands=["Claudio, apri chrome"]
+    )
+    assert kept == text  # only the cut would be a command: no cut, Claude gets it all
+    kept, _ = echo_before_name(fake_vad, vad_settings, matcher, text)
+    assert kept == "Claudio, apri chrome"  # no local command either way: the cut is made
+
+
+def test_the_name_alone_after_the_cut_needs_a_greeting_before_it(
+    fake_vad, vad_settings, matcher
+) -> None:
+    text = "Raccontami una barzelletta, Claudio."
+    reply = "Vuoi che ti racconti una barzelletta?"
+    kept, info = echo_before_name(fake_vad, vad_settings, matcher, text, reply=reply)
+    assert kept == text and "echo_before_name" not in info  # the request goes to Claude whole
+    text = "Ciao anche a te. Claudio Rossi, il vicino di casa. Ciao."
+    kept, _ = echo_before_name(fake_vad, vad_settings, matcher, text)
+    assert kept == "Claudio Rossi, il vicino di casa. Ciao."  # more than the name is left: cut
+
+
+def test_a_phrase_heard_again_after_the_relisten_is_not_cut(
+    fake_vad, vad_settings, matcher
+) -> None:
+    text = "Ciao anche a te. Ehi Claudio."
+    kept, info = echo_before_name(fake_vad, vad_settings, matcher, text, relistened=True)
+    assert kept == text and "echo_before_name" not in info
+
+
+def test_an_answer_to_an_open_question_is_not_cut(fake_vad, vad_settings, matcher) -> None:
+    text = "No, Claudio, aspetta."
+    reply = "Sposto nome.txt in Download. Confermi?"
+    kept, info = echo_before_name(fake_vad, vad_settings, matcher, text, reply=reply, awaiting=True)
+    assert kept == text and "echo_before_name" not in info
+
+
+async def test_the_request_after_the_relisten_keeps_the_second_opinion(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """The relisten audio is new, with no echo: only the cut phrase goes without."""
+    speaker = LongSpeaker()
+    assistant, _, _, _ = build(
+        fake_vad,
+        vad_settings,
+        matcher,
+        ["che ore sono", "Sono le 14 e 5. Ehi Claudio.", "alza un pochino"],
+        speaker=speaker,
+        barge_in=barge(vad_settings, ["Claudio."]),
+    )
+    asked: list[str] = []
+
+    async def recover(audio, text, inter):
+        asked.append(text)
+
+    assistant._may_recover = lambda decision, heard: True  # type: ignore[method-assign]
+    assistant._recover_command = recover  # type: ignore[method-assign]
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in make_frames("silence", 240) + make_frames("speech", 640):
+            yield f
+        async for f in until(assistant, lambda: assistant.state is State.SPEAKING):
+            yield f
+        for f in make_frames("speech", 480) + make_frames("silence", 800):
+            yield f
+        async for f in until(assistant, lambda: speaker.beeps == ["wake", "wake"]):
+            yield f
+        for f in make_frames("speech", 640) + make_frames("silence", 4000):
+            yield f
+
+    await play(assistant, steps())
+    assert "alza un pochino" in asked
+
+
+async def test_a_cut_phrase_gets_no_second_opinion(fake_vad, vad_settings, matcher) -> None:
+    """The second opinion works on all the audio, the echo too: it could make a command."""
+    assistant, _, _, _ = build(fake_vad, vad_settings, matcher, ["x"])
+    asked: list[str] = []
+
+    async def recover(*args, **kwargs):
+        asked.append("recover")
+
+    async def precall(*args, **kwargs):
+        asked.append("precall")
+
+    assistant._may_recover = lambda decision, heard: True  # type: ignore[method-assign]
+    assistant._recover_command = recover  # type: ignore[method-assign]
+    assistant._precall = precall  # type: ignore[method-assign]
+    inter = Interaction(
+        clock=assistant.clock,
+        info={"wake_word": BARGE_IN, "echo_before_name": "Ciao anche a te."},
+    )
+    await assistant._decide(np.zeros(16000, dtype=np.int16), "Ehi Claudio, alza", inter, [])
+    assert asked == []
 
 
 async def test_the_window_starts_deaf_but_still_hears_the_next_request(

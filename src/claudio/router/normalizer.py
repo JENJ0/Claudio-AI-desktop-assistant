@@ -194,6 +194,20 @@ def after_wake_word(text: str) -> str:
     return ""
 
 
+def split_at_wake_word(text: str) -> tuple[str, str]:
+    """The phrase as written, cut where the first name begins: what came before it, and the name
+    with the rest. The greetings right before the name go with it ("Ciao. Ehi Claudio" ->
+    "Ciao." and "Ehi Claudio"); without the name, ("", text)."""
+    tokens = text.split()
+    for i, token in enumerate(tokens):
+        word = normalize(token, drop_fillers=False)
+        if word and word not in GREETINGS and is_wake_word(word):
+            while i > 0 and normalize(tokens[i - 1], drop_fillers=False) in GREETINGS:
+                i -= 1
+            return " ".join(tokens[:i]), " ".join(tokens[i:])
+    return "", text
+
+
 def last_clauses(text: str) -> list[str]:
     """How the end of a phrase said to Claudio may read, whatever punctuation Whisper wrote ("No,
     Claudio, non parlare. Claudio, stop.", "no claudio non parlare claudio stop"): what follows

@@ -5,6 +5,7 @@ from claudio.router.normalizer import (
     heard_wake_word,
     normalize,
     only_wake_words,
+    split_at_wake_word,
     strip_accents,
 )
 
@@ -98,3 +99,21 @@ def test_extract_number(text: str, rest: str, number: int | None) -> None:
 )
 def test_heard_wake_word_is_the_name_itself(text: str, expected: bool) -> None:
     assert heard_wake_word(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Ciao anche a te. Ehi Claudio.", ("Ciao anche a te.", "Ehi Claudio.")),
+        ("Claudio, che ore sono?", ("", "Claudio, che ore sono?")),
+        (
+            "Sono io, Claudio Rossi, il vicino di casa. Ciao.",
+            ("Sono io,", "Claudio Rossi, il vicino di casa. Ciao."),
+        ),
+        ("Ok, hey Claudio apri chrome", ("Ok,", "hey Claudio apri chrome")),
+        ("che ore sono", ("", "che ore sono")),
+        ("Ehi!", ("", "Ehi!")),  # a greeting alone is not the name
+    ],
+)
+def test_split_at_wake_word(text: str, expected: tuple[str, str]) -> None:
+    assert split_at_wake_word(text) == expected
