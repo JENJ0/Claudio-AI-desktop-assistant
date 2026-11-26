@@ -829,6 +829,7 @@ def build_assistant(
             wake_vad, max(settings.vad.threshold - 0.15, 0.01), settings.audio.sample_rate
         ),
         wake_min_voice_ms=settings.wakeword.min_voice_ms,
+        free_min_voice_ms=settings.wakeword.free_min_voice_ms,
         rejected_sink=rejected_sink,
         input_gain_db=settings.audio.input_gain_db,
         **({} if clock is None else {"clock": clock}),

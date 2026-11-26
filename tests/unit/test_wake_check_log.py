@@ -633,3 +633,146 @@ async def test_a_forced_score_exactly_at_the_minimum_wakes(
     )
     await feed(assistant, make_frames("silence", 2400))
     assert assistant.state is State.LISTENING
+
+
+# --- a free wake with little voice goes through the check (W2, 26/11) ----------------------------
+
+SHORT = {"wake_min_voice_ms": 96, "free_min_voice_ms": 300}
+
+
+class VoiceByCall:
+    """The voice meter: the n-th reading is `readings[n]`, the last one repeats."""
+
+    def __init__(self, *readings: int) -> None:
+        self.readings, self.calls = readings, 0
+
+    def __call__(self, audio: np.ndarray) -> int:
+        reading = self.readings[min(self.calls, len(self.readings) - 1)]
+        self.calls += 1
+        return reading
+
+
+@pytest.mark.parametrize(("voice", "checked"), [(299, True), (300, False)])
+async def test_a_free_wake_needs_300_ms_of_voice(
+    fake_vad, vad_settings, make_frames, voice: int, checked: bool
+) -> None:
+    assistant, check = weak_assistant(
+        fake_vad, vad_settings, ScoredWake({20: 0.9}), "Grazie.", voice_meter=lambda a: voice,
+        **SHORT,
+    )  # fmt: skip
+    await feed(assistant, make_frames("silence", 2400))
+    assert len(check.heard) == (1 if checked else 0)
+    assert (assistant.state is State.IDLE) is checked
+
+
+async def test_a_short_free_wake_wakes_when_whisper_hears_the_name(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    assistant, _ = weak_assistant(
+        fake_vad, vad_settings, ScoredWake({20: 0.79}), "Ehi Claudio.", voice_meter=lambda a: 128,
+        **SHORT,
+    )  # fmt: skip
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.LISTENING and assistant._interaction is not None
+    info = assistant._interaction.info
+    assert info["free_voice_ms"] == 128 and "second_chance" in info
+
+
+@pytest.mark.parametrize(("score", "voice"), [(0.794, 128), (0.957, 288)])
+async def test_a_short_free_wake_is_rejected_on_the_forced_score_of_26_11(
+    fake_vad, vad_settings, make_frames, tmp_path: Path, score: float, voice: int
+) -> None:
+    assistant = scoring_assistant(
+        fake_vad, vad_settings, HEY, "Grazie.", ScoreSpy(-3.31), score=score,
+        metrics=MetricsWriter(tmp_path / "m.jsonl"), voice_meter=lambda a: voice, **SHORT,
+    )  # fmt: skip
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.IDLE
+    (row,) = read_rows(tmp_path / "m.jsonl")
+    assert row["rejected"] == "no_name" and row["name_fit"] == -3.31
+    assert row["free_voice_ms"] == voice
+
+
+async def test_a_short_free_wake_counts_a_command_like_a_weak_one(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    assistant = Assistant(
+        ScoredWake({20: 0.9}),
+        Endpointer(fake_vad, vad_settings),
+        FakeStt(),
+        FakeResponder(),  # understands every text
+        FakeSpeaker(),
+        clock=AudioClock(),
+        second_chance=SecondChance("apri chrome"),
+        confirm_below=0.7,
+        voice_meter=lambda a: 200,
+        **SHORT,
+    )
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.LISTENING
+
+
+async def test_the_rest_of_a_short_burst_is_checked_too(
+    fake_vad, vad_settings, make_frames, tmp_path: Path
+) -> None:
+    wake = ScoredWake({20: 0.79, 21: 0.9, 22: 0.95})
+    assistant, check = weak_assistant(
+        fake_vad, vad_settings, wake, "Grazie.", voice_meter=VoiceByCall(288, 368, 448),
+        metrics=MetricsWriter(tmp_path / "m.jsonl"), **SHORT,
+    )  # fmt: skip
+    await feed(assistant, make_frames("silence", 2400))
+    assert len(check.heard) == 1 and assistant.state is State.IDLE
+    assert assistant.speaker.beeps == []
+    (row,) = read_rows(tmp_path / "m.jsonl")
+    assert row["wake_peak"] == 0.95
+
+
+async def test_a_short_burst_going_on_after_its_check_is_never_freed(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    wake = ScoredWake(
+        {n: 0.79 for n in (20, 21, 22, 23, 24)} | {25: 0.9, 26: 0.9, 27: 0.9, 30: 0.9}
+    )
+    assistant, check = weak_assistant(
+        fake_vad, vad_settings, wake, "Grazie.", voice_meter=VoiceByCall(288, 400), **SHORT
+    )
+    frames = make_frames("silence", 80 * 120)
+    for frame in frames[:24]:
+        await assistant.handle_frame(frame)
+    await asyncio.gather(*assistant._checks)  # the first check is over, rejected
+    assert len(check.heard) == 1 and assistant.state is State.IDLE
+    for frame in frames[24:29]:  # the burst goes on with 400 ms of voice
+        await assistant.handle_frame(frame)
+    await asyncio.gather(*assistant._checks)
+    assert len(check.heard) == 2 and assistant.state is State.IDLE
+    await assistant.handle_frame(frames[29])  # call 30: after a block without a detection
+    assert assistant.state is State.LISTENING and len(check.heard) == 2
+
+
+async def test_a_strong_wake_while_the_check_waits_still_wakes_with_enough_voice(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    wake = ScoredWake({20: 0.5, 21: 0.9})
+    assistant, _ = weak_assistant(
+        fake_vad, vad_settings, wake, "Ehi Claudio.", voice_meter=lambda a: 400, **SHORT
+    )
+    frames = make_frames("silence", 80 * 120)
+    for frame in frames[:22]:
+        await assistant.handle_frame(frame)
+    await asyncio.gather(*assistant._checks)
+    await feed(assistant, frames[22:])
+    assert assistant.speaker.beeps == ["wake", "cancel"]
+
+
+@pytest.mark.parametrize(
+    "options", [{"wake_min_voice_ms": 96, "free_min_voice_ms": 0}, {"free_min_voice_ms": 300}]
+)
+async def test_without_free_min_voice_ms_or_a_meter_a_free_wake_is_as_before(
+    fake_vad, vad_settings, make_frames, options
+) -> None:
+    meter = {"voice_meter": lambda a: 128} if options["free_min_voice_ms"] == 0 else {}
+    assistant, check = weak_assistant(
+        fake_vad, vad_settings, ScoredWake({20: 0.9}), "Grazie.", **options, **meter
+    )
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.LISTENING and check.heard == []

@@ -247,6 +247,7 @@ class Assistant:
         command_recovery: CommandRecovery | None = None,
         voice_meter: Callable[[np.ndarray], int] | None = None,
         wake_min_voice_ms: int = 0,
+        free_min_voice_ms: int = 0,
         rejected_sink: Callable[[np.ndarray, str], str | None] | None = None,
         input_gain_db: float = 0.0,
     ) -> None:
@@ -268,6 +269,11 @@ class Assistant:
         # even asked, and a clear detection does not wake. None: no check.
         self.voice_meter = voice_meter
         self.wake_min_voice_ms = wake_min_voice_ms
+        # A clear "hey_claudio" with less voice than this goes through Whisper's check like a
+        # weak one (26/11: two empty beeps had 128 and 288 ms). 0 = as before.
+        self.free_min_voice_ms = free_min_voice_ms
+        self._short_burst = False  # the burst under way began as a short free wake
+        self._check_short_ms: int | None = None  # the voice of the short free wake being checked
         self._silent_wake = False  # the detection firing now was already rejected as silence
         # Saves what a second chance rejected, apart from the requests, with a cap of its own
         # (the negatives to retrain "claudio" on), and what was heard over a reply that was
@@ -527,10 +533,22 @@ class Assistant:
             voice = self._wake_voice(name, score)
             if voice is None:
                 self._on_wake(name, score)
-            elif voice >= self.wake_min_voice_ms:
+            elif voice < self.wake_min_voice_ms:
+                pass
+            elif self.second_chance is not None and (
+                self._short_burst or voice < self.free_min_voice_ms
+            ):
+                # Too little voice to wake unchecked, and the rest of the burst with it: the
+                # voice grows by a block at a time while the model keeps firing.
+                self._short_burst = True
+                if self._checking:
+                    self._late.append(score)
+                self._on_near_miss(name, score, detected=True, short_voice_ms=voice)
+            else:
                 self._on_wake(name, score, wake_voice_ms=voice)
         else:
             self._silent_wake = False
+            self._short_burst = False
             if (miss := self.wake.pop_near_miss()) is not None:
                 self._on_near_miss(*miss)
 
@@ -606,15 +624,21 @@ class Assistant:
         keep = int(LEAD_IN_S * self.endpointer.sample_rate)
         return self._prewake[-keep:] if keep else self._prewake[:0]
 
-    def _on_near_miss(self, name: str, score: float, detected: bool = False) -> None:
+    def _on_near_miss(
+        self,
+        name: str,
+        score: float,
+        detected: bool = False,
+        short_voice_ms: int | None = None,
+    ) -> None:
         heard = self._recent.get()
-        if self._checking and self._weak(name, score):
+        if self._checking and (short_voice_ms is not None or self._weak(name, score)):
             return  # the same phrase fires for many frames: Whisper is already listening to it
         if self.second_chance is None or self._checking:
             self._log_near_miss(name, score, heard)
             return
         self._checking = True  # from now on: no second check, the microphone stays
-        self._check_detected, self._late = detected, []
+        self._check_detected, self._check_short_ms, self._late = detected, short_voice_ms, []
         delay = int(self.endpointer.sample_rate * WAKE_CHECK_DELAY_S)
         self._waiting = (name, score, self.system.off)  # the state when it was heard
         self._wait_audio, self._wait_keep, self._wait_left = [heard], len(heard) + delay, delay
@@ -676,9 +700,15 @@ class Assistant:
         text = hearing.text
         if self._late and max(self._late) > score:
             info["wake_peak"] = round(max(self._late), 3)
+        if self._check_short_ms is not None:
+            info["free_voice_ms"] = self._check_short_ms
         # A weak detection said fast often loses the name ("apri cancolatrice"): a command
         # counts. Off, the only command understood is "accenditi".
-        weak = self._weak(name, score) and bool(text) and self.responder.understands(text)
+        weak = (
+            (self._weak(name, score) or self._check_short_ms is not None)
+            and bool(text)
+            and self.responder.understands(text)
+        )
         if self.state is State.IDLE and text and not (heard_wake_word(text) or weak):
             found = await self._turns_on(heard, text)
             if found is not None:

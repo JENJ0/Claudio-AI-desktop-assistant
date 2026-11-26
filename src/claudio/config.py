@@ -104,6 +104,9 @@ class WakeWordSettings(BaseModel):
     # listens: a click, a key or the headset's gate opening is rejected for free. 0 = off.
     # 30/10: every name Whisper heard had 128 ms or more, the misfires on silence 0.
     min_voice_ms: int = Field(96, ge=0, le=2500)
+    # A clear detection (score from confirm_below) with less voice than this still goes through
+    # Whisper's check, like a weak one: a brief click or noise is not a wake. 0 = off.
+    free_min_voice_ms: int = Field(0, ge=0, le=2500)
 
 
 class VadSettings(BaseModel):
