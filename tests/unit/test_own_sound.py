@@ -1972,6 +1972,93 @@ async def test_the_replys_own_command_heard_back_is_its_echo_on_every_pair(
     assert assistant._is_echo("Apro Chrome.") is True
 
 
+# --- 26/11 16:29:27: the echo level is the reply's own, a much louder voice never sets it ---
+
+
+def echoing(fake_vad, vad_settings, matcher, margin: float | None = 6.0) -> Assistant:
+    """Webcam + monitor, the reply's echo measured at -28 dBFS, `margin` as claudio.toml ships."""
+    assistant = saying_it(fake_vad, vad_settings, matcher, WEBCAM_MIC, MONITOR)
+    assert assistant.barge_in is not None and assistant.reply_echo is not None
+    assistant.barge_in.echo_level_margin_db = margin
+    assistant.reply_echo.echo_phrase(-28.0)
+    return assistant
+
+
+async def test_a_voice_much_louder_than_the_replys_echo_never_sets_the_echo_level(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """16:29:27: the user's "Confermo." at -15, taken for the echo over an echo of -28, set the
+    level to -15: from there a voice under -11 no longer lowered the reply."""
+    assistant = echoing(fake_vad, vad_settings, matcher)
+
+    await heard_over_it(assistant, -15.0)
+
+    assert assistant._echo_dbfs is None
+
+
+async def test_an_echo_near_the_replys_echo_sets_the_echo_level(
+    fake_vad, vad_settings, matcher
+) -> None:
+    assistant = echoing(fake_vad, vad_settings, matcher)
+
+    await heard_over_it(assistant, -23.0)
+    assert assistant._echo_dbfs == pytest.approx(-23.0)
+    await heard_over_it(assistant, -34.0)
+    assert assistant._echo_dbfs == pytest.approx(-23.0)
+
+
+async def test_without_an_echo_measured_a_phrase_never_sets_the_echo_level(
+    fake_vad, vad_settings, matcher
+) -> None:
+    assistant = saying_it(fake_vad, vad_settings, matcher, WEBCAM_MIC, MONITOR)
+    assert assistant.barge_in is not None and assistant.reply_echo is not None
+    assistant.barge_in.echo_level_margin_db = 6.0
+    assert assistant.reply_echo.measured() is None
+
+    await heard_over_it(assistant, -23.0)
+
+    assert assistant._echo_dbfs is None
+
+
+async def test_without_a_margin_the_echo_level_learns_as_before(
+    fake_vad, vad_settings, matcher
+) -> None:
+    assistant = echoing(fake_vad, vad_settings, matcher, margin=None)
+
+    await heard_over_it(assistant, -15.0)
+
+    assert assistant._echo_dbfs == pytest.approx(-15.0)
+
+
+async def test_the_echo_level_is_read_before_the_phrase_counts_as_echo(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """_left_alone hands the phrase to ReplyEcho: compared after that, a phrase is always
+    within the margin of itself."""
+    assistant = echoing(fake_vad, vad_settings, matcher)
+
+    await heard_over_it(assistant, -15.0)
+
+    assert assistant.reply_echo is not None
+    assert assistant.reply_echo.measured() == pytest.approx(-15.0)  # _left_alone gave it
+    assert assistant._echo_dbfs is None
+
+
+async def test_each_reply_starts_without_an_echo_level(fake_vad, vad_settings, matcher) -> None:
+    assistant = saying_it(fake_vad, vad_settings, matcher, WEBCAM_MIC, MONITOR)
+    assistant._echo_dbfs = -20.0
+    seen: list[float | None] = []
+
+    async def question() -> AsyncIterator[str]:
+        yield "Confermi?"
+
+    await assistant._speak_reply(
+        question(), Interaction(clock=assistant.clock), lambda: seen.append(assistant._echo_dbfs)
+    )
+
+    assert seen == [None]
+
+
 async def test_the_real_auto_gain_names_the_microphone_the_pair_is_judged_on(
     fake_vad, vad_settings, matcher, tmp_path: Path
 ) -> None:

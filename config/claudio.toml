@@ -224,6 +224,10 @@ barge_in_min_speech_ms = 300  # voice this long before anything happens (a cough
 resume_s = 60.0            # a reply cut by a question goes on after the answer ("Dicevo: ..."); 0 = never
 resume_min_chars = 200     # ...only a long one (a story): never a short answer, a question or one to a phrase Whisper doubted
 duck_volume = 0.3          # the reply's volume while Whisper checks what was said
+# A phrase taken for echo sets the echo level (under which a voice no longer lowers the reply) only
+# if it is at most this many dB over the echo measured in this reply. 26/11 data (webcam + monitor):
+# 22 echoes of 23 are within +5 dB (one +12); the user's three voices taken for echo are at +13, +8, +13.
+echo_level_margin_db = 6.0
 barge_in_needs_name = true # over the reply a new request needs the name ("Claudio, ...") or a command; "basta" always works
 echo_similarity = 70.0     # 0-100: heard this close to what was just said = CLAUDIO's own echo (0 = word check only)
 echo_tail_ms = 400         # after any sound of its own (reply, beep) and its speakers' delay, the wake word and the windows after it are deaf this long

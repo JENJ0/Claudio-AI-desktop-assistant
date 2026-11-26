@@ -1340,6 +1340,8 @@ def test_echo_settings_are_shipped() -> None:
     assert c.answer_echo_tail_by_output == {"Wireless Stereo Headset": 0}
     default = ConversationSettings()
     assert default.answer_echo_tail_ms == 200 and default.answer_echo_tail_by_output == {}
+    # 26/11: a phrase taken for echo more than 6 dB over the reply's echo never sets the level
+    assert c.echo_level_margin_db == 6.0 and default.echo_level_margin_db is None
 
 
 @pytest.mark.parametrize("tails", [{" ": 0}, {"Headset": -1}, {"Headset": 2001}])
@@ -1430,8 +1432,12 @@ async def test_a_voice_no_louder_than_the_echo_waits_for_whisper(
     assistant, _, _, _ = build(
         fake_vad, vad_settings, matcher, ["che ore sono"], window_s=0.0, speaker=speaker, barge_in=b
     )
-    assistant._echo_dbfs = 0.0  # no voice is louder than this echo
-    await speak_over(assistant, make_frames, speaker)
+
+    def echo_known() -> bool:
+        assistant._echo_dbfs = 0.0  # no voice is louder than this echo (set once it sounds)
+        return True
+
+    await speak_over(assistant, make_frames, speaker, ready=echo_known)
     assert heard and not speaker.cut
     assert speaker.ducks == [None]  # only Whisper's verdict: never lowered, never stopped
 

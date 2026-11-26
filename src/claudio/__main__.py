@@ -756,6 +756,7 @@ def build_barge_in(settings: Settings, transcriber: Any) -> BargeIn:
         answer_over_echo_db=c.answer_over_echo_db,
         answer_over_echo_pairs=tuple(c.answer_over_echo_pairs),
         duck_volume=c.duck_volume,
+        echo_level_margin_db=c.echo_level_margin_db,
         needs_name=c.barge_in_needs_name,
         echo_similarity=c.echo_similarity,
         resume_s=c.resume_s,

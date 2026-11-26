@@ -85,10 +85,10 @@ class ReplyEcho:
         under a voice too: Ruling 6), never under min_dbfs."""
         if self._played_ms < REPLY_ECHO_MIN_MS:
             return None
-        echo = self._measured()
+        echo = self.measured()
         return self.min_dbfs if echo is None else max(self.min_dbfs, echo + self.over_echo_db)
 
-    def _measured(self) -> float | None:
+    def measured(self) -> float | None:
         """The echo so far, the levels still waiting included, except under a voice begun
         without its START (Ruling 3): with its pre-roll that is the phrase going on."""
         levels = [] if self._voice else [level for _, level in self._waiting]

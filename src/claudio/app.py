@@ -147,6 +147,10 @@ class BargeIn:
     # pair such a voice is left as before G5 D2 (Ruling 17).
     answer_over_echo_pairs: tuple[tuple[str, str], ...] = ()
     duck_volume: float = 0.3
+    # A phrase taken for echo sets the echo level only if it is at most this many dB over the
+    # echo ReplyEcho measured in this reply (None: no cap, as before 26/11: a loud "Confermo."
+    # taken for echo kept the level up for the whole session).
+    echo_level_margin_db: float | None = None
     needs_name: bool = False
     echo_similarity: float = 70.0
     # A reply cut by a new request goes on ("Dicevo: ...") after that request is answered,
@@ -2054,16 +2058,34 @@ class Assistant:
         elif self._says_stop(text):
             self._stop_reply(text, with_echo=True)
         else:
-            if self._heard_echo and dbfs is not None and not self._echo_free():
-                # How loud the speakers come back, before the gain: quieter voices no longer
-                # lower the reply. Where none comes back it was a voice (23/11: the user's, -30).
-                echo = self._before_gain(dbfs)
-                self._echo_dbfs = max(self._echo_dbfs or echo, echo)
+            if self.barge_in is not None:  # before _left_alone gives the phrase to ReplyEcho
+                self._learn_echo(dbfs, self.barge_in)
             self._left_alone(dbfs)
             log.info("Sentito mentre parlo, non è per me: %r", self._kept(text))
             if text and (saved := self._save_rejected(audio, "barge_ignored")):
                 log.info("Salvato in %s (%.0f dBFS)", saved, dbfs if dbfs is not None else 0)
             self.speaker.duck(None)
+
+    def _learn_echo(self, dbfs: float | None, barge: BargeIn) -> None:
+        """How loud the speakers come back, before the gain: quieter voices no longer lower
+        the reply. Where none comes back it was a voice (23/11: the user's, -30), and a phrase
+        louder than the margin over this reply's measured echo is one too (26/11: "Confermo."
+        at -15 over an echo of -28)."""
+        if not self._heard_echo or dbfs is None or self._echo_free():
+            return
+        level = self._before_gain(dbfs)
+        measured = None if self.reply_echo is None else self.reply_echo.measured()
+        margin = barge.echo_level_margin_db
+        learnt = margin is None or (measured is not None and level <= measured + margin)
+        before = self._echo_dbfs
+        if learnt:
+            self._echo_dbfs = level if before is None else max(before, level)
+        log.info(
+            "Eco sentito a %.1f dBFS (eco della risposta %s): livello d'eco %s",
+            level,
+            "n/d" if measured is None else f"{measured:.1f}",
+            "invariato" if self._echo_dbfs == before else f"{self._echo_dbfs:.1f}",
+        )
 
     def _left_alone(self, dbfs: float | None) -> None:
         """A phrase over the reply that Whisper heard and Claudio did not take (its echo, words
@@ -2367,6 +2389,7 @@ class Assistant:
             nonlocal sounding
             sounding = True
             self.own_sound.started()
+            self._echo_dbfs = None  # the echo level is the reply's own, like ReplyEcho's
             if self.reply_echo is not None:
                 self.reply_echo.started()  # each reply's echo is its own
             on_first_audio()

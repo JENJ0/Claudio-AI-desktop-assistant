@@ -317,6 +317,9 @@ class ConversationSettings(BaseModel):
     barge_in_vad: float = Field(0.6, gt=0, lt=1)  # speech probability needed (stricter than [vad])
     barge_in_min_speech_ms: int = Field(300, ge=0)  # voice this long before anything happens
     duck_volume: float = Field(0.3, ge=0, le=1)  # the reply's volume while Whisper checks
+    # A phrase taken for echo sets the echo level only within this many dB of the echo measured
+    # in the reply (None: no cap).
+    echo_level_margin_db: float | None = Field(None, ge=0, le=30)
     # true: a new request over the reply needs the name ("Claudio, che ore sono") or a local
     # command; "basta" always works. With speakers the echo is never a request (the user 26/10).
     barge_in_needs_name: bool = True
