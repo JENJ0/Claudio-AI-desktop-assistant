@@ -25,7 +25,7 @@ from claudio.config import (
     load_settings,
 )
 from claudio.cost.pricing import load_pricing
-from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP, Segment
+from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP, Kind, Recovery, Segment, Verdict
 from claudio.metrics import Interaction
 from claudio.pc.tools import PcTools
 from claudio.router.actions import MEDIA_KEYS
@@ -1516,6 +1516,31 @@ async def test_a_cut_phrase_gets_no_second_opinion(fake_vad, vad_settings, match
     )
     await assistant._decide(np.zeros(16000, dtype=np.int16), "Ehi Claudio, alza", inter, [])
     assert asked == []
+
+
+async def test_a_cut_phrase_dropped_as_noise_gets_no_guess(fake_vad, vad_settings, matcher) -> None:
+    """The cut rest (4 words or fewer) with the whole phrase's unsure segments is dropped as
+    noise: Haiku's guess must not turn it into a command (the request is lost, with a beep)."""
+    assistant, _, _, _ = build(fake_vad, vad_settings, matcher, ["x"])
+    reply = "Certo, te lo apro subito."
+    text, info = echo_before_name(
+        fake_vad, vad_settings, matcher, f"{reply} Claudio, cromo veloce.", reply=reply
+    )
+    assert text == "Claudio, cromo veloce." and "echo_before_name" in info
+    assistant.intake.noise = NoiseSettings()
+    asked: list[str] = []
+
+    async def guess(doubt):
+        asked.append(doubt.text)
+        return Recovery(Verdict.ACT, said="apri chrome")
+
+    assistant.guess = guess  # type: ignore[assignment]
+    inter = Interaction(clock=assistant.clock, info={"wake_word": BARGE_IN, **info})
+    decision = await assistant._decide(
+        np.zeros(16000, dtype=np.int16), text, inter, [Segment(0.7, -1.2)]
+    )
+    assert asked == []
+    assert decision.kind is not Kind.ANSWER or decision.text != "apri chrome"
 
 
 async def test_the_window_starts_deaf_but_still_hears_the_next_request(

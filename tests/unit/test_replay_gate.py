@@ -69,7 +69,9 @@ class CountingWake:
 def settings() -> Settings:
     base = load_settings()
     conversation = base.conversation.model_copy(update={"barge_in": False})  # needs Silero
-    return base.model_copy(update={"conversation": conversation})
+    # FakeVad: the measured voice is not real, so the free-wake voice rule stays off here
+    wakeword = base.wakeword.model_copy(update={"free_min_voice_ms": 0})
+    return base.model_copy(update={"conversation": conversation, "wakeword": wakeword})
 
 
 @pytest.fixture
@@ -225,7 +227,10 @@ def test_build_assistant_passes_the_settings(settings: Settings) -> None:
 
     conversation = settings.conversation.model_copy(update={"window_s": 7.5})
     vad = settings.vad.model_copy(update={"continue_s": 0.75})
-    custom = settings.model_copy(update={"conversation": conversation, "vad": vad})
+    wakeword = settings.wakeword.model_copy(update={"free_min_voice_ms": 300})  # not the shipped 0
+    custom = settings.model_copy(
+        update={"conversation": conversation, "vad": vad, "wakeword": wakeword}
+    )
     matcher = CommandMatcher(load_commands(settings.resolve(settings.router.commands_file)), 85)
     responder = SimpleNamespace(fallback=None, fallback_guess=None, matcher=matcher, heard=None)
     clock = lambda: 1.0  # noqa: E731
@@ -242,7 +247,22 @@ def test_build_assistant_passes_the_settings(settings: Settings) -> None:
     )
     assert assistant.conversation_s == 7.5
     assert assistant.continue_s == 0.75
+    assert assistant.free_min_voice_ms == custom.wakeword.free_min_voice_ms == 300
     assert assistant.clock is clock
+
+
+def test_build_barge_in_passes_the_w2_settings(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The duck volumes per pair and the echo margin reach the listener (no Silero model)."""
+    import claudio.__main__ as entry
+    import claudio.audio.vad as vad_module
+
+    monkeypatch.setattr(vad_module, "SileroVad", lambda *args, **kwargs: FakeVad())
+    barge = entry.build_barge_in(settings, None)
+    c = settings.conversation
+    assert barge.duck_volume_by_pair == tuple(c.duck_volume_by_pair) != ()
+    assert barge.echo_level_margin_db == c.echo_level_margin_db == 6.0
 
 
 def test_build_assistant_passes_the_name_fit(settings: Settings) -> None:

@@ -308,8 +308,8 @@ def test_the_shipped_config_names_the_online_model_and_voice() -> None:
     assert raw["engine"] == "elevenlabs"
 
 
-def test_the_shipped_free_wake_needs_300_ms_of_voice() -> None:
+def test_the_shipped_free_wake_voice_rule_is_off() -> None:
     from claudio.config import WakeWordSettings
 
-    assert load_settings(DEFAULT_CONFIG).wakeword.free_min_voice_ms == 300
+    assert load_settings(DEFAULT_CONFIG).wakeword.free_min_voice_ms == 0
     assert WakeWordSettings().free_min_voice_ms == 0

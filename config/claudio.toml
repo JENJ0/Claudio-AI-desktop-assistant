@@ -38,8 +38,9 @@ unclear_min = 1.0          # 1 = off. A "claudio" this strong heard by Whisper a
                            # Off since the second chance has the prompt (30/10: 12 of 12 names heard; the one "Grazie." wake was a false one)
 off_threshold_boost = 0.1  # while off ("spegniti") every wake threshold is this much higher; Whisper must hear the name (or "accenditi")
 min_voice_ms = 96          # a second chance needs this much voice (Silero) before Whisper listens: clicks and the headset's gate are dropped for free
-# 26/11 (W2, the user): the two empty beeps of hey_claudio that night had 128 and 288 ms of voice; in the log history this rule stops 19 false free wakes of 40 and sends 2 true ones of 11 (96 and 128 ms) to the check, which can still wake them.
-free_min_voice_ms = 300    # a free hey_claudio wake (from confirm_below) with less voice than this goes through Whisper's check like a weak one. 0 = off
+# 26/11 (W2): this rule stopped the 2 empty beeps of hey_claudio (128 and 288 ms of voice; in the log history 19 false free wakes of 40, and 2 true ones of 11 sent to the check).
+# Off until the user decides: the replay gate's clip "chiuditi" said in one breath (20261106-125735-924_ok.wav) breaks when it goes through the check (heard as "Claudio, chi ho diti?", sent to Claude). Back to 300 after the fix in B of a command said in one breath after a check.
+free_min_voice_ms = 0      # a free hey_claudio wake (from confirm_below) with less voice than this goes through Whisper's check like a weak one. 0 = off (300 was the tried value)
 verify = true              # drop a wake when Whisper did not hear the name at the start and no command matches ("Hey, ciao, come stai?")
 
 [[wakeword.models]]

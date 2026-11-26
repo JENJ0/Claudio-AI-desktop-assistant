@@ -393,7 +393,7 @@ class Assistant:
         # microphone and level (before the gain) of the last request: an answer is judged by it
         self._request_level: tuple[str | None, float] | None = None
         self._heard_echo = False  # the last phrase over the reply was CLAUDIO's own voice
-        # The loudest echo of CLAUDIO's voice heard so far (None: none, e.g. headphones).
+        # The loudest echo of CLAUDIO's voice in the reply now playing (None: none, headphones).
         self._echo_dbfs: float | None = None
         # When the microphone may be hearing CLAUDIO itself (a beep, a reply, their tail):
         # the wake word and the windows that open after CLAUDIO spoke do not listen then.
@@ -961,7 +961,7 @@ class Assistant:
 
     def _loud_end(self, frames: list[np.ndarray]) -> np.ndarray:
         """The last frames, back to the first that is not a voice at the microphone: louder,
-        before the gain, than barge_in_min_dbfs and the echo heard so far (float32)."""
+        before the gain, than barge_in_min_dbfs and the reply's echo level (float32)."""
         floor = self.barge_in.min_dbfs if self.barge_in is not None else BargeIn.min_dbfs
         if self._echo_dbfs is not None:
             floor = max(floor, self._echo_dbfs + ECHO_MARGIN_DB)
@@ -1323,7 +1323,8 @@ class Assistant:
             if recovered is not None:
                 return replace(recovered, named=named)
         if decision.dropped:
-            recovery = await self._recover(decision, heard, inter) or decision
+            # A cut phrase gets no guess: its segments are the whole phrase's, echo included.
+            recovery = (None if cut else await self._recover(decision, heard, inter)) or decision
             return replace(recovery, named=named)
         if decision.kind is Kind.ANSWER and not cut:
             precalled = await self._precall(audio, decision, heard, inter)
@@ -2120,7 +2121,7 @@ class Assistant:
         if learnt:
             self._echo_dbfs = level if before is None else max(before, level)
         log.info(
-            "Eco sentito a %.1f dBFS (eco della risposta %s): livello d'eco %s",
+            "Eco sentita a %.1f dBFS (eco della risposta %s): livello d'eco %s",
             level,
             "n/d" if measured is None else f"{measured:.1f}",
             "invariato" if self._echo_dbfs == before else f"{self._echo_dbfs:.1f}",
