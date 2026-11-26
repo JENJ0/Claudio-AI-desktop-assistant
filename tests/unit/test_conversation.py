@@ -1344,6 +1344,28 @@ def test_echo_settings_are_shipped() -> None:
     assert c.echo_level_margin_db == 6.0 and default.echo_level_margin_db is None
 
 
+def test_the_shipped_duck_volumes() -> None:
+    """26/11 (W2): 0.3 for every pair, 0.15 on the webcam with the monitor; none in the code."""
+    c = load_settings().conversation
+    assert c.duck_volume == 0.3 and c.duck_volume_by_pair == [("C270", "Odyssey G80SD", 0.15)]
+    assert ConversationSettings().duck_volume_by_pair == []
+
+
+@pytest.mark.parametrize(
+    "pairs",
+    [
+        [(" ", "Odyssey", 0.15)],
+        [("C270", "", 0.15)],
+        [("C270", "Odyssey", 1.5)],
+        [("C270", "Odyssey", -0.1)],
+    ],
+)
+def test_a_duck_pair_is_checked(pairs: list[tuple[str, str, float]]) -> None:
+    """A blank name would match every microphone or output; a volume is 0-1."""
+    with pytest.raises(ValueError, match="duck_volume_by_pair"):
+        ConversationSettings(duck_volume_by_pair=pairs)
+
+
 @pytest.mark.parametrize("tails", [{" ": 0}, {"Headset": -1}, {"Headset": 2001}])
 def test_an_answer_tail_by_output_is_checked(tails: dict[str, int]) -> None:
     """A blank name would match every output; a tail is 0-2000 ms like answer_echo_tail_ms."""

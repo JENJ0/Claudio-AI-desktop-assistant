@@ -317,6 +317,9 @@ class ConversationSettings(BaseModel):
     barge_in_vad: float = Field(0.6, gt=0, lt=1)  # speech probability needed (stricter than [vad])
     barge_in_min_speech_ms: int = Field(300, ge=0)  # voice this long before anything happens
     duck_volume: float = Field(0.3, ge=0, le=1)  # the reply's volume while Whisper checks
+    # [microphone part, output part, volume]: on the first pair in use (parts as in
+    # answer_over_echo_pairs) the reply is lowered to that volume instead of duck_volume.
+    duck_volume_by_pair: list[tuple[str, str, float]] = Field(default_factory=list)
     # A phrase taken for echo sets the echo level only within this many dB of the echo measured
     # in the reply (None: no cap).
     echo_level_margin_db: float | None = Field(None, ge=0, le=30)
@@ -351,6 +354,17 @@ class ConversationSettings(BaseModel):
             raise ValueError(
                 "answer_over_echo_pairs: un nome vuoto varrebbe per ogni microfono o uscita"
             )
+        return value
+
+    @field_validator("duck_volume_by_pair")
+    @classmethod
+    def _duck_pairs(cls, value: list[tuple[str, str, float]]) -> list[tuple[str, str, float]]:
+        if any(not mic.strip() or not out.strip() for mic, out, _ in value):
+            raise ValueError(
+                "duck_volume_by_pair: un nome vuoto varrebbe per ogni microfono o uscita"
+            )
+        if any(not 0 <= volume <= 1 for _, _, volume in value):
+            raise ValueError("duck_volume_by_pair: il volume va da 0 a 1")
         return value
 
     @field_validator("answer_echo_tail_by_output")

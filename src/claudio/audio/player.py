@@ -23,8 +23,9 @@ log = logging.getLogger(__name__)
 CHUNK_S = 0.1  # audio is queued in slices this long, so that a sentence can be cut short
 # A change of the reply's volume fades sample by sample, a full swing (0 to 1) taking this
 # long, instead of jumping at a slice edge (heard as the reply stepping down and up). 80 ms
-# sounds like a quick fade, not a click, and the duck to 0.3 (56 ms) is over within the
-# first 100 ms slice after it is asked: the reply goes down as soon as it did before.
+# sounds like a quick fade, not a click, and the duck to 0.3 (56 ms) or 0.15 (68 ms, the webcam
+# with the monitor) is over within the first 100 ms slice after it is asked: the reply goes
+# down as soon as it did before.
 DUCK_RAMP_S = 0.08
 # The capture re-scanning the devices restarts PortAudio (sd._terminate(), sd._initialize()):
 # a reopen meanwhile finds it not initialized, so it tries again every step for this long.

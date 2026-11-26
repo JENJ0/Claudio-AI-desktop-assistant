@@ -147,6 +147,9 @@ class BargeIn:
     # pair such a voice is left as before G5 D2 (Ruling 17).
     answer_over_echo_pairs: tuple[tuple[str, str], ...] = ()
     duck_volume: float = 0.3
+    # (microphone part, output part, volume): on the first pair in use the reply is lowered to
+    # that volume instead of duck_volume (parts as in answer_over_echo_pairs).
+    duck_volume_by_pair: tuple[tuple[str, str, float], ...] = ()
     # A phrase taken for echo sets the echo level only if it is at most this many dB over the
     # echo ReplyEcho measured in this reply (None: no cap, as before 26/11: a loud "Confermo."
     # taken for echo kept the level up for the whole session).
@@ -1783,11 +1786,13 @@ class Assistant:
             # Everything heard so far is in the phrase (its slices too): nothing to add.
             self._take_over(self._barge_audio(barge.endpointer.partial()), "", rest=[])
         elif barge.mode == "duck":
-            self.speaker.duck(barge.duck_volume)
+            volume = self._duck_volume(barge)
+            self.speaker.duck(volume)
             # Before the gain too: the level [conversation] barge_in_min_dbfs is tuned on.
             level = barge.endpointer.stats()["speech_dbfs"]
             log.info(
-                "Abbasso la risposta: voce a %.0f dBFS (%.0f prima del guadagno)",
+                "Abbasso la risposta a %.2f: voce a %.0f dBFS (%.0f prima del guadagno)",
+                volume,
                 level,
                 self._before_gain(level),
             )
@@ -2100,10 +2105,25 @@ class Assistant:
         measured the question's echo on: part of each name in BargeIn.answer_over_echo_pairs,
         any case (Ruling 17, D4). A microphone without a name is never measured. The pairs'
         microphone part is short: the app knows only its first 31 characters (microphone_key)."""
-        microphone = (self._microphone() or "").casefold()
-        name = output.casefold()
         pairs = self.barge_in.answer_over_echo_pairs if self.barge_in is not None else ()
-        return any(mic.casefold() in microphone and out.casefold() in name for mic, out in pairs)
+        return any(self._pair_in_use(mic, out, output) for mic, out in pairs)
+
+    def _pair_in_use(self, microphone_part: str, output_part: str, output: str) -> bool:
+        """Each part is in the name of the microphone in use now and of `output`, any case. A
+        microphone without a name is in no pair."""
+        microphone = (self._microphone() or "").casefold()
+        return (
+            microphone_part.casefold() in microphone and output_part.casefold() in output.casefold()
+        )
+
+    def _duck_volume(self, barge: BargeIn) -> float:
+        """The volume of the reply while Whisper checks a voice over it: the first pair in
+        use (the microphone and the output playing now) sets it, else barge.duck_volume."""
+        output = self._output_playing()
+        return next(
+            (v for mic, out, v in barge.duck_volume_by_pair if self._pair_in_use(mic, out, output)),
+            barge.duck_volume,
+        )
 
     def _answer_floor(self, output: str) -> float | None:
         """The level a voice over the question, or in its answer window's deaf start, must

@@ -224,6 +224,11 @@ barge_in_min_speech_ms = 300  # voice this long before anything happens (a cough
 resume_s = 60.0            # a reply cut by a question goes on after the answer ("Dicevo: ..."); 0 = never
 resume_min_chars = 200     # ...only a long one (a story): never a short answer, a question or one to a phrase Whisper doubted
 duck_volume = 0.3          # the reply's volume while Whisper checks what was said
+# 26/11 (W2, the user): on the webcam with the monitor 0.15 (-16.5 dB instead of -10.5): the echo at
+# full volume sits at -26 dBFS median (max -20 over 50 phrases) and the user's voice over the reply
+# between -11 and -21. Each [microphone part, output part, volume] as answer_over_echo_pairs;
+# duck_volume stays for every other pair.
+duck_volume_by_pair = [["C270", "Odyssey G80SD", 0.15]]
 # A phrase taken for echo sets the echo level (under which a voice no longer lowers the reply) only
 # if it is at most this many dB over the echo measured in this reply. 26/11 data (webcam + monitor):
 # 22 echoes of 23 are within +5 dB (one +12); the user's three voices taken for echo are at +13, +8, +13.
