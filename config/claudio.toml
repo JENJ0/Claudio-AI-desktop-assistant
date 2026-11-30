@@ -30,9 +30,11 @@ microphone_names = { "C270" = "alla webcam", "Wireless Stereo Headset" = "alle c
 [wakeword]
 name_fit_texts = ["Claudio.", "Ehi Claudio.", "Ehi, Claudio."]  # the forced score of the name (name_fit_min of each model): the best of these counts
 near_miss_floor = 0.15     # a score between this and the threshold is a missed wake word (logged)
-# 0.7 (the user, 23/11, measure W): hey_claudio wakes unchecked only from here. Of 50 takes each, the name alone
-# was heard 31 (37 with 0.45), "Ehi Claudio" 48 (49); noises woke it 16 of 270 (44 with 0.45).
-confirm_below = 0.7        # a wake scoring below this beeps only if Whisper hears the name or the forced score of the name reaches name_fit_min (~130 ms more with turbo, more with large-v3)
+# 0.9 (the user, 30/11, W3; 0.45 -> 0.7 on 23/11): hey_claudio wakes unchecked only from here. With name_fit_score_min 0.6 below
+# it stops 16 of 32 live false wakes (5 of the 9 empty beeps of 29/11) and 10 of 14 offline; no request of 161 changes (gate 39/0/2);
+# it keeps 220 of 226 true wakes offline and 46 of 46 live. An "Ehi Claudio" between 0.7 and 0.9 goes through the check: ~410 ms more before the beep (live median, p95 645).
+# Tried and dropped: the check on every wake (breaks 4 requests and the gate); free_min_voice_ms 300 (below); name_fit_min -2.70 (loses "Claudio, vai in pausa.").
+confirm_below = 0.9        # a wake scoring below this beeps only if Whisper hears the name or the forced score of the name reaches name_fit_min (~130 ms more with turbo, more with large-v3)
 second_chance = true       # after one, Whisper listens to 2.5 s ending 200 ms after the detection (~130 ms with turbo) and wakes CLAUDIO if it hears the name
 unclear_min = 1.0          # 1 = off. A "claudio" this strong heard by Whisper as nothing or "Grazie." wakes, then the request needs the name or a command.
                            # Off since the second chance has the prompt (30/10: 12 of 12 names heard; the one "Grazie." wake was a false one)
@@ -60,7 +62,7 @@ confirm = true
 # was -3.274, the real names of W bis sit between -0.44 and -2.05; offline (samples/wake_check/checks3.csv,
 # "claudio" only) the bare name goes from 15 to 13 of 50, "Ehi Claudio" from 18 to 16.
 name_fit_min = -2.75       # the forced score of the name, as for hey_claudio ...
-name_fit_score_min = 0.5   # ... but only from this score of the model itself: "claudio" fires on noise
+name_fit_score_min = 0.6   # ... but only from this score of the model itself: "claudio" fires on noise (0.5 -> 0.6 on 30/11, W3, with confirm_below 0.9: figures above)
 
 [vad]
 threshold = 0.4            # speech probability to count a window as speech (lower = more sensitive)

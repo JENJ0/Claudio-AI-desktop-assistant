@@ -149,6 +149,7 @@ class ScoredWake(FakeWake):
 
 def weak_assistant(fake_vad, vad_settings, wake, heard: str, **options):
     check = SecondChance(heard)
+    options.setdefault("confirm_below", 0.7)
     assistant = Assistant(
         wake,
         Endpointer(fake_vad, vad_settings),
@@ -157,7 +158,6 @@ def weak_assistant(fake_vad, vad_settings, wake, heard: str, **options):
         FakeSpeaker(),
         clock=AudioClock(),
         second_chance=check,
-        confirm_below=0.7,
         **options,
     )
     return assistant, check
@@ -287,6 +287,7 @@ def scoring_assistant(
     wake = ScoredWake({20: default_score if score is None else score}, model=model)
     options.setdefault("name_fit_texts", NAME_TEXTS)
     options.setdefault("name_fit", name_fit)
+    options.setdefault("confirm_below", 0.7)
     return Assistant(
         wake,
         Endpointer(fake_vad, vad_settings),
@@ -295,7 +296,6 @@ def scoring_assistant(
         FakeSpeaker(),
         clock=AudioClock(),
         second_chance=SecondChance(heard, fit=spy),
-        confirm_below=0.7,
         always_confirm=confirmed,
         **options,
     )
@@ -380,7 +380,7 @@ def test_the_shipped_name_fit_values() -> None:
     by_name = {m.name: m for m in wakeword.models}
     assert by_name["hey_claudio"].name_fit_min == -2.2
     assert by_name["hey_claudio"].name_fit_score_min == 0.0
-    assert (by_name["claudio"].name_fit_min, by_name["claudio"].name_fit_score_min) == (-2.75, 0.5)
+    assert (by_name["claudio"].name_fit_min, by_name["claudio"].name_fit_score_min) == (-2.75, 0.6)
     assert wakeword.name_fit_texts == list(NAME_TEXTS)
 
 
@@ -400,6 +400,37 @@ async def test_the_empty_beeps_of_26_11_no_longer_wake_claudio(
     assistant = scoring_assistant(fake_vad, vad_settings, case, "Grazie.", ScoreSpy(forced))
     await feed(assistant, make_frames("silence", 2400))
     assert assistant.state is state
+
+
+async def test_the_empty_beep_of_29_11_no_longer_wakes_claudio(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    """A forced "claudio" at model 0.59 (score -2.735) was an empty beep: the minimum is first."""
+    shipped = {m.name: m for m in load_settings(DEFAULT_CONFIG).wakeword.models}["claudio"]
+    case = (
+        "claudio",
+        {"claudio": (shipped.name_fit_min, shipped.name_fit_score_min)},
+        frozenset({"claudio"}),
+        0.59,
+    )
+    spy = ScoreSpy(-2.735)
+    assistant = scoring_assistant(fake_vad, vad_settings, case, "Grazie.", spy)
+    await feed(assistant, make_frames("silence", 2400))
+    assert assistant.state is State.IDLE and spy.asked == []
+
+
+@pytest.mark.parametrize(("score", "checked"), [(0.89, True), (0.9, False)])
+async def test_the_shipped_hey_claudio_under_0_9_goes_through_the_check(
+    fake_vad, vad_settings, make_frames, score: float, checked: bool
+) -> None:
+    """The 29/11 empty beep scored 0.72-0.88 and Whisper heard "Oh!"."""
+    shipped = load_settings(DEFAULT_CONFIG).wakeword.confirm_below
+    assistant, check = weak_assistant(
+        fake_vad, vad_settings, ScoredWake({20: score}), "Oh!", confirm_below=shipped
+    )
+    await feed(assistant, make_frames("silence", 2400))
+    assert (len(check.heard) == 1) is checked
+    assert (assistant.state is State.LISTENING) is (not checked)
 
 
 async def test_off_a_forced_score_only_ticks(fake_vad, vad_settings, make_frames) -> None:

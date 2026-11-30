@@ -93,10 +93,9 @@ def test_project_config_loads() -> None:
     assert s.wakeword.models[0].threshold == 0.30
 
 
-def test_the_shipped_hey_claudio_wakes_freely_from_0_7() -> None:
-    """23/11 (measure W): the name alone 31/50, "Ehi Claudio" 48/50, noises 16/270 from 0.7;
-    from 0.45 they were 37, 49 and 44."""
-    assert load_settings(DEFAULT_CONFIG).wakeword.confirm_below == 0.7
+def test_the_shipped_hey_claudio_wakes_freely_from_0_9() -> None:
+    """30/11 (W3): from 0.9, 16 of 32 live false wakes stop, 220 of 226 true ones stay."""
+    assert load_settings(DEFAULT_CONFIG).wakeword.confirm_below == 0.9
 
 
 def test_shipped_daily_budget_stays_within_80_dollars_a_month() -> None:
