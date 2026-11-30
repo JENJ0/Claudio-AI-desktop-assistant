@@ -601,11 +601,13 @@ def audio_of(frames: Sequence[np.ndarray]) -> np.ndarray:
 def loud_end(deaf: list[np.ndarray], ears: Ears, gain_db: float, floor_dbfs: float) -> np.ndarray:
     """Assistant._loud_end on the deaf frames, with `floor_dbfs` (this turn's echo + margin,
     before the gain) for the echo heard over the reply.
-    shortcut: its three attributes on a stand-in, not a whole Assistant; upgrade if _loud_end
+    shortcut: its four attributes on a stand-in, not a whole Assistant; upgrade if _loud_end
     becomes a function of its own."""
     stand_in = SimpleNamespace(
         barge_in=ears.barge_in,
-        _echo_dbfs=floor_dbfs - ECHO_MARGIN_DB,  # _loud_end adds its margin back
+        _sound_output="",
+        # The turn's measured echo: _loud_end adds its margin back (no expected echo per pair).
+        _echo_level=lambda barge, output: floor_dbfs - ECHO_MARGIN_DB,
         _before_gain=lambda level: level - gain_db,
     )
     return Assistant._loud_end(cast(Assistant, stand_in), deaf)

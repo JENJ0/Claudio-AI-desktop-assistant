@@ -320,6 +320,9 @@ class ConversationSettings(BaseModel):
     # [microphone part, output part, volume]: on the first pair in use (parts as in
     # answer_over_echo_pairs) the reply is lowered to that volume instead of duck_volume.
     duck_volume_by_pair: list[tuple[str, str, float]] = Field(default_factory=list)
+    # [microphone part, output part, dBFS before the gain]: on the first pair in use the reply's
+    # echo is expected at that level: it replaces the level learnt per reply, and none is learnt.
+    echo_level_by_pair: list[tuple[str, str, float]] = Field(default_factory=list)
     # A phrase taken for echo sets the echo level only within this many dB of the echo measured
     # in the reply (None: no cap).
     echo_level_margin_db: float | None = Field(None, ge=0, le=30)
@@ -365,6 +368,17 @@ class ConversationSettings(BaseModel):
             )
         if any(not 0 <= volume <= 1 for _, _, volume in value):
             raise ValueError("duck_volume_by_pair: il volume va da 0 a 1")
+        return value
+
+    @field_validator("echo_level_by_pair")
+    @classmethod
+    def _echo_pairs(cls, value: list[tuple[str, str, float]]) -> list[tuple[str, str, float]]:
+        if any(not mic.strip() or not out.strip() for mic, out, _ in value):
+            raise ValueError(
+                "echo_level_by_pair: un nome vuoto varrebbe per ogni microfono o uscita"
+            )
+        if any(not -60 <= level <= 0 for _, _, level in value):
+            raise ValueError("echo_level_by_pair: il livello va da -60 a 0 dBFS")
         return value
 
     @field_validator("answer_echo_tail_by_output")

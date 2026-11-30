@@ -1590,6 +1590,31 @@ def test_a_duck_pair_is_checked(pairs: list[tuple[str, str, float]]) -> None:
         ConversationSettings(duck_volume_by_pair=pairs)
 
 
+def test_the_shipped_echo_levels() -> None:
+    """30/11 (W3): -24 dBFS expected on the webcam with the monitor; none in the code."""
+    from tests.unit.test_own_sound import MONITOR, WEBCAM_MIC
+
+    assert load_settings().conversation.echo_level_by_pair == [("C270", "Odyssey G80SD", -24.0)]
+    assert ConversationSettings().echo_level_by_pair == []
+    assert "C270".casefold() in WEBCAM_MIC.casefold()
+    assert "Odyssey G80SD".casefold() in MONITOR.casefold()
+
+
+@pytest.mark.parametrize(
+    "pairs",
+    [
+        [(" ", "Odyssey", -24.0)],
+        [("C270", "", -24.0)],
+        [("C270", "Odyssey", 1.0)],
+        [("C270", "Odyssey", -61.0)],
+    ],
+)
+def test_an_echo_pair_is_checked(pairs: list[tuple[str, str, float]]) -> None:
+    """A blank name would match every microphone or output; a level is -60 to 0 dBFS."""
+    with pytest.raises(ValueError, match="echo_level_by_pair"):
+        ConversationSettings(echo_level_by_pair=pairs)
+
+
 @pytest.mark.parametrize("tails", [{" ": 0}, {"Headset": -1}, {"Headset": 2001}])
 def test_an_answer_tail_by_output_is_checked(tails: dict[str, int]) -> None:
     """A blank name would match every output; a tail is 0-2000 ms like answer_echo_tail_ms."""

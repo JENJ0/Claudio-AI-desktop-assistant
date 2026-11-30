@@ -2044,6 +2044,124 @@ async def test_the_echo_level_is_read_before_the_phrase_counts_as_echo(
     assert assistant._echo_dbfs is None
 
 
+# --- 30/11 (W3): an expected echo per pair, the reply no longer lowers itself on the webcam ---
+
+WEBCAM_ECHO = (("C270", "Odyssey G80SD", -24.0),)
+
+
+def expecting_echo(
+    fake_vad, vad_settings, matcher, microphone: str | None = WEBCAM_MIC, output: str = MONITOR
+) -> Assistant:
+    """CLAUDIO saying a reply out of `output`, heard by `microphone`, with the expected echo of
+    the webcam with the monitor as claudio.toml ships it."""
+    assistant = saying_it(fake_vad, vad_settings, matcher, microphone, output)
+    assert assistant.barge_in is not None
+    assistant.barge_in.echo_level_by_pair = WEBCAM_ECHO
+    return assistant
+
+
+@pytest.mark.parametrize(
+    ("microphone", "output", "level"),
+    [
+        (WEBCAM_MIC, MONITOR, -24.0),
+        (HEADSET_MIC, HEADSET_OUT, -30.0),
+        (HEADSET_MIC, MONITOR, -30.0),
+        (WEBCAM_MIC, HEADSET_OUT, -30.0),
+        (None, MONITOR, -30.0),  # no automatic gain: the microphone has no name
+        (WEBCAM_MIC, "", -30.0),  # the output's name could not be read
+    ],
+)
+def test_the_echo_level_follows_the_pair(
+    fake_vad, vad_settings, matcher, microphone: str | None, output: str, level: float
+) -> None:
+    assistant = expecting_echo(fake_vad, vad_settings, matcher, microphone)
+    assistant._echo_dbfs = -30.0
+    assert assistant.barge_in is not None
+    assert assistant._echo_level(assistant.barge_in, output) == level
+
+
+@pytest.mark.parametrize(
+    ("speech_dbfs", "ducks", "echo_dbfs"),
+    [
+        (-24.0, [], None),  # the echo itself: waits for Whisper at full volume
+        (-21.0, [0.15], None),  # the user's quietest voice over the reply: lowered
+        (-24.0, [], -40.0),  # the expected echo replaces whatever level was learnt
+    ],
+)
+def test_the_reply_ducks_only_over_the_expected_echo_on_the_webcam_with_the_monitor(
+    fake_vad,
+    vad_settings,
+    matcher,
+    monkeypatch: pytest.MonkeyPatch,
+    speech_dbfs: float,
+    ducks: list[float],
+    echo_dbfs: float | None,
+) -> None:
+    assistant = expecting_echo(fake_vad, vad_settings, matcher)
+    barge = assistant.barge_in
+    assert barge is not None
+    barge.duck_volume_by_pair = (("C270", "Odyssey G80SD", 0.15),)
+    assistant._echo_dbfs = echo_dbfs
+    monkeypatch.setattr(barge.endpointer, "stats", lambda: {"speech_dbfs": speech_dbfs})
+
+    assistant._on_barge_voice(barge)
+
+    assert assistant.speaker.ducks == ducks
+
+
+async def test_a_phrase_taken_for_echo_never_sets_the_level_on_a_pair_with_an_expected_echo(
+    fake_vad, vad_settings, matcher, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The learnt level never reaches a pair with an expected echo: "Confermo." at -15 taken for
+    echo would raise it for the rest of the reply."""
+    assistant = expecting_echo(fake_vad, vad_settings, matcher)
+    assert assistant.barge_in is not None
+    assistant.barge_in.echo_level_margin_db = None  # the learning that would set it
+
+    with caplog.at_level(logging.INFO, logger="claudio.app"):
+        await heard_over_it(assistant, -15.0)
+
+    assert assistant._echo_dbfs is None
+    assert "Eco sentita a -15.0 dBFS (eco attesa della coppia -24.0): non si impara" in [
+        r.getMessage() for r in caplog.records
+    ]
+    assistant.barge_in.endpointer.stats = lambda: {"speech_dbfs": -21.0}  # type: ignore[method-assign]
+    assert not assistant._sounds_like_echo(assistant.barge_in)  # the voice after lowers as before
+
+
+async def test_without_an_expected_echo_the_level_is_learned_as_before(
+    fake_vad, vad_settings, matcher
+) -> None:
+    assistant = expecting_echo(fake_vad, vad_settings, matcher, WEBCAM_MIC, MONITOR)
+    assistant.level = named_gain(HEADSET_MIC, 0.0)  # headset microphone with the monitor
+    assert assistant.reply_echo is not None and assistant.barge_in is not None
+    assistant.barge_in.echo_level_margin_db = 6.0
+    assistant.reply_echo.echo_phrase(-28.0)
+
+    await heard_over_it(assistant, -23.0)
+
+    assert assistant._echo_dbfs == pytest.approx(-23.0)
+
+
+def test_the_deaf_end_uses_the_expected_echo_of_the_last_output(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """After the reply `_output_playing()` may be empty: the output of the last sound counts."""
+    assistant = expecting_echo(fake_vad, vad_settings, matcher)
+    assistant.speaker.output_name = ""
+    assistant._sound_output = MONITOR
+    assistant._set_state(State.LISTENING)
+
+    def frame(dbfs: float) -> np.ndarray:
+        return np.full(512, round(32768 * 10 ** (dbfs / 20)), dtype=np.int16)
+
+    # The webcam's expected echo is -24: the floor is -21, so -22 is not a voice.
+    frames = [frame(-10.0), frame(-22.0), frame(-10.0), frame(-10.0)]
+    assert len(assistant._loud_end(frames)) == 2 * 512
+    assistant.barge_in.echo_level_by_pair = ()  # type: ignore[union-attr]
+    assert len(assistant._loud_end(frames)) == 4 * 512
+
+
 async def test_each_reply_starts_without_an_echo_level(fake_vad, vad_settings, matcher) -> None:
     assistant = saying_it(fake_vad, vad_settings, matcher, WEBCAM_MIC, MONITOR)
     assistant._echo_dbfs = -20.0

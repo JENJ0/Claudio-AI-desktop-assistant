@@ -230,6 +230,12 @@ duck_volume = 0.3          # the reply's volume while Whisper checks what was sa
 # between -11 and -21. Each [microphone part, output part, volume] as answer_over_echo_pairs;
 # duck_volume stays for every other pair.
 duck_volume_by_pair = [["C270", "Odyssey G80SD", 0.15]]
+# 30/11 (W3, the user): on this pair the reply's echo is always one phrase for the VAD and the level
+# learnt per reply lowered the reply on its own echo (17 times out of 18); echo measured -36...-18.5
+# dBFS (median -24.3, n = 21), the user's voice -11...-21; measure again if the monitor's volume
+# changes. Each [microphone part, output part, dBFS before the gain] as answer_over_echo_pairs;
+# on that pair nothing is learnt, on every other one the level is learnt per reply as before.
+echo_level_by_pair = [["C270", "Odyssey G80SD", -24.0]]
 # A phrase taken for echo sets the echo level (under which a voice no longer lowers the reply) only
 # if it is at most this many dB over the echo measured in this reply. 26/11 data (webcam + monitor):
 # 22 echoes of 23 are within +5 dB (one +12); the user's three voices taken for echo are at +13, +8, +13.

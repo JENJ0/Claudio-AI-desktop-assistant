@@ -157,6 +157,9 @@ class BargeIn:
     # (microphone part, output part, volume): on the first pair in use the reply is lowered to
     # that volume instead of duck_volume (parts as in answer_over_echo_pairs).
     duck_volume_by_pair: tuple[tuple[str, str, float], ...] = ()
+    # (microphone part, output part, dBFS before the gain): on the first pair in use this is the
+    # reply's echo level, fixed: it replaces the one learnt per reply, and nothing is learnt there.
+    echo_level_by_pair: tuple[tuple[str, str, float], ...] = ()
     # A phrase taken for echo sets the echo level only if it is at most this many dB over the
     # echo ReplyEcho measured in this reply (None: no cap, as before 26/11: a loud "Confermo."
     # taken for echo kept the level up for the whole session).
@@ -963,8 +966,9 @@ class Assistant:
         """The last frames, back to the first that is not a voice at the microphone: louder,
         before the gain, than barge_in_min_dbfs and the reply's echo level (float32)."""
         floor = self.barge_in.min_dbfs if self.barge_in is not None else BargeIn.min_dbfs
-        if self._echo_dbfs is not None:
-            floor = max(floor, self._echo_dbfs + ECHO_MARGIN_DB)
+        echo = self._echo_level(self.barge_in, self._sound_output)
+        if echo is not None:
+            floor = max(floor, echo + ECHO_MARGIN_DB)
         kept: list[np.ndarray] = []
         for frame in reversed(frames):
             if self._before_gain(loudest_dbfs(frame)) < floor:
@@ -1979,10 +1983,11 @@ class Assistant:
     def _sounds_like_echo(self, barge: BargeIn) -> bool:
         """The voice starting now is no louder than CLAUDIO's own echo already heard: with
         speakers the reply would keep lowering (or stopping) itself on its own voice."""
-        if self._echo_dbfs is None:
+        echo = self._echo_level(barge, self._output_playing())
+        if echo is None:
             return False
         speech = self._before_gain(barge.endpointer.stats()["speech_dbfs"])
-        return speech < self._echo_dbfs + ECHO_MARGIN_DB
+        return speech < echo + ECHO_MARGIN_DB
 
     def _barge_loud(self, barge: BargeIn) -> bool:
         return self._before_gain(barge.endpointer.stats()["speech_dbfs"]) >= barge.min_dbfs
@@ -2114,6 +2119,13 @@ class Assistant:
         if not self._heard_echo or dbfs is None or self._echo_free():
             return
         level = self._before_gain(dbfs)
+        if (expected := self._expected_echo(barge, self._output_playing())) is not None:
+            log.info(
+                "Eco sentita a %.1f dBFS (eco attesa della coppia %.1f): non si impara",
+                level,
+                expected,
+            )
+            return
         measured = None if self.reply_echo is None else self.reply_echo.measured()
         margin = barge.echo_level_margin_db
         learnt = margin is None or (measured is not None and level <= measured + margin)
@@ -2159,6 +2171,18 @@ class Assistant:
             (v for mic, out, v in barge.duck_volume_by_pair if self._pair_in_use(mic, out, output)),
             barge.duck_volume,
         )
+
+    def _expected_echo(self, barge: BargeIn | None, output: str) -> float | None:
+        """The fixed echo level (before the gain) of the first pair in use (the microphone and
+        `output`), None if no pair has one."""
+        pairs = barge.echo_level_by_pair if barge is not None else ()
+        return next((v for mic, out, v in pairs if self._pair_in_use(mic, out, output)), None)
+
+    def _echo_level(self, barge: BargeIn | None, output: str) -> float | None:
+        """The level under which a voice is taken for CLAUDIO's own echo: the pair's expected
+        echo, else the one learnt in this reply (None: none known)."""
+        expected = self._expected_echo(barge, output)
+        return self._echo_dbfs if expected is None else expected
 
     def _answer_floor(self, output: str) -> float | None:
         """The level a voice over the question, or in its answer window's deaf start, must

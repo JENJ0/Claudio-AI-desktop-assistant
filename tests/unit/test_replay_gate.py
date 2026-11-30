@@ -263,6 +263,7 @@ def test_build_barge_in_passes_the_w2_settings(
     c = settings.conversation
     assert barge.duck_volume_by_pair == tuple(c.duck_volume_by_pair) != ()
     assert barge.echo_level_margin_db == c.echo_level_margin_db == 6.0
+    assert barge.echo_level_by_pair == tuple(c.echo_level_by_pair) != ()
 
 
 def test_build_assistant_passes_the_name_fit(settings: Settings) -> None:
