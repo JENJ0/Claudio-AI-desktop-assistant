@@ -149,6 +149,8 @@ class ScoredWake(FakeWake):
 
 def weak_assistant(fake_vad, vad_settings, wake, heard: str, **options):
     check = SecondChance(heard)
+    # A test value, not the shipped one: the shipped 0.9 is fixed by the tests
+    # `...from_0_9` and `...under_0_9...`.
     options.setdefault("confirm_below", 0.7)
     assistant = Assistant(
         wake,
@@ -287,6 +289,8 @@ def scoring_assistant(
     wake = ScoredWake({20: default_score if score is None else score}, model=model)
     options.setdefault("name_fit_texts", NAME_TEXTS)
     options.setdefault("name_fit", name_fit)
+    # A test value, not the shipped one: the shipped 0.9 is fixed by the tests
+    # `...from_0_9` and `...under_0_9...`.
     options.setdefault("confirm_below", 0.7)
     return Assistant(
         wake,

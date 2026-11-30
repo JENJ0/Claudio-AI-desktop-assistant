@@ -2115,7 +2115,7 @@ class Assistant:
         """How loud the speakers come back, before the gain: quieter voices no longer lower
         the reply. Where none comes back it was a voice (23/11: the user's, -30), and a phrase
         louder than the margin over this reply's measured echo is one too (26/11: "Confermo."
-        at -15 over an echo of -28)."""
+        at -15 over an echo of -28). On a pair with an expected echo nothing is learnt."""
         if not self._heard_echo or dbfs is None or self._echo_free():
             return
         level = self._before_gain(dbfs)

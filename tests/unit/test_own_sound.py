@@ -2081,11 +2081,14 @@ def test_the_echo_level_follows_the_pair(
 
 
 @pytest.mark.parametrize(
-    ("speech_dbfs", "ducks", "echo_dbfs"),
+    ("speech_dbfs", "ducks", "echo_dbfs", "gain_db"),
     [
-        (-24.0, [], None),  # the echo itself: waits for Whisper at full volume
-        (-21.0, [0.15], None),  # the user's quietest voice over the reply: lowered
-        (-24.0, [], -40.0),  # the expected echo replaces whatever level was learnt
+        (-24.0, [], None, 0.0),  # the echo itself: waits for Whisper at full volume
+        (-21.0, [0.15], None, 0.0),  # the user's quietest voice over the reply: lowered
+        (-24.0, [], -40.0, 0.0),  # the expected echo replaces whatever level was learnt
+        # The webcam works at +3 dB live and the expected echo is written before the gain:
+        (-21.0, [], None, 3.0),  # -24 before the gain: the echo itself
+        (-18.0, [0.15], None, 3.0),  # -21 before the gain: the quietest voice
     ],
 )
 def test_the_reply_ducks_only_over_the_expected_echo_on_the_webcam_with_the_monitor(
@@ -2096,8 +2099,10 @@ def test_the_reply_ducks_only_over_the_expected_echo_on_the_webcam_with_the_moni
     speech_dbfs: float,
     ducks: list[float],
     echo_dbfs: float | None,
+    gain_db: float,
 ) -> None:
     assistant = expecting_echo(fake_vad, vad_settings, matcher)
+    assistant.level = named_gain(WEBCAM_MIC, gain_db)
     barge = assistant.barge_in
     assert barge is not None
     barge.duck_volume_by_pair = (("C270", "Odyssey G80SD", 0.15),)
@@ -2115,17 +2120,18 @@ async def test_a_phrase_taken_for_echo_never_sets_the_level_on_a_pair_with_an_ex
     """The learnt level never reaches a pair with an expected echo: "Confermo." at -15 taken for
     echo would raise it for the rest of the reply."""
     assistant = expecting_echo(fake_vad, vad_settings, matcher)
+    assistant.level = named_gain(WEBCAM_MIC, 3.0)  # live gain: the log shows the level before it
     assert assistant.barge_in is not None
     assistant.barge_in.echo_level_margin_db = None  # the learning that would set it
 
     with caplog.at_level(logging.INFO, logger="claudio.app"):
-        await heard_over_it(assistant, -15.0)
+        await heard_over_it(assistant, -12.0)  # -15 before the gain
 
     assert assistant._echo_dbfs is None
     assert "Eco sentita a -15.0 dBFS (eco attesa della coppia -24.0): non si impara" in [
         r.getMessage() for r in caplog.records
     ]
-    assistant.barge_in.endpointer.stats = lambda: {"speech_dbfs": -21.0}  # type: ignore[method-assign]
+    assistant.barge_in.endpointer.stats = lambda: {"speech_dbfs": -18.0}  # type: ignore[method-assign]
     assert not assistant._sounds_like_echo(assistant.barge_in)  # the voice after lowers as before
 
 

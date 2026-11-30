@@ -94,7 +94,8 @@ def test_project_config_loads() -> None:
 
 
 def test_the_shipped_hey_claudio_wakes_freely_from_0_9() -> None:
-    """30/11 (W3): from 0.9, 16 of 32 live false wakes stop, 220 of 226 true ones stay."""
+    """30/11 (W3): from 0.9 with name_fit_score_min 0.6, 16 of 32 live false wakes stop, 220 of
+    226 true ones stay (0.9 alone: 15 of 32 and 221 of 226)."""
     assert load_settings(DEFAULT_CONFIG).wakeword.confirm_below == 0.9
 
 
