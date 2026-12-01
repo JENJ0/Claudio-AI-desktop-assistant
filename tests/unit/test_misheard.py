@@ -8,12 +8,14 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from claudio.brain.claude import CUT_BEFORE_NOTE
 from claudio.config import PcSettings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.intake import Hearing, Segment, unsure
+from claudio.metrics import Interaction
 from claudio.pc import files
 from claudio.pc.tools import PcTools, ToolCall
 from tests.unit.test_app import FakeResponder, FakeStt, build, run_frames
@@ -50,6 +52,60 @@ async def test_unsure_request_carries_the_alternatives(pricing: Pricing) -> None
     assert content == (
         '[unsure: "Apri la cartella Tesi." / "Apri la \'cartella\' tesi"] Apri la cartella desi.'
     )
+
+
+# -- the second opinion reaches Claude --
+
+HEARD = "Chi li ha il blocco note?"
+CLOSED_LIST = ["Chiude il blocco note.", "Che lì il blocco note?"]
+
+
+async def tell(
+    fake_vad, vad_settings, proposal: str | None, segment: Segment = DOUBTED, closed=CLOSED_LIST
+) -> tuple[Hearing, Interaction]:
+    """What `_tell_hearing` gives Claude once the second opinion proposed `proposal`."""
+    assistant, _, _, responder = build(fake_vad, vad_settings, FakeStt(), set())
+    responder.understands = lambda text, memory=True: False  # type: ignore[method-assign]
+    told: list[Hearing] = []
+    assistant.on_heard = told.append
+    assistant.unsure_logprob = -0.2
+    assistant.alternatives = 2
+    assistant.closed_list = lambda audio: list(closed)
+    inter = Interaction()
+    if proposal is not None:
+        inter.info["recovery"] = proposal
+    await assistant._tell_hearing(np.zeros(1600, dtype=np.float32), HEARD, [segment], inter)
+    return told[0], inter
+
+
+async def test_unsure_request_carries_the_second_opinion(fake_vad, vad_settings) -> None:
+    hearing, inter = await tell(fake_vad, vad_settings, "Chiudi il blocco note.")
+    expected = ("Chiude il blocco note.", "Che lì il blocco note?", "Chiudi il blocco note.")
+    assert hearing.unsure and hearing.alternatives == expected
+    assert inter.info["stt_alternatives"] == list(expected)
+
+
+@pytest.mark.parametrize(
+    ("proposal", "expected"),
+    [
+        ("chi li ha il blocco note", CLOSED_LIST),  # the text, without case and punctuation
+        ("CHE LI' IL BLOCCO NOTE", CLOSED_LIST),  # an alternative: only once, and in its place
+        ("", CLOSED_LIST),
+        ("   ", CLOSED_LIST),
+        (None, CLOSED_LIST),
+    ],
+)
+async def test_the_second_opinion_is_not_repeated(
+    fake_vad, vad_settings, proposal: str | None, expected: list[str]
+) -> None:
+    hearing, _ = await tell(fake_vad, vad_settings, proposal)
+    assert hearing.alternatives == tuple(expected)
+
+
+async def test_a_sure_request_gets_no_second_opinion(fake_vad, vad_settings) -> None:
+    hearing, inter = await tell(fake_vad, vad_settings, "Chiudi il blocco note.", SURE)
+    assert not hearing.unsure and hearing.alternatives == ()
+    assert "stt_alternatives" not in inter.info
 
 
 async def test_a_pre_call_reading_is_labelled_as_haikus(pricing: Pricing) -> None:

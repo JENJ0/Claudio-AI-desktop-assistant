@@ -1645,6 +1645,7 @@ class Assistant:
             and not self.responder.understands(text)
         ):
             alternatives = await self._alternatives(audio, text, inter)
+            alternatives += _second_opinion(text, alternatives, inter.info.get("recovery"))
             hearing = Hearing(True, alternatives, addressed, self._reading)
             inter.info["stt_unsure"] = True
             if hearing.alternatives:
@@ -2971,6 +2972,15 @@ def _distinct(text: str, candidates: Sequence[str], limit: int) -> tuple[str, ..
             seen.add(key)
             out.append(candidate)
     return tuple(out[:limit])
+
+
+def _second_opinion(
+    text: str, alternatives: Sequence[str], proposal: str | None
+) -> tuple[str, ...]:
+    """The recovery's proposal, past the alternatives' limit, unless empty or already there."""
+    key = normalize(proposal or "", drop_fillers=False)
+    known = {normalize(t, drop_fillers=False) for t in (text, *alternatives)}
+    return (proposal,) if proposal and key and key not in known else ()
 
 
 async def _no_reply() -> AsyncIterator[str]:
