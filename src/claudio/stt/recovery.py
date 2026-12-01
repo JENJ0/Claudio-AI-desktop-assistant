@@ -20,11 +20,14 @@ import numpy as np
 
 from claudio.config import RecoverySettings
 from claudio.intake import Verdict, asked_or_done, words
-from claudio.router.matcher import Command, CommandMatcher
-from claudio.router.normalizer import only_wake_words
+from claudio.router.matcher import Command, CommandMatcher, Match
+from claudio.router.normalizer import normalize, only_wake_words
 from claudio.system import ON, RESUME
 from claudio.wakeword.verifier import after_clipped_name
 
+# B1 measure of 01/12: "Radio" and "Audio" in front of the second opinion's command; the wake
+# keeps CLIPPED_MAX_EDITS (2).
+RECOVERY_NAME_EDITS = 3
 NAME = "Claudio"  # the command prompt starts the way the user does
 # What the system commands do that changes nothing while Claudio is on and awake, the only
 # time the recovery runs: there "Svegliati." and "Accenditi." are what Whisper writes on
@@ -118,6 +121,13 @@ class CommandRecovery:
         self.matcher = matcher
         self.settings = settings
         self._prompt = command_prompt(commands)
+        # a word that opens a command phrase ("chiudi") is never a clipped name
+        self._verbs = frozenset(
+            w[0]
+            for cmd in commands
+            for p in cmd.phrases
+            if (w := normalize(p, drop_fillers=False).split())
+        )
 
     def wants(self, text: str) -> bool:
         """Worth a try: a short phrase (a question too) that no command understands."""
@@ -137,7 +147,7 @@ class CommandRecovery:
             return None
         heard = self.whisper.listen_again(audio, self._prompt)
         proposal = heard.text
-        match = self.matcher.match(proposal) if proposal else None
+        match = self._match(proposal)
         if match is None or not recoverable(match.command):
             # Whisper heard no command worth proposing, even when told about them.
             return Recovered(proposal, Verdict.DROP, {"recovery": proposal})
@@ -152,10 +162,32 @@ class CommandRecovery:
         }
         return Recovered(self._said(proposal, match.command), verdict, info)
 
+    def _match(self, proposal: str) -> Match | None:
+        """The command of the whole proposal, else of the words after a clipped name."""
+        if not proposal:
+            return None
+        match = self.matcher.match(proposal)
+        if match is not None:
+            return match
+        for rest in self._after_names(proposal):
+            match = self.matcher.match(rest) if rest else None
+            if match is not None:
+                return match
+        return None
+
+    def _after_names(self, proposal: str) -> list[str]:
+        """The proposal without a clipped name in front, with 2 edits (the wake's) then 3."""
+        bare = without_name(proposal)
+        return [
+            after_clipped_name(bare),
+            after_clipped_name(bare, RECOVERY_NAME_EDITS, self._verbs),
+        ]
+
     def _said(self, proposal: str, command: Command) -> str:
         """The proposal as "Hai detto: ...?" repeats it: without the name in front, a clipped
         one too ("L'audio metti in pausa la musica." -> "metti in pausa la musica")."""
-        said = without_name(proposal)
-        rest = after_clipped_name(said)
-        match = self.matcher.match(rest) if rest else None
-        return rest if match is not None and match.command.id == command.id else said
+        for rest in self._after_names(proposal):
+            match = self.matcher.match(rest) if rest else None
+            if match is not None and match.command.id == command.id:
+                return rest
+        return without_name(proposal)

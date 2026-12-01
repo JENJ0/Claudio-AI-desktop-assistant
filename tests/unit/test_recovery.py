@@ -23,6 +23,7 @@ from claudio.stt.recovery import (
     command_prompt,
     judge,
 )
+from claudio.wakeword.verifier import after_clipped_name
 from tests.conftest import COMMANDS_FILE
 from tests.unit.test_conversation import build as build_conversation
 from tests.unit.test_conversation import talk
@@ -199,6 +200,59 @@ def test_the_question_leaves_a_clipped_name_out(matcher: CommandMatcher) -> None
     assert found.info["recovery"] == proposal and found.info["recovery_command"] == (
         "media_play_pause"
     )
+
+
+def test_a_clipped_name_before_the_proposal_is_dropped_to_match(matcher: CommandMatcher) -> None:
+    proposal = "L'audio. Chiuditi."
+    whisper = FakeWhisper(proposal, {"Claudio, chi vedi?": -9.0, proposal: -8.0})
+    found = recovery(whisper, matcher)(AUDIO, "Claudio, chi vedi?")
+    assert found is not None and found.verdict is Verdict.ASK
+    assert found.text.lower().strip(" .") == "chiuditi"
+    assert whisper.scored == [["Claudio, chi vedi?", proposal]]  # scored whole, name included
+
+
+def test_radio_before_the_proposal_counts_as_the_name_only_in_the_recovery(
+    matcher: CommandMatcher,
+) -> None:
+    whisper = FakeWhisper("Radio chiuditi.", {"Claudio, chi vedi?": -9.0, "Radio chiuditi.": -8.0})
+    found = recovery(whisper, matcher)(AUDIO, "Claudio, chi vedi?")
+    assert found is not None and found.verdict is Verdict.ASK
+    assert found.text == "chiuditi"
+    assert after_clipped_name("Radio chiuditi.") == ""  # the wake keeps its 2 edits
+
+
+@pytest.mark.parametrize("proposal", ["L'audio.", "Radio."])
+def test_a_proposal_that_is_only_a_clipped_name_is_no_command(
+    matcher: CommandMatcher, proposal: str
+) -> None:
+    found = recovery(FakeWhisper(proposal), matcher)(AUDIO, "Claudio, chi vedi?")
+    assert found is not None and found.verdict is Verdict.DROP
+
+
+def test_a_proposal_understood_whole_is_matched_whole(matcher: CommandMatcher) -> None:
+    whisper = FakeWhisper("Chiudi la chat.", {"Chi ce l'ha fatta?": -12.0, "Chiudi la chat.": -4.0})
+    found = recovery(whisper, matcher)(AUDIO, "Chi ce l'ha fatta?")
+    assert found is not None and found.text == "Chiudi la chat."
+    assert found.info["recovery_command"] == "close_chat"
+
+
+@pytest.mark.parametrize("proposal", ["Chiudi la calcolatrice.", "Chiudi calcolatrice."])
+def test_a_command_verb_is_never_taken_for_a_clipped_name(
+    matcher: CommandMatcher, proposal: str
+) -> None:
+    whisper = FakeWhisper(proposal, {"Claudio, chi vedi?": -20.0, proposal: -3.0})  # gap 17
+    found = recovery(whisper, matcher)(AUDIO, "Claudio, chi vedi?")
+    assert found is not None and found.verdict is Verdict.DROP
+    assert found.info.get("recovery_command") != "open_calculator"
+
+
+@pytest.mark.parametrize("proposal", ["Radio chiuditi.", "Studio chiuditi."])
+def test_a_clipped_name_three_edits_away_is_still_dropped(
+    matcher: CommandMatcher, proposal: str
+) -> None:
+    whisper = FakeWhisper(proposal, {"Claudio, chi vedi?": -9.0, proposal: -8.0})
+    found = recovery(whisper, matcher)(AUDIO, "Claudio, chi vedi?")
+    assert found is not None and found.verdict is Verdict.ASK and found.text == "chiuditi"
 
 
 def test_no_second_opinion_when_whisper_fell_back_to_the_cpu(matcher: CommandMatcher) -> None:

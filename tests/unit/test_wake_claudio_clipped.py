@@ -193,3 +193,10 @@ async def test_a_clipped_wake_is_verified_a_stray_ciao_is_dropped(
     await run_frames(assistant, make_frames("speech", 800) + make_frames("silence", 800))
     assert speaker.spoken == []
     assert assistant.history[-1]["outcome"] == "false_wake"
+
+
+def test_a_word_in_not_names_is_never_the_name() -> None:
+    text = "Chiudi la calcolatrice."
+    assert after_clipped_name(text, max_edits=3) == "la calcolatrice"
+    assert after_clipped_name(text, max_edits=3, not_names=frozenset({"chiudi"})) == ""
+    assert after_clipped_name(text) == ""
