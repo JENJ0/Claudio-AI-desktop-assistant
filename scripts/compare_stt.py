@@ -95,6 +95,20 @@ def _first_known(candidates: Sequence[str], is_known: Callable[[str], bool]) -> 
     return next((c for c in candidates if is_known(c)), candidates[0] if candidates else "")
 
 
+def _closed_list(candidates: Sequence[str], matcher: CommandMatcher) -> str:
+    """The live closed list: a candidate counts when the router understands it and its command
+    has its verb in the first candidate (the text Whisper heard)."""
+    if not candidates:
+        return ""
+    heard = candidates[0]
+
+    def keeps(text: str) -> bool:
+        match = matcher.match(text)
+        return match is not None and matcher.verb_heard(heard, match.command)
+
+    return _first_known(candidates, keeps)
+
+
 def whisper_engine(
     settings: Settings,
     model: str,
@@ -114,7 +128,7 @@ def whisper_engine(
         print(f"  prompt: {prompt!r}")
     if not closed_list:
         return stt.transcribe
-    return lambda audio: _first_known(stt.candidates(audio), lambda t: matcher.match(t) is not None)
+    return lambda audio: _closed_list(stt.candidates(audio), matcher)
 
 
 def parakeet_engine() -> Callable[[np.ndarray], str]:

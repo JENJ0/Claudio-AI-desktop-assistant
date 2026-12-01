@@ -386,6 +386,20 @@ async def test_a_guessed_basta_stops_without_asking(matcher: CommandMatcher) -> 
     assert recovery.said == "basta" and not r.awaiting
 
 
+async def test_a_sure_guess_without_its_verb_is_asked(matcher: CommandMatcher) -> None:
+    r, _, rec = responder(matcher, Guess("alza il volume", 0.9, "volume_up"), near_floor=30)
+    recovery = await r.guess(Doubt("L'audio.", "not_a_request", close=True))
+    assert recovery is not None and recovery.verdict is Verdict.ASK
+    assert recovery.question == "Hai detto: alza il volume?" and r.awaiting
+    assert not rec.keys
+
+
+async def test_a_sure_guess_with_its_verb_still_acts(matcher: CommandMatcher) -> None:
+    r, _, _ = responder(matcher, Guess("alza il volume", 0.9, "volume_up"), near_floor=30)
+    recovery = await r.guess(Doubt("Alsa il volume.", "not_a_request", close=True))
+    assert recovery is not None and recovery.verdict is Verdict.ACT and not r.awaiting
+
+
 async def test_no_drops_the_guess(matcher: CommandMatcher) -> None:
     r, _, _ = responder(matcher, Guess("spegniti", 0.99, "off"))
     await r.guess(Doubt("Spenditi.", "not_a_request"))

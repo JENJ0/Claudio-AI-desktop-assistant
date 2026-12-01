@@ -113,3 +113,10 @@ def test_the_natural_prompt_is_the_shipped_one() -> None:
 )
 def test_first_known(candidates: list[str], expected: str) -> None:
     assert cs._first_known(candidates, lambda text: "apri" in text) == expected
+
+
+def test_the_closed_list_keeps_the_verb(matcher: CommandMatcher) -> None:
+    heard, swapped = "Claudio, chiudi il blocco note.", "Claudio, apri il blocco note."
+    assert matcher.match(swapped) is not None
+    assert cs._closed_list([heard, swapped], matcher) == heard
+    assert cs._closed_list([], matcher) == ""

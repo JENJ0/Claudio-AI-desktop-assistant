@@ -308,6 +308,14 @@ class LocalResponder:
             if command is None
             else verdict(guess, doubt, settings.act_at, settings.ask_at, self._action(command))
         )
+        # A verb never heard is asked, however sure Haiku is: "alza" must not be made up.
+        if (
+            command is not None
+            and result is Verdict.ACT
+            and self._action(command) not in NEVER_ASKED
+            and not self.matcher.verb_heard(doubt.text, command)
+        ):
+            result = Verdict.ASK
         if precall:
             said = self._precall_reading(result, command, said, guess.probability)
         info.update(guess=said, guess_p=round(guess.probability, 2), guess_verdict=result.value)
