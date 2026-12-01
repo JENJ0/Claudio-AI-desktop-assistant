@@ -303,16 +303,17 @@ class LocalResponder:
         command = self._guessed_command(guess)
         said = self._request_for(guess, command)
         # Only a command is recovered: any other phrase stays dropped, as before.
+        action = self._action(command) if command is not None else ""
         result = (
             Verdict.DROP
             if command is None
-            else verdict(guess, doubt, settings.act_at, settings.ask_at, self._action(command))
+            else verdict(guess, doubt, settings.act_at, settings.ask_at, action)
         )
         # A verb never heard is asked, however sure Haiku is: "alza" must not be made up.
         if (
             command is not None
             and result is Verdict.ACT
-            and self._action(command) not in NEVER_ASKED
+            and action not in NEVER_ASKED
             and not self.matcher.verb_heard(doubt.text, command)
         ):
             result = Verdict.ASK

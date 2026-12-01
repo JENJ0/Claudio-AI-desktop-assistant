@@ -386,6 +386,22 @@ async def test_a_guessed_basta_stops_without_asking(matcher: CommandMatcher) -> 
     assert recovery.said == "basta" and not r.awaiting
 
 
+async def test_a_guessed_basta_without_its_word_still_stops(matcher: CommandMatcher) -> None:
+    r, _, _ = responder(matcher, Guess("basta", 0.9, "stop"), near_floor=0)
+    found = await r.guess(Doubt("Posta.", "not_a_request", close=True))
+    assert found is not None and found.verdict is Verdict.ACT and not r.awaiting
+
+
+async def test_a_guessed_basta_after_claudes_question_is_asked(
+    matcher: CommandMatcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "Posta." may be the answer to Claude's question: stopping would throw it away.
+    r, _, _ = responder(matcher, Guess("basta", 0.9, "stop"), near_floor=0)
+    monkeypatch.setattr(type(r), "answer_expected", property(lambda self: True))
+    found = await r.guess(Doubt("Posta.", "not_a_request", close=True))
+    assert found is not None and found.verdict is Verdict.ASK
+
+
 async def test_a_sure_guess_without_its_verb_is_asked(matcher: CommandMatcher) -> None:
     r, _, rec = responder(matcher, Guess("alza il volume", 0.9, "volume_up"), near_floor=30)
     recovery = await r.guess(Doubt("L'audio.", "not_a_request", close=True))

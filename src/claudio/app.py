@@ -1628,7 +1628,8 @@ class Assistant:
     ) -> None:
         """Before the reply: how sure Whisper was. Only a request for Claude that Whisper
         doubted gets the note and the alternatives ("apri la cartella desi" -> also heard
-        "apri la cartella Tesi"); a local command or a yes/no never pays the extra pass.
+        "apri la cartella Tesi", and the second opinion's proposal; with `alternatives` = 0 only the
+        note); a local command or a yes/no never pays the extra pass.
         Also whether it was said to Claudio: in the conversation window, as an answer or over
         the reply, without the name, it may be the TV (the memory then asks first)."""
         if self.on_heard is None:
@@ -1645,7 +1646,8 @@ class Assistant:
             and not self.responder.understands(text)
         ):
             alternatives = await self._alternatives(audio, text, inter)
-            alternatives += _second_opinion(text, alternatives, inter.info.get("recovery"))
+            if self.alternatives > 0:
+                alternatives += _second_opinion(text, alternatives, inter.info.get("recovery"))
             hearing = Hearing(True, alternatives, addressed, self._reading)
             inter.info["stt_unsure"] = True
             if hearing.alternatives:

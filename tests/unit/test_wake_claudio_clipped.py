@@ -200,3 +200,6 @@ def test_a_word_in_not_names_is_never_the_name() -> None:
     assert after_clipped_name(text, max_edits=3) == "la calcolatrice"
     assert after_clipped_name(text, max_edits=3, not_names=frozenset({"chiudi"})) == ""
     assert after_clipped_name(text) == ""
+    # a verb form one letter from an opener ("chiudo") is no name either
+    chiudo = "Chiudo la calcolatrice."
+    assert after_clipped_name(chiudo, max_edits=3, not_names=frozenset({"chiudi"})) == ""

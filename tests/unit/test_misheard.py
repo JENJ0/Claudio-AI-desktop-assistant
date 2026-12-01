@@ -61,7 +61,12 @@ CLOSED_LIST = ["Chiude il blocco note.", "Che lì il blocco note?"]
 
 
 async def tell(
-    fake_vad, vad_settings, proposal: str | None, segment: Segment = DOUBTED, closed=CLOSED_LIST
+    fake_vad,
+    vad_settings,
+    proposal: str | None,
+    segment: Segment = DOUBTED,
+    closed=CLOSED_LIST,
+    alternatives: int = 2,
 ) -> tuple[Hearing, Interaction]:
     """What `_tell_hearing` gives Claude once the second opinion proposed `proposal`."""
     assistant, _, _, responder = build(fake_vad, vad_settings, FakeStt(), set())
@@ -69,7 +74,7 @@ async def tell(
     told: list[Hearing] = []
     assistant.on_heard = told.append
     assistant.unsure_logprob = -0.2
-    assistant.alternatives = 2
+    assistant.alternatives = alternatives
     assistant.closed_list = lambda audio: list(closed)
     inter = Interaction()
     if proposal is not None:
@@ -100,6 +105,12 @@ async def test_the_second_opinion_is_not_repeated(
 ) -> None:
     hearing, _ = await tell(fake_vad, vad_settings, proposal)
     assert hearing.alternatives == tuple(expected)
+
+
+async def test_alternatives_zero_is_the_note_alone(fake_vad, vad_settings) -> None:
+    hearing, inter = await tell(fake_vad, vad_settings, "Chiudi il blocco note.", alternatives=0)
+    assert hearing.unsure and hearing.alternatives == ()
+    assert "stt_alternatives" not in inter.info
 
 
 async def test_a_sure_request_gets_no_second_opinion(fake_vad, vad_settings) -> None:

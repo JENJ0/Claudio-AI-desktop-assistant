@@ -71,10 +71,11 @@ def _after_clipped_name(
     words = normalize(text, drop_fillers=False).split()
     while words and (words[0] in GREETINGS or words[0] in CLIPPED_LEAD):
         words = words[1:]
+    # a word next to a phrase opener ("chiudo" for "chiudi") is a verb, not a cut-off name
     if (
         words
-        and words[0] not in not_names
         and Levenshtein.distance(words[0], "claudio") <= max_edits
+        and all(Levenshtein.distance(words[0], opener) > 1 for opener in not_names)
     ):
         return words[1:]
     return None

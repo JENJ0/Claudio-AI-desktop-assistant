@@ -118,5 +118,6 @@ def test_first_known(candidates: list[str], expected: str) -> None:
 def test_the_closed_list_keeps_the_verb(matcher: CommandMatcher) -> None:
     heard, swapped = "Claudio, chiudi il blocco note.", "Claudio, apri il blocco note."
     assert matcher.match(swapped) is not None
+    assert matcher.match(heard) is None  # B2's "chiudi <program>" will fail here: update the test
     assert cs._closed_list([heard, swapped], matcher) == heard
     assert cs._closed_list([], matcher) == ""

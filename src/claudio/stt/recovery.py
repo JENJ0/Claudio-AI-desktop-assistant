@@ -121,8 +121,9 @@ class CommandRecovery:
         self.matcher = matcher
         self.settings = settings
         self._prompt = command_prompt(commands)
-        # a word that opens a command phrase ("chiudi") is never a clipped name
-        self._verbs = frozenset(
+        # the first word of every command phrase ("chiudi", "calcolatrice"): it, and a word one
+        # letter from it ("chiudo"), is never a clipped name
+        self._phrase_openers = frozenset(
             w[0]
             for cmd in commands
             for p in cmd.phrases
@@ -176,12 +177,9 @@ class CommandRecovery:
         return None
 
     def _after_names(self, proposal: str) -> list[str]:
-        """The proposal without a clipped name in front, with 2 edits (the wake's) then 3."""
+        """The proposal without a clipped name in front (up to 3 edits from the name)."""
         bare = without_name(proposal)
-        return [
-            after_clipped_name(bare),
-            after_clipped_name(bare, RECOVERY_NAME_EDITS, self._verbs),
-        ]
+        return [after_clipped_name(bare, RECOVERY_NAME_EDITS, self._phrase_openers)]
 
     def _said(self, proposal: str, command: Command) -> str:
         """The proposal as "Hai detto: ...?" repeats it: without the name in front, a clipped
