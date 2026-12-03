@@ -626,6 +626,55 @@ def test_a_broken_install_on_demand_is_not_retried_every_sentence(tmp_path, synt
     assert "Worker Voice su richiesta non partito" in caplog.text  # and the reason is logged
 
 
+def test_rearm_lets_a_given_up_worker_load_again_at_the_next_need(tmp_path, synths, caplog) -> None:
+    synth, fallback = make(tmp_path, "bad_ready", startup_timeout_s=10)
+    synths.append(synth)
+    starts: list[bool] = []
+    original = synth.start_in_background
+
+    def counting(*args, **kwargs):
+        starts.append(True)
+        return original(*args, **kwargs)
+
+    synth.start_in_background = counting  # type: ignore[method-assign]
+    synth.synthesize("uno")
+    assert synth.wait_started(10)
+    assert synth._restart_at == float("inf") and len(starts) == 1
+    caplog.set_level("INFO")
+    synth.rearm()
+    assert "ElevenLabs di nuovo a posto: al prossimo guasto riprovo a caricare Voice" in caplog.text
+    synth.begin_reply()
+    synth.synthesize("due")
+    assert len(starts) == 2  # a new load started
+    assert fallback.texts == ["uno", "due"]  # and the sentence went to the fallback
+
+
+def test_rearm_does_nothing_to_a_live_or_loading_worker_or_one_waiting_its_pause(
+    tmp_path, synths
+) -> None:
+    live, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(live)
+    live.start()
+    live._restart_at = float("inf")
+    live.rearm()
+    assert live._restart_at == float("inf") and live._wanted
+
+    loading, _ = make(tmp_path, "slow_start", startup_timeout_s=60)
+    synths.append(loading)
+    started_in_background(loading)
+    loading._restart_at = float("inf")
+    loading.rearm()
+    assert loading._restart_at == float("inf")  # _wanted depends on the start thread's timing
+
+    paused, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(paused)
+    until = time.monotonic() + 30
+    paused._restart_at = until
+    paused._wanted = True
+    paused.rearm()
+    assert paused._restart_at == until and paused._wanted
+
+
 def test_close_if_idle_waits_idle_s_from_the_last_audio(tmp_path, synths) -> None:
     synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
     synths.append(synth)

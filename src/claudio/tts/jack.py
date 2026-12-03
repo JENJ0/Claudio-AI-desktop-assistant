@@ -676,6 +676,22 @@ class JackSynth:
             log.warning("Chiusura del worker Voice per inattività fallita: %s", exc)
             return False
 
+    def rearm(self) -> None:
+        """The voice above Voice works again: a worker given up after a failed load is tried
+        again at the next need. Does nothing for a live or loading worker, or one waiting out
+        its normal pause. Never raises."""
+        try:
+            if self.alive() or self.starting or self._restarting:
+                return
+            if self._restart_at != float("inf"):
+                return
+            # _wanted first: while _restart_at is infinite no load can start and set it again
+            self._wanted = False  # the next need goes through _start_on_demand
+            self._restart_at = 0.0
+            log.info("ElevenLabs di nuovo a posto: al prossimo guasto riprovo a caricare Voice")
+        except Exception as exc:  # never let the re-arm break its caller
+            log.warning("Riarmo del worker Voice fallito: %s", exc)
+
     def _start_on_demand(self) -> None:
         """First need of a worker that was never started (or was closed when idle): load it in
         the background and let the fallback speak meanwhile, never making the sentence wait."""

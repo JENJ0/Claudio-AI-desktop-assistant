@@ -174,10 +174,9 @@ class TtsSettings(BaseModel):
     # Voice until this long after the worker started (Claudio's own loading counts too),
     # then the fallback voice speaks it (0 = fallback at once).
     jack_first_wait_s: float = Field(30.0, ge=0)
-    # Free graphics memory needed at start: Voice and Whisper large-v3 load together (7.2 GB
-    # in use once both were ready on 30/10, the desktop's share included). With less (a
-    # game holding the card) replies do not wait for Voice: the fallback voice speaks until
-    # he is ready. 0 = never check.
+    # Free graphics memory needed to load Voice (alone, with Whisper already loaded: 6132 MiB
+    # measured). With less (a game holding the card) replies do not wait for Voice and he is
+    # not loaded on demand: the fallback voice speaks. 0 = never check.
     jack_min_free_vram_mb: int = Field(6000, ge=0)
     # Voice's worker loads on first need instead of at start (only with engine "elevenlabs"),
     # and ElevenLabs closes it after this many seconds without audio once the online voice

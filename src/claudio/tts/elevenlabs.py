@@ -171,13 +171,20 @@ class ElevenLabsSynth:
     def _release_fallback(self) -> None:
         """After an online success the network works: let an idle fallback (Voice's worker, with
         its GPU memory) close. A failure here only reaches the log, never the voice."""
-        close = getattr(self.fallback, "close_if_idle", None)
-        if self.fallback_idle_s <= 0 or close is None:
+        if self.fallback_idle_s <= 0:
             return
+        close = getattr(self.fallback, "close_if_idle", None)
+        rearm = getattr(self.fallback, "rearm", None)
         try:
-            close(self.fallback_idle_s)
+            if close is not None:
+                close(self.fallback_idle_s)
         except Exception as exc:
             log.warning("Chiusura della voce di riserva non riuscita (%s)", exc)
+        try:
+            if rearm is not None:
+                rearm()
+        except Exception as exc:
+            log.warning("Riarmo della voce di riserva non riuscito (%s)", exc)
 
     # -- credits ----------------------------------------------------------------------------
 

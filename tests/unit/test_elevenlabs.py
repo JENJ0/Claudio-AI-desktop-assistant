@@ -1162,6 +1162,47 @@ def test_a_failure_or_zero_never_closes_the_fallback() -> None:
     assert fallback.idle_calls == []
 
 
+class RearmFallback(IdleFallback):
+    def __init__(self, error: Exception | None = None) -> None:
+        super().__init__()
+        self.rearms = 0
+        self.error = error
+
+    def rearm(self) -> None:
+        self.rearms += 1
+        if self.error is not None:
+            raise self.error
+
+
+def test_an_online_success_rearms_the_fallback_once() -> None:
+    fallback = RearmFallback()
+    play(make(audio(samples(1, 2)), fallback, fallback_idle_s=600))
+    assert fallback.rearms == 1
+
+
+def test_a_failure_or_zero_never_rearms_the_fallback() -> None:
+    fallback = RearmFallback()
+    play(make(failing("connect"), fallback, fallback_idle_s=600))
+    play(make(audio(samples(1, 2)), fallback))  # default 0: on demand off
+    assert fallback.rearms == 0
+
+
+def test_a_failing_close_does_not_skip_the_rearm() -> None:
+    class BrokenClose(RearmFallback):
+        def close_if_idle(self, idle_s: float) -> bool:
+            raise RuntimeError("boom")
+
+    fallback = BrokenClose()
+    assert len(play(make(audio(samples(1, 2)), fallback, fallback_idle_s=600))) > 0
+    assert fallback.rearms == 1
+
+
+def test_a_fallback_that_fails_to_rearm_never_stops_the_voice() -> None:
+    fallback = RearmFallback(RuntimeError("boom"))
+    assert len(play(make(audio(samples(1, 2)), fallback, fallback_idle_s=600))) > 0
+    assert fallback.rearms == 1
+
+
 def test_a_fallback_that_fails_to_close_never_stops_the_voice() -> None:
     class Broken(FakeFallback):
         def close_if_idle(self, idle_s: float) -> bool:
@@ -1195,3 +1236,12 @@ def test_a_sentence_cut_by_the_network_does_not_close_the_fallback(tmp_path) -> 
     switch.mode = "cut"
     play(synth, "Una frase di Claude.")  # cut after audio: the first sign the network gives way
     assert fallback.idle_calls == []
+
+
+def test_a_sentence_cut_by_the_network_does_not_rearm_the_fallback(tmp_path) -> None:
+    switch, _, synth = cached_and_switch(tmp_path)
+    fallback = RearmFallback()
+    synth.fallback, synth.fallback_idle_s = fallback, 600
+    switch.mode = "cut"
+    play(synth, "Una frase di Claude.")
+    assert fallback.rearms == 0
