@@ -337,7 +337,7 @@ def _settings(
     base = Settings(
         models_dir=tmp_path,
         data_dir=tmp_path / "data",
-        tts={"engine": engine},
+        tts={"engine": engine, "jack_on_demand": False},  # the toml turns it on: pinned off here
         cost={"db_file": tmp_path / "spend.db"},
     )
     return base.model_copy(update={"elevenlabs_api_key": SecretStr(key_value) if key else None})

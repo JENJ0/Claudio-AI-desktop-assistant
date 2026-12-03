@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from claudio.__main__ import load_all, startup_notices
+from claudio.__main__ import jack_needed_now, jack_on_demand, load_all, startup_notices
 
 
 def sleeper(value: str, seconds: float = 0.3):
@@ -271,3 +271,109 @@ def test_startup_notices_say_the_credits() -> None:
         _with_engine("elevenlabs"), False, "cuda", online_ok=True, credit_notice=credit
     )
     assert failing.index(credit) < failing.index("Il motivo è nel log.")
+
+
+def _on_demand(engine: str, on: bool):
+    base = _with_engine(engine)
+    return base.model_copy(update={"tts": base.tts.model_copy(update={"jack_on_demand": on})})
+
+
+def online(problem: str | None, exhausted: bool | Exception):
+    """A real ElevenLabsSynth (so isinstance and online_voice_ok are the real ones) without
+    its transport: only the probe's verdict and the credits' answer are set."""
+    from claudio.tts.elevenlabs import ElevenLabsSynth
+
+    class FakeCredits:
+        def exhausted(self) -> bool:
+            if isinstance(exhausted, Exception):
+                raise exhausted
+            return exhausted
+
+    synth = object.__new__(ElevenLabsSynth)
+    synth.problem = problem
+    synth.credits = FakeCredits()  # type: ignore[assignment]
+    return synth
+
+
+def test_jack_on_demand_only_with_the_online_voice_and_the_setting() -> None:
+    assert jack_on_demand(_on_demand("elevenlabs", True))
+    assert not jack_on_demand(_on_demand("elevenlabs", False))  # off: Voice at start
+    assert not jack_on_demand(_on_demand("jack", True))
+
+
+def test_jack_is_needed_now_unless_the_online_voice_answered_with_credits_left() -> None:
+    assert not jack_needed_now(online(problem=None, exhausted=False))
+    assert jack_needed_now(online(problem="HTTP 401", exhausted=False))
+    assert jack_needed_now(online(problem=None, exhausted=True))
+    assert jack_needed_now(object())  # no key: Voice is the voice on top
+
+
+def test_unreadable_credits_do_not_stop_the_start(caplog) -> None:
+    assert not jack_needed_now(online(problem=None, exhausted=RuntimeError("db")))
+    assert "Crediti" in caplog.text
+
+
+def test_credits_missing_count_as_not_finished() -> None:
+    synth = online(problem=None, exhausted=False)
+    synth.credits = None
+    assert not jack_needed_now(synth)
+
+
+def _with_min_vram(tmp_path, need: int):
+    from claudio.config import Settings
+
+    base = Settings(models_dir=tmp_path, data_dir=tmp_path / "data")
+    return base.model_copy(
+        update={"tts": base.tts.model_copy(update={"jack_min_free_vram_mb": need})}
+    )
+
+
+def test_make_jack_sets_the_card_check_whatever_the_start_mode(monkeypatch, tmp_path) -> None:
+    import claudio.__main__ as entry
+
+    asked: list[int] = []
+    monkeypatch.setattr(entry, "has_room", lambda need: asked.append(need) or True)
+    jack = entry.make_jack(_with_min_vram(tmp_path, 6000))
+    assert jack.can_start is not None and jack.can_start() is True
+    assert asked == [6000]
+    assert entry.make_jack(_with_min_vram(tmp_path, 0)).can_start is None
+
+
+@pytest.mark.parametrize(("free_mb", "busy", "wait"), [(1000, True, 0.0), (9000, False, None)])
+def test_start_jack_returns_whether_the_card_was_busy(
+    monkeypatch, tmp_path, free_mb: int, busy: bool, wait: float | None
+) -> None:
+    import claudio.__main__ as entry
+    from claudio.gpu import GpuMemory
+
+    monkeypatch.setattr(entry, "read_gpu", lambda: GpuMemory(free_mb=free_mb, total_mb=12000))
+    calls: list[float | None] = []
+
+    class FakeJack:
+        can_start = None
+
+        def start_in_background(self, on_error, wait_s) -> None:
+            calls.append(wait_s)
+
+    jack = FakeJack()
+    result = entry.start_jack(jack, _with_min_vram(tmp_path, 6000), [])  # type: ignore[arg-type]
+    assert result is busy and calls == [wait]
+    assert jack.can_start is None  # make_jack sets it, start_jack does not
+
+
+def test_text_mode_on_demand_returns_jack_without_starting_it(monkeypatch) -> None:
+    import claudio.__main__ as entry
+
+    started: list[bool] = []
+
+    class FakeJack:
+        fallback = None
+
+        def start(self) -> None:
+            started.append(True)
+
+    monkeypatch.setattr(entry, "make_jack", lambda settings, session=None: FakeJack())
+    monkeypatch.setattr(entry, "build_base_synth", lambda settings: ("base", "Kokoro"))
+    synth, name = entry._jack_over_base(_on_demand("elevenlabs", True), None)
+    assert isinstance(synth, FakeJack) and synth.fallback == "base"
+    assert not started and "Voice" in name

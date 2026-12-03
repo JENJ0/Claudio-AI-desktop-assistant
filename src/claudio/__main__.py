@@ -311,7 +311,7 @@ def make_jack(settings: Settings, session: Path | None = None) -> JackSynth:
     target = tts.jack_lufs or -24.0  # with the level guard off, still the reference
     judge = TakeJudge(target_lufs=target, usual_hz=tts.jack_usual_hz)
     takes = TakeStore(settings.resolve(settings.data_dir) / "jack_takes.json", voice_profile(tts))
-    return JackSynth(
+    jack = JackSynth(
         worker_command(models, tts),
         None,
         tts.jack_startup_timeout_s,
@@ -328,6 +328,10 @@ def make_jack(settings: Settings, session: Path | None = None) -> JackSynth:
         retries=tts.jack_take_retries,
         first_retries=tts.jack_first_retries,
     )
+    need = tts.jack_min_free_vram_mb
+    if need:  # a worker that timed out on a full card is tried again once it has room
+        jack.can_start = lambda: has_room(need)
+    return jack
 
 
 def build_synth(settings: Settings, jack: JackSynth | None = None) -> tuple[Any, str]:
@@ -354,11 +358,12 @@ def _jack_over_base(settings: Settings, jack: JackSynth | None) -> tuple[Any, st
     fallback, fallback_name = build_base_synth(settings)
     if jack is None:
         jack = make_jack(settings)
-        try:
-            jack.start()
-        except WorkerError as exc:
-            log.warning("Voice non disponibile (%s): uso %s", exc, fallback_name)
-            return fallback, fallback_name
+        if not jack_on_demand(settings):  # on demand: it starts by itself at the first need
+            try:
+                jack.start()
+            except WorkerError as exc:
+                log.warning("Voice non disponibile (%s): uso %s", exc, fallback_name)
+                return fallback, fallback_name
     jack.fallback = fallback
     return jack, f"Voice (fallback {fallback_name})"
 
@@ -574,6 +579,35 @@ def online_voice_ok(synth: Any) -> bool:
     from claudio.tts.elevenlabs import ElevenLabsSynth
 
     return isinstance(synth, ElevenLabsSynth) and synth.problem is None
+
+
+def jack_on_demand(settings: Settings) -> bool:
+    """True when Voice's worker is not loaded at start while ElevenLabs may answer."""
+    return settings.tts.engine == "elevenlabs" and settings.tts.jack_on_demand
+
+
+def jack_needed_now(synth: Any) -> bool:
+    """True when Voice must load at start: the voice on top is not ElevenLabs (no key), its
+    probe found a problem, or its credits are finished. Unreadable credits count as not
+    finished (a line in the log): the first failed sentence starts Voice by itself."""
+    if not online_voice_ok(synth):
+        return True
+    if synth.credits is None:
+        return False
+    try:
+        return bool(synth.credits.exhausted())
+    except Exception as exc:
+        log.warning("Crediti ElevenLabs non leggibili all'avvio (%s): Voice non parte ora", exc)
+        return False
+
+
+def start_jack(jack: JackSynth, settings: Settings, jack_error: list[Exception | None]) -> bool:
+    """Start Voice's worker in the background (the graphics card checked first); True when
+    the card is busy and replies do not wait for him."""
+    need = settings.tts.jack_min_free_vram_mb
+    wait_s = jack_wait_s(settings, read_gpu() if need else None)
+    jack.start_in_background(jack_error.append, wait_s)
+    return wait_s is not None
 
 
 def jack_wait_s(settings: Settings, gpu: GpuMemory | None) -> float | None:
@@ -864,14 +898,10 @@ async def run_assistant(
     # or not at all when a game fills the graphics card).
     jack = make_jack(settings, session) if settings.tts.jack_in_chain else None
     jack_error: list[Exception | None] = []
-    gpu_busy = False
-    if jack is not None:
-        need = settings.tts.jack_min_free_vram_mb
-        wait_s = jack_wait_s(settings, read_gpu() if need else None)
-        gpu_busy = wait_s is not None
-        if need:  # a worker that timed out on a full card is tried again once it has room
-            jack.can_start = lambda: has_room(need)
-        jack.start_in_background(jack_error.append, wait_s)
+    on_demand = jack_on_demand(settings)
+    gpu_busy = (
+        start_jack(jack, settings, jack_error) if jack is not None and not on_demand else False
+    )
     system = SystemControl()
     tray = start_tray(settings.startup.tray, system, chat_window)  # blue while loading
     tracker = build_tracker(settings)  # SQLite: opened on the thread that uses it
@@ -898,6 +928,12 @@ async def run_assistant(
         transcriber.vocabulary = build_vocabulary(settings).text
     vad, wake = loaded["wake word"]
     speaker: StreamingSpeaker = loaded["voce"]
+    if jack is not None and on_demand:
+        if jack_needed_now(speaker.synth):
+            log.info("Voce online non disponibile all'avvio: carico Voice")
+            gpu_busy = start_jack(jack, settings, jack_error)
+        else:
+            log.info("Voice su richiesta: non lo carico finché ElevenLabs risponde")
     responder: LocalResponder = loaded["claude"]
     speaker.player.start()
     log.info(

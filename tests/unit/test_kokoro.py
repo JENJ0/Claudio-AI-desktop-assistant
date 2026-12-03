@@ -91,6 +91,9 @@ def test_claudio_falls_back_to_piper_when_kokoro_is_missing(monkeypatch, tmp_pat
     monkeypatch.setattr(speaker, "voice_path", lambda folder, voice: folder / voice)
     monkeypatch.setattr(speaker, "PiperSynth", lambda path, tts: ("piper", path.name))
     settings = load_settings(models_dir=tmp_path)
+    # the toml turns Voice on demand on: here the worker must fail at start, as before
+    tts = settings.tts.model_copy(update={"jack_on_demand": False})
+    settings = settings.model_copy(update={"tts": tts})
     with caplog.at_level("WARNING"):
         synth, name = build_synth(settings)
     assert synth == ("piper", "it_IT-paola-medium") and name == "Piper it_IT-paola-medium"
