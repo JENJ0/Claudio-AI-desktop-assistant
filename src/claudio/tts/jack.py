@@ -189,12 +189,17 @@ class JackSynth:
         # This reply began in the fallback voice while Voice was loading: it ends in it.
         self._loading_reply = False
         self._abort_wait = threading.Event()  # "basta" while waiting for the first start
+        # False until the first start() and again after close_if_idle(): a sentence that needs
+        # Voice then loads him on demand, instead of treating the missing worker as a failure.
+        self._wanted = False
+        self._active_at = time.monotonic()  # ready or last audio handed out (monotonic)
         atexit.register(self.close)
 
     # -- process ----------------------------------------------------------------------------
 
     def start(self) -> None:
         """Start the worker and wait until its models are loaded. Raises WorkerError."""
+        self._wanted = True
         self._ready = False
         self._events = queue.Queue()
         flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -223,6 +228,7 @@ class JackSynth:
         self.load_s = float(event.get("load_s", 0.0))
         self.vram_mb = int(event.get("vram_mb", 0))
         self._ready = True
+        self._active_at = time.monotonic()
         log.info("Worker Voice pronto in %.1f s (VRAM GPU %d MB)", self.load_s, self.vram_mb)
 
     def start_in_background(
@@ -266,7 +272,14 @@ class JackSynth:
         return self._started.wait(timeout)
 
     def close(self) -> None:
+        self._stop(self._detach())
+
+    def _detach(self) -> subprocess.Popen[bytes] | None:
+        """Take the worker away at once: a new one may start while the old one is stopped."""
         proc, self._proc, self._ready = self._proc, None, False
+        return proc
+
+    def _stop(self, proc: subprocess.Popen[bytes] | None) -> None:
         if proc is None:
             return
         with contextlib.suppress(Exception):
@@ -371,7 +384,7 @@ class JackSynth:
                 log.warning("Voice non ha risposto (%s): uso la voce di ripiego", exc)
                 self.close()
         if not self.alive():
-            self._schedule_restart()
+            self._schedule_restart() if self._wanted else self._start_on_demand()
         if spoken:  # cut in the middle: a second voice would repeat what was already said
             return
         audio = self.fallback.synthesize(text)
@@ -420,6 +433,7 @@ class JackSynth:
     def _handed_out(self, chunk: np.ndarray) -> np.ndarray:
         """Every chunk given to the speaker: it plays after what came before it."""
         now = time.monotonic()
+        self._active_at = now
         self._horizon = max(self._horizon, now) + len(chunk) / self.sample_rate
         return chunk
 
@@ -636,6 +650,48 @@ class JackSynth:
         if self.rvc != "auto":
             return self.rvc
         return "blocks" if time.monotonic() - self._last_done > REPLY_GAP_S else "sentence"
+
+    def close_if_idle(self, idle_s: float) -> bool:
+        """Close a ready worker that has handed out no audio for `idle_s` seconds, so its
+        graphics memory is free again. Never one that is loading; idle_s <= 0 never closes.
+        True if it was closed (the next need loads it on demand)."""
+        try:
+            if idle_s <= 0 or self.starting or not self.alive():
+                return False
+            idle = time.monotonic() - self._active_at
+            if idle < idle_s:
+                return False
+            self._wanted = False
+            proc = self._detach()
+            threading.Thread(target=self._stop, args=(proc,), daemon=True).start()
+            log.info(
+                "Worker Voice chiuso: fermo da %d min, la memoria della scheda torna libera",
+                int(idle // 60),
+            )
+            return True
+        except Exception as exc:  # never let the idle check break its caller
+            log.warning("Chiusura del worker Voice per inattività fallita: %s", exc)
+            return False
+
+    def _start_on_demand(self) -> None:
+        """First need of a worker that was never started (or was closed when idle): load it in
+        the background and let the fallback speak meanwhile, never making the sentence wait."""
+        if self._restarting or time.monotonic() < self._restart_at:
+            return
+        if self.can_start is not None and not self.can_start():
+            self._restart_at = time.monotonic() + RESTART_COOLDOWN_S
+            return
+        # This reply ends in the fallback voice even if the worker is ready within 50 ms.
+        self._loading_reply = True
+        log.info("Worker Voice su richiesta: lo carico, intanto parla la voce di riserva")
+
+        def report(error: WorkerError | None) -> None:
+            if error is not None:
+                log.warning(
+                    "Worker Voice su richiesta non partito (%s): parla la voce di riserva", error
+                )
+
+        self.start_in_background(report, wait_s=0)
 
     def _schedule_restart(self) -> None:
         """After a failure, try the worker again in the background, at most every 30 s, and

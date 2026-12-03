@@ -569,3 +569,107 @@ def test_whole_sentence_rvc_converts_once_at_the_end(tmp_path, monkeypatch) -> N
     assert rvc.flush() == []  # nothing left
     # A NaN pitch is unvoiced, never an index outside the 256-entry pitch embedding.
     assert rvc.vc.vc.pitch_seen[-1] == ([1, 1, 1, 1], [0.0, 0.0, 0.0, 0.0])
+
+
+# -- on demand and idle close -----------------------------------------------------------------
+
+
+def wait_alive(synth: JackSynth, timeout: float = 10) -> bool:
+    deadline = time.monotonic() + timeout
+    while not synth.alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return synth.alive()
+
+
+def test_a_worker_never_started_loads_on_first_need_and_the_reply_stays_with_the_fallback(
+    tmp_path, synths
+) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10, first_wait_s=30)
+    synths.append(synth)
+    synth.begin_reply()
+    synth.synthesize("uno")  # never started: the fallback says it, the worker starts loading
+    assert fallback.texts == ["uno"] and (synth.starting or synth.alive())
+    synth.synthesize("due")  # same reply, worker maybe ready: still the fallback (no voice switch)
+    assert fallback.texts == ["uno", "due"]
+    assert wait_alive(synth)
+    synth.begin_reply()
+    assert len(synth.synthesize("tre")) == 300 and fallback.texts == ["uno", "due"]
+
+
+def test_on_demand_does_not_make_the_sentence_wait(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "slow_start", startup_timeout_s=60, first_wait_s=30)
+    synths.append(synth)
+    start = time.monotonic()
+    synth.synthesize("uno")
+    synth.synthesize("due")
+    assert time.monotonic() - start < 1 and fallback.texts == ["uno", "due"]
+
+
+def test_on_demand_waits_for_room_on_the_card(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.can_start = lambda: False
+    synth.synthesize("uno")
+    assert fallback.texts == ["uno"] and synth._proc is None
+    assert synth._restart_at > time.monotonic()  # tried again only after the cooldown
+
+
+def test_a_broken_install_on_demand_is_not_retried_every_sentence(tmp_path, synths, caplog) -> None:
+    synth, fallback = make(tmp_path, "bad_ready", startup_timeout_s=10)
+    synths.append(synth)
+    synth.synthesize("uno")
+    assert synth.wait_started(10)
+    synth.synthesize("due")
+    time.sleep(0.3)
+    assert fallback.texts == ["uno", "due"] and synth._proc is None
+    assert synth._restart_at == float("inf") and not synth.starting  # no new attempt
+    assert "Worker Voice su richiesta non partito" in caplog.text  # and the reason is logged
+
+
+def test_close_if_idle_waits_idle_s_from_the_last_audio(tmp_path, synths) -> None:
+    synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.start()
+    synth._active_at -= 61  # idle since ready: only the audio below makes it "just spoke"
+    synth.synthesize("Ciao.")
+    assert not synth.close_if_idle(60)  # it just spoke
+    synth._active_at -= 61
+    assert synth.close_if_idle(60)
+    assert not synth.alive()
+
+
+def test_close_if_idle_counts_from_ready_when_jack_never_spoke(tmp_path, synths) -> None:
+    synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth._active_at -= 10**6  # only the update at ready makes it recent
+    synth.start()
+    assert not synth.close_if_idle(60)  # ready just now: the count starts here
+
+
+def test_close_if_idle_never_closes_a_loading_worker_and_zero_means_never(tmp_path, synths) -> None:
+    synth, _ = make(tmp_path, "slow_start", startup_timeout_s=60)
+    synths.append(synth)
+    started_in_background(synth)
+    assert not synth.close_if_idle(0.001)
+    ok, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(ok)
+    ok.start()
+    ok._active_at -= 10**6
+    assert not ok.close_if_idle(0)
+
+
+def test_after_an_idle_close_the_next_need_loads_on_demand_and_is_not_killed(
+    tmp_path, synths
+) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.start()
+    synth._active_at -= 61
+    assert synth.close_if_idle(60)
+    synth.begin_reply()
+    synth.synthesize("uno")  # right after the close: on demand again, reply in the fallback
+    synth.synthesize("due")
+    assert fallback.texts == ["uno", "due"]
+    assert wait_alive(synth)
+    time.sleep(3.5)  # longer than close()'s wait: the old close must not kill the new worker
+    assert synth.alive()
