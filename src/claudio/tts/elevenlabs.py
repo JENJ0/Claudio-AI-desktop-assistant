@@ -51,11 +51,13 @@ class ElevenLabsSynth:
         notify: Callable[[str], None] | None = None,
         cache: TakeCache | None = None,
         fixed: frozenset[str] = frozenset(),
+        fallback_idle_s: float = 0.0,
     ) -> None:
         self._key = key
         self._voice_id = voice_id
         self._model = model
         self.fallback = fallback
+        self.fallback_idle_s = fallback_idle_s  # > 0: an online success may close an idle fallback
         self._settings = self._voice_settings(stability, similarity)
         self._guard = LevelGuard(SAMPLE_RATE, target=lufs) if lufs != 0 else None
         # One client for the whole life of the synth keeps the TLS connection warm.
@@ -80,6 +82,7 @@ class ElevenLabsSynth:
         self.cache = cache  # recordings of the fixed pieces, spoken only by this voice
         self.fixed = fixed  # the pieces (stripped) worth keeping
         self._down = False  # a request failed before audio: no cache until one gets a 200
+        self._complete = False  # the last online sentence came through whole
         self._out_logged = False  # one "credits finished" line per period, not per sentence
 
     @staticmethod
@@ -155,11 +158,26 @@ class ElevenLabsSynth:
                 yield from self._play_saved(text, saved, generation)
                 return
             failure = yield from self._online(text, generation, keep=fixed)
-            if failure is None or self._is_cancelled(generation):
+            if failure is None:
+                if self._complete and not self._is_cancelled(generation):
+                    self._release_fallback()  # only a whole sentence proves the network works
+                return
+            if self._is_cancelled(generation):
                 return
             self._fallback_reply = True
             log.warning("ElevenLabs non risponde (%s): uso la voce di ripiego", failure)
         yield from self._fallback_chunks(text, generation)
+
+    def _release_fallback(self) -> None:
+        """After an online success the network works: let an idle fallback (Voice's worker, with
+        its GPU memory) close. A failure here only reaches the log, never the voice."""
+        close = getattr(self.fallback, "close_if_idle", None)
+        if self.fallback_idle_s <= 0 or close is None:
+            return
+        try:
+            close(self.fallback_idle_s)
+        except Exception as exc:
+            log.warning("Chiusura della voce di riserva non riuscita (%s)", exc)
 
     # -- credits ----------------------------------------------------------------------------
 
@@ -269,6 +287,7 @@ class ElevenLabsSynth:
         piece) the request has no previous_text and a complete one is saved in the cache."""
         self.last_cost = None
         self.last_first_ms = None
+        self._complete = False
         if self._guard is not None:
             self._guard.begin()
         started = time.perf_counter()
@@ -340,6 +359,7 @@ class ElevenLabsSynth:
         if self._is_cancelled(generation):
             return None
         self._previous_text = text
+        self._complete = True  # not cut, not cancelled: the network works
         if keep and self.cache is not None and kept:  # only here: complete, not cut, not cancelled
             self.cache.save(text, np.concatenate(kept), SAMPLE_RATE)
         log.info(

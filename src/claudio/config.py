@@ -179,6 +179,11 @@ class TtsSettings(BaseModel):
     # game holding the card) replies do not wait for Voice: the fallback voice speaks until
     # he is ready. 0 = never check.
     jack_min_free_vram_mb: int = Field(6000, ge=0)
+    # Voice's worker loads on first need instead of at start, and ElevenLabs closes it after
+    # this many seconds without audio once the online voice works (0 = never close). The real
+    # values are in claudio.toml; here both are off.
+    jack_on_demand: bool = False
+    jack_idle_close_s: float = Field(0.0, ge=0)
     # Voice's pace: < 1 slower (0.9 = 10% slower, the user 23/10); the pitch stays the same. With
     # RVC the audio is resampled before it and RVC raises the pitch back; without RVC
     # ("none") a time stretch (WSOLA) changes the pace only.

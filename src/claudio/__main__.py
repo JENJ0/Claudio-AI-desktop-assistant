@@ -401,6 +401,7 @@ def make_elevenlabs(settings: Settings, fallback: Any) -> ElevenLabsSynth | None
         credits=credits,
         cache=cache,
         fixed=fixed_pieces(settings),
+        fallback_idle_s=tts.jack_idle_close_s if tts.jack_on_demand else 0.0,
     )
 
 

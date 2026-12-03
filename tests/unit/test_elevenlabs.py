@@ -443,6 +443,7 @@ def test_make_elevenlabs_forwards_the_settings(monkeypatch, tmp_path) -> None:
             "eleven_similarity": 0.6,
             "eleven_timeout_s": 2.5,
             "jack_lufs": -20,
+            "jack_on_demand": False,
         }
     )
     settings: Settings = base.model_copy(update={"tts": tts})
@@ -459,6 +460,7 @@ def test_make_elevenlabs_forwards_the_settings(monkeypatch, tmp_path) -> None:
                 "credits": calls[0][1]["credits"],
                 "cache": calls[0][1]["cache"],
                 "fixed": calls[0][1]["fixed"],
+                "fallback_idle_s": 0.0,
             },
         )
     ]
@@ -1134,3 +1136,62 @@ def test_a_cut_or_cancelled_request_does_not_mark_the_voice_down(tmp_path) -> No
     requests = len(switch.server.requests)
     assert play(synth, FIXED).tolist() == [1, 2]
     assert len(switch.server.requests) == requests
+
+
+class IdleFallback(FakeFallback):
+    def __init__(self) -> None:
+        super().__init__()
+        self.idle_calls: list[float] = []
+
+    def close_if_idle(self, idle_s: float) -> bool:
+        self.idle_calls.append(idle_s)
+        return False
+
+
+def test_an_online_success_lets_the_idle_fallback_close() -> None:
+    fallback = IdleFallback()
+    play(make(audio(samples(1, 2)), fallback, fallback_idle_s=600))
+    assert fallback.idle_calls == [600]
+
+
+def test_a_failure_or_zero_never_closes_the_fallback() -> None:
+    fallback = IdleFallback()
+    play(make(failing("connect"), fallback, fallback_idle_s=600))
+    assert fallback.idle_calls == []
+    play(make(audio(samples(1, 2)), fallback))  # default 0: never
+    assert fallback.idle_calls == []
+
+
+def test_a_fallback_that_fails_to_close_never_stops_the_voice() -> None:
+    class Broken(FakeFallback):
+        def close_if_idle(self, idle_s: float) -> bool:
+            raise RuntimeError("boom")
+
+    assert len(play(make(audio(samples(1, 2)), Broken(), fallback_idle_s=600))) > 0
+
+
+def test_make_elevenlabs_passes_the_idle_close_only_when_on_demand(monkeypatch, tmp_path) -> None:
+    from claudio import __main__ as entry
+    from claudio.tts import elevenlabs as module
+
+    seen: list[float] = []
+
+    class Recorder:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            seen.append(kwargs["fallback_idle_s"])
+
+    monkeypatch.setattr(module, "ElevenLabsSynth", Recorder)
+    base = _settings(tmp_path)
+    for on_demand in (True, False):
+        tts = base.tts.model_copy(update={"jack_on_demand": on_demand, "jack_idle_close_s": 600})
+        entry.make_elevenlabs(base.model_copy(update={"tts": tts}), FakeFallback())
+    assert seen == [600, 0.0]
+
+
+def test_a_sentence_cut_by_the_network_does_not_close_the_fallback(tmp_path) -> None:
+    switch, _, synth = cached_and_switch(tmp_path)
+    fallback = IdleFallback()
+    synth.fallback, synth.fallback_idle_s = fallback, 600
+    switch.mode = "cut"
+    play(synth, "Una frase di Claude.")  # cut after audio: the first sign the network gives way
+    assert fallback.idle_calls == []

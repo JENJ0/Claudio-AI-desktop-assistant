@@ -313,3 +313,12 @@ def test_the_shipped_free_wake_voice_rule_is_off() -> None:
 
     assert load_settings(DEFAULT_CONFIG).wakeword.free_min_voice_ms == 0
     assert WakeWordSettings().free_min_voice_ms == 0
+
+
+def test_jack_on_demand_settings_default_off_and_reject_negative() -> None:
+    from claudio.config import TtsSettings
+
+    tts = TtsSettings()
+    assert tts.jack_on_demand is False and tts.jack_idle_close_s == 0.0
+    with pytest.raises(ValidationError):
+        TtsSettings(jack_idle_close_s=-1)
