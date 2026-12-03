@@ -384,7 +384,10 @@ class JackSynth:
                 log.warning("Voice non ha risposto (%s): uso la voce di ripiego", exc)
                 self.close()
         if not self.alive():
-            self._schedule_restart() if self._wanted else self._start_on_demand()
+            if self._wanted:
+                self._schedule_restart()
+            else:
+                self._start_on_demand()
         if spoken:  # cut in the middle: a second voice would repeat what was already said
             return
         audio = self.fallback.synthesize(text)
@@ -680,6 +683,11 @@ class JackSynth:
             return
         if self.can_start is not None and not self.can_start():
             self._restart_at = time.monotonic() + RESTART_COOLDOWN_S
+            log.info(
+                "Scheda video piena: Voice non si carica ora, riprovo tra %d s; "
+                "parla la voce di riserva",
+                round(RESTART_COOLDOWN_S),
+            )
             return
         # This reply ends in the fallback voice even if the worker is ready within 50 ms.
         self._loading_reply = True

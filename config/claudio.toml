@@ -128,8 +128,8 @@ use_cuda = false           # Piper only
 # jack_sentence_timeout_s = 15
 # jack_first_wait_s = 30    # Claudio listens while Voice loads: replies wait for Voice until this long after his worker started (0 = fallback voice at once)
 # jack_min_free_vram_mb = 6000  # less free graphics memory at start (a game): replies do not wait for Voice, the fallback speaks until he is ready (0 = no check)
-jack_on_demand = true      # the user 03/12: Voice's worker loads on first need, not at start (it holds 6.132 MiB of VRAM, measured)
-jack_idle_close_s = 600    # ...and closes after this many seconds without audio while ElevenLabs works (0 = never)
+jack_on_demand = true      # the user 03/12: Voice's worker loads on first need, not at start (it holds 6132 MiB of VRAM, about 6 GB, measured)
+jack_idle_close_s = 600    # ...and closes at the first sentence ElevenLabs says whole after Voice has been silent this many seconds; no timer (0 = never)
 jack_speed = 1.0           # Voice's pace: < 1 slower; 1.0 = as generated (the user 28/10: no slowing)
 jack_group_chars = 170     # a reply's sentences said together (one voice), up to ~10 s; 0 = one by one
 jack_group_first_chars = 40  # the first piece starts as soon as Claude wrote this much; the rest of the reply follows in one piece

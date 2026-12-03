@@ -377,3 +377,49 @@ def test_text_mode_on_demand_returns_jack_without_starting_it(monkeypatch) -> No
     synth, name = entry._jack_over_base(_on_demand("elevenlabs", True), None)
     assert isinstance(synth, FakeJack) and synth.fallback == "base"
     assert not started and "Voice" in name
+
+
+# -- reviewer's extra tests (G12 final review) -------------------------------------------------
+
+
+@pytest.mark.parametrize(("problem", "started"), [(None, []), ("HTTP 401", [None])])
+async def test_run_assistant_loads_jack_at_start_only_when_the_online_voice_failed(
+    monkeypatch, tmp_path, problem, started
+) -> None:
+    from types import SimpleNamespace
+
+    from claudio import __main__ as entry
+
+    class Stop(Exception):
+        pass
+
+    calls: list[float | None] = []
+
+    class FakeJack:
+        fallback = None
+
+        def start_in_background(self, on_done, wait_s=None) -> None:
+            calls.append(wait_s)
+
+        def wait_started(self, timeout=None) -> bool:
+            return True
+
+    def stop() -> None:
+        raise Stop  # run_assistant goes no further than the player
+
+    def fake_load_all(given, parallel=True):
+        assert calls == []  # on demand: nothing started before the loaders
+        speaker = SimpleNamespace(synth=online(problem, False), player=SimpleNamespace(start=stop))
+        whisper = SimpleNamespace(vocabulary=None)
+        return {"whisper": whisper, "wake word": (None, None), "voce": speaker, "claude": None}
+
+    monkeypatch.setattr(entry, "make_jack", lambda settings, session=None: FakeJack())
+    monkeypatch.setattr(entry, "load_all", fake_load_all)
+    monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
+    monkeypatch.setattr(entry, "build_vocabulary", lambda settings: SimpleNamespace(text=""))
+    monkeypatch.setattr(entry, "read_gpu", lambda: None)
+    base = _on_demand("elevenlabs", True)
+    settings = base.model_copy(update={"startup": base.startup.model_copy(update={"tray": False})})
+    with pytest.raises(Stop):
+        await entry.run_assistant(settings, tmp_path)
+    assert calls == started

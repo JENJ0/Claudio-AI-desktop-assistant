@@ -75,9 +75,12 @@ def has_room(need_mb: int, read: Callable[[], GpuMemory | None] = read_gpu) -> b
 
 class GpuSampler:
     """The last reading of the card for the metrics rows. read_gpu() starts a process (~0.1 s,
-    up to TIMEOUT_S when the driver hangs): it never runs on the reply path. latest() returns
+    up to TIMEOUT_S when the driver hangs). The metrics never wait for it: latest() returns
     what is there at once, and when that is older than `max_age_s` starts one refresh in a
-    daemon thread (closing the program does not wait for it). The first row may get None."""
+    daemon thread (closing the program does not wait for it). The first row may get None.
+    The sampler never runs on the reply path; JackSynth.can_start() does read the card there
+    before loading or restarting Voice's worker (after an ElevenLabs or Voice failure), at most
+    once per 30 s pause while the card is full."""
 
     def __init__(
         self,

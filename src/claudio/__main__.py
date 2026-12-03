@@ -329,7 +329,8 @@ def make_jack(settings: Settings, session: Path | None = None) -> JackSynth:
         first_retries=tts.jack_first_retries,
     )
     need = tts.jack_min_free_vram_mb
-    if need:  # a worker that timed out on a full card is tried again once it has room
+    if need:  # loads on demand and restarts after a failure wait while the card has no room
+        # (the start at launch is not held back: replies just do not wait for it)
         jack.can_start = lambda: has_room(need)
     return jack
 
@@ -338,9 +339,9 @@ def build_synth(settings: Settings, jack: JackSynth | None = None) -> tuple[Any,
     """The configured voice; Piper if Kokoro cannot start, so Claudio always speaks.
     With engine "jack" that voice is the fallback of Voice's worker. With "elevenlabs" the
     online voice is on top, Voice (or the base voice) is its fallback, and it is probed at
-    build (a failed probe keeps it in the chain). `jack` is a worker
-    already starting in the background (run_assistant); without it one is started here and
-    waited for (--text)."""
+    build (a failed probe keeps it in the chain). `jack` is the worker made by run_assistant
+    (already starting in the background, or not started yet when it loads on demand); without
+    it one is made here: started and waited for (--text), or left unstarted on demand."""
     if not settings.tts.jack_in_chain:
         return build_base_synth(settings)
     synth, name = _jack_over_base(settings, jack)
@@ -352,7 +353,9 @@ def build_synth(settings: Settings, jack: JackSynth | None = None) -> tuple[Any,
 
 
 def _jack_over_base(settings: Settings, jack: JackSynth | None) -> tuple[Any, str]:
-    """Voice with the base voice as his fallback; the base voice alone if Voice does not start."""
+    """Voice with the base voice as his fallback; the base voice alone if Voice does not start.
+    On demand (engine "elevenlabs") a worker made here is returned unstarted: it loads at the
+    first need."""
     from claudio.tts.jack import WorkerError
 
     fallback, fallback_name = build_base_synth(settings)
@@ -893,9 +896,11 @@ async def run_assistant(
 
     models = settings.resolve(settings.models_dir)
     t0 = time.perf_counter()
-    # Voice's worker is a process of its own: it loads (8-30 s) while everything else does,
-    # and Claudio listens without waiting for it (a reply meanwhile waits jack_first_wait_s,
-    # or not at all when a game fills the graphics card).
+    # Voice's worker is a process of its own. With engine "jack" it starts here and loads
+    # (8-30 s) while everything else does; with ElevenLabs on demand it starts only below,
+    # after the probe, if the online voice fails. Either way Claudio listens without waiting
+    # for it (a reply meanwhile waits jack_first_wait_s from its start, or not at all when a
+    # game fills the card).
     jack = make_jack(settings, session) if settings.tts.jack_in_chain else None
     jack_error: list[Exception | None] = []
     on_demand = jack_on_demand(settings)

@@ -673,3 +673,74 @@ def test_after_an_idle_close_the_next_need_loads_on_demand_and_is_not_killed(
     assert wait_alive(synth)
     time.sleep(3.5)  # longer than close()'s wait: the old close must not kill the new worker
     assert synth.alive()
+
+
+# -- reviewer's extra tests (G12 final review) -------------------------------------------------
+
+
+def test_close_if_idle_without_a_live_worker_does_nothing(tmp_path, synths, caplog) -> None:
+    synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth._active_at -= 10**6
+    with caplog.at_level("INFO"):
+        assert not synth.close_if_idle(60)  # never started: the normal case with ElevenLabs
+    assert "Worker Voice chiuso" not in caplog.text
+
+
+def test_after_an_idle_close_a_reply_begun_in_the_fallback_ends_in_it(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.start()
+    synth._active_at -= 61
+    assert synth.close_if_idle(60)
+    synth.begin_reply()
+    synth.synthesize("uno")
+    assert wait_alive(synth)
+    synth.synthesize("due")  # Voice ready halfway: the reply keeps the fallback's voice
+    assert fallback.texts == ["uno", "due"]
+
+
+def test_on_demand_on_a_full_card_asks_the_card_once_per_cooldown(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    asked: list[int] = []
+    synth.can_start = lambda: asked.append(1) or False
+    synth.synthesize("uno")
+    synth.synthesize("due")
+    assert asked == [1] and fallback.texts == ["uno", "due"]
+
+
+def test_a_started_worker_that_dies_is_restarted_not_loaded_on_demand(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "die", startup_timeout_s=10, sentence_timeout_s=2)
+    synths.append(synth)
+    synth.start()
+    synth.synthesize("uno")  # engine "jack" as before G12: the restart path, not on demand
+    assert fallback.texts == ["uno"] and not synth._loading_reply
+
+
+def test_close_if_idle_takes_the_worker_at_once_and_stops_it_elsewhere(
+    tmp_path, synths, monkeypatch
+) -> None:
+    import claudio.tts.jack as jack_module
+
+    synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.start()
+    old = synth._proc
+    later: list[tuple] = []
+
+    class Deferred:  # the stop's thread, run by hand below
+        def __init__(self, target, args=(), **kwargs) -> None:
+            later.append((target, args))
+
+        def start(self) -> None:
+            pass
+
+    synth._active_at -= 61
+    monkeypatch.setattr(jack_module.threading, "Thread", Deferred)
+    assert synth.close_if_idle(60)
+    monkeypatch.undo()
+    assert synth._proc is None  # taken now: a worker started next is never the one stopped
+    ((target, args),) = later  # and stopped on another thread, not on the voice's
+    target(*args)
+    assert old is not None and old.poll() is not None
