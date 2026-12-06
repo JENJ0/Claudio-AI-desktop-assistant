@@ -23,7 +23,7 @@ from claudio.config import (
     load_settings,
 )
 from claudio.gpu import GpuMemory, GpuSampler, has_room, read_gpu
-from claudio.logging_setup import setup_logging
+from claudio.logging_setup import enable_crash_log, setup_logging
 from claudio.session_log import drop_old_lines
 
 if TYPE_CHECKING:
@@ -890,6 +890,7 @@ async def run_assistant(
     from claudio.router.actions import ActionContext
     from claudio.session_log import ConversationLog, purge_old_logs
     from claudio.stt.transcriber import WhisperTranscriber
+    from claudio.supervisor import close_marker
     from claudio.system import SystemControl
     from claudio.tray import start_tray
     from claudio.wakeword.detector import OpenWakeWordDetector
@@ -908,6 +909,8 @@ async def run_assistant(
         start_jack(jack, settings, jack_error) if jack is not None and not on_demand else False
     )
     system = SystemControl()
+    # Before the tray, which can close CLAUDIO while it loads: the supervisor must know.
+    system.subscribe(close_marker(settings.resolve(settings.logs_dir)))
     tray = start_tray(settings.startup.tray, system, chat_window)  # blue while loading
     tracker = build_tracker(settings)  # SQLite: opened on the thread that uses it
     loaded = load_all(
@@ -1174,6 +1177,7 @@ def main(argv: list[str] | None = None) -> int:
             log.warning("CLAUDIO è già acceso: questa copia si chiude")
             return EXIT_ALREADY_RUNNING
         session = start_session(settings.resolve(settings.logs_dir), settings.logging.keep_sessions)
+        enable_crash_log(logs_dir)
     log.info("CLAUDIO %s", __version__)
     if session is not None:
         log.info("Sessione salvata in %s", session)
@@ -1202,6 +1206,13 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if instance is not None:
             instance.release()
+            # Who is still running as Python ends: a native library busy in one of them is
+            # the first suspect of a crash at exit (logs/crash.log).
+            alive = [t for t in threading.enumerate() if t is not threading.main_thread()]
+            log.info(
+                "Uscita: thread ancora vivi: %s",
+                ", ".join(f"{t.name}{' (daemon)' if t.daemon else ''}" for t in alive) or "nessuno",
+            )
     return 0
 
 

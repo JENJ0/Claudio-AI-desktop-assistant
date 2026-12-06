@@ -81,6 +81,70 @@ def test_crashes_far_apart_are_always_restarted() -> None:
     assert runs.slept == [5.0] * 7
 
 
+STACK_BUFFER_OVERRUN = 0xC0000409  # abort() in a native library: how the exit crashed since 26/11
+
+
+def test_a_crash_after_a_requested_close_is_not_restarted(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ "Chiuditi", then the exit crashes: the user asked to close, so CLAUDIO stays closed."""
+    marker = tmp_path / supervisor.CLOSE_REQUESTED
+    runs = Runs([STACK_BUFFER_OVERRUN])
+
+    def asked_to_close(command: Sequence[str]) -> int:
+        marker.touch()
+        return runs.run(command)
+
+    with caplog.at_level(logging.WARNING):
+        code = supervise(
+            ["claudio"], run=asked_to_close, sleep=runs.sleep, clock=runs.clock, marker=marker
+        )
+    assert code == 0
+    assert runs.calls == 1
+    assert runs.slept == []
+    assert "chiusura chiesta" in caplog.text
+
+
+def test_a_marker_left_over_is_cleared_before_each_start(tmp_path: Path) -> None:
+    """A marker from a CLAUDIO started by hand must not stop the restart of a real crash."""
+    marker = tmp_path / supervisor.CLOSE_REQUESTED
+    marker.touch()
+    runs = Runs([STACK_BUFFER_OVERRUN, 0])
+    code = supervise(["claudio"], run=runs.run, sleep=runs.sleep, clock=runs.clock, marker=marker)
+    assert code == 0
+    assert runs.calls == 2
+    assert runs.slept == [5.0]
+
+
+def test_a_marker_that_cannot_be_cleared_never_stops_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An old marker held by another program (an antivirus): the crash is restarted anyway."""
+    marker = tmp_path / supervisor.CLOSE_REQUESTED
+    marker.touch()
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    runs = Runs([STACK_BUFFER_OVERRUN, 0])
+    code = supervise(["claudio"], run=runs.run, sleep=runs.sleep, clock=runs.clock, marker=marker)
+    assert code == 0
+    assert runs.calls == 2
+
+
+def test_only_a_shutdown_leaves_the_marker(tmp_path: Path) -> None:
+    from claudio.system import OFF, PAUSE, SHUTDOWN, SystemControl
+
+    system = SystemControl()
+    system.subscribe(supervisor.close_marker(tmp_path))
+    system.apply(PAUSE)
+    system.apply(OFF)
+    assert not (tmp_path / supervisor.CLOSE_REQUESTED).exists()
+    system.apply(SHUTDOWN)
+    assert (tmp_path / supervisor.CLOSE_REQUESTED).exists()
+
+
 def test_claudio_runs_with_the_same_python_and_arguments() -> None:
     assert child_command(["--config", "x.toml"]) == [
         sys.executable,
@@ -184,10 +248,17 @@ def test_main_passes_the_arguments_and_logs_apart(
     config = tmp_path / "c.toml"
     logs = tmp_path / "logs"
     config.write_text(f'logs_dir = "{logs.as_posix()}"\n', encoding="utf-8")
-    seen: list[Sequence[str]] = []
-    monkeypatch.setattr(supervisor, "supervise", lambda command: seen.append(command) or 0)
+    seen: list[tuple[Sequence[str], Path]] = []
+    monkeypatch.setattr(
+        supervisor, "supervise", lambda command, marker: seen.append((command, marker)) or 0
+    )
     assert supervisor.main(["--config", str(config)]) == 0
-    assert seen == [[sys.executable, "-m", "claudio", "--config", str(config)]]
+    assert seen == [
+        (
+            [sys.executable, "-m", "claudio", "--config", str(config)],
+            logs / supervisor.CLOSE_REQUESTED,  # where CLAUDIO's close_marker writes it
+        )
+    ]
     assert (logs / supervisor.LOG_FILE).exists()  # not claudio.log.jsonl: CLAUDIO rotates it
 
 
@@ -198,7 +269,7 @@ def test_main_with_a_broken_configuration_still_runs_claudio(
     config = tmp_path / "broken.toml"
     config.write_text("[stt]\nbeam_size = 0\n", encoding="utf-8")
     monkeypatch.setattr(supervisor, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(supervisor, "supervise", lambda command: 2)
+    monkeypatch.setattr(supervisor, "supervise", lambda command, marker: 2)
     assert supervisor.main(["--config", str(config)]) == 2
     assert (tmp_path / "logs" / supervisor.LOG_FILE).exists()
 
@@ -209,7 +280,7 @@ def test_ctrl_c_while_waiting_to_restart_ends_quietly(
     config = tmp_path / "c.toml"
     config.write_text(f'logs_dir = "{(tmp_path / "logs").as_posix()}"\n', encoding="utf-8")
 
-    def interrupted(command: Sequence[str]) -> int:
+    def interrupted(command: Sequence[str], marker: Path) -> int:
         raise KeyboardInterrupt  # Ctrl+C during the 5 s before a restart
 
     monkeypatch.setattr(supervisor, "supervise", interrupted)

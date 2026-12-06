@@ -1,0 +1,62 @@
+"""logs/crash.log: where pythonw (no console) leaves the Python stacks of a native abort."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from claudio.logging_setup import CRASH_LOG, enable_crash_log
+
+
+def test_an_abort_leaves_every_threads_stack_in_the_crash_log(tmp_path: Path) -> None:
+    """The real thing, in a child process: abort() (how the exit crashed since 26/11) is
+    written down with the stack of the thread that called it and of the others."""
+    script = textwrap.dedent(
+        f"""
+        import os, threading, time
+        from pathlib import Path
+        from claudio.logging_setup import enable_crash_log
+
+        enable_crash_log(Path({str(tmp_path)!r}))
+        threading.Thread(target=time.sleep, args=(60,), name="sleeper", daemon=True).start()
+        time.sleep(0.2)
+        os.abort()
+        """
+    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, timeout=60)
+    assert done.returncode != 0
+    text = (tmp_path / CRASH_LOG).read_text(encoding="utf-8", errors="replace")
+    assert "pid" in text.splitlines()[0]
+    assert "Fatal Python error: Aborted" in text
+    assert "Current thread" in text and "Thread 0x" in text  # all threads, not only the caller
+
+
+def armed(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """The handler is not really armed in these tests: pytest has its own."""
+    calls: list[bool] = []
+    monkeypatch.setattr("faulthandler.enable", lambda file, all_threads: calls.append(all_threads))
+    return calls
+
+
+def test_every_start_adds_a_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each run's line says when a dump below it happened."""
+    calls = armed(monkeypatch)
+    enable_crash_log(tmp_path)
+    enable_crash_log(tmp_path)
+    lines = (tmp_path / CRASH_LOG).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and all("pid" in line for line in lines)
+    assert calls == [True, True]
+
+
+def test_a_crash_log_that_cannot_be_opened_does_not_stop_claudio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = armed(monkeypatch)
+    not_a_folder = tmp_path / "file"
+    not_a_folder.write_text("")
+    enable_crash_log(not_a_folder)  # no exception: Claudio starts anyway, unarmed
+    assert calls == []

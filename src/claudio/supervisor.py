@@ -9,7 +9,12 @@ What CLAUDIO's exit code means here:
 - 2: configuration error: it would fail the same way until the file is fixed;
 - 3: another CLAUDIO is already running (single_instance.py);
 - anything else is a crash: CLAUDIO starts again after RESTART_DELAYS_S, at most that many
-  times within WINDOW_S, so a crash at every start (no microphone) does not loop forever.
+  times within WINDOW_S, so a crash at every start (no microphone) does not loop forever;
+  except after a close asked by voice or from the tray (CLOSE_REQUESTED in the log folder,
+  left by close_marker): since 26/11 the exit itself may crash (0xC0000409), and the user's
+  "chiuditi" brought CLAUDIO back (05/12, 06/12). Both find the log folder from the same
+  `--config`, `.env` and environment; a `logs_dir` changed while the supervisor runs splits
+  them until it restarts (then a close may be restarted, never a crash missed).
 
 The arguments are passed to CLAUDIO as they are (`--config other.toml`)."""
 
@@ -27,6 +32,7 @@ from pathlib import Path
 from claudio.config import PROJECT_ROOT, ConfigError, load_settings
 from claudio.logging_setup import setup_logging
 from claudio.single_instance import EXIT_ALREADY_RUNNING
+from claudio.system import SHUTDOWN
 
 log = logging.getLogger("claudio.supervisor")
 
@@ -37,6 +43,18 @@ WINDOW_S = 600.0  # a crash older than this is forgotten: one a day is always re
 LOG_FILE = "supervisor.log.jsonl"  # its own file: two processes rotating one fail on Windows
 WAIT_SLICE_S = 0.5  # how often the wait for CLAUDIO lets a Ctrl+C through
 CTRL_C_GRACE_S = 10.0  # after Ctrl+C, CLAUDIO gets this long to close before it is killed
+CLOSE_REQUESTED = "close_requested"  # in the log folder: CLAUDIO was asked to close
+
+
+def close_marker(logs: Path) -> Callable[[str], None]:
+    """For SystemControl.subscribe: on "chiuditi" or the tray's close, at once, so that a
+    crash anywhere after it still reads as a close the user asked for."""
+
+    def mark(what: str) -> None:
+        if what == SHUTDOWN:
+            (logs / CLOSE_REQUESTED).touch()
+
+    return mark
 
 
 def child_command(args: Sequence[str]) -> list[str]:
@@ -70,16 +88,31 @@ def supervise(
     clock: Callable[[], float] = time.monotonic,
     delays: Sequence[float] = RESTART_DELAYS_S,
     window_s: float = WINDOW_S,
+    marker: Path | None = None,
 ) -> int:
-    """Run `command` until it ends with one of FINAL_EXITS or crashes too often; returns
-    its last exit code."""
+    """Run `command` until it ends with one of FINAL_EXITS, after a close it was asked for
+    (`marker`, see close_marker), or crashes too often; returns its last exit code (0 after
+    an asked close)."""
     crashes: deque[float] = deque()
     while True:
+        trusted = marker is not None
+        if marker is not None:
+            try:
+                marker.unlink(missing_ok=True)  # left by a CLAUDIO started by hand
+            except OSError as exc:
+                # An old marker would hide a real crash: this run's is not read at all.
+                trusted = False
+                log.warning("Segno di chiusura non cancellabile, lo ignoro: %s", exc)
         started = clock()
         code = run(command)
         if code in FINAL_EXITS:
             log.info("CLAUDIO chiuso (codice %d): il supervisore si ferma", code)
             return code
+        if trusted and marker is not None and marker.exists():
+            log.warning(
+                "CLAUDIO uscito con il codice %d dopo una chiusura chiesta: non lo riavvio", code
+            )
+            return 0
         now = clock()
         while crashes and now - crashes[0] > window_s:
             crashes.popleft()
@@ -117,11 +150,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--config", type=Path)
     config = parser.parse_known_args(args)[0].config
-    setup_logging(logs_dir(config), file_name=LOG_FILE)
+    logs = logs_dir(config)
+    setup_logging(logs, file_name=LOG_FILE)
     command = child_command(args)
     log.info("Supervisore: avvio %s", " ".join(command))
     try:
-        return supervise(command)
+        return supervise(command, marker=logs / CLOSE_REQUESTED)
     except KeyboardInterrupt:  # Ctrl+C while waiting to start CLAUDIO again
         return 0
 

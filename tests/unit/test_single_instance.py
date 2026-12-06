@@ -143,6 +143,7 @@ def test_an_unexpected_error_reaches_the_log(
     config.write_text(f'logs_dir = "{logs.as_posix()}"\n', encoding="utf-8")
     monkeypatch.setattr(SingleInstance, "acquire", lambda self: True)
     monkeypatch.setattr(entry, "run_assistant", broken)
+    monkeypatch.setattr(entry, "enable_crash_log", lambda logs: None)  # pytest keeps its own
     assert entry.main(["--config", str(config)]) == 1
     text = (logs / "claudio.log.jsonl").read_text(encoding="utf-8")
     assert "si è fermato per un errore" in text
