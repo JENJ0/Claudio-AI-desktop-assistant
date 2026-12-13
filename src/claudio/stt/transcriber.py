@@ -344,7 +344,7 @@ class WhisperTranscriber:
         if text and is_hallucination(text):
             log.info("Seconda trascrizione scartata (allucinazione nota): %r", self._logged(text))
             text = ""
-        return SecondHearing(text, functools.partial(self._fit, encoded))
+        return SecondHearing(text, functools.partial(self._fit, in_ram(encoded)))
 
     def hear_name(self, audio: np.ndarray) -> SecondHearing:
         """The wake word's check: what transcribe(quick=True) says (the shipped prompt, a short
@@ -356,7 +356,7 @@ class WhisperTranscriber:
         window = self._window(audio)
         encoded = type(self._model).encode(self._model, window)
         text, _, _ = self._heard(audio, self.settings.initial_prompt, True, (window, encoded))
-        return SecondHearing(text, functools.partial(self._fit, encoded))
+        return SecondHearing(text, functools.partial(self._fit, in_ram(encoded)))
 
     def _window(self, audio: np.ndarray) -> np.ndarray:
         """The first 30 s of log-Mel as transcribe() encodes them (its last frame dropped,
@@ -414,6 +414,20 @@ class WhisperTranscriber:
 def audible(audio: np.ndarray) -> bool:
     """Louder than MIN_RMS: something to transcribe or to score."""
     return audio.size > 0 and float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) >= MIN_RMS
+
+
+def in_ram(encoded: Any) -> Any:
+    """The encoder output copied to the RAM when it is on the GPU (0.8 ms for 30 s of audio).
+    What a worker thread hands back must hold no GPU memory. Measured: with the model loaded
+    on another thread, GPU memory freed or GPU work done on the main thread (the asyncio loop)
+    crashes the exit with 0xC0000409 (tests/integration/test_exit_on_gpu.py). Likely why, from
+    the minidumps: CTranslate2 then makes thread_local CUDA objects for the main thread, which
+    Windows destroys inside ExitProcess after CUDA has shut down; their destructor throws."""
+    if getattr(encoded, "device", "cpu") != "cuda":
+        return encoded
+    import ctranslate2
+
+    return encoded.to_device(ctranslate2.Device.cpu)
 
 
 def host_logits(step: Any) -> np.ndarray:

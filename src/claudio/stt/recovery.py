@@ -52,7 +52,8 @@ NO_FIT = Fit(float("-inf"), float("-inf"))  # nothing to score (silence, an empt
 @dataclass(frozen=True)
 class SecondHearing:
     """What Whisper heard when told about the commands, and how likely it finds any text on
-    the same audio with no prompt (sharing the encoder pass of the transcription)."""
+    the same audio with no prompt (sharing the encoder pass of the transcription). Call `fit`
+    from a worker thread: GPU work on the main thread crashes the exit (stt.transcriber.in_ram)."""
 
     text: str
     fit: Callable[[Sequence[str]], list[Fit]]

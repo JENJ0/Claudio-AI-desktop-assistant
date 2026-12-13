@@ -396,6 +396,37 @@ def test_listen_again_on_silence_and_hallucinations(monkeypatch: pytest.MonkeyPa
     assert stt._model.encodes == 1  # silence is not even encoded
 
 
+class GpuOutput:
+    """An encoder output on the GPU: to_device() gives its copy in the RAM."""
+
+    device = "cuda"
+
+    def __init__(self) -> None:
+        self.host, self.copied_to = object(), []
+
+    def to_device(self, device):
+        self.copied_to.append(device)
+        return self.host
+
+
+@pytest.mark.parametrize("method", ["listen_again", "hear_name"])
+def test_the_scorer_handed_back_holds_no_gpu_memory(
+    method: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The asyncio loop drops what Whisper hands back on the main thread: GPU memory freed
+    there crashed the exit (0xC0000409, tests/integration/test_exit_on_gpu.py)."""
+    import ctranslate2
+
+    stt = forced_stt()
+    gpu = GpuOutput()
+    monkeypatch.setattr(ForcedModel, "encode", lambda self, features: gpu)
+    monkeypatch.setattr(stt, "_decode", lambda *args, **kwargs: ("chiudi la chat", []))
+    heard = getattr(stt, method)(SPEECH, *(["Claudio."] if method == "listen_again" else []))
+    heard.fit(["chiudi la chat"])
+    assert gpu.copied_to == [ctranslate2.Device.cpu]
+    assert stt._model.model.calls[-1][0] is gpu.host  # scored on the copy
+
+
 # --- the assistant ------------------------------------------------------------------------
 
 
