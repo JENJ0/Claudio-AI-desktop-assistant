@@ -18,7 +18,8 @@ MUTEX_NAME = "Local\\CLAUDIO-voice-assistant"
 ERROR_ACCESS_DENIED = 5
 ERROR_ALREADY_EXISTS = 183
 # The exit code of a CLAUDIO that found another one running: not a crash, never restarted.
-EXIT_ALREADY_RUNNING = 3
+# Not 3: that is how a native abort() ends the process while faulthandler is on.
+EXIT_ALREADY_RUNNING = ERROR_ALREADY_EXISTS
 
 
 @functools.cache

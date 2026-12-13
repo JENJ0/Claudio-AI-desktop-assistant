@@ -16,6 +16,9 @@ from claudio.single_instance import EXIT_ALREADY_RUNNING
 from claudio.supervisor import child_command, run_child, supervise
 
 ACCESS_VIOLATION = 0xC0000005  # how Windows reports a crash in C code (a CUDA driver...)
+# A native abort() while faulthandler is on: its handler dumps the stacks, then the C runtime
+# ends the process with _exit(3) (measured, 13/12).
+ABORT_UNDER_FAULTHANDLER = 3
 
 
 class Runs:
@@ -47,14 +50,15 @@ def go(runs: Runs) -> int:
 
 @pytest.mark.parametrize("code", [0, 2, EXIT_ALREADY_RUNNING])
 def test_a_clean_close_ends_the_supervisor(code: int) -> None:
-    """0: "chiuditi" or the tray menu; 2: configuration error; 3: another CLAUDIO."""
+    """0: "chiuditi" or the tray menu; 2: configuration error; EXIT_ALREADY_RUNNING: another
+    CLAUDIO."""
     runs = Runs([code])
     assert go(runs) == code
     assert runs.calls == 1
     assert runs.slept == []
 
 
-@pytest.mark.parametrize("crash", [1, ACCESS_VIOLATION])
+@pytest.mark.parametrize("crash", [1, ACCESS_VIOLATION, ABORT_UNDER_FAULTHANDLER])
 def test_a_crash_is_restarted(crash: int, caplog: pytest.LogCaptureFixture) -> None:
     runs = Runs([crash, 0])
     with caplog.at_level(logging.WARNING):
