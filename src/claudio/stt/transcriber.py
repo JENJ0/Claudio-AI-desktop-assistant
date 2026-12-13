@@ -8,9 +8,10 @@ import os
 import re
 import sys
 import time
+import traceback
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 import numpy as np
 
@@ -61,6 +62,26 @@ QUICK_NEW_TOKENS = 24  # the second chance listens to 2.5 s: "hey claudio che or
 CANDIDATES = 5  # the closed list: how many transcriptions Whisper proposes
 LOOP_RATIO = 2.4  # gzip ratio above which a text is a loop ("Ciao, ciao, ciao..."), as in Whisper
 FORCED_MAX_TOKENS = 64  # a short command is ~10 word pieces: longer texts are not scored
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def frees_on_error(method: Callable[P, R]) -> Callable[P, R]:
+    """An error's traceback keeps the locals of every frame it went through, the encoder output
+    and the logits on the GPU included, and asyncio.to_thread hands it to the loop: dropped on
+    the main thread, they crash the exit (in_ram). Cleared here, on Whisper's own thread; the
+    log still shows file, line and function."""
+
+    @functools.wraps(method)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return method(*args, **kwargs)
+        except BaseException as exc:
+            traceback.clear_frames(exc.__traceback__)
+            raise
+
+    return wrapper
 
 
 def register_cuda_dlls() -> None:
@@ -207,6 +228,7 @@ class WhisperTranscriber:
                 return encoded
         return type(self._model).encode(self._model, features)
 
+    @frees_on_error
     def transcribe(self, audio: np.ndarray, *, quick: bool = False) -> str:
         """`quick`: the wake word's second chance, or a phrase said over the reply. A short
         look (QUICK_NEW_TOKENS) that leaves alone what the next request is judged on (its
@@ -293,6 +315,7 @@ class WhisperTranscriber:
             self._encoded = None
         return " ".join(p for p in parts if p).strip(), kept
 
+    @frees_on_error
     def candidates(self, audio: np.ndarray, n: int = CANDIDATES) -> list[str]:
         """The `n` best transcriptions of one beam search, most likely first: the "closed
         list" picks the first that is a known command ("apri la calcolatrice" may be only the
@@ -329,6 +352,7 @@ class WhisperTranscriber:
                 texts.append(text)
         return texts
 
+    @frees_on_error
     def listen_again(self, audio: np.ndarray, prompt: str) -> SecondHearing:
         """One more transcription of `audio` with `prompt` in place of the usual one, and the
         scorer of any text on the same encoder pass (the command recovery, stt/recovery.py).
@@ -346,6 +370,7 @@ class WhisperTranscriber:
             text = ""
         return SecondHearing(text, functools.partial(self._fit, in_ram(encoded)))
 
+    @frees_on_error
     def hear_name(self, audio: np.ndarray) -> SecondHearing:
         """The wake word's check: what transcribe(quick=True) says (the shipped prompt, a short
         look, the request's own segments untouched) and the scorer of any text on the same
@@ -367,6 +392,7 @@ class WhisperTranscriber:
         features = extractor(audio)
         return pad_or_trim(features[:, : min(extractor.nb_max_frames, features.shape[-1] - 1)])
 
+    @frees_on_error
     def _fit(self, encoded: Any, texts: Sequence[str]) -> list[Fit]:
         """How likely Whisper finds each text on the encoded audio with no prompt."""
         from faster_whisper.tokenizer import Tokenizer

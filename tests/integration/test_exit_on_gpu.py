@@ -61,19 +61,80 @@ CHILD = textwrap.dedent(
 )
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="the crash is in Windows' ExitProcess")
-@pytest.mark.parametrize("method", ["hear_name", "listen_again"])
-def test_what_whisper_hands_back_can_be_dropped_on_the_main_thread(method: str) -> None:
+# An error after the GPU work: its traceback keeps every frame's locals, the encoder output
+# and the logits on the GPU included, and asyncio.to_thread hands it to the loop.
+CHILD_ERROR = textwrap.dedent(
+    """
+    import sys
+    import threading
+
+    import numpy as np
+
+    from claudio.config import load_settings
+    from claudio.stt import transcriber
+
+    settings = load_settings()
+    box = {}
+
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("Whisper failed after its GPU work")
+
+
+    def hear() -> None:
+        on_gpu = settings.stt.model_copy(update={"device": "cuda"})
+        stt = transcriber.WhisperTranscriber(
+            on_gpu, settings.resolve(settings.models_dir) / "whisper"
+        )
+        audio = (np.random.default_rng(1).standard_normal(32000) * 0.05).astype(np.float32)
+        box["stt"] = stt
+        try:
+            if sys.argv[1] == "after_encode":
+                stt._heard = broken  # hear_name() holds the encoder output in its frame
+                stt.hear_name(audio)
+            else:
+                transcriber.host_logits = broken  # _forced() holds the logits in its frame
+                stt.hear_name(audio).fit(["Claudio."])
+        except RuntimeError as exc:
+            box["error"] = exc
+
+
+    worker = threading.Thread(target=hear)
+    worker.start()
+    worker.join()
+    if "error" not in box:
+        sys.exit(1)
+    del box["error"]  # the loop logs it and drops it on the main thread
+    """
+)
+
+
+def run_child(script: str, case: str) -> subprocess.CompletedProcess[str]:
     import ctranslate2
 
     if not ctranslate2.get_cuda_device_count():
         pytest.skip("nessuna GPU CUDA")
     if not any(WHISPER_DIR.glob(f"models--*--faster-whisper-{SETTINGS.stt.model}")):
         pytest.skip(f"Whisper {SETTINGS.stt.model} non scaricato")
-    child = subprocess.run(
-        [sys.executable, "-c", CHILD, method], capture_output=True, text=True, timeout=300
+    return subprocess.run(
+        [sys.executable, "-c", script, case], capture_output=True, text=True, timeout=300
     )
+
+
+def assert_clean_exit(child: subprocess.CompletedProcess[str], case: str) -> None:
     assert child.returncode != STATUS_STACK_BUFFER_OVERRUN, (
-        f"{method}: crash all'uscita (0xC0000409), memoria GPU liberata sul thread principale"
+        f"{case}: crash all'uscita (0xC0000409), memoria GPU liberata sul thread principale"
     )
     assert child.returncode == 0, child.stderr[-1500:]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the crash is in Windows' ExitProcess")
+@pytest.mark.parametrize("method", ["hear_name", "listen_again"])
+def test_what_whisper_hands_back_can_be_dropped_on_the_main_thread(method: str) -> None:
+    assert_clean_exit(run_child(CHILD, method), method)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the crash is in Windows' ExitProcess")
+@pytest.mark.parametrize("case", ["after_encode", "in_fit"])
+def test_an_error_of_whisper_can_be_dropped_on_the_main_thread(case: str) -> None:
+    assert_clean_exit(run_child(CHILD_ERROR, case), case)

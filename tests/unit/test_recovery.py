@@ -427,6 +427,53 @@ def test_the_scorer_handed_back_holds_no_gpu_memory(
     assert stt._model.model.calls[-1][0] is gpu.host  # scored on the copy
 
 
+def broken(*args, **kwargs):
+    raise RuntimeError("CUDA failed with error out of memory")
+
+
+@pytest.mark.parametrize("where", ["hear_name", "listen_again", "fit"])
+def test_an_error_carries_no_gpu_memory_to_the_loop(
+    where: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error's traceback keeps the locals of every frame, the encoder output and the logits
+    on the GPU included, and asyncio.to_thread hands it to the loop (the main thread)."""
+    import traceback
+
+    from claudio.stt import transcriber
+
+    stt = forced_stt()
+    gpu = GpuOutput()
+    monkeypatch.setattr(ForcedModel, "encode", lambda self, features: gpu)
+    results: list[object] = []
+    generate = ForcedCt2.generate
+
+    def recorded(self, *args, **kwargs):
+        returned = generate(self, *args, **kwargs)
+        results.extend(returned)  # one result per prompt: what _forced() holds
+        return returned
+
+    monkeypatch.setattr(ForcedCt2, "generate", recorded)
+    if where == "hear_name":
+        monkeypatch.setattr(stt, "_heard", broken)
+    elif where == "listen_again":
+        monkeypatch.setattr(stt, "_decode", broken)
+    else:
+        monkeypatch.setattr(stt, "_decode", lambda *args, **kwargs: ("chiudi la chat", []))
+        monkeypatch.setattr(transcriber, "host_logits", broken)
+    with pytest.raises(RuntimeError) as caught:
+        if where == "fit":
+            stt.listen_again(SPEECH, "Claudio.").fit(["chiudi la chat"])
+        else:
+            getattr(stt, where)(SPEECH, *(["Claudio."] if where == "listen_again" else []))
+    assert caught.value.__traceback__ is not None
+    held = [  # the first frame is this test's own
+        value
+        for frame, _ in traceback.walk_tb(caught.value.__traceback__.tb_next)
+        for value in frame.f_locals.values()
+    ]
+    assert not any(value is gpu or any(value is r for r in results) for value in held)
+
+
 # --- the assistant ------------------------------------------------------------------------
 
 
