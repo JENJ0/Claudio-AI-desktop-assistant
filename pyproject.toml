@@ -23,7 +23,7 @@ dependencies = [
     # Imported directly (devices.py, audio/effects_windows.py): pinned at the locked version,
     # no known advisories (OSV, 16/11/2026).
     "comtypes==1.4.17; sys_platform == 'win32'",
-    "anthropic>=1.15,<2",  # Claude API (Phase 2): answers what the local router does not know
+    "anthropic>=2.23,<3",  # Claude API (Phase 2): answers what the local router does not know
     "httpx2==2.14.0",  # the SDK's transport: its errors come raw during a reply (brain/claude.py)
     "fastapi>=0.115",  # local server behind the chat window (later also the iPhone, Phase 6)
     "uvicorn>=0.32",
