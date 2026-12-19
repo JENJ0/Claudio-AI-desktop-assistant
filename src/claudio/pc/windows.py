@@ -24,6 +24,7 @@ from typing import Any
 
 from claudio.pc import privacy, terminal
 from claudio.pc.files import INDEX_KINDS, SHORTCUTS, Found, index_path, shortcuts
+from claudio.pc.privacy import Layer
 from claudio.pc.terminal import CommandResult
 from claudio.pc.tools import READ_CUT, App, Window
 
@@ -33,6 +34,7 @@ WM_CLOSE = 0x0010
 GW_OWNER = 4
 GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_TRANSPARENT = 0x00000020  # clicks pass through to the window below
 DWMWA_CLOAKED = 14
 PASTE_SETTLE_S = 0.3
 READ_MAX_NODES = 2000  # elements visited by read_window: next to the time cap, for a huge tree
@@ -181,11 +183,9 @@ class WindowsDesktop:
     # --- windows ------------------------------------------------------------------------
 
     def windows(self) -> list[Window]:
-        import psutil
         import win32gui
-        import win32process
 
-        active = win32gui.GetForegroundWindow()
+        active = _foreground()
         found: list[Window] = []
         seen: set[tuple[int, int]] = set()
 
@@ -193,21 +193,50 @@ class WindowsDesktop:
             if not _alt_tab_window(hwnd):
                 return True
             title = win32gui.GetWindowText(hwnd)
-            if not title:
-                return True
-            pid = 0
-            try:
-                _, pid = win32process.GetWindowThreadProcessId(hwnd)
-                name = psutil.Process(pid).name()
-            except Exception:
-                name = "?"
-            incognito = self._is_incognito(hwnd, pid, name, seen)
-            found.append(Window(hwnd, title, name, hwnd == active, incognito))
+            if title:
+                found.append(self._window_of(hwnd, title, active, seen))
             return True
 
         win32gui.EnumWindows(visit, None)
         self._not_incognito &= seen  # forget the windows that are gone
         return found  # front to back (Z order)
+
+    def layers(self) -> list[Layer]:
+        """Every visible top-level window with a rectangle on screen, front to back: owned
+        windows, tool windows and overlays too, since all of them can cover or hold a secret."""
+        import win32gui
+
+        active = _foreground()
+        found: list[Layer] = []
+        seen: set[tuple[int, int]] = set()
+
+        def visit(hwnd: int, _: Any) -> bool:
+            if not win32gui.IsWindowVisible(hwnd) or _cloaked(hwnd):
+                return True
+            box = _window_box(hwnd)
+            if box is None:
+                return True
+            window = self._window_of(hwnd, win32gui.GetWindowText(hwnd), active, seen)
+            see_through = bool(win32gui.GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT)
+            found.append(Layer(window, box, see_through))
+            return True
+
+        win32gui.EnumWindows(visit, None)
+        self._not_incognito &= seen
+        return found
+
+    def _window_of(self, hwnd: int, title: str, active: int, seen: set[tuple[int, int]]) -> Window:
+        import psutil
+        import win32process
+
+        pid = 0
+        try:
+            _, pid = win32process.GetWindowThreadProcessId(hwnd)
+            name = psutil.Process(pid).name()
+        except Exception:
+            name = "?"
+        incognito = self._is_incognito(hwnd, pid, name, seen)
+        return Window(hwnd, title, name, hwnd == active, incognito)
 
     def _is_incognito(self, hwnd: int, pid: int, process: str, seen: set[tuple[int, int]]) -> bool:
         if process.casefold() not in privacy.INCOGNITO_PROCESSES:
@@ -279,15 +308,14 @@ class WindowsDesktop:
 
     # --- screen and commands (v0.3.2) -----------------------------------------------------
 
-    def screenshot(self, window: Window | None) -> Any:
+    def screenshot(self, window: Window | None) -> Any | None:
         from PIL import ImageGrab
 
         if window is None:
             return ImageGrab.grab()  # the primary screen
         box = _window_box(window.handle)
-        if box is None:  # minimised or off screen: what the user sees is the screen
-            log.info("Finestra %r non visibile: screenshot dello schermo", window.title)
-            return ImageGrab.grab()
+        if box is None:  # minimised or off screen: never the whole screen in its place
+            return None
         return ImageGrab.grab(bbox=box, all_screens=True)
 
     def is_admin(self) -> bool:
@@ -341,14 +369,25 @@ def _alt_tab_window(hwnd: int) -> bool:
         return False
     if win32gui.GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW:
         return False
+    return not _cloaked(hwnd)
+
+
+def _cloaked(hwnd: int) -> bool:
+    """Hidden by DWM (a Store app in the background, a window on another virtual desktop)."""
     cloaked = ctypes.c_int(0)
     try:
         ctypes.windll.dwmapi.DwmGetWindowAttribute(
             hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
         )
     except Exception:
-        return True
-    return cloaked.value == 0
+        return False
+    return cloaked.value != 0
+
+
+def _foreground() -> int:
+    import win32gui
+
+    return int(win32gui.GetForegroundWindow())
 
 
 def _kept_formats() -> list[int]:

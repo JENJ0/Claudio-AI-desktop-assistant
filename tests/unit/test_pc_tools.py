@@ -34,6 +34,7 @@ from claudio.config import DEFAULT_CONFIG, ClaudeSettings, PcSettings, load_sett
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.pc.files import Found
 from claudio.pc.keys import parse_combos, to_send_keys
+from claudio.pc.privacy import Layer
 from claudio.pc.terminal import CommandResult
 from claudio.pc.tools import DEFINITIONS, LEVELS, App, PcTools, ToolCall, Window
 from claudio.resume import DrainedStream
@@ -86,6 +87,8 @@ class FakeDesktop:
         self.echo = True  # False: the typed text never shows up in the window
         self.focus_works = True  # False: the window stays behind
         self.opens_windows = True  # False: a launched app never shows a window
+        self.layer_script: list[list[Layer]] = []  # successive answers of layers(), first first
+        self.shot_none = False  # True: screenshot finds nothing to grab (a minimised window)
 
     def thread_init(self) -> None:
         self.done.append(("thread_init", None))
@@ -120,6 +123,11 @@ class FakeDesktop:
     def windows(self) -> list[Window]:
         return self.open_windows
 
+    def layers(self) -> list[Layer]:
+        if self.layer_script:
+            return self.layer_script.pop(0)
+        return [Layer(w, (0, 0, 2560, 1440)) for w in self.open_windows]
+
     def read_window(self, window: Window, max_chars: int, timeout_s: float) -> str:
         self.done.append(("read", window.title))
         return f"{self.text}\n{self.typed}" if self.typed else self.text
@@ -147,10 +155,12 @@ class FakeDesktop:
     admin = False
     result = CommandResult(0, "ok", 5)
 
-    def screenshot(self, window: Window | None) -> Any:
+    def screenshot(self, window: Window | None) -> Any | None:
         from PIL import Image
 
         self.done.append(("screenshot", window.title if window else None))
+        if self.shot_none:
+            return None
         return Image.new("RGBA", (2560, 1440), (10, 20, 30, 255))
 
     def is_admin(self) -> bool:

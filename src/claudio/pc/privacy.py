@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from itertools import islice
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # tools.py imports this module: the type alone is needed here
     from claudio.pc.tools import Window
@@ -19,6 +20,18 @@ INCOGNITO_MARK = "incognito)"
 INCOGNITO_TIMEOUT_S = 0.5
 INCOGNITO_NODES = 10  # the mark is in the first nodes; a normal window's 60 nodes cost 218 ms
 INCOGNITO_PROCESSES = frozenset({"chrome.exe"})
+
+# left, top, right, bottom in physical pixels, on the virtual screen
+Box = tuple[int, int, int, int]
+
+
+@dataclass(frozen=True)
+class Layer:
+    """A window on screen with the rectangle it covers; `click_through` for transparent overlays."""
+
+    window: Window
+    box: Box
+    click_through: bool = False
 
 
 def is_private(window: Window, words: Sequence[str]) -> bool:
@@ -50,3 +63,35 @@ def incognito_in(
     except Exception:
         return True
     return False
+
+
+def boxes_to_hide(
+    layers: Sequence[Layer], target: Window | None, private: Callable[[Window], bool]
+) -> list[Box]:
+    """`layers` run front to back. Whole screen (`target` None): the private windows. A window's
+    shot: everything in front of `target`, but a click-through overlay only when it is private.
+    shortcut: menus and dialogs of the same app above it are covered too, upgrade (owned windows
+    shown) if the user needs them."""
+    boxes: list[Box] = []
+    for layer in layers:
+        if target is not None and layer.window.handle == target.handle:
+            break
+        if private(layer.window) or (target is not None and not layer.click_through):
+            boxes.append(layer.box)
+    else:
+        return boxes if target is None else []  # target not on screen: nothing to cover
+    return boxes
+
+
+def black_out(image: Any, boxes: Sequence[Box], origin: tuple[int, int]) -> Any:
+    """A copy of the PIL `image` with black rectangles; `boxes` are in screen coordinates and
+    `origin` is the screen position of the image's top left corner. Clipped at the edges."""
+    from PIL import ImageDraw
+
+    result = image.copy()
+    draw = ImageDraw.Draw(result)
+    ox, oy = origin
+    for left, top, right, bottom in boxes:
+        # Pillow includes the end pixel of a rectangle: the box ends one pixel before `right`.
+        draw.rectangle((left - ox, top - oy, right - ox - 1, bottom - oy - 1), fill="black")
+    return result

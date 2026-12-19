@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,8 @@ import pytest
 
 from claudio.config import PcSettings
 from claudio.pc import privacy
-from claudio.pc.tools import PcTools, ToolCall, Window
+from claudio.pc.privacy import Box, Layer
+from claudio.pc.tools import HIDDEN_NOTE, MINIMISED_WHY, PcTools, ToolCall, Window
 from tests.unit.test_pc_tools import FakeDesktop, retitle
 
 
@@ -148,3 +150,127 @@ async def test_the_typed_into_check_hides_a_private_title(
     outcome = await tools.run(named)
     assert outcome.error and "Nothing was typed" in outcome.text
     assert not any(secret in outcome.text for secret in SECRETS)
+
+
+# --- screenshots: private windows and what covers the shot are painted black --------------------
+
+WORDS = PcSettings().private_windows
+NOTEPAD = Window(1, "Senza nome - Blocco note", "notepad.exe", active=True)
+CHROME = Window(2, "YouTube - Google Chrome", "chrome.exe")
+KEEPASS = Window(3, "Conti-banca.kdbx - KeePassXC", "keepassxc.exe")
+
+
+def private(window: Window) -> bool:
+    return privacy.is_private(window, WORDS)
+
+
+def test_whole_screen_hides_only_private_layers() -> None:
+    layers = [
+        Layer(NOTEPAD, (0, 0, 10, 10)),
+        Layer(KEEPASS, (20, 20, 30, 30)),
+        Layer(CHROME, (40, 40, 50, 50)),
+    ]
+    assert privacy.boxes_to_hide(layers, None, private) == [(20, 20, 30, 30)]
+
+
+def test_window_shot_hides_what_is_above_it_but_not_click_through_overlays() -> None:
+    glass = Window(9, "Overlay", "overlay.exe")
+    layers = [
+        Layer(glass, (0, 0, 99, 99), click_through=True),  # harmless overlay: not covered
+        Layer(replace(KEEPASS, handle=8), (1, 1, 2, 2), click_through=True),  # private: covered
+        Layer(CHROME, (3, 3, 4, 4)),  # in front of the target: covered
+        Layer(NOTEPAD, (0, 0, 100, 100)),
+    ]
+    assert privacy.boxes_to_hide(layers, NOTEPAD, private) == [(1, 1, 2, 2), (3, 3, 4, 4)]
+
+
+def test_nothing_below_the_target_is_hidden() -> None:
+    layers = [Layer(NOTEPAD, (0, 0, 100, 100)), Layer(KEEPASS, (5, 5, 50, 50))]
+    assert privacy.boxes_to_hide(layers, NOTEPAD, private) == []
+
+
+def test_black_out_moves_by_origin_and_clips() -> None:
+    from PIL import Image
+
+    white = Image.new("RGB", (100, 100), (255, 255, 255))
+    out = privacy.black_out(white, [(60, 60, 70, 70)], (50, 50))
+    assert out.getpixel((15, 15)) == (0, 0, 0) and out.getpixel((5, 5)) == (255, 255, 255)
+    assert privacy.black_out(white, [(-20, -20, 10, 10)], (0, 0)).getpixel((5, 5)) == (0, 0, 0)
+    assert white.getpixel((15, 15)) == (255, 255, 255)  # the original is untouched
+
+
+@pytest.fixture
+def spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[Box], tuple[int, int]]]:
+    calls: list[tuple[list[Box], tuple[int, int]]] = []
+
+    def black_out(image: Any, boxes: Any, origin: tuple[int, int]) -> Any:
+        calls.append((list(boxes), origin))
+        return image
+
+    monkeypatch.setattr(privacy, "black_out", black_out)
+    return calls
+
+
+async def test_whole_screen_masks_a_private_window_behind(
+    tools: PcTools, desk: FakeDesktop, spy: list[Any]
+) -> None:
+    out = await tools.run(call("look_at_screen", whole_screen=True))
+    assert not out.error and out.image is not None
+    assert spy == [([(0, 0, 2560, 1440)], (0, 0))]  # only KeePassXC's box
+    assert HIDDEN_NOTE in out.text and "KeePassXC" not in out.text
+
+
+async def test_a_shot_with_nothing_covered_carries_no_note(
+    tools: PcTools, desk: FakeDesktop, spy: list[Any]
+) -> None:
+    desk.open_windows = desk.open_windows[:2]
+    out = await tools.run(call("look_at_screen", whole_screen=True))
+    assert not out.error and HIDDEN_NOTE not in out.text
+
+
+async def test_whole_screen_with_a_private_window_in_front_is_masked_not_refused(
+    tools: PcTools, desk: FakeDesktop, spy: list[Any]
+) -> None:
+    desk.open_windows = [replace(KEEPASS, active=True), replace(NOTEPAD, active=False)]
+    out = await tools.run(call("look_at_screen", whole_screen=True))
+    assert not out.error and out.image is not None and spy
+
+
+async def test_window_shot_masks_what_covers_it(
+    tools: PcTools, desk: FakeDesktop, spy: list[Any]
+) -> None:
+    layers = [Layer(KEEPASS, (50, 50, 80, 80)), Layer(NOTEPAD, (10, 20, 300, 400))]
+    desk.layer_script = [layers, layers]
+    out = await tools.run(call("look_at_screen"))
+    assert not out.error and HIDDEN_NOTE in out.text
+    assert spy == [([(50, 50, 80, 80)], (10, 20))]
+
+
+async def test_a_minimised_window_is_refused(tools: PcTools, desk: FakeDesktop) -> None:
+    desk.layer_script = [[Layer(CHROME, (0, 0, 9, 9))]]  # the active notepad is not on screen
+    out = await tools.run(call("look_at_screen"))
+    assert out.error and out.text == MINIMISED_WHY.format(window=NOTEPAD.title)
+    assert not [d for d in desk.done if d[0] == "screenshot"]
+    desk.shot_none = True  # or the grab finds nothing
+    again = await tools.run(call("look_at_screen"))
+    assert again.error and again.text == out.text and again.image is None
+
+
+async def test_a_window_turning_private_during_the_shot_is_refused(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    secret = replace(NOTEPAD, title=".env - Blocco note")
+    desk.layer_script = [[Layer(NOTEPAD, (0, 0, 9, 9))], [Layer(secret, (0, 0, 9, 9))]]
+    out = await tools.run(call("look_at_screen"))
+    assert out.error and out.image is None and ".env" not in out.text
+
+
+async def test_a_private_window_appearing_during_the_shot_is_masked(
+    tools: PcTools, desk: FakeDesktop, spy: list[Any]
+) -> None:
+    desk.layer_script = [
+        [Layer(NOTEPAD, (0, 0, 2560, 1440))],
+        [Layer(KEEPASS, (7, 8, 90, 91)), Layer(NOTEPAD, (0, 0, 2560, 1440))],
+    ]
+    out = await tools.run(call("look_at_screen", whole_screen=True))
+    assert not out.error and spy == [([(7, 8, 90, 91)], (0, 0))]
