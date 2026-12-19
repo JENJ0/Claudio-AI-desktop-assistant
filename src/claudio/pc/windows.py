@@ -17,11 +17,12 @@ import os
 import subprocess
 import time
 from collections import deque
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from claudio.pc import terminal
+from claudio.pc import privacy, terminal
 from claudio.pc.files import INDEX_KINDS, SHORTCUTS, Found, index_path, shortcuts
 from claudio.pc.terminal import CommandResult
 from claudio.pc.tools import READ_CUT, App, Window
@@ -60,7 +61,26 @@ def _app_path(exe: str) -> Path | None:
     return None
 
 
+def _node_names(handle: int) -> Iterator[str]:
+    """Names of a window's UI Automation nodes, breadth-first from the window itself. Lazy:
+    the caller stops reading when it has seen enough."""
+    from pywinauto.uia_element_info import UIAElementInfo
+
+    queue: deque[Any] = deque([UIAElementInfo(handle_or_elem=handle)])
+    while queue:
+        info = queue.popleft()
+        yield info.name or ""
+        queue.extend(info.children())
+
+
 class WindowsDesktop:
+    def __init__(self) -> None:
+        # (handle, process id) of windows already found not incognito. Only the "no" is kept:
+        # a "yes" can be a slow or failed read, which must not stick to the window.
+        # shortcut: a handle reused by the same Chrome process between two lists keeps the old
+        # answer, upgrade if a live session shows it
+        self._not_incognito: set[tuple[int, int]] = set()
+
     def thread_init(self) -> None:
         try:
             import pythoncom
@@ -167,6 +187,7 @@ class WindowsDesktop:
 
         active = win32gui.GetForegroundWindow()
         found: list[Window] = []
+        seen: set[tuple[int, int]] = set()
 
         def visit(hwnd: int, _: Any) -> bool:
             if not _alt_tab_window(hwnd):
@@ -174,16 +195,31 @@ class WindowsDesktop:
             title = win32gui.GetWindowText(hwnd)
             if not title:
                 return True
+            pid = 0
             try:
                 _, pid = win32process.GetWindowThreadProcessId(hwnd)
                 name = psutil.Process(pid).name()
             except Exception:
                 name = "?"
-            found.append(Window(hwnd, title, name, hwnd == active))
+            incognito = self._is_incognito(hwnd, pid, name, seen)
+            found.append(Window(hwnd, title, name, hwnd == active, incognito))
             return True
 
         win32gui.EnumWindows(visit, None)
+        self._not_incognito &= seen  # forget the windows that are gone
         return found  # front to back (Z order)
+
+    def _is_incognito(self, hwnd: int, pid: int, process: str, seen: set[tuple[int, int]]) -> bool:
+        if process.casefold() not in privacy.INCOGNITO_PROCESSES:
+            return False
+        key = (hwnd, pid)
+        seen.add(key)
+        if key in self._not_incognito:
+            return False
+        incognito = privacy.incognito_in(_node_names(hwnd))
+        if not incognito:
+            self._not_incognito.add(key)
+        return incognito
 
     def read_window(self, window: Window, max_chars: int, timeout_s: float) -> str:
         from pywinauto.uia_element_info import UIAElementInfo

@@ -28,7 +28,7 @@ from rapidfuzz import fuzz, process
 
 from claudio.config import PcSettings
 from claudio.memory import tools as memory_tools
-from claudio.pc import files, keys, screen, terminal
+from claudio.pc import files, keys, privacy, screen, terminal
 from claudio.pc.files import Found, PathPolicy, PathRefused
 from claudio.pc.terminal import CommandRefused, CommandResult
 from claudio.router import command_tool
@@ -103,6 +103,7 @@ class Window:
     title: str
     process: str  # "chrome.exe"
     active: bool = False
+    incognito: bool = False  # a Chrome incognito window: private whatever its title says
 
 
 class Desktop(Protocol):
@@ -1065,8 +1066,7 @@ class PcTools:
             return window
 
     def _private(self, window: Window) -> bool:
-        title = f"{window.title} {window.process}".casefold()
-        return any(word.casefold() in title for word in self.settings.private_windows)
+        return privacy.is_private(window, self.settings.private_windows)
 
     def _read(self, query: str) -> str:
         window = self._find_window(query)
