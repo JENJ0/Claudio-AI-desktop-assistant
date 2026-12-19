@@ -71,6 +71,7 @@ def test_the_walk_is_bounded() -> None:
 def test_private_by_word_or_incognito() -> None:
     words = PcSettings().private_windows
     assert privacy.is_private(Window(1, "Conti-banca.kdbx - KeePassXC", "keepassxc.exe"), words)
+    assert privacy.is_private(Window(1, "Apri database", "keepassxc.exe"), words)  # its program
     assert privacy.is_private(
         Window(2, "YouTube - Google Chrome", "chrome.exe", incognito=True), words
     )
