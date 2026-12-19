@@ -1041,7 +1041,7 @@ async def test_a_resumed_story_cut_again_says_dicevo_once(make_scene) -> None:
 
 
 async def test_continua_over_another_answer_goes_back_to_the_story(make_scene) -> None:
-    """the user's rule B (13/11): the story waits for "continua" and Claude is answering something
+    """the user's rule of 13/11: the story waits for "continua" and Claude is answering something
     else: "continua" means the story, so the answer stops and the story goes on, for free."""
     scene = make_scene(
         text_reply(*STORY),
@@ -1059,7 +1059,7 @@ async def test_continua_over_another_answer_goes_back_to_the_story(make_scene) -
 
 
 async def test_continua_over_an_answer_still_written_drops_it_at_once(make_scene) -> None:
-    """Review of 13/11: rule B threw the answer away only after reading it to its end (up to
+    """Review of 13/11: that rule threw the answer away only after reading it to its end (up to
     5 s of wait and every word paid)."""
     answer = [f"Parigi, frase {n}. " for n in range(10)]
     scene = make_scene(
