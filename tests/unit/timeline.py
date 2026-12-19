@@ -1,4 +1,4 @@
-"""A scene for timeline tests (G0 task 11): the real Assistant, LocalResponder and ClaudeBrain
+"""A scene for timeline tests the real Assistant, LocalResponder and ClaudeBrain
 with fake models, and a clock that is the microphone's own frames (80 ms each).
 
 What happens depends on frames, not on time: the voice and Claude's wait last a number of

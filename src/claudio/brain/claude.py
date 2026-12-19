@@ -227,8 +227,8 @@ class ClaudeBrain:
     @property
     def question_waiting(self) -> tuple[str, int] | None:
         """The question that action waits on, as the reply said it with the sentences before
-        it ("Chiudo Chrome. Confermi?": an answer begun over the one right before counts, G5
-        D3), and its level. None: no action waits."""
+        it ("Chiudo Chrome. Confermi?": an answer begun over the one right before counts), and its
+        level. None: no action waits."""
         if not self.awaiting:
             return None
         assert self._action is not None
@@ -732,7 +732,7 @@ class ClaudeBrain:
     def _end_with(self, turn: _Turn, words: str, new_reply: bool = False) -> str:
         """Only Claudio's own commands ran, marked `last` by Claude, and nothing else in this
         request (no earlier round): their reply ends it, without a second call
-        whose only job was "Fatto, amico" (IT-1 5.3: +0.6-1 s and one more call).
+        whose only job was "Fatto, amico" (+0.6-1 s and one more call).
         Returns what to say ("" = nothing: the media keys are silent, as with the router);
         a `new_reply` (after "sì") starts without the space that joins it to the turn."""
         if not words:
@@ -1188,7 +1188,7 @@ class _Turn:
         self.done: list[str] = []  # tools that ran in this request, for the history note
         self.not_run: list[str] = []  # tools that never ran, for the history note
         # shortcut: one reason for the whole note, so a cut call that a later stop also names gets
-        # the stop's reason; upgrade to a reason per tool if G2's turn state keeps this note.
+        # the stop's reason; upgrade to a reason per tool if the turn state keeps this note.
         self.not_run_why = CUT_AT_LIMIT_WHY
         self.stopped = False  # a new request came over this reply: no call starts, no question
         self.heard: str | None = None  # what the voice started saying, once cut (None: not cut)

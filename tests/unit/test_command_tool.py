@@ -1,4 +1,4 @@
-"""IT-0: Claudio's own commands as a tool for Claude. "Claudio, ok, la chata" (26/10) reached
+"""Claudio's own commands as a tool for Claude. "Claudio, ok, la chata" (26/10) reached
 Claude, which could guess the chat window but had no tool to open it."""
 
 from __future__ import annotations
@@ -131,7 +131,7 @@ async def test_the_question_names_the_command(tool: CommandTool, tmp_path: Path)
 async def test_garbled_request_runs_the_command_and_says_its_reply(
     pricing: Pricing, tools: PcTools, rec: Recorder
 ) -> None:
-    """IT-1 5.3: the command's own reply, at once: no second call just to say "Fatto"."""
+    """The command's own reply, at once: no second call just to say "Fatto"."""
     client = ScriptedClient(([], "tool_use", [use(NAME, command="volume_up", last=True)]))
     b = acting_brain(pricing, client, tools)
     assert await ask(b, "Audio alsa il volu") == "Volume alzato."
@@ -673,7 +673,7 @@ def test_build_responder_wires_the_repeat_hook(tmp_path: Path) -> None:
     brain = responder.fallback.__self__  # type: ignore[union-attr]
     try:
         assert responder.fallback_repeats == brain.repeats_waiting
-        # G5 D2, T7: Claude's question as said, for an answer said over it (none waits yet).
+        # Claude's question as said, for an answer said over it (none waits yet).
         assert responder.fallback_question is not None
         assert responder.fallback_question() is None
     finally:
@@ -683,7 +683,7 @@ def test_build_responder_wires_the_repeat_hook(tmp_path: Path) -> None:
 async def test_claudes_question_waiting_is_the_one_it_said_with_its_level(
     pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
 ) -> None:
-    """G5 D2, T7: an answer said over Claude's question is told by the sentence that asks it
+    """An answer said over Claude's question is told by the sentence that asks it
     and judged at its level; once answered no question waits."""
     client = ScriptedClient(
         ([], "tool_use", [use("close_window", window="chrome")]),
@@ -706,7 +706,7 @@ async def test_claudes_question_waiting_is_the_one_it_said_with_its_level(
 async def test_claudes_question_waiting_holds_the_sentence_said_before_it(
     pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
 ) -> None:
-    """G5 D3, rule A: an answer begun over the sentence said right before «Confermi?» counts,
+    """Rule A: an answer begun over the sentence said right before «Confermi?» counts,
     so the question waiting holds that sentence too, as the router's question does."""
     close = use("close_window", window="chrome")
     client = ScriptedClient(

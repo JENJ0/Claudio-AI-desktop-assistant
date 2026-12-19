@@ -1,4 +1,5 @@
-"""How the G2 tasks interact (group review): a question armed after the tray's off or pause,
+"""How the interruption tasks interact (group review): a question armed after the tray's off or
+pause,
 rule 6 for the router's own question, and the name rule reading the wake audio too."""
 
 from __future__ import annotations

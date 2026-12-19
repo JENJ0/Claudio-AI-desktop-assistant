@@ -200,7 +200,8 @@ class TtsSettings(BaseModel):
     jack_group_chars: int = Field(170, ge=0, le=2000)
     # A piece takes only the text already written by Claude: the first one leaves once it
     # has this many characters (or the reply is over), the rest of the reply follows in one
-    # piece while it plays (the user 29/10: M1 up to 3.4 s waiting for 220 characters).
+    # piece while it plays (the user 29/10: end of speech to first sound up to 3.4 s waiting for 220
+    # characters).
     jack_group_first_chars: int = Field(40, ge=0, le=2000)
     # ...or once Claude's text has stopped for this long, shorter: Claude is running a tool
     # (30/10: "Ci guardo, amico." waited 2.1 s for three calls). 0 = always wait for
@@ -311,8 +312,10 @@ class ConversationSettings(BaseModel):
     # Only on these [microphone, output] pairs (part of each name, any case: the microphone in
     # use, the output the question came out of) the rule above holds: prova M measured the
     # question's echo with the headset's microphone, on the monitor and on the headset. On any
-    # other pair (the webcam with the monitor: D4, 23/11) a voice over the question, or in that
-    # deaf start, is left as before G5 D2 (Ruling 17: an echo never measured may be louder).
+    # other pair (the webcam with the monitor: measured on 23/11) a voice over the question, or in
+    # that
+    # deaf start, is left as before the answer over the question (Ruling 17: an echo never measured
+    # may be louder).
     # The microphone part is short: the app knows only its first 31 characters (microphone_key).
     answer_over_echo_pairs: list[tuple[str, str]] = Field(
         default_factory=lambda: [
@@ -650,7 +653,7 @@ class Settings(BaseSettings):
     pc: PcSettings = PcSettings()
     # The Claude API key, only from .env or the environment (never in the TOML, never logged).
     anthropic_api_key: SecretStr | None = Field(None, validation_alias="ANTHROPIC_API_KEY")
-    # The ElevenLabs key (the online voice, G11), same rules as the Claude key.
+    # The ElevenLabs key (the online voice), same rules as the Claude key.
     elevenlabs_api_key: SecretStr | None = Field(None, validation_alias="ELEVENLABS_API_KEY")
     chat: ChatSettings = ChatSettings()
     memory: MemorySettings = MemorySettings()

@@ -30,7 +30,7 @@ microphone_names = { "C270" = "alla webcam", "Wireless Stereo Headset" = "alle c
 [wakeword]
 name_fit_texts = ["Claudio.", "Ehi Claudio.", "Ehi, Claudio."]  # the forced score of the name (name_fit_min of each model): the best of these counts
 near_miss_floor = 0.15     # a score between this and the threshold is a missed wake word (logged)
-# 0.9 (the user, 30/11, W3; 0.45 -> 0.7 on 23/11): hey_claudio wakes unchecked only from here. With name_fit_score_min 0.6 below
+# 0.9 (the user, 30/11; 0.45 -> 0.7 on 23/11): hey_claudio wakes unchecked only from here. With name_fit_score_min 0.6 below
 # it stops 16 of 32 live false wakes (5 of the 9 empty beeps of 29/11) and 10 of 14 offline; no request of 161 changes (gate 39/0/2);
 # it keeps 220 of 226 true wakes offline and 46 of 46 live. An "Ehi Claudio" between 0.7 and 0.9 goes through the check: ~410 ms more before the beep (live median, p95 645).
 # Tried and dropped: the check on every wake (breaks 4 requests and the gate); free_min_voice_ms 300 (below); name_fit_min -2.70 (loses "Claudio, vai in pausa.").
@@ -40,8 +40,8 @@ unclear_min = 1.0          # 1 = off. A "claudio" this strong heard by Whisper a
                            # Off since the second chance has the prompt (30/10: 12 of 12 names heard; the one "Grazie." wake was a false one)
 off_threshold_boost = 0.1  # while off ("spegniti") every wake threshold is this much higher; Whisper must hear the name (or "accenditi")
 min_voice_ms = 96          # a second chance needs this much voice (Silero) before Whisper listens: clicks and the headset's gate are dropped for free
-# 26/11 (W2): this rule stopped the 2 empty beeps of hey_claudio (128 and 288 ms of voice; in the log history 19 false free wakes of 40, and 2 true ones of 11 sent to the check).
-# Off (the user, 30/11, W3): at 300 it breaks 2 requests and the replay gate and loses 13 true wakes of 226. The replay gate's clip "chiuditi" said in one breath (20261106-125735-924_ok.wav) breaks when it goes through the check (heard as "Claudio, chi ho diti?", sent to Claude).
+# 26/11: this rule stopped the 2 empty beeps of hey_claudio (128 and 288 ms of voice; in the log history 19 false free wakes of 40, and 2 true ones of 11 sent to the check).
+# Off (the user, 30/11): at 300 it breaks 2 requests and the replay gate and loses 13 true wakes of 226. The replay gate's clip "chiuditi" said in one breath (20261106-125735-924_ok.wav) breaks when it goes through the check (heard as "Claudio, chi ho diti?", sent to Claude).
 free_min_voice_ms = 0      # a free hey_claudio wake (from confirm_below) with less voice than this goes through Whisper's check like a weak one. 0 = off (300 was the tried value)
 verify = true              # drop a wake when Whisper did not hear the name at the start and no command matches ("Hey, ciao, come stai?")
 
@@ -58,11 +58,11 @@ name_fit_min = -2.2        # a name Whisper wrote as something else ("Grazie.") 
 name = "claudio"
 threshold = 0.25
 confirm = true
-# 26/11 (W2, the user): was -3.0; two empty forced wakes (-2.807, -2.800) now stay out, the best rejected
+# 26/11 (the user): was -3.0; two empty forced wakes (-2.807, -2.800) now stay out, the best rejected
 # was -3.274, the real names of W bis sit between -0.44 and -2.05; offline (samples/wake_check/checks3.csv,
 # "claudio" only) the bare name goes from 15 to 13 of 50, "Ehi Claudio" from 18 to 16.
 name_fit_min = -2.75       # the forced score of the name, as for hey_claudio ...
-name_fit_score_min = 0.6   # ... but only from this score of the model itself: "claudio" fires on noise (0.5 -> 0.6 on 30/11, W3, with confirm_below 0.9: figures above)
+name_fit_score_min = 0.6   # ... but only from this score of the model itself: "claudio" fires on noise (0.5 -> 0.6 on 30/11, with confirm_below 0.9: figures above)
 
 [vad]
 threshold = 0.4            # speech probability to count a window as speech (lower = more sensitive)
@@ -217,7 +217,7 @@ answer_over_echo_db = 10.0
 # microphone with the monitor and with the headset (part of each name, any case: the microphone
 # in use, the output the question came out of). On any other pair a voice over the question, or
 # in that deaf start, is left as before (Ruling 17): an echo never measured may be louder than
-# the floor. The webcam with the monitor is not measured (D4, 23/11: its echo -28/-32 dBFS
+# the floor. The webcam with the monitor is not measured (measured on 23/11: its echo -28/-32 dBFS
 # against -56 on M). The microphone part is short: the app knows only a microphone's first 31
 # characters ("Microfono (2- Wireless Stereo H", microphone_key).
 answer_over_echo_pairs = [
@@ -229,12 +229,12 @@ barge_in_min_speech_ms = 300  # voice this long before anything happens (a cough
 resume_s = 60.0            # a reply cut by a question goes on after the answer ("Dicevo: ..."); 0 = never
 resume_min_chars = 200     # ...only a long one (a story): never a short answer, a question or one to a phrase Whisper doubted
 duck_volume = 0.3          # the reply's volume while Whisper checks what was said
-# 26/11 (W2, the user): on the webcam with the monitor 0.15 (-16.5 dB instead of -10.5): the echo at
+# 26/11 (the user): on the webcam with the monitor 0.15 (-16.5 dB instead of -10.5): the echo at
 # full volume sits at -26 dBFS median (max -20 over 50 phrases) and the user's voice over the reply
 # between -11 and -21. Each [microphone part, output part, volume] as answer_over_echo_pairs;
 # duck_volume stays for every other pair.
 duck_volume_by_pair = [["C270", "Odyssey G80SD", 0.15]]
-# 30/11 (W3, the user): on this pair the reply's echo is always one phrase for the VAD and the level
+# 30/11 (the user): on this pair the reply's echo is always one phrase for the VAD and the level
 # learnt per reply lowered the reply on its own echo (17 times out of 18); echo measured -36...-18.5
 # dBFS (median -24.3, n = 21), the user's voice -11...-21; measure again if the monitor's volume
 # changes. Each [microphone part, output part, dBFS before the gain] as answer_over_echo_pairs;

@@ -233,7 +233,7 @@ def test_auto_opens_the_windows_microphone_without_probing(fake_sd, monkeypatch)
     assert sd.devices == [1]  # one stream only: nothing probed
 
 
-# -- input_device = "auto": a switch of microphone of its own (R1, R3) --
+# -- input_device = "auto": a switch of microphone of its own --
 
 HEADSET_NAME = "Microfono (Wireless Stereo Headset)"
 WEBCAM_NAME = "Microfono (Logi C270 HD WebCam)"
@@ -283,7 +283,8 @@ def switching(
 def test_a_mute_microphone_is_left_for_the_one_chosen_without_a_rescan(
     fake_sd, monkeypatch, caplog
 ) -> None:
-    """R1: the same device list (no re-scan: it can cost the player a sentence); the notice
+    """Switch notice: the same device list (no re-scan: it can cost the player a sentence); the
+    notice
     hook hears the whole name once the new stream is open."""
     sd, mic, chooser, told = switching(fake_sd, monkeypatch, TO_WEBCAM)
     with caplog.at_level(logging.INFO, logger=capture.__name__):
@@ -296,7 +297,8 @@ def test_a_mute_microphone_is_left_for_the_one_chosen_without_a_rescan(
 
 
 def test_away_from_windows_microphone_it_is_watched_for_going_back(fake_sd, monkeypatch) -> None:
-    """What R3 reads: the index frames() names as Windows' one is a watched microphone."""
+    """What the reopen case reads: the index frames() names as Windows' one is a watched
+    microphone."""
     _, mic, chooser, _ = switching(fake_sd, monkeypatch, TO_WEBCAM)
     monkeypatch.setattr(watch, "candidate_inputs", lambda: [1, 15, 20])
     monkeypatch.setattr(watch, "describe_device", lambda index, kind: f"Mic {index} (WASAPI)")
@@ -316,7 +318,7 @@ def test_away_from_windows_microphone_it_is_watched_for_going_back(fake_sd, monk
 
 
 def test_back_to_windows_microphone_is_a_switch_too(fake_sd, monkeypatch) -> None:
-    """R3: Windows' microphone opened again by Windows' name, told like a switch."""
+    """Windows' microphone opened again by Windows' name, told like a switch."""
     sd, mic, chooser, told = switching(fake_sd, monkeypatch, TO_WEBCAM, BACK)
     asyncio.run(take(4, mic))
     assert sd.devices == [1, 15, 1] and sd.rescans == 0
@@ -360,7 +362,8 @@ def test_a_chosen_microphone_that_fails_goes_back_to_windows_one(fake_sd, monkey
 def test_a_chosen_microphone_lost_in_use_is_told_going_back_to_windows_one(
     fake_sd, monkeypatch
 ) -> None:
-    """the user 17/11: the webcam R1 moved to is unplugged; back on Windows' microphone, said like
+    """the user 17/11: the webcam the switch moved to is unplugged; back on Windows' microphone, said
+    like
     a switch once that one opens, even after more failed tries (a 2 s test: no frame for 2 s)."""
     sd, mic, _, told = switching(fake_sd, monkeypatch, TO_WEBCAM)
     sd.values_of[15] = ()  # the webcam opens, then nothing comes
@@ -391,7 +394,8 @@ def test_windows_own_microphone_failing_is_not_told(fake_sd, monkeypatch) -> Non
 
 
 async def test_a_switch_is_said_and_following_windows_is_not(fake_sd, monkeypatch) -> None:
-    """Case 3 at the voice: "Passo alla webcam." for R1; the user's change in Windows, nothing."""
+    """Case 3 at the voice: "Passo alla webcam." for the switch; the user's change in Windows,
+    nothing."""
     from claudio.__main__ import announce_after, switch_notice
     from tests.unit.test_effects import NAMES, Announcer, ready_now
 
@@ -703,7 +707,7 @@ def test_a_lost_microphone_is_not_rescanned_while_claudio_speaks(fake_sd) -> Non
     mic.may_switch = lambda: False  # not idle either: only the voice holds a re-scan back
     mic.may_rescan = lambda: next(quiet, True)
     asyncio.run(take(3, mic))
-    assert sd.rescans == 1  # before D3: one per failure
+    assert sd.rescans == 1  # before the rescan fix: one per failure
 
 
 def test_a_microphone_lost_while_claudio_listens_is_rescanned_at_once(fake_sd) -> None:

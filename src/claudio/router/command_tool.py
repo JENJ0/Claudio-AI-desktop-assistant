@@ -9,7 +9,7 @@ own tools for opening apps, folders and windows; the time and date come with eac
 
 The command's reply is the router's. When Claude marks the call
 `last` (the command is the whole request), Claudio says that reply itself and Claude is not
-called again just to say "Fatto" (IT-1: 0.6-1 s and one call less). Unmarked, Claude gets
+called again just to say "Fatto" (0.6-1 s and one call less). Unmarked, Claude gets
 the reply as the result and goes on: a request with more in it ("abbassa il volume e dimmi
 che ore sono") is never cut short."""
 

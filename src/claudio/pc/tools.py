@@ -726,7 +726,7 @@ class PcTools:
             reply = self.commands.run(call.args)
         except command_tool.UnknownCommand as exc:
             raise ToolFailed(str(exc)) from exc
-        last = call.args.get("last") is True  # Claude has nothing to add (IT-1 5.3)
+        last = call.args.get("last") is True  # Claude has nothing to add
         return ToolOutcome(reply or "Done.", spoken=reply if last else None)
 
     def _memory_call(self, call: ToolCall) -> str:

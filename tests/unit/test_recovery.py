@@ -1,4 +1,4 @@
-"""IT-1 2.1: a short phrase no command understands gets Whisper's second opinion, local and
+"""A short phrase no command understands gets Whisper's second opinion, local and
 free ("Scaniti." for "spegniti", "Chi ce l'ha fatta?" for "chiudi la chat", 30/10): Whisper
 hears it again told about the commands, and the command it proposes is judged on the sound
 alone. Done at once, asked about, or left to go on as before."""
@@ -626,7 +626,7 @@ async def test_never_a_second_opinion(
 async def test_no_second_opinion_on_a_memory_request(
     fake_vad, vad_settings, matcher, tmp_path
 ) -> None:
-    """IT-1 merge: a memory request is understood by the router (memory/voice.py), not by
+    """A memory request is understood by the router (memory/voice.py), not by
     the command matcher: "dimenticalo" goes to the memory, never heard again as a command."""
     from claudio.memory.store import MemoryStore
     from claudio.memory.voice import MemoryVoice
@@ -694,7 +694,7 @@ async def test_the_answer_to_claudes_question_is_never_stopped_on_a_guess(
 
 
 async def test_the_helper_for_other_phrases(fake_vad, vad_settings, matcher) -> None:
-    # The phrase said over the reply, once put back together (IT-1 2.2), uses the same door.
+    # The phrase said over the reply, once put back together uses the same door.
     whisper = FakeWhisper("Chiudi la chat.", {"Chi ce l'ha fatta?": -12.0, "Chiudi la chat.": -4.0})
     assistant, _, _, _, _ = window(fake_vad, vad_settings, matcher, [], whisper)
     inter = Interaction(clock=assistant.clock)

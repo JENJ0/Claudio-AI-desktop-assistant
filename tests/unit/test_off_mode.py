@@ -314,7 +314,7 @@ async def test_a_prompt_sentence_heard_by_the_second_chance_alone_is_a_request(
 ) -> None:
     """The same late wake word, a near miss with Claudio on: the endpointer resumes with the
     second chance's audio and never judged its voice, so a sentence of Whisper's prompt there
-    is not taken for a copy of it (Task 3 of G5 A): the time is told."""
+    is not taken for a copy of it the time is told."""
     what_time = "Ehi Claudio, che ore sono?"
     rec = Recorder()
     speaker, stt = FakeSpeaker(), FakeStt([what_time])
@@ -1035,7 +1035,7 @@ async def test_the_turn_on_in_the_window_keeps_nothing_of_its_deaf_start(
 async def test_a_voice_heard_while_off_in_the_deaf_start_is_never_kept(
     fake_vad, vad_settings, matcher, tmp_path: Path, on_again: bool
 ) -> None:
-    """Caso 12 (G5 D2, T6): the tray switches Claudio off as the answer window opens, and on
+    """Caso 12: the tray switches Claudio off as the answer window opens, and on
     again (or not) before it listens. A voice in the deaf start, over the question's echo, was
     heard while off: it never reaches Whisper nor the .deaf.wav, and nothing is kept."""
     stt = HeardStt(["chiudi la finestra", f"sì, {WORD}"])
@@ -1075,7 +1075,7 @@ async def test_a_voice_heard_while_off_in_the_deaf_start_is_never_kept(
 async def test_a_phrase_begun_while_off_loses_what_was_heard_off_when_the_tray_turns_on(
     fake_vad, vad_settings, matcher, tmp_path: Path, request_text: str, options: dict
 ) -> None:
-    """C1 (G5 D2 final review): the tray switches Claudio off as the window opens; a voice in
+    """Final review: the tray switches Claudio off as the window opens; a voice in
     its deaf start goes on once it listens and starts a phrase while off; the tray turns Claudio
     on mid-phrase. Nothing heard while off reaches Whisper, the answer or a file: the rest of
     the voice, heard on, is a phrase of its own."""

@@ -721,7 +721,7 @@ async def test_a_request_over_the_reply_stops_it_and_is_answered(
     assert second["reply"] == "Oggi è domenica 18 ottobre 2026."  # the log keeps the answer
 
 
-# --- D3: the name alone while CLAUDIO already listens beeps and listens -------------------
+# --- the name alone while CLAUDIO already listens beeps and listens -------------------
 
 CHROME = [["cmd", "/c", "start", "", "chrome"]]
 
@@ -904,7 +904,7 @@ async def test_basta_does_not_resume(fake_vad, vad_settings, make_frames, matche
     assert not any(t.startswith("Dicevo") for t in speaker.spoken)
 
 
-# --- IT-1 5.4: no "Dicevo:" after a question, nor after the answer to a doubtful hearing --
+# --- no "Dicevo:" after a question, nor after the answer to a doubtful hearing --
 
 
 STORY = (  # no word like "giorno" or "oggi": "che giorno è oggi" would sound like its echo
@@ -1551,7 +1551,7 @@ def test_echo_settings_are_shipped() -> None:
 
 
 def test_the_shipped_duck_volumes() -> None:
-    """26/11 (W2): 0.3 for every pair, 0.15 on the webcam with the monitor; none in the code."""
+    """26/11: 0.3 for every pair, 0.15 on the webcam with the monitor; none in the code."""
     c = load_settings().conversation
     assert c.duck_volume == 0.3 and c.duck_volume_by_pair == [("C270", "Odyssey G80SD", 0.15)]
     assert ConversationSettings().duck_volume_by_pair == []
@@ -1573,7 +1573,7 @@ def test_a_duck_pair_is_checked(pairs: list[tuple[str, str, float]]) -> None:
 
 
 def test_the_shipped_echo_levels() -> None:
-    """30/11 (W3): -24 dBFS expected on the webcam with the monitor; none in the code."""
+    """30/11: -24 dBFS expected on the webcam with the monitor; none in the code."""
     from tests.unit.test_own_sound import MONITOR, WEBCAM_MIC
 
     assert load_settings().conversation.echo_level_by_pair == [("C270", "Odyssey G80SD", -24.0)]
@@ -1932,7 +1932,7 @@ async def test_only_a_phrase_over_the_reply_keeps_claudes_question_armed(
     assert (seen[0]["takeover"], seen[0]["cut"]) == (takeover, not takeover)
 
 
-# --- G5 D2, T7: an answer said over the question ------------------------------------------
+# --- an answer said over the question ------------------------------------------
 
 ASKED = ("Chiudo Blocco note.", "Confermi?")  # "chiudi la finestra" asks it in two pieces
 
@@ -2074,7 +2074,7 @@ async def test_the_confermo_of_21_20_12_still_going_when_the_question_ends_runs(
     when the question ended: judged as a phrase left over the reply, its words were taken for
     the question's echo and it was lost. Clearly over the echo, it now goes before the answer
     window's deaf start, its words are never checked against the echo, and it runs. The window
-    opens without its beep: the user is still talking (IT-1, the user's decision for T7)."""
+    opens without its beep: the user is still talking (the user's decision)."""
     stt = HeardStt(["chiudi la finestra", "Confermo."])
     assistant, speaker, rec, over = asking(fake_vad, vad_settings, matcher, stt, ["Confermo."])
     question = [*raw(ECHO_DBFS, 4), *raw(VOICE_DBFS, 6)]  # its START over it, not its end
@@ -2096,7 +2096,8 @@ async def test_on_an_output_never_measured_a_phrase_going_on_is_judged_as_before
     fake_vad, vad_settings, matcher
 ) -> None:
     """Ruling 17: the question came out of an output whose echo prova M never measured. The
-    «Confermo.» still going when it ended is judged as before G5 D2, by the check of a phrase
+    «Confermo.» still going when it ended is judged as before the answer over the question, by the
+    check of a phrase
     left over the reply: its words are the question's echo, it is left alone (and saved), the
     window opens with its beep and nothing runs."""
     stt = HeardStt(["chiudi la finestra", "Confermo."])
@@ -2125,7 +2126,8 @@ async def test_over_the_question_only_an_output_prova_m_measured_trusts_the_floo
 ) -> None:
     """Ruling 17, caso 11 on a loud output never measured: the echo of «Confermi?» comes back as
     loud as the user, written «Confermo.», over barge_in_min_dbfs. There it stays the question's
-    echo, as before G5 D2: no yes. On the monitor (its echo measured at -60 at most, never this
+    echo, as before the answer over the question: no yes. On the monitor (its echo measured at -60
+    at most, never this
     loud) the same frames stand for the user's answer."""
     stt = HeardStt(["chiudi la finestra", "Confermo."])
     assistant, speaker, rec, _ = asking(
@@ -2150,7 +2152,7 @@ LOUD_ECHO_DBFS = -36.0  # the question's echo at a volume over prova M's: over -
 async def test_a_phrase_left_alone_over_the_reply_raises_the_floor_over_the_question(
     fake_vad, vad_settings, matcher, caplog, output: str
 ) -> None:
-    """I2 (G5 D2 final review, the user's decision): on a measured output louder than in prova M,
+    """Final-review decision (the user): on a measured output louder than in prova M,
     the echo of «Chiudo Blocco note.» comes back over -42 and Whisper mangles it. Left alone,
     its level before the gain still raises the floor 10 dB over it; the echo of «Confermi?»,
     as loud and written «Confermo.», stays under the floor: the question's echo, no yes. Before,
@@ -2176,7 +2178,8 @@ async def test_a_phrase_left_alone_over_the_reply_raises_the_floor_over_the_ques
 async def test_a_phrase_left_alone_over_the_reply_raises_the_floor_of_the_deaf_start(
     fake_vad, vad_settings, matcher, output: str
 ) -> None:
-    """I2 for the deaf start kept (T6): the mangled echo of «Chiudo Blocco note.» over -42 raises
+    """The same decision for the deaf start kept: the mangled echo of «Chiudo Blocco note.» over
+    -42 raises
     the floor; the loud end of «Confermi?»'s echo in the answer window's deaf start stays under
     it, is not kept and never reaches Whisper (which would write it «Confermo.»): no yes."""
     stt = HeardStt(["chiudi la finestra"])
@@ -2203,7 +2206,8 @@ async def test_a_yes_or_no_said_over_the_question_answers_it_at_once(
     """With the headset (no echo: the floor is barge_in_min_dbfs) a «sì» said over «Confermi?»,
     and over before it ends, is judged while the question plays: no check of its words against
     the echo, no name needed; the question stops and the answer goes through the answer's own
-    filters. A «no» cancels the question there and then. Before T7 both were left alone."""
+    filters. A «no» cancels the question there and then. Before the answer over the question both
+    were left alone."""
     stt = HeardStt(["chiudi la finestra", said])
     assistant, speaker, rec, _ = asking(fake_vad, vad_settings, matcher, stt, [said])
     question = [*several(SILENCE, 4), *raw(VOICE_DBFS, 5), *several(SILENCE, 8)]
@@ -2216,7 +2220,7 @@ async def test_a_yes_or_no_said_over_the_question_answers_it_at_once(
 
     logged = f"Risposta sopra la domanda: {said!r} (-30 dBFS prima del guadagno, soglia -42)"
     assert logged in caplog.text
-    assert "frase prima" not in caplog.text  # T7, not rule A
+    assert "frase prima" not in caplog.text  # the answer over the question, not rule A
     assert assistant.history[1]["wake_word"] == BARGE_IN
     assert rec.closed == closed
     assert not assistant.responder.awaiting
@@ -2230,7 +2234,7 @@ async def test_a_yes_or_no_said_over_the_question_answers_it_at_once(
 async def test_a_yes_from_the_tv_over_the_question_on_the_headset_runs_nothing(
     fake_vad, vad_settings, matcher
 ) -> None:
-    """I1 (G5 D2 final review, Ruling 21): on the headset the question's echo is digital silence,
+    """Final-review ruling 21: on the headset the question's echo is digital silence,
     so the floor is barge_in_min_dbfs (-42), and in prova M the TV reached -41 p50 and -36 at
     most on its microphone. A «Sì.» from the TV at -40 before the gain, over «Confermi?», with
     the request at -28: nothing should run. The level cannot tell the TV from the user there, and
@@ -2257,7 +2261,7 @@ async def test_a_yes_from_the_tv_over_the_question_on_the_headset_runs_nothing(
 async def test_a_yes_said_over_the_sentence_before_the_question_answers_it(
     fake_vad, vad_settings, matcher, caplog
 ) -> None:
-    """Rule A (G5 D3, the user 20/11; caso 10 before): a «sì» begun over «Chiudo Blocco note.», the
+    """Rule A (the user 20/11; caso 10 before): a «sì» begun over «Chiudo Blocco note.», the
     sentence right before «Confermi?», answers the question as one begun over it: the question
     stops and the window closes. In the S bis both «Confermo.» began there and were lost."""
     stt = HeardStt(["chiudi la finestra", "Sì."])
@@ -2269,7 +2273,7 @@ async def test_a_yes_said_over_the_sentence_before_the_question_answers_it(
 
     assert len(over) == 1
     logged = "Risposta sopra la domanda: 'Sì.' (-30 dBFS prima del guadagno, soglia -42)"
-    assert f"{logged} (frase prima)" in caplog.text  # rule A, told apart from T7 in the log
+    assert f"{logged} (frase prima)" in caplog.text  # rule A, told apart in the log
     assert assistant.history[1]["wake_word"] == BARGE_IN  # the question was cut
     assert stt.heard == ["chiudi la finestra", "Sì."]
     assert rec.closed == [7]
@@ -2296,7 +2300,7 @@ CLAUDE_ASKED = ("Chiudo il Blocco note.", "Confermi?")  # Claude's own sentence,
 
 class ClaudeAsks:
     """Claude's question as the brain arms it: `said` is the reply that asks it, the sentence
-    before «Confermi?» included (question_waiting, G5 D3); the next phrase is its answer."""
+    before «Confermi?» included (question_waiting); the next phrase is its answer."""
 
     def __init__(self, said: str, level: int = 2) -> None:
         self.said, self.level = said, level
@@ -2350,7 +2354,8 @@ async def test_a_confermo_over_claudes_sentence_before_its_question_runs_it(
     """S bis 15:59:58: «Confermo.» began over the sentence Claude said right before «Confermi?»
     (level 2): left alone as caso 10, it also raised the floor over the user's own voice, and the
     «Confermo.» said again after the question was lost too. Rule A: it answers the question at
-    once; R1: though the cut came before «Confermi?» played, the question counts as heard (rule
+    once; early-answer mark: though the cut came before «Confermi?» played, the question counts as
+    heard (rule
     6 would have asked it again) and Claude runs the action."""
     # Here, not at the top: both modules import this one.
     from tests.unit import test_pc_tools as pc
@@ -2386,7 +2391,8 @@ async def test_a_confermo_over_claudes_sentence_before_its_question_runs_it(
 async def test_a_question_cut_over_its_sentence_before_by_no_answer_is_still_unheard(
     fake_vad, vad_settings, matcher, caplog
 ) -> None:
-    """R1 only for an answer rule A took: on an output never measured (Ruling 17) «Claudio,
+    """The early-answer mark only for an answer rule A took: on an output never measured (Ruling
+    17) «Claudio,
     sì.» over «Chiudo Blocco note.» is no answer over the question, it takes over by its name.
     The reply is cut before «Confermi?» played: the question was not heard and is said again
     (rule 6), nothing runs."""
@@ -2411,7 +2417,8 @@ async def test_a_question_cut_over_its_sentence_before_by_no_answer_is_still_unh
 async def test_an_answer_judged_after_the_question_ended_leaves_no_question_to_later_cuts(
     fake_vad, vad_settings, matcher
 ) -> None:
-    """R1's mark lives only in the request that took the answer. A «sì» said over «Chiudo Blocco
+    """The early-answer mark lives only in the request that took the answer. A «sì» said over
+    «Chiudo Blocco
     note.» whose check ends after the question played is judged at the handover, still as
     rule A: the question was heard whole and nothing is cut. Its mark must not reach the next
     request (it starts clean, whether it replies or is dropped) nor its reply's cut: else a
@@ -2875,7 +2882,8 @@ async def test_a_phrase_left_over_the_end_of_a_reply_is_saved_with_the_rejected_
 async def test_the_phrase_going_on_is_dropped_when_claudio_goes_off(
     fake_vad, vad_settings, matcher, tmp_path: Path, on_again: bool
 ) -> None:
-    """Caso 12 for T7: the tray switches Claudio off as the answer window opens (and on again
+    """Caso 12 for the answer over the question: the tray switches Claudio off as the answer window
+    opens (and on again
     before it listens). The «Confermo.» still going when the question ended answers nothing
     any more: it is not kept, never reaches Whisper, and nothing of it is saved."""
     stt = HeardStt(["chiudi la finestra", "Confermo."])

@@ -1,4 +1,4 @@
-"""Timeline tests (G0 task 11): what cannot be replayed from WAVs, with the real orchestrator,
+"""Timeline tests what cannot be replayed from WAVs, with the real orchestrator,
 fake models and the microphone's frames as the clock (see timeline.py).
 
 The checklist is LiveKit's tests/test_agent_session.py (no code taken from it). A test that is
@@ -891,7 +891,7 @@ async def test_typed_request_over_a_stale_stream_does_not_wake_it(make_scene, ho
     assert not scene.brain.awaiting and not typed_anything(desk)
 
 
-# --- "continua": the missing text said again, for free (G2 task 7) ------------------------
+# --- "continua": the missing text said again, for free ------------------------
 
 
 def api_calls(scene: Scene) -> int:
@@ -1232,7 +1232,7 @@ async def test_a_reply_cut_after_a_bridge_keeps_no_bridge_in_the_history(make_sc
 async def test_a_newer_cut_claude_reply_clears_the_older_rest(make_scene, chunk_wait: int) -> None:
     """Story A is whole when "basta" cuts it; story B is still being written when "basta" cuts
     it: "continua" is for B (Claude), never A's rest. With one sentence of B in, it is no story
-    yet by count, but it is still arriving: it counts as one (G2 ter)."""
+    yet by count, but it is still arriving: it counts as one."""
     scene = make_scene(
         text_reply(*STORY),
         text_reply(*STORY * 3),

@@ -12,9 +12,9 @@ Microphone ─► openWakeWord ("Hey Claudio", "Claudio") ─► beep
            └─► Silero VAD (end of speech) ─► faster-whisper (GPU) ─► local router or Claude ─► Voice's voice (Qwen3-TTS, sentences in groups; Kokoro if it fails)
 ```
 
-Status: **v0.4.1** (05/11/2026, IT-2 step 0: fixes, see the changelog). v0.4.0 (30/10/2026): Phases 1-3 (local commands, Claude, PC control) and the voice
+Status: **v0.4.1** (05/11/2026, fixes, see the changelog). v0.4.0 (30/10/2026): Phases 1-3 (local commands, Claude, PC control) and the voice
 commands to turn off ("spegniti"), turn on ("accenditi") and close ("chiuditi"); the
-reliability iteration IT-0 is closed. Since then (IT-1, branch `it-1`, being tested): long-term
+first reliability iteration is closed. Since then (second iteration, branch `it-1`, being tested): long-term
 memory (Phase 4), one CLAUDIO at a time, restarted after a crash, an icon in the system tray,
 misheard commands heard again, steadier listening, an even voice for Voice. Not there yet:
 conversation summaries (Phase 4) and automatic updates (Phase 5). The wake words are our own, trained on the owner's voice (see

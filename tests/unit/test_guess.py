@@ -1,4 +1,4 @@
-"""IT-0: a phrase about to be dropped that sounds like a command. Claude guesses which command
+"""A phrase about to be dropped that sounds like a command. Claude guesses which command
 the user asked ("Spenditi." in the conversation window, "Audio Bust." after a reply) and
 Claudio acts on it, asks "Hai detto: ...?" first, or drops it as before."""
 

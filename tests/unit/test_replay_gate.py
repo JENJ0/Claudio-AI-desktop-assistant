@@ -1,4 +1,4 @@
-"""The replay gate's harness (G0 task 9), with fakes and no models."""
+"""The replay gate's harness with fakes and no models."""
 
 from __future__ import annotations
 
@@ -251,7 +251,7 @@ def test_build_assistant_passes_the_settings(settings: Settings) -> None:
     assert assistant.clock is clock
 
 
-def test_build_barge_in_passes_the_w2_settings(
+def test_build_barge_in_passes_the_barge_in_settings(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The duck volumes per pair and the echo margin reach the listener (no Silero model)."""
@@ -617,7 +617,7 @@ def harness_settings(settings: Settings) -> Settings:
     )
 
 
-# --- the gate (G0 task 10): cassettes, manifest, scenes ---------------------------------------
+# --- the gate cassettes, manifest, scenes ---------------------------------------
 
 PARAMS: dict[str, Any] = {
     "model": "claude-haiku-5-5",
@@ -713,7 +713,7 @@ def test_known_bug_does_not_fail_and_a_fixed_one_does(settings: Settings, tmp_pa
         settings,
         tmp_path / "k",
         {"command": "open_firefox"},
-        known_bug="G2",
+        known_bug="turn-state",
         known_diff=("command",),
     )
     assert known.known and not known.failed and known.exit_code() == 0
@@ -721,7 +721,7 @@ def test_known_bug_does_not_fail_and_a_fixed_one_does(settings: Settings, tmp_pa
         settings,
         tmp_path / "f",
         {"command": "open_chrome"},
-        known_bug="G2",
+        known_bug="turn-state",
         known_diff=("command",),
     )
     assert fixed.fixed and not fixed.passed and fixed.exit_code() == 1
@@ -874,12 +874,12 @@ def test_manifest_rejects_what_it_does_not_know(tmp_path: Path) -> None:
         return rg.load_manifest(path)
 
     ok = (
-        '{"clip": "a.wav", "expect": {"route": "local"}, "known_bug": "G2", '
+        '{"clip": "a.wav", "expect": {"route": "local"}, "known_bug": "turn-state", '
         '"known_diff": ["route"], "why": "x"}'
     )
-    assert load(ok)[0].known_bug == "G2"
+    assert load(ok)[0].known_bug == "turn-state"
     for bad in (
-        '{"clip": "a.wav", "expect": {}, "knwon_bug": "G2"}',
+        '{"clip": "a.wav", "expect": {}, "knwon_bug": "turn-state"}',
         '{"clip": "a.wav", "expect": {"rout": "local"}}',
         '{"clip": "a.wav", "expect": {"args": ["open_app"]}}',
         '{"clip": "a.wav", "expect": {"woke": true}, "start": "off"}',  # not a field any more
@@ -1121,7 +1121,7 @@ def test_known_bug_only_absorbs_the_listed_difference(settings: Settings, tmp_pa
     bad_note = make_corpus(tmp_path / "e" / "corpus", "a.wav")
     (tmp_path / "e" / "corpus" / bad_note).with_suffix(".json").write_text("{x", encoding="utf-8")
     harness = gate_harness(settings, tmp_path / "e" / "w")
-    entry = rg.Entry(bad_note, {"route": "claude"}, known_bug="G2", known_diff=("route",))
+    entry = rg.Entry(bad_note, {"route": "claude"}, known_bug="turn-state", known_diff=("route",))
     errored = rg.run_gate([entry], harness, tmp_path / "e" / "corpus")
     assert errored.failed == [clip] and not errored.known and errored.exit_code() == 1
     # 2. a difference outside known_diff: the failure changed
@@ -1129,7 +1129,7 @@ def test_known_bug_only_absorbs_the_listed_difference(settings: Settings, tmp_pa
         settings,
         tmp_path / "c",
         {"command": "open_firefox", "route": "claude"},
-        known_bug="G2",
+        known_bug="turn-state",
         known_diff=("command",),
     )
     assert changed.failed == [clip] and "cambiato" in seen(changed, clip)
@@ -1138,7 +1138,7 @@ def test_known_bug_only_absorbs_the_listed_difference(settings: Settings, tmp_pa
         settings,
         tmp_path / "s",
         {"command": "open_firefox"},
-        known_bug="G2",
+        known_bug="turn-state",
         known_diff=("command",),
     )
     assert same.known == [clip] and same.exit_code() == 0
@@ -1147,9 +1147,9 @@ def test_known_bug_only_absorbs_the_listed_difference(settings: Settings, tmp_pa
 def test_known_diff_is_required_and_checked() -> None:
     expect = {"route": "local"}
     for kw in (
-        {"known_bug": "G2"},  # a bug with no list of what is wrong
-        {"known_bug": "G2", "known_diff": ()},
-        {"known_bug": "G2", "known_diff": ("nope",)},
+        {"known_bug": "turn-state"},  # a bug with no list of what is wrong
+        {"known_bug": "turn-state", "known_diff": ()},
+        {"known_bug": "turn-state", "known_diff": ("nope",)},
         {"known_diff": ("route",)},  # a list with no bug
     ):
         with pytest.raises(rg.ManifestError):
@@ -1521,7 +1521,9 @@ def test_a_tripped_tripwire_in_a_tool_can_never_pass(
     for n, entry in enumerate(
         [
             rg.Entry(clip, named),  # naming the error does not absorb a trip
-            rg.Entry(clip, {"tools": ["open_app"]}, known_bug="G9", known_diff=("tool_errors",)),
+            rg.Entry(
+                clip, {"tools": ["open_app"]}, known_bug="other-bug", known_diff=("tool_errors",)
+            ),
         ]
     ):
         real = claude_script(use("open_app", name="Chrome"))
@@ -1607,7 +1609,7 @@ def long_window_scene(tmp_path: Path, lead_s: float) -> tuple[Path, str, str]:
 def test_a_clip_that_holds_its_own_wait_is_heard_in_the_window(
     settings: Settings, tmp_path: Path
 ) -> None:
-    """F1: the WAV of a conversation clip already holds the silence of the window (5 s live).
+    """The WAV of a conversation clip already holds the silence of the window (5 s live).
     The gate added its own gap on top, the 6 s window closed, and the clip was not heard."""
     corpus, first, second = long_window_scene(tmp_path, 5.8)
     harness = gate_harness(settings, tmp_path / "w", ["apri chrome", "apri download"])

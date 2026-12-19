@@ -3,7 +3,7 @@ clips the first consonants ("Scaniti." for "Spegniti.", "Chi ce l'ha fatta?" for
 chat.": the user's test of 30/10), and the closed list cannot help when the right words are not in
 Whisper's beam. Here Whisper hears the phrase again with the commands as its prompt; the command
 it proposes is kept only when the sound alone, with no prompt, finds it about as likely as the
-first hearing or likelier. Local and free: ~0.2 s, only on those phrases (IT-1, 2.1).
+first hearing or likelier. Local and free: ~0.2 s, only on those phrases.
 
 The phrase the user says over Claudio's reply, once put back together, can go through the same
 recovery: Assistant._recover_command()."""

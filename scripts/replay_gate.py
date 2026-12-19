@@ -823,7 +823,7 @@ def clip_parts(
     # The block alignment repeats the clip's own tail (reversed): it adds neither a synthetic
     # hiss burst, which Whisper read as a word in the next scene (13 dB over true silence turned
     # "Sii porti." into "Sì Claudio."), nor zeros the WAV does not already have. The zeros some
-    # corpus WAVs end with are left to plan B (Whisper on recordings) or G10.
+    # corpus WAVs end with are left to plan B (Whisper on recordings) or a cloud comparison.
     align = np.resize(audio[::-1], -len(padded) % block)
     return np.concatenate((padded, align)), fire_at
 

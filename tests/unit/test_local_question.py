@@ -494,7 +494,7 @@ async def test_the_question_said_again_unheard_names_the_same_window(
     assert rec.closed == [7]
 
 
-# --- G5 A Task 2: the closed list never changes the verb ------------------------------------
+# --- the closed list never changes the verb ------------------------------------
 
 
 def test_a_correction_never_swaps_the_verb(matcher: CommandMatcher) -> None:

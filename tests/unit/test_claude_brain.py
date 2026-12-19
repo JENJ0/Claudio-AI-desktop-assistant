@@ -172,7 +172,7 @@ class TimedStream(FakeStream):
 async def test_each_call_logs_headers_first_word_and_end(
     pricing: Pricing, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """IT-1 5.2: first token, first word and end of every call, and the network alone (the
+    """First token, first word and end of every call, and the network alone (the
     warm-up's round trip, no model) for the request after it."""
     client = ScriptedClient()
     b = brain(pricing, client)
@@ -1491,7 +1491,7 @@ async def test_the_cut_marker_still_follows_a_note_at_the_token_limit(pricing: P
     assert chunks[2:] == [CLOSING]
 
 
-# --- G1: stream_end flags a promise without a call ---
+# --- stream_end flags a promise without a call ---
 
 
 def _final(reason: str, *blocks: str) -> SimpleNamespace:
@@ -1514,7 +1514,7 @@ def test_stream_end_promised_only_with_tools_offered_and_no_call() -> None:
     )
 
 
-# --- the history holds what the user heard (IT-2 step 0b, G2 task 6) ---------------------
+# --- the history holds what the user heard ---------------------
 
 STORY_CHUNKS = ["Prima frase. ", "Seconda frase. ", "Terza frase."]
 
@@ -1617,7 +1617,7 @@ async def test_a_cut_guess_question_leaves_claudes_history_alone(
     assert list(b._history) == whole
 
 
-# --- G3c task 2: Sonnet 5.5 as the main model, thinking as a measured switch ---------------
+# --- Sonnet 5.5 as the main model, thinking as a measured switch ---------------
 
 SONNET = "claude-sonnet-5-5"
 NOTE = SimpleNamespace(

@@ -537,7 +537,7 @@ async def test_several_tools_in_one_reply(
 async def test_what_haiku_said_ends_its_sentence_before_the_tools_run(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """IT-1 5.1: the space after "Ci guardo, amico." lets the voice say it while the tools
+    """The space after "Ci guardo, amico." lets the voice say it while the tools
     run (30/10 14:07: it waited 2.1 s for the next round's text)."""
     said = "Ci guardo, amico. Apro Spotify. Un attimo."  # a third sentence frees the first two
     client = ScriptedClient(
@@ -2833,7 +2833,7 @@ async def test_keys_that_are_not_text_end_as_a_tool_error(
     await tools.prepare([do("press_keys", keys=keys), TYPED])
 
 
-# --- G1: a promise without a call is only logged ---
+# --- a promise without a call is only logged ---
 
 PROMISE = "Ora scrivo il piano, amico."
 
@@ -3272,7 +3272,7 @@ async def test_a_second_question_after_a_yes_names_its_window(
     assert b.awaiting
 
 
-# --- the turn owns its stop, and what was heard (IT-2 step 0b, G2 task 6) -------------------
+# --- the turn owns its stop, and what was heard -------------------
 
 
 async def test_a_new_request_cannot_clear_the_stop_of_an_old_stream(
@@ -3552,7 +3552,7 @@ async def test_words_said_before_do_not_hide_the_window_the_keys_go_to(
 async def test_the_tab_title_in_front_is_what_is_heard_before_a_retry(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """The parked G1 scene: a Chrome tab "Blocco note online" in front, the typing refused once."""
+    """The parked scene: a Chrome tab "Blocco note online" in front, the typing refused once."""
     desk.open_windows[1] = replace(desk.open_windows[1], title="Blocco note online - Chrome")
     in_front(desk, 2)
     client = ScriptedClient(([], "tool_use", [TYPE_CIAO]))  # the retry, a request of its own
@@ -4049,7 +4049,7 @@ async def test_a_failed_named_call_stops_a_later_safe_key_by_itself(
     assert not typed(desk)
 
 
-# --- G3c task 2: Sonnet 5.5 as the main model, two rounds of tools ---------------------------
+# --- Sonnet 5.5 as the main model, two rounds of tools ---------------------------
 
 SONNET = "claude-sonnet-5-5"
 

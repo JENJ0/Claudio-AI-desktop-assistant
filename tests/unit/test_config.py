@@ -22,14 +22,14 @@ MEASURED_PAIRS = [
 
 
 def test_answers_over_the_echo_hold_only_on_the_pairs_prova_m_measured() -> None:
-    """D4 (23/11): the headset's microphone with the monitor and with the headset, shipped
+    """Measured on 23/11: the headset's microphone with the monitor and with the headset, shipped
     and by default. The webcam with the monitor was never measured."""
     assert ConversationSettings().answer_over_echo_pairs == MEASURED_PAIRS
     assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_pairs == MEASURED_PAIRS
 
 
 def test_the_margin_over_the_echo_is_prova_ms_by_default() -> None:
-    """E3 (G5 D2): without its line in claudio.toml an answer over the echo must still be 10 dB
+    """Without its line in claudio.toml an answer over the echo must still be 10 dB
     over it, the margin prova M was read with (as the shipped toml)."""
     assert ConversationSettings().answer_over_echo_db == 10.0
     assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_db == 10.0
@@ -46,7 +46,7 @@ def test_the_margin_over_the_echo_is_prova_ms_by_default() -> None:
 def test_the_measured_microphone_fits_in_the_name_the_app_knows(
     device: str, measured: bool
 ) -> None:
-    """D4 (23/11): the app knows only a microphone's first 31 characters (microphone_key, as
+    """Measured on 23/11: the app knows only a microphone's first 31 characters (microphone_key, as
     AutoGain gets it). A pair's microphone part must be in what is left of the headset's name,
     or the rule dies in silence, and in no pair for the webcam's."""
     key = microphone_key(device).casefold()
@@ -95,7 +95,7 @@ def test_project_config_loads() -> None:
 
 
 def test_the_shipped_hey_claudio_wakes_freely_from_0_9() -> None:
-    """30/11 (W3): from 0.9 with name_fit_score_min 0.6, 16 of 32 live false wakes stop, 220 of
+    """30/11: from 0.9 with name_fit_score_min 0.6, 16 of 32 live false wakes stop, 220 of
     226 true ones stay (0.9 alone: 15 of 32 and 221 of 226)."""
     assert load_settings(DEFAULT_CONFIG).wakeword.confirm_below == 0.9
 
@@ -171,7 +171,7 @@ def test_the_elevenlabs_key_comes_from_the_environment_and_stays_secret(
 
 
 def test_a_dotenv_with_the_elevenlabs_key_is_accepted(tmp_path: Path) -> None:
-    """With extra="forbid" an unknown .env line stops Claudio at startup (14/11, guide V0)."""
+    """With extra="forbid" an unknown .env line stops Claudio at startup (14/11)."""
     env = tmp_path / ".env"
     env.write_text("ELEVENLABS_API_KEY=sk-eleven-test\n", encoding="utf-8")
     s = Settings(_env_file=env)
