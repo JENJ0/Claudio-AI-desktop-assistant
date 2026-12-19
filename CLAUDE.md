@@ -86,6 +86,7 @@ Ordine e perimetro: `piani/roadmap.md`, «Lavori, in ordine»; dove un piano dic
 - Windows, Python da 3.11 a 3.13 (`requires-python`), ambiente virtuale gestito con uv, VS Code con Claude Code.
 - Dipendenze in `pyproject.toml`, versioni fissate in `uv.lock`; `requirements.txt` si genera con `uv export`.
 - Codice con type hints, ruff per lo stile, struttura modulare in `src/claudio/`.
+- Hook `pre-push`: `git config core.hooksPath .githooks` lo attiva; lancia ruff, mypy e banco di prova (bloccanti) e le vulnerabilità (solo avviso); la suite intera gira solo in CI.
 
 ## Uso dei token
 

@@ -1,0 +1,8 @@
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # 0 turns off version updates; security updates keep their own separate limit.
+    open-pull-requests-limit: 0

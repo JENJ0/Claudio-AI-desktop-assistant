@@ -1,0 +1,3 @@
+#!/bin/sh
+# Quick checks before every push. Enable with: git config core.hooksPath .githooks
+exec uv run python tools/pre_push.py

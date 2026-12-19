@@ -1,0 +1,67 @@
+"""Quick checks run by the Git pre-push hook (.githooks/pre-push).
+
+Blocking steps stop the push when they fail. The vulnerability step only warns.
+The full test suite is not run here: CI runs it on every push.
+"""
+
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+REPLAY_MANIFEST = PROJECT_ROOT / "samples" / "gate" / "manifest.jsonl"
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str
+    command: list[str]
+    blocking: bool
+    # The step is skipped (with a warning) when this file does not exist.
+    requires: Path | None = None
+
+
+# The hook already runs inside `uv run`, so sys.executable is the project's Python.
+STEPS: list[Step] = [
+    Step("ruff check", [sys.executable, "-m", "ruff", "check", "."], True),
+    Step("ruff format", [sys.executable, "-m", "ruff", "format", "--check", "."], True),
+    Step("mypy", [sys.executable, "-m", "mypy", "src"], True),
+    Step(
+        "banco di prova",
+        [sys.executable, "scripts/replay_gate.py", "--report"],
+        True,
+        requires=REPLAY_MANIFEST,
+    ),
+    Step("vulnerabilità", [sys.executable, "tools/check_vulnerabilities.py"], False),
+]
+
+
+def run(steps: list[Step], runner: Callable[[list[str]], int]) -> int:
+    """Run the steps in order; return 1 if a blocking step fails, else 0."""
+    warnings: list[str] = []
+    for step in steps:
+        if step.requires is not None and not step.requires.exists():
+            print(f"{step.name}: saltato, samples/ non c'è su questo PC")
+            continue
+        print(f"== {step.name}", flush=True)
+        code = runner(step.command)
+        if code == 0:
+            continue
+        if step.blocking:
+            print(f"{step.name}: FALLITO (codice {code}), push bloccato")
+            return 1
+        warnings.append(f"{step.name}: avviso (codice {code}), il push prosegue")
+    for warning in warnings:
+        print(warning)
+    print("controlli prima del push: ok")
+    return 0
+
+
+def main() -> int:
+    return run(STEPS, lambda command: subprocess.call(command, cwd=PROJECT_ROOT))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
