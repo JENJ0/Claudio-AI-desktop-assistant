@@ -280,18 +280,6 @@ def test_whisper_starts_offline_when_downloaded(monkeypatch, tmp_path) -> None:
     assert [c.get("local_files_only") for c in calls] == [True, None]  # not cached: download
 
 
-async def test_paused_responder_answers_only_system_commands(matcher) -> None:
-    r = make_responder(matcher)
-    assert await collect(r.respond("Claudio, vai in pausa")) == [
-        "Vado in pausa. Per riattivarmi chiamami e di' svegliati."
-    ]
-    assert await collect(r.respond("apri chrome")) == []
-    assert r.last_route == {"route": "paused"}
-    assert await collect(r.respond("prenota un volo")) == []
-    assert await collect(r.respond("svegliati")) == ["Eccomi."]
-    assert await collect(r.respond("apri chrome")) == ["Apro Chrome."]
-
-
 def test_quick_mode_is_a_short_look_with_the_shipped_prompt() -> None:
     """The wake word's second chance: the shipped prompt (30/10: a lone "Claudio" came out
     "Grazie." without it) and few tokens."""
@@ -411,3 +399,13 @@ def test_hear_name_asked_again_without_the_prompt_encodes_once() -> None:
     assert model.kwargs["initial_prompt"] is None  # the second pass had no prompt
     assert len(model.encoded) == 1  # one encoder pass for the whole call
     assert scored == model.encoded  # and the scorer works on that one
+
+
+@pytest.mark.parametrize("text", ["Claudio, vai in pausa", "vai in pausa", "svegliati"])
+async def test_pause_phrases_are_ordinary_requests(matcher, text: str) -> None:
+    """The pause is gone (19/12): no local command matches, the phrase goes to the fallback."""
+    r = make_responder(matcher)
+    assert await collect(r.respond(text)) == ["Questo non lo so ancora fare."]
+    assert r.last_route == {"route": "unknown"}
+    assert not hasattr(r.actions.system, "paused")
+    assert await collect(r.respond("apri chrome")) == ["Apro Chrome."]  # still on

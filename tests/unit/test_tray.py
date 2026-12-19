@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from claudio import __version__
-from claudio.system import OFF, ON, PAUSE, SHUTDOWN, SystemControl
+from claudio.system import OFF, ON, SHUTDOWN, SystemControl
 from claudio.tray import COLORS, Tray, icon_image, start_tray, tooltip, tray_state
 
 
@@ -113,10 +113,8 @@ def test_the_state_shown() -> None:
     system = SystemControl()
     assert tray_state(system, ready=False) == "starting"
     assert tray_state(system, ready=True) == "on"
-    system.apply(PAUSE)
-    assert tray_state(system, True) == "paused"
     system.apply(OFF)
-    assert tray_state(system, True) == "off"  # off wins over the pause
+    assert tray_state(system, True) == "off"
     system.apply(SHUTDOWN)
     assert tray_state(system, True) == "closing"
 
@@ -124,7 +122,6 @@ def test_the_state_shown() -> None:
 def test_tooltip_and_colors() -> None:
     assert tooltip("on") == f"CLAUDIO {__version__}: acceso"
     assert "accenditi" in tooltip("off")
-    assert "svegliati" in tooltip("paused")
     for state, color in COLORS.items():
         image = icon_image(state)
         assert image.size == (64, 64)
@@ -136,7 +133,7 @@ def test_tooltip_and_colors() -> None:
 async def test_the_menu(shown: Any) -> None:
     _, _, _, icon = shown
     texts = [i.text for i in icon.menu.items]
-    assert texts == ["Spegni", "Pausa", "Apri la chat", "- - - -", "Chiudi CLAUDIO"]
+    assert texts == ["Spegni", "Apri la chat", "- - - -", "Chiudi CLAUDIO"]
     assert item(icon, "Apri la chat").default  # a left click opens the chat
     assert icon.title == f"CLAUDIO {__version__}: acceso"
 
@@ -150,21 +147,20 @@ async def test_off_and_on_from_the_menu(shown: Any) -> None:
     assert icon.icon.getpixel((32, 5))[:3] == COLORS["off"]
     assert icon.menu_updates > updates
     assert item(icon, "Accendi").text == "Accendi"  # the same item, now the other way
-    assert item(icon, "Pausa").enabled is False  # off: only "accenditi"
     await click(item(icon, "Accendi"))
     assert not system.off
     assert icon.title.endswith("acceso")
 
 
-async def test_pause_from_the_menu(shown: Any) -> None:
-    _, system, _, icon = shown
-    await click(item(icon, "Pausa"))
-    assert system.paused
-    assert item(icon, "Pausa").checked is True
-    assert "in pausa" in icon.title
-    await click(item(icon, "Pausa"))
-    assert not system.paused
-    assert item(icon, "Pausa").checked is False
+async def test_tray_menu_has_no_pause(shown: Any) -> None:
+    _, _, _, icon = shown
+    assert [i.text for i in icon.menu.items] == [
+        "Spegni",
+        "Apri la chat",
+        "- - - -",
+        "Chiudi CLAUDIO",
+    ]
+    assert set(COLORS) == {"starting", "on", "off", "closing"}  # no color for a removed state
 
 
 async def test_chat_and_close_from_the_menu(shown: Any) -> None:
@@ -327,8 +323,7 @@ def test_listeners_hear_every_real_change() -> None:
 
     system.subscribe(broken)  # an error in one listener...
     system.subscribe(seen.append)  # ...does not stop the next one
-    assert system.apply(PAUSE) is True
-    assert system.apply(PAUSE) is False  # already paused: nothing to tell
-    system.apply(OFF)
+    assert system.apply(OFF) is True
+    assert system.apply(OFF) is False  # already off: nothing to tell
     system.apply(ON)
-    assert seen == [PAUSE, OFF, ON]
+    assert seen == [OFF, ON]

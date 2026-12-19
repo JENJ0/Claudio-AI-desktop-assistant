@@ -142,10 +142,6 @@ def test_system_commands_change_state_once(matcher, rec) -> None:
         assert match is not None
         return runner.execute(match)
 
-    assert say("vai a dormire").startswith("Vado in pausa") and system.paused
-    assert say("vai in pausa") == "Sono già in pausa."
-    assert say("svegliati") == "Eccomi." and not system.paused
-    assert say("svegliati") == "Sono già sveglio."
     assert say("spegniti").startswith("Mi spengo") and system.off and not system.stopping
     assert say("spegniti") == "Sono già spento."
     assert say("accenditi") == "Eccomi, sono acceso." and not system.off

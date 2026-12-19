@@ -71,7 +71,7 @@ from claudio.router.normalizer import (
 )
 from claudio.safety.confirmation import Answer, parse_answer
 from claudio.stt.recovery import NO_FIT, CommandRecovery, SecondHearing
-from claudio.system import HIDDEN, OFF, ON, PAUSE, SystemControl
+from claudio.system import HIDDEN, OFF, ON, SystemControl
 from claudio.tts.sentence_splitter import SentenceSplitter, joined_reply
 from claudio.wakeword.verifier import clipped_name, unclear
 
@@ -92,7 +92,7 @@ CONTINUE_COMMAND = "continue_reply"  # config/commands.toml: "continua", action 
 CUT_FINISH_S = 5.0  # a cut reply still arriving from Claude: wait this long for the rest
 # The outcomes of a request that was really said to Claudio: the microphone level learns from
 # these only (a false wake, noise, the TV in the conversation window or a timeout are not it).
-LEVEL_OUTCOMES = frozenset({"ok", "interrupted", "stopped", "paused"})
+LEVEL_OUTCOMES = frozenset({"ok", "interrupted", "stopped"})
 # The conversation window is deaf while the reply can still be in the room: a phrase heard
 # later than this once it listens cannot be the reply's echo, whatever words it shares with
 # it (28-29/10: "apri la chat" after "Chiudo la chat." was dropped as CLAUDIO's own voice).
@@ -275,7 +275,7 @@ class Assistant:
         self.clock = clock
         self.audio_sink = audio_sink  # saves what was heard; returns the file name
         self.level = level  # automatic microphone gain; None = only warn when it is too quiet
-        self.system = system or SystemControl()  # pause and "spegniti", shared with the router
+        self.system = system or SystemControl()  # "spegniti", shared with the router
         transcriber.hides_text = lambda: self.system.off  # Whisper's own logs: see _kept()
         # Hears the last 1.5 s after a near miss (a score just under the threshold): if the
         # text has the wake word, CLAUDIO wakes anyway. None: near misses are only logged.
@@ -1071,7 +1071,7 @@ class Assistant:
                 reply, inter, on_first_audio=lambda: self._on_first_audio(inter)
             )
             outcome = self._reply_outcome(outcome)  # before the beep: it may be cancelled
-            if outcome in ("paused", "stopped"):
+            if outcome == "stopped":
                 await self._beep_now("cancel")
             # A confirmation question ("Confermi?"): the answer comes without the wake word.
             follow_up = self.responder.awaiting and not self._interrupted and not self._silenced()
@@ -1198,7 +1198,7 @@ class Assistant:
         """The reply to the phrase, not started yet: the router only runs once it is read. The
         one place where a request reaches the router."""
         if decision.kind is Kind.ASK:  # "Hai detto: ...?": the answer comes next
-            if self._silenced():  # off or paused meanwhile: nothing is asked
+            if self._silenced():  # off meanwhile: nothing is asked
                 self.responder.cancel_pending()
                 return _no_reply()
             return _fixed_reply(decision.text)
@@ -1211,8 +1211,6 @@ class Assistant:
         route = self.responder.last_route
         if route.get("route") == "off":
             return "off"  # only "accenditi" is answered, without a sound otherwise
-        if route.get("route") == "paused":
-            return "paused"  # only the system commands are answered
         if route.get("command") == "stop" or self._stop_before_reply:
             return "stopped"  # "basta": the conversation is over
         return "interrupted" if self._interrupted else outcome
@@ -1234,7 +1232,7 @@ class Assistant:
         route = self.responder.last_route
         if route and route is not route_before:  # else it never reached the router
             inter.info.update(route)
-        if self._silenced():  # off or paused: no question survives, whoever armed it and when
+        if self._silenced():  # off: no question survives, whoever armed it and when
             self.responder.cancel_pending()
         elif not follow_up:
             # An error or silence never leaves an action armed (a phrase said over the reply does:
@@ -1384,7 +1382,6 @@ class Assistant:
         if (
             self.command_recovery is None
             or self.system.off  # off: one Whisper pass, for "accenditi" only
-            or self.system.paused  # paused: only the system commands, as they were heard
             or self.responder.awaiting  # a yes or a no: no command to look for
             # Claude just asked something: "Pasta." is the answer, not a misheard "basta".
             or self.responder.answer_expected
@@ -1408,7 +1405,7 @@ class Assistant:
         when there is none (stt/recovery.py, ~0.2 s, free). Any phrase can come through here,
         e.g. one said over Claudio's reply once put back together (IT-1, 2.2). It takes the
         Whisper lock itself: never call it holding it. Whether the phrase is worth it (not the
-        echo, not an answer, not while paused or off) is the caller's: see _may_recover()."""
+        echo, not an answer, not while off) is the caller's: see _may_recover()."""
         recovery = self.command_recovery
         if recovery is None or not recovery.wants(text):
             return None
@@ -1630,7 +1627,7 @@ class Assistant:
         threw away as "Grazie a tutti") keeps it open once more while Claude's question waits
         for its answer (26/10: the window closed and the "Confermo." after it was lost)."""
         system = self.system
-        if self.conversation_s <= 0 or system.paused or system.off or system.stopping:
+        if self.conversation_s <= 0 or system.off or system.stopping:
             return False
         if outcome == "ok":
             self._kept_after_empty = False
@@ -2311,7 +2308,7 @@ class Assistant:
         self._prewake = np.concatenate((self._prewake, self.endpointer.listened()))  # saved WAV
         self.endpointer.reset()
         if inter.info.get("wake_word") in (CONVERSATION, BARGE_IN) and not self._silenced():
-            self._beep("wake")  # off or paused only the system commands count: no beep
+            self._beep("wake")  # off: only "accenditi" counts, no beep
         self._listen_to_held()
 
     def _continue(self, inter: Interaction, audio: np.ndarray, text: str) -> None:
@@ -2494,12 +2491,12 @@ class Assistant:
         return route is not route_before and route.get("command") == CONTINUE_COMMAND
 
     def _silenced(self) -> bool:
-        return self.system.off or self.system.paused
+        return self.system.off
 
     def _end_questions_when_silenced(self, what: str) -> None:
-        """Off or paused (voice or tray): a question still waiting is over, so a "sì" after
-        "accenditi" or during the pause runs nothing."""
-        if what in (OFF, PAUSE):
+        """Off (voice or tray): a question still waiting is over, so a "sì" after
+        "accenditi" runs nothing."""
+        if what == OFF:
             self.responder.cancel_pending()
 
     def _drop_deaf_when_switched(self, what: str) -> None:
@@ -2619,7 +2616,7 @@ class Assistant:
     async def announce(self, text: str) -> None:
         """Say something of Claudio's own (e.g. "ready" at startup) between two requests,
         never over one."""
-        while self.state is not State.IDLE or self._silenced():  # off or paused: after turn-on
+        while self.state is not State.IDLE or self._silenced():  # off: after turn-on
             await asyncio.sleep(0.05)
         self._set_state(State.RESPONDING)  # the wake word waits until this is said
         try:

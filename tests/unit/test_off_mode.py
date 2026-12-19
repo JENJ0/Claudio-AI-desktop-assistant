@@ -116,13 +116,6 @@ def test_chiuditi_still_closes(matcher: CommandMatcher, text: str) -> None:
 # --- the state --------------------------------------------------------------------------
 
 
-def test_on_also_ends_a_pause() -> None:
-    system = SystemControl()
-    system.apply("pause")
-    assert system.apply("on") and not system.paused and not system.off
-    assert not system.apply("on")  # nothing left to change
-
-
 def test_off_and_shutdown_are_separate() -> None:
     system = SystemControl()
     assert system.apply("off") and system.off and not system.stopping
@@ -1311,3 +1304,14 @@ async def test_the_turn_ons_wav_leaves_out_what_was_said_before_its_wake_word(
     row = assistant.history[-1]
     assert not system.off and row["text"] == "Claudio, accenditi." and row["prewake_ms"] > 0
     assert len(saved) == 1 and len(saved[0]) / 16000 < 1.3  # the phrase alone
+
+
+def test_spegniti_and_accenditi_unchanged() -> None:
+    system = SystemControl()
+    assert system.apply("off") and system.off
+    assert not system.apply("off")
+    assert system.apply("on") and not system.off
+    assert not system.apply("on")  # nothing left to change
+    for gone in ("pause", "resume"):
+        with pytest.raises(ValueError):
+            system.apply(gone)

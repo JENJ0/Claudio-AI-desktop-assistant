@@ -89,7 +89,7 @@ CUT_AT_LIMIT_WHY = "cut at the token limit"
 STOPPED_WHY = "a new request came first"
 NOT_CONFIRMED_WHY = "the user did not confirm it"
 NOT_HEARD_WHY = "the question was not heard"
-SILENCED_WHY = "Claudio was switched off or paused"
+SILENCED_WHY = "Claudio was switched off"
 NO_FOCUS_WHY = "the window did not come to the front"
 # The result of a call that a new request stopped: every tool_use still needs one.
 STOPPED_RESULT = "Not run: the user said something else over the reply."
@@ -208,7 +208,7 @@ class ClaudeBrain:
         self._memory_block = ""  # the memories as this request's rounds see them
         # The turn whose words are being spoken: where a cut and a stop are written.
         self._turn: _Turn | None = None
-        # True while Claudio is off or paused (set by the builder): no question is armed then.
+        # True while Claudio is off (set by the builder): no question is armed then.
         self.silenced: Callable[[], bool] = lambda: False
 
     def reset(self) -> None:
@@ -467,7 +467,7 @@ class ClaudeBrain:
                     self._end_stopped(turn, leg)
                     return
                 if confirm:
-                    # "": switched off or paused meanwhile, nothing is armed and nothing said
+                    # "": switched off meanwhile, nothing is armed and nothing said
                     if said := self._ask_first(
                         ask, messages, leg, confirm, refused, turn, round_no
                     ):
@@ -531,11 +531,11 @@ class ClaudeBrain:
         turn: _Turn,
         round_no: int,
     ) -> str:
-        """Level 2-3 calls wait for the user's yes: arms `ask` and returns what to say. Off or
-        paused, nothing is armed or said: the calls are noted as not run."""
+        """Level 2-3 calls wait for the user's yes: arms `ask` and returns what to say. Off,
+        nothing is armed or said: the calls are noted as not run."""
         assert self.tools is not None
         if self.silenced():
-            log.info("Domanda non posta: spento o in pausa", extra={"route": "tool"})
+            log.info("Domanda non posta: spento", extra={"route": "tool"})
             self._note_tools(confirm, "not_run_silenced")
             turn.not_run_why = SILENCED_WHY
             turn.note_not_run(c.name for c in leg.calls)

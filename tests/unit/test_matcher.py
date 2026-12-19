@@ -83,18 +83,6 @@ POSITIVE = [
     ("Quanti ne abbiamo oggi?", "tell_date"),
     ("Dimmi la data", "tell_date"),
     ("Che data è oggi?", "tell_date"),
-    # system: pause
-    ("Claudio, vai in pausa", "pause"),
-    ("Vai a dormire", "pause"),
-    ("Mettiti in pausa.", "pause"),
-    ("Fai una pausa", "pause"),
-    ("Claudio dormi", "pause"),
-    # system: resume
-    ("Claudio, svegliati!", "resume"),
-    ("Svegliati", "resume"),
-    ("Sveglia!", "resume"),
-    ("Torna attivo", "resume"),
-    ("Sei sveglio?", "resume"),
     # system: off ("spegniti", exact phrases only)
     ("Claudio, spegniti.", "off"),
     ("Spegniti pure", "off"),

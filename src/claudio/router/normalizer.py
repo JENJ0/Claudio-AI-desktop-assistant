@@ -100,8 +100,6 @@ RULES = Rules(
         "dirmi": "dimmi",
         "silenziare": "silenzia",
         "metterti": "mettiti",
-        "svegliarti": "svegliati",
-        "riattivarti": "riattivati",
         "spegnerti": "spegniti",
     },
     numbers=IT_NUMBERS,
@@ -152,7 +150,7 @@ def _before_wake_word(word: str) -> bool:
 def strip_wake_words(words: list[str]) -> list[str]:
     """Drop the wake phrase at the start ("ehi giarvis apri chrome" -> "apri chrome"), also
     when Whisper mangled the greeting before it ("e il jarviso che ore sono"). After a
-    command the name is not a start: "svegliati claudio" keeps "svegliati"."""
+    command the name is not a start: "spegniti claudio" keeps "spegniti"."""
     start = 0
     for i, word in enumerate(words[:WAKE_SEARCH]):
         if word in GREETINGS or not is_wake_word(word):

@@ -1,11 +1,11 @@
 """CLAUDIO's icon in the system tray, next to the clock: its state at a glance, and a menu to
-turn it off or on, pause it, open the chat and close it without saying a word.
+turn it off or on, open the chat and close it without saying a word.
 
-The color follows the state: blue while the models load, green when on, amber when paused,
-gray when off. A left click opens the chat. pystray runs the Windows message loop in a
-thread of its own ("tray"): every click is handed to the assistant's event loop
-(call_soon_threadsafe), the thread that owns CLAUDIO's state, exactly as a voice command
-would change it. Without pystray (not installed) CLAUDIO runs as before, with a warning."""
+The color follows the state: blue while the models load, green when on, gray when off. A left
+click opens the chat. pystray runs the Windows message loop in a thread of its own ("tray"):
+every click is handed to the assistant's event loop (call_soon_threadsafe), the thread that
+owns CLAUDIO's state, exactly as a voice command would change it. Without pystray (not installed)
+CLAUDIO runs as before, with a warning."""
 
 from __future__ import annotations
 
@@ -19,15 +19,14 @@ from collections.abc import Callable
 from typing import Any
 
 from claudio import __version__
-from claudio.system import OFF, ON, PAUSE, RESUME, SHUTDOWN, SystemControl
+from claudio.system import OFF, ON, SHUTDOWN, SystemControl
 
 log = logging.getLogger(__name__)
 
-STARTING, ON_STATE, PAUSED, OFF_STATE, CLOSING = "starting", "on", "paused", "off", "closing"
+STARTING, ON_STATE, OFF_STATE, CLOSING = "starting", "on", "off", "closing"
 COLORS = {
     STARTING: (37, 99, 235),  # blue: the models are loading, nothing listens yet
     ON_STATE: (22, 163, 74),  # green: listening for the wake word
-    PAUSED: (217, 119, 6),  # amber: only "svegliati" is answered
     OFF_STATE: (107, 114, 128),  # gray: only "accenditi" is heard
     CLOSING: (107, 114, 128),
 }
@@ -40,9 +39,7 @@ def tray_state(system: SystemControl, ready: bool) -> str:
         return CLOSING
     if not ready:
         return STARTING
-    if system.off:
-        return OFF_STATE
-    return PAUSED if system.paused else ON_STATE
+    return OFF_STATE if system.off else ON_STATE
 
 
 def tooltip(state: str) -> str:
@@ -50,7 +47,6 @@ def tooltip(state: str) -> str:
     texts = {
         STARTING: "si avvia...",
         ON_STATE: "acceso",
-        PAUSED: 'in pausa: di\' "Claudio, svegliati"',
         OFF_STATE: 'spento: di\' "Claudio, accenditi"',
         CLOSING: "si chiude...",
     }
@@ -163,12 +159,6 @@ class Tray:
         item, separator = pystray.MenuItem, pystray.Menu.SEPARATOR
         items = [
             item(lambda _: "Accendi" if self.system.off else "Spegni", self._on_off),
-            item(
-                "Pausa",
-                self._pause,
-                checked=lambda _: self.system.paused,
-                enabled=lambda _: not self.system.off,
-            ),
         ]
         if self.chat is not None:
             items.append(item("Apri la chat", self._open_chat, default=True))
@@ -177,9 +167,6 @@ class Tray:
 
     def _on_off(self) -> None:
         self._later(self.system.apply, ON if self.system.off else OFF)
-
-    def _pause(self) -> None:
-        self._later(self.system.apply, RESUME if self.system.paused else PAUSE)
 
     def _open_chat(self) -> None:
         if self.chat is not None:

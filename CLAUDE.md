@@ -41,13 +41,11 @@ Si avvia da solo all'accesso e resta nella system tray finché non lo chiudo. Te
 
 ## Comandi vocali di sistema
 
-- "Claudio, vai in pausa": ascolta solo i comandi di sistema; a ogni altra richiesta risponde con un bip basso, in locale e a costo zero.
-- "Claudio, svegliati": torna attivo.
 - "Claudio, spegniti": si spegne senza chiudersi: niente bip, risposte né Claude; ascolta solo "Claudio, accenditi", in locale e a costo zero.
-- "Claudio, accenditi": si riaccende (vale anche dalla pausa).
+- "Claudio, accenditi": si riaccende.
 - "Claudio, chiuditi": chiude il programma in modo pulito.
 
-Deciso il 19/12: la pausa esce con il lavoro di pulizia. Con il lavoro «sessione d'ascolto» la finestra di 6 s diventa una sessione di 60 s che riparte a ogni mia parola e si chiude con «stop» o «spegniti»; se lo spento resta lo decide la misura della VRAM.
+Deciso il 19/12: con il lavoro «sessione d'ascolto» la finestra di 6 s diventa una sessione di 60 s che riparte a ogni mia parola e si chiude con «stop» o «spegniti»; se lo spento resta lo decide la misura della VRAM.
 
 ## Regole per i costi
 

@@ -132,7 +132,7 @@ class Recovery:
 
 
 # The actions of the commands a recovered phrase is never done on alone, however sure:
-# pausing, switching Claudio off or on, closing it (the user 30/10: "spegniti" is always asked).
+# switching Claudio off or on, closing it (the user 30/10: "spegniti" is always asked).
 ALWAYS_ASKED = frozenset({"system"})
 # ...and the ones never asked about: "Hai detto: basta?" keeps talking to someone who wants
 # silence, and a wrong "basta" only ends the conversation (the user 30/10: it stops at once).

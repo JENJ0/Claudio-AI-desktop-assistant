@@ -13,7 +13,7 @@ Microphone ─► openWakeWord ("Hey Claudio", "Claudio") ─► beep
 ```
 
 Status: **v0.4.1** (05/11/2026, IT-2 step 0: fixes, see the changelog). v0.4.0 (30/10/2026): Phases 1-3 (local commands, Claude, PC control) and the voice
-commands to pause, turn off ("spegniti"), turn on ("accenditi") and close ("chiuditi"); the
+commands to turn off ("spegniti"), turn on ("accenditi") and close ("chiuditi"); the
 reliability iteration IT-0 is closed. Since then (IT-1, branch `it-1`, being tested): long-term
 memory (Phase 4), one CLAUDIO at a time, restarted after a crash, an icon in the system tray,
 misheard commands heard again, steadier listening, an even voice for Voice. Not there yet:
@@ -78,10 +78,8 @@ gets a second chance to hear the name (see `wakeword.second_chance`).
 | "abbassa il volume" | volume down |
 | "muto", "togli l'audio" | mute / unmute |
 | "che ore sono", "che giorno è oggi" | answers aloud |
-| "vai in pausa", "vai a dormire" | pause: until "svegliati" CLAUDIO answers nothing else |
-| "svegliati" | back from the pause |
 | "spegniti" | off: no beeps, no replies, nothing goes to Whisper twice or to Claude; only the wake word listens (`[wakeword] off_threshold_boost` stricter) for "Claudio, accenditi"; what is said while off stays off the disk, except the turn-on |
-| "accenditi" | back from off (or from the pause) |
+| "accenditi" | back from off |
 | "chiuditi" | closes CLAUDIO |
 | "quanto ho speso oggi" | today's Claude spending and the share of the daily budget |
 | "chiudi la finestra" | closes the window in front, after "Confermi?" and a "sì" |
@@ -179,9 +177,9 @@ conversation window that did not look addressed to it, noise) that sounds like a
 ("Spenditi.", "Audio Bust.") goes to Haiku, which says which command you most likely asked and
 how sure it is: from 80 % Claudio does it, from 50 % it asks "Hai detto: ...?" first ("sì" does
 it, "no" drops it, "no, alza il volume" does that instead), below it ignores the phrase as
-before. Pausing, "spegniti" and "chiuditi" are always asked, "basta" never (it stops at once).
+before. "spegniti" and "chiuditi" are always asked, "basta" never (it stops at once).
 Only phrases close to a command cost a call (about 0.0001 USD); settings in `[guess]`. Claude can also run Claudio's own commands (volume,
-music keys, chat window, spending, pause, "spegniti") when a request reaches it garbled
+music keys, chat window, spending, "spegniti") when a request reaches it garbled
 ("Claudio, ok, la chata"). `uv run python scripts/replay_guess.py --dry` shows how close the
 phrases dropped in `logs/metrics.jsonl` were to a command; without `--dry` it asks Haiku too.
 
@@ -343,7 +341,7 @@ a voice again, 0.8 s after the phrase ends (going back mid-phrase would lose it)
 CLAUDIO is idle, and until Whisper has finished checking a wake word it may have heard (a weak
 one, the second chance). A microphone chosen in Windows is always followed.
 Every move of its own is said ("Passo alla webcam.", "Passo alle cuffie."), also the way back to
-Windows' microphone when the one it moved to fails; a move made while off or paused is only
+Windows' microphone when the one it moved to fails; a move made while off is only
 logged. `microphone_names` in `[audio]` says how a microphone is named (part of its Windows name =
 the words after "Passo"); any other is "Passo al microfono" and its name.
 
@@ -429,8 +427,8 @@ exit code 3 before loading anything, so two of them never share the microphone.
 
 While CLAUDIO runs, its icon sits next to the clock (`[startup] tray`, on by default; it needs
 `pystray`, installed by `uv sync`). The color is the state: blue while the models load, green
-when on, amber when paused, gray when off ("spegniti"), and it follows the voice commands too.
-A left click opens the chat window; the right-click menu turns CLAUDIO off or on, pauses it,
+when on, gray when off ("spegniti"), and it follows the voice commands too.
+A left click opens the chat window; the right-click menu turns CLAUDIO off or on,
 opens the chat and closes CLAUDIO. Without `pystray` CLAUDIO runs as before, with a warning in
 the log.
 

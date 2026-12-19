@@ -383,7 +383,7 @@ class PcTools:
     ) -> None:
         self.desktop = desktop
         self.settings = settings
-        self.commands = commands  # Claudio's own commands (volume, chat, pause...), as a tool
+        self.commands = commands  # Claudio's own commands (volume, chat, off...), as a tool
         self.memory = memory  # "remember" and "forget": Claudio's long-term memory
         self.policy = PathPolicy(settings.roots, home)
         self.safe_keys = frozenset(_canonical_or_none(k) for k in settings.safe_keys) - {None}

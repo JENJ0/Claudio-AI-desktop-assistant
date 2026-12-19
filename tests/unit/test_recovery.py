@@ -65,9 +65,9 @@ def test_the_prompt_has_the_first_phrase_of_every_command_worth_proposing() -> N
     prompt = command_prompt(commands)
     assert prompt.startswith("Claudio, Apri chrome. Apri la cartella download.")
     assert "Chiudi la chat." in prompt and "Spegniti." in prompt and prompt.endswith("Chiuditi.")
-    # Awake and on, "svegliati" and "accenditi" change nothing: never proposed.
-    assert "Svegliati." not in prompt and "Accenditi." not in prompt
-    assert prompt.count(".") == len(commands) - 2
+    # Awake and on, "accenditi" changes nothing: never proposed.
+    assert "Accenditi." not in prompt
+    assert prompt.count(".") == len(commands) - 1
 
 
 @pytest.mark.parametrize(
@@ -606,7 +606,6 @@ async def test_a_failing_second_opinion_goes_on_as_before(
         (Decision(Kind.EMPTY, ""), Heard(CONVERSATION), ""),
         (Decision(Kind.CONTINUE, "Apri Chrome e cerca", "incomplete"), Heard("hey_claudio"), ""),
         (Decision(Kind.ANSWER, "Pasta."), Heard("hey_claudio", speech_dbfs=-40.0), ""),  # the TV
-        (Decision(Kind.ANSWER, "Pasta."), Heard("hey_claudio"), "paused"),
         (Decision(Kind.ANSWER, "Pasta."), Heard("hey_claudio"), "off"),
     ],
 )

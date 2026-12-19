@@ -190,22 +190,7 @@ action = "stop"
 exact = true
 reply = ""
 
-# System commands: also heard while paused (then they are the only ones answered).
-# "already" is said when there is nothing to change (pausing while already paused).
-[[command]]
-id = "pause"
-phrases = ["vai in pausa", "mettiti in pausa", "fai una pausa", "vai a dormire", "dormi", "vai a nanna"]
-action = "system"
-params = { do = "pause", already = "Sono già in pausa." }
-reply = "Vado in pausa. Per riattivarmi chiamami e di' svegliati."
-
-[[command]]
-id = "resume"
-phrases = ["svegliati", "sveglia", "torna attivo", "riattivati", "esci dalla pausa", "sei sveglio"]
-action = "system"
-params = { do = "resume", already = "Sono già sveglio." }
-reply = "Eccomi."
-
+# System commands. "already" is said when there is nothing to change (switching off while off).
 # Off: no beeps and no replies until "accenditi" (only the wake word listens, a bit stricter).
 # exact = true: "spegni la luce" / "accendi la luce" must never switch CLAUDIO off or on.
 [[command]]

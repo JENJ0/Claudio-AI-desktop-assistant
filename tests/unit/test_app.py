@@ -1335,7 +1335,7 @@ async def test_a_request_cancelled_during_its_last_beep_keeps_its_outcome(
 
 
 class SystemResponder(FakeResponder):
-    """The real system commands on top of the fake router: pause, resume, shut down."""
+    """The real system commands on top of the fake router: shut down."""
 
     def __init__(self, system: SystemControl) -> None:
         super().__init__()
@@ -1343,13 +1343,11 @@ class SystemResponder(FakeResponder):
 
     async def respond(self, text: str, named: bool = False) -> AsyncIterator[str]:
         self.seen.append(text)
-        command = {"dormi": "pause", "svegliati": "resume", "spegniti": "shutdown"}.get(text)
+        command = {"spegniti": "shutdown"}.get(text)
         if command:
             self.system.apply(command)
             self.last_route = {"route": "local", "command": command}
             yield "Ok."
-        elif self.system.paused:
-            self.last_route = {"route": "paused"}
         else:
             async for chunk in super().respond(text):
                 yield chunk
@@ -1411,16 +1409,6 @@ async def run_requests(assistant: Assistant, make_frames, n: int) -> None:
                     break
 
     await assistant.run(gen())
-
-
-async def test_pause_ignores_requests_until_woken(fake_vad, vad_settings, make_frames) -> None:
-    texts = ["dormi", "apri chrome", "svegliati", "apri chrome"]
-    assistant, speaker, system = build_system(fake_vad, vad_settings, texts)
-    await run_requests(assistant, make_frames, 4)
-    assert speaker.spoken == ["Ok.", "", "Ok.", "Apro Chrome."]
-    assert speaker.beeps.count("cancel") == 1  # the request heard while paused
-    assert [row["outcome"] for row in assistant.history] == ["ok", "paused", "ok", "ok"]
-    assert not system.paused
 
 
 async def test_shutdown_ends_the_run_after_the_reply(fake_vad, vad_settings, make_frames) -> None:

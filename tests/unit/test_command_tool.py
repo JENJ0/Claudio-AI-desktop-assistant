@@ -67,18 +67,17 @@ def tools(tool: CommandTool, tmp_path: Path) -> PcTools:
 
 def test_only_what_claude_cannot_do_otherwise(tool: CommandTool) -> None:
     offered = set(tool.definition["input_schema"]["properties"]["command"]["enum"])
-    assert {"volume_up", "mute", "media_next", "open_chat", "pause", "shutdown"} <= offered
+    assert {"volume_up", "mute", "media_next", "open_chat", "off", "shutdown"} <= offered
     assert {"tell_spend"} <= offered
-    # Claude opens apps and folders itself, knows the time, and is never asked while paused;
-    # "basta" and "ripeti" never reach it.
-    assert not offered & {"open_chrome", "open_downloads", "tell_time", "resume", "stop"}
+    # Claude opens apps and folders itself, knows the time; "basta" and "ripeti" never reach it.
+    assert not offered & {"open_chrome", "open_downloads", "tell_time", "stop"}
     assert not offered & {"repeat", "close_window"}
     assert "volume_up (alza il volume)" in tool.definition["description"]
 
 
-def test_switching_off_and_pausing_are_confirmed(tool: CommandTool) -> None:
+def test_switching_off_and_shutting_down_are_confirmed(tool: CommandTool) -> None:
     assert tool.level({"command": "shutdown"}) == 2
-    assert tool.level({"command": "pause"}) == 2
+    assert tool.level({"command": "off"}) == 2
     assert tool.level({"command": "volume_up"}) == 1
     assert tool.level({"command": "nonsense"}) == 1  # nothing runs: the result says why
 
@@ -345,7 +344,6 @@ async def test_the_waiting_command_said_exactly_is_the_yes_not_a_new_request(
         # Longer than any answer: a new request, were it not the very command that waits.
         ("off", "Claudio, smetti di ascoltare per favore adesso", "off"),
         ("shutdown", "Claudio, chiuditi.", "stopping"),
-        ("pause", "vai in pausa", "paused"),
     ],
 )
 async def test_the_waiting_command_said_again_is_a_yes(
@@ -393,7 +391,6 @@ async def test_a_refusal_wins_over_a_repeat(
         "sì, spegni la luce",
         "accenditi",
         "apri chrome",
-        "vai in pausa",  # a command too, but not the one that waits
         "Ti prendo i niti.",  # 02/11 16:23:57
         "Spegniti?",  # a question is no yes
         "Spegniti?!",
@@ -411,7 +408,7 @@ async def test_what_is_not_the_waiting_command_is_no_yes(
     b = acting_brain(pricing, client, tools)
     await ask(b, "parole confuse")
     assert await unclear_twice(b, said, ASK_AGAIN.format(what="Mi spengo")) == NOT_UNDERSTOOD_IT
-    assert not system.off and not system.paused
+    assert not system.off
     assert len(client.calls) == 1
 
 
@@ -748,7 +745,7 @@ def test_a_question_read_back_is_never_a_command_or_a_yes(tool: CommandTool) -> 
     asked = [
         args for cmd_id in tool.commands if tool.level(args := {"command": cmd_id}) >= LEVEL_CONFIRM
     ]
-    assert {a["command"] for a in asked} >= {"pause", "off", "shutdown"}
+    assert {a["command"] for a in asked} >= {"off", "shutdown"}
     for args in asked:
         reading = tool.phrase(args)
         farthest = max(
@@ -781,3 +778,9 @@ async def test_the_echo_of_the_switch_off_question_does_not_switch_off(
     assert await ask(b, "parole confuse") == "Mi spengo. Confermi?"
     assert await unclear_twice(b, echo, "Mi spengo?") == NOT_UNDERSTOOD_IT
     assert not system.off and len(client.calls) == 1
+
+
+def test_command_tool_offers_no_pause(tool: CommandTool) -> None:
+    offered = set(tool.definition["input_schema"]["properties"]["command"]["enum"])
+    assert not offered & {"pause", "resume"}
+    assert {"off", "on", "shutdown"} <= offered

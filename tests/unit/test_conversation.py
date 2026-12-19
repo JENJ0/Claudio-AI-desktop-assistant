@@ -90,7 +90,7 @@ def test_new_commands_match(matcher: CommandMatcher, text: str, command: str):
 @pytest.mark.parametrize(
     "text",
     [
-        "Mettiti in pausa",  # CLAUDIO's own pause, not the music's
+        "Mettiti in pausa",  # no longer Claudio's own command, and not the music's either
         "Vai in pausa",
         "Basta aprire Chrome",  # "basta" must be all that was said
         "Stop al computer",
@@ -307,13 +307,9 @@ async def test_a_stop_at_the_end_still_answers_hai_detto(matcher: CommandMatcher
     assert rec.closed == [] and r.last_route["route"] == "guess_refused"
 
 
-async def test_off_and_paused_come_before_a_stop_at_the_end(matcher: CommandMatcher) -> None:
+async def test_off_comes_before_a_stop_at_the_end(matcher: CommandMatcher) -> None:
     r = responder(matcher, Recorder())
     system = r.actions.system
-    system.apply("pause")
-    assert await say(r, SAID_ON_01_11) == ""
-    assert r.last_route == {"route": "paused"}
-    system.apply("resume")
     system.apply("off")
     assert await say(r, SAID_ON_01_11) == ""
     assert r.last_route == {"route": "off"} and not r.understands(SAID_ON_01_11)
@@ -551,12 +547,6 @@ async def test_window_zero_is_the_old_behaviour(
     await talk(assistant, make_frames, speaker, requests=1)
     assert [r["outcome"] for r in assistant.history] == ["ok"]
     assert speaker.beeps == ["wake"]
-
-
-async def test_no_conversation_after_pausing(fake_vad, vad_settings, make_frames, matcher) -> None:
-    assistant, speaker, _, _ = build(fake_vad, vad_settings, matcher, ["vai in pausa"])
-    await talk(assistant, make_frames, speaker, requests=1)
-    assert len(assistant.history) == 1 and speaker.beeps == ["wake"]
 
 
 class LongSpeaker(FakeSpeaker):
@@ -804,12 +794,8 @@ class SwitchedAtTheWindow(FakeSpeaker):
             self.at_the_window()
 
 
-@pytest.mark.parametrize(
-    ("switch", "beeps"),
-    [("off", ["wake", "wake"]), ("pause", ["wake", "wake", "cancel"])],
-)
-async def test_the_name_alone_in_the_window_while_off_or_paused_gets_no_beep(
-    fake_vad, vad_settings, make_frames, matcher, switch: str, beeps: list[str]
+async def test_the_name_alone_in_the_window_while_off_gets_no_beep(
+    fake_vad, vad_settings, make_frames, matcher
 ) -> None:
     speaker = SwitchedAtTheWindow()
     assistant, _, rec, _ = build(
@@ -819,9 +805,9 @@ async def test_the_name_alone_in_the_window_while_off_or_paused_gets_no_beep(
         ["che ore sono", "Claudio.", "apri chrome"],
         speaker=speaker,
     )
-    speaker.at_the_window = lambda: assistant.system.apply(switch)
+    speaker.at_the_window = lambda: assistant.system.apply("off")
     await talk(assistant, make_frames, speaker, requests=3)
-    assert speaker.beeps == beeps  # no beep for the name; paused, the window's end still beeps
+    assert speaker.beeps == ["wake", "wake"]  # no beep for the name
     assert rec.ran == []
 
 

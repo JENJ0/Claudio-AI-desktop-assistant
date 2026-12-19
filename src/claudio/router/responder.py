@@ -152,7 +152,7 @@ class LocalResponder:
         """the user started speaking to Claudio: whatever the request needs can get ready now.
         Never raises: a slow or failed preparation only loses the head start."""
         system = self.actions.system
-        if self.on_prepare is None or system.paused or system.off:
+        if self.on_prepare is None or system.off:
             return
         try:
             self.on_prepare()
@@ -274,15 +274,13 @@ class LocalResponder:
         asked and how likely. ASK also arms the question ("Hai detto: ...?"): the next
         phrase is its answer. None when nothing sounds close (no call, no cost), when the
         voice was far from the microphone (never acted on: no call either), when Claude is
-        not there or when Claudio is paused or off (only "svegliati" / "accenditi" are heard
-        then, for free)."""
+        not there or when Claudio is off (only "accenditi" is heard then, for free)."""
         settings = self.guess_settings
         system = self.actions.system
         if (
             self.fallback_guess is None
             or not settings.enabled
             or doubt.close is False
-            or system.paused
             or system.off
             or self.awaiting
         ):
@@ -438,7 +436,7 @@ class LocalResponder:
 
     def _quiet(self) -> bool:
         system = self.actions.system
-        return system.off or system.paused
+        return system.off
 
     def _note_for_claude(self, text: str, reply: str) -> None:
         """Claude's next request sees what a local command just answered, or it would not know
@@ -463,10 +461,6 @@ class LocalResponder:
             self.last_route = {"route": "off"}
             log.info("Spento, ignoro: %r", HIDDEN, extra={"route": "off"})
             return  # off: not even a beep, only "accenditi" is answered
-        if self.actions.system.paused and not _is_system(match):
-            self.last_route = {"route": "paused"}
-            log.info("In pausa, ignoro: %r", text, extra={"route": "paused"})
-            return  # nothing to say: the assistant answers with a low beep
         addressed, self._addressed = self._addressed, True
         said = self._memory_reply(text, match, addressed)
         if said is not None:
@@ -491,8 +485,7 @@ class LocalResponder:
 
     def _open_question(self, text: str, named: bool = False) -> AsyncIterator[str] | None:
         """The answer to a question waiting for one, not started yet (None: no question). Off
-        or paused (the tray, with "Confermi?" still waiting), a question is over: "sì" runs
-        nothing."""
+        (the tray, with "Confermi?" still waiting), a question is over: "sì" runs nothing."""
         if self._quiet():
             self.cancel_pending()
             return None

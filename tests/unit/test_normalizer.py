@@ -32,7 +32,7 @@ from claudio.router.normalizer import (
         ("Ejci Arvis, che ore sono.", "che ore sono"),
         ("E i Jarvis che ore sono.", "che ore sono"),
         ("Apri la calcolatrice, Jarvis", "apri calcolatrice"),
-        ("Svegliati, Claudio.", "svegliati"),  # a command before the name is kept
+        ("Spegniti, Claudio.", "spegniti"),  # a command before the name is kept
         ("Apri Chrome, Claudio", "apri chrome"),
         ("Scusa Claudio, apri la calcolatrice", "apri calcolatrice"),
         ("   ", ""),

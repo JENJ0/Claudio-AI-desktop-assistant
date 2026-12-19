@@ -187,14 +187,9 @@ async def test_the_confirmation_turns_are_noted_too(
     assert list(b._history)[-1] == ("no", f"{refused} {LOCAL_NOTE}")
 
 
-async def test_nothing_is_written_while_off_or_paused(
-    matcher: CommandMatcher, pricing: Pricing
-) -> None:
+async def test_nothing_is_written_while_off(matcher: CommandMatcher, pricing: Pricing) -> None:
     b = brain(pricing, FakeClient(), clock := Monotonic())
     r = wired(matcher, b, clock)
-    r.actions.system.apply("pause")
-    await say(r, "che ore sono")
-    r.actions.system.apply("resume")
     r.actions.system.apply("off")
     await say(r, "che ore sono")
     assert list(b._history) == []
@@ -296,23 +291,22 @@ async def test_a_typed_yes_never_confirms_claudes_question(
 # --- fix round 1 -----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("what", ["off", "pause"])
-async def test_switching_off_or_pausing_ends_every_question(
-    fake_vad: Any, vad_settings: Any, matcher: CommandMatcher, what: str
+async def test_switching_off_ends_every_question(
+    fake_vad: Any, vad_settings: Any, matcher: CommandMatcher
 ) -> None:
     rec = Recorder()
     r = local(matcher, rec, Monotonic())
     typed_assistant(fake_vad, vad_settings, r)  # subscribes to the system changes
     await say(r, "chiudi la finestra")
     r.cancel_pending(silence=True)
-    r.actions.system.apply(what)
+    r.actions.system.apply("off")
     r.actions.system.apply("on")
     assert not r.awaiting
     assert await say(r, "Claudio, sì") == "Questo non lo so ancora fare."
     assert rec.closed == []
 
 
-async def test_a_pause_ends_claudes_question_and_the_proposal_too(
+async def test_switching_off_ends_claudes_question_and_the_proposal_too(
     fake_vad: Any, vad_settings: Any, matcher: CommandMatcher
 ) -> None:
     armed = [True]
@@ -325,7 +319,7 @@ async def test_a_pause_ends_claudes_question_and_the_proposal_too(
     )
     typed_assistant(fake_vad, vad_settings, r)
     r.propose("alza il volume")
-    r.actions.system.apply("pause")
+    r.actions.system.apply("off")
     assert not armed and not r.awaiting
 
 
@@ -346,7 +340,7 @@ async def test_the_system_commands_leave_nothing_in_claudes_history(
 ) -> None:
     b = brain(pricing, FakeClient(), clock := Monotonic())
     r = wired(matcher, b, clock)
-    for said in ("vai in pausa", "svegliati", "spegniti", "accenditi"):
+    for said in ("spegniti", "accenditi"):
         await say(r, said)
         assert list(b._history) == [], said
 

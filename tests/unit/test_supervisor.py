@@ -138,11 +138,10 @@ def test_a_marker_that_cannot_be_cleared_never_stops_a_restart(
 
 
 def test_only_a_shutdown_leaves_the_marker(tmp_path: Path) -> None:
-    from claudio.system import OFF, PAUSE, SHUTDOWN, SystemControl
+    from claudio.system import OFF, SHUTDOWN, SystemControl
 
     system = SystemControl()
     system.subscribe(supervisor.close_marker(tmp_path))
-    system.apply(PAUSE)
     system.apply(OFF)
     assert not (tmp_path / supervisor.CLOSE_REQUESTED).exists()
     system.apply(SHUTDOWN)

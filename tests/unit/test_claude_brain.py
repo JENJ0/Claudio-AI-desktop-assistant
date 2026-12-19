@@ -417,10 +417,10 @@ async def test_unknown_goes_to_claude_and_can_be_repeated(
     assert len(client.calls) == 1
 
 
-async def test_paused_never_calls_claude(matcher: CommandMatcher, pricing: Pricing) -> None:
+async def test_off_never_calls_claude(matcher: CommandMatcher, pricing: Pricing) -> None:
     client = FakeClient()
     r = hybrid(matcher, brain(pricing, client))
-    r.actions.system.paused = True
+    r.actions.system.off = True
     assert await say(r, "chi era Dante") == ""
     assert client.calls == []
 
@@ -1137,8 +1137,8 @@ async def test_responder_prepares_only_when_awake(
     calls: list[int] = []
     r = LocalResponder(matcher, ActionRunner(Recorder().ctx()), on_prepare=lambda: calls.append(1))
     r.prepare()
-    r.actions.system.paused = True
-    r.prepare()  # paused: no Claude call will follow
+    r.actions.system.off = True
+    r.prepare()  # off: no Claude call will follow
     assert calls == [1]
 
 

@@ -410,7 +410,7 @@ def test_only_auto_switches_on_its_own() -> None:
 
 
 def test_claudio_is_free_for_a_switch_only_when_idle() -> None:
-    """run_assistant's wiring of capture.may_switch; off and paused are idle too. Whisper
+    """run_assistant's wiring of capture.may_switch; off is idle too. Whisper
     checking a wake word leaves the state IDLE: not free, the phrase is being listened to."""
     from claudio.__main__ import free_to_switch
     from claudio.app import State

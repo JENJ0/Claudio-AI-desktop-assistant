@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from claudio.audio.effects import Effect, EffectsGuard, find_endpoint, spoken_name
-from claudio.system import OFF, ON, PAUSE, RESUME, SystemControl
+from claudio.system import OFF, ON, SystemControl
 from tests.unit.test_app import FakeStt, build
 
 NS = "{6F64ADBF-8211-11E2-8C70-2C27D7F001FA}"
@@ -475,19 +475,16 @@ def test_a_microphone_is_named_by_the_table_first(full_name, names, target) -> N
     assert switch_target(full_name, names) == target
 
 
-@pytest.mark.parametrize("silenced", ["off", "paused"])
-async def test_a_switch_while_off_or_paused_is_only_logged(
-    fake_vad, vad_settings, caplog, silenced
-) -> None:
-    """Not said, not even after "accenditi" or "svegliati" (Assistant.announce would wait)."""
+async def test_a_switch_while_off_is_only_logged(fake_vad, vad_settings, caplog) -> None:
+    """Not said, not even after "accenditi" (Assistant.announce would wait)."""
     from claudio.__main__ import announce_after, switch_notice
 
     assistant, _, speaker, _ = build(fake_vad, vad_settings, FakeStt(), set())
     notice = switch_notice(announce_after(ready_now(), assistant), assistant.system, NAMES)
-    setattr(assistant.system, silenced, True)
+    assistant.system.off = True
     with caplog.at_level(logging.INFO):
         notice(HEADSET)
-    setattr(assistant.system, silenced, False)
+    assistant.system.off = False
     await asyncio.sleep(0.15)  # Assistant.announce looks every 50 ms
     assert speaker.spoken == []
     assert any("Passo alle cuffie." in line for line in lines(caplog, logging.INFO))
@@ -525,12 +522,9 @@ async def test_a_switch_while_off_drops_the_notice_still_waiting() -> None:
     assert not ready.cancelled()
 
 
-@pytest.mark.parametrize(("silence", "back"), [(OFF, ON), (PAUSE, RESUME)])
-async def test_a_notice_waiting_when_claudio_goes_off_or_paused_is_never_said(
-    fake_vad, vad_settings, silence, back
-) -> None:
-    """Switched while on, the notice waits for a reply to end; "spegniti" (or the pause) comes
-    first: not said after "accenditi" (or "svegliati") either."""
+async def test_a_notice_waiting_when_claudio_goes_off_is_never_said(fake_vad, vad_settings) -> None:
+    """Switched while on, the notice waits for a reply to end; "spegniti" comes first: not
+    said after "accenditi" either."""
     from claudio.__main__ import announce_after, switch_notice
     from claudio.app import State
 
@@ -539,10 +533,10 @@ async def test_a_notice_waiting_when_claudio_goes_off_or_paused_is_never_said(
     assistant.state = State.SPEAKING  # a reply: the notice waits for it
     notice(HEADSET)
     await asyncio.sleep(0.1)
-    assistant.system.apply(silence)
+    assistant.system.apply(OFF)
     assistant.state = State.IDLE
     await asyncio.sleep(0.1)
-    assistant.system.apply(back)
+    assistant.system.apply(ON)
     await asyncio.sleep(0.15)  # Assistant.announce looks every 50 ms
     assert speaker.spoken == []
 

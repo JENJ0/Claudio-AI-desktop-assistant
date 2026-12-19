@@ -92,11 +92,11 @@ async def test_remember_is_local_and_free(
 async def test_a_memory_wins_over_a_fuzzy_command(
     matcher: CommandMatcher, store: MemoryStore
 ) -> None:
-    """ "fai una pausa" is a command: "ricordati che..." with "pausa" in it is a memory."""
+    """ "metti in pausa la musica" is a command; "ricordati che... pausa..." is a memory."""
     system = SystemControl()
     r = responder(matcher, store, system=system)
     await say(r, "ricordati che la pausa pranzo è alle 13")
-    assert not system.paused and store.items()[0].text == "la pausa pranzo è alle 13"
+    assert not system.off and store.items()[0].text == "la pausa pranzo è alle 13"
 
 
 async def test_the_fixed_memory_commands(matcher: CommandMatcher, store: MemoryStore) -> None:
@@ -241,16 +241,15 @@ async def test_dimenticalo_after_a_command_is_not_about_the_memory_before(
     assert len(store) == 1
 
 
-@pytest.mark.parametrize(("asleep", "back"), [("pause", "resume"), ("off", "on")])
-async def test_a_phrase_ignored_while_asleep_leaves_the_hearing_to_the_next(
-    matcher: CommandMatcher, store: MemoryStore, asleep: str, back: str
+async def test_a_phrase_ignored_while_off_leaves_the_hearing_to_the_next(
+    matcher: CommandMatcher, store: MemoryStore
 ) -> None:
     system = SystemControl()
     r = responder(matcher, store, system=system)
-    system.apply(asleep)
+    system.apply("off")
     r.heard(Hearing(addressed=False))
     assert await say(r, "apri chrome") == ""
-    system.apply(back)
+    system.apply("on")
     assert (await say(r, "da ora in poi chiamami capo")).endswith("La tengo come regola?")
     assert len(store) == 0
 
@@ -320,9 +319,9 @@ async def test_basta_drops_the_question(matcher: CommandMatcher, store: MemorySt
     assert not r.awaiting and len(store) == 2
 
 
-async def test_paused_ignores_memory_requests(matcher: CommandMatcher, store: MemoryStore) -> None:
+async def test_off_ignores_memory_requests(matcher: CommandMatcher, store: MemoryStore) -> None:
     system = SystemControl()
-    system.apply("pause")
+    system.apply("off")
     r = responder(matcher, store, system=system)
     assert await say(r, "ricordati che il gatto si chiama Leo") == ""
     assert len(store) == 0

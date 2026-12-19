@@ -22,18 +22,18 @@ from claudio.config import RecoverySettings
 from claudio.intake import Verdict, asked_or_done, words
 from claudio.router.matcher import Command, CommandMatcher, Match
 from claudio.router.normalizer import normalize, only_wake_words
-from claudio.system import ON, RESUME
+from claudio.system import ON
 from claudio.wakeword.verifier import after_clipped_name
 
 # B1 measure of 01/12: "Radio" and "Audio" in front of the second opinion's command; the wake
 # keeps CLIPPED_MAX_EDITS (2).
 RECOVERY_NAME_EDITS = 3
 NAME = "Claudio"  # the command prompt starts the way the user does
-# What the system commands do that changes nothing while Claudio is on and awake, the only
-# time the recovery runs: there "Svegliati." and "Accenditi." are what Whisper writes on
+# What the system commands do that changes nothing while Claudio is on, the only
+# time the recovery runs: there "Accenditi." is what Whisper writes on
 # unclear audio told about the commands (the 4 wrong proposals of 8 on the user's recordings,
 # 30/10), never a request. They stay out of the prompt and are never proposed.
-IDLE_WHEN_AWAKE = frozenset({RESUME, ON})
+IDLE_WHEN_AWAKE = frozenset({ON})
 _NAME_FIRST = re.compile(rf"^\W*(?:(?:ehi|hey|hei|ei)\W+)?{NAME}\b\W*", re.IGNORECASE)
 
 
@@ -98,7 +98,7 @@ def command_prompt(commands: Sequence[Command]) -> str:
 
 def judge(first: Fit, proposal: Fit, action: str, settings: RecoverySettings) -> Verdict:
     """ACT when the proposal sounds clearly likelier than the first hearing, ASK when about as
-    likely, DROP when less likely or heard badly in itself. Pausing, switching Claudio off and
+    likely, DROP when less likely or heard badly in itself. Switching Claudio off and
     closing it are always asked, "basta" never (intake.asked_or_done)."""
     if not (math.isfinite(first.total) and math.isfinite(proposal.total)):
         return Verdict.DROP  # one of the two could not be scored: nothing to compare

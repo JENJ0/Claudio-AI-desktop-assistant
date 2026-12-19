@@ -347,10 +347,10 @@ async def test_cancel_pending(matcher: CommandMatcher) -> None:
     assert rec.closed == []
 
 
-async def test_paused_never_asks(matcher: CommandMatcher) -> None:
+async def test_off_never_asks(matcher: CommandMatcher) -> None:
     rec = Recorder()
     r = responder(matcher, rec)
-    r.actions.system.apply("pause")
+    r.actions.system.apply("off")
     assert await say(r, "chiudi la finestra") == ""
     assert not r.awaiting
 

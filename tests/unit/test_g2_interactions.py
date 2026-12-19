@@ -42,7 +42,7 @@ ASK_CALL = (
 CLOSE = 7  # the handle of Recorder.front
 
 
-# --- I1: off or pause while Claude thinks -------------------------------------------------
+# --- I1: off while Claude thinks -------------------------------------------------
 
 
 async def test_a_question_is_not_spoken_when_the_tray_switched_off_meanwhile(
@@ -63,43 +63,26 @@ async def test_a_question_is_not_spoken_when_the_tray_switched_off_meanwhile(
     assert not typed_anything(desk)
 
 
-async def test_a_question_is_not_spoken_when_the_tray_paused_meanwhile(
+async def test_the_actions_dropped_by_switching_off_are_noted_as_not_run(
     make_scene, home: Path
 ) -> None:
     desk = FakeDesktop()
-    scene = make_scene(
-        ASK_CALL, text_reply("Scritto."), sentence_frames=PLAY, claude_wait=20, desk=desk, home=home
-    )
-    await scene.say(WRITE)
-    assert scene.assistant.state is State.RESPONDING
-    scene.responder.actions.system.apply("pause")
-    await idle(scene, poll_s=0.002)
-    assert not any("Confermi" in s for s in scene.speaker.spoken)
-    assert not scene.brain.awaiting
-    assert not scene.listening_again()  # no follow-up window in the pause
-    await scene.say("sì")
-    await idle(scene, poll_s=0.002)
-    assert not typed_anything(desk)
-
-
-async def test_the_actions_dropped_by_a_pause_are_noted_as_not_run(make_scene, home: Path) -> None:
-    desk = FakeDesktop()
     scene = make_scene(ASK_CALL, sentence_frames=PLAY, claude_wait=20, desk=desk, home=home)
     await scene.say(WRITE)
-    scene.responder.actions.system.apply("pause")
+    scene.responder.actions.system.apply("off")
     await idle(scene, poll_s=0.002)
     assert any("type_text" in answer and "not" in answer for _, answer in scene.brain._history)
 
 
-async def test_a_pause_ends_a_question_the_router_asked_before_it(
+async def test_switching_off_ends_a_question_the_router_asked_before_it(
     matcher: CommandMatcher,
 ) -> None:
     rec, clock = Recorder(), Monotonic()
     r = local(matcher, rec, clock)
     await say(r, "chiudi la finestra")
-    r.actions.system.apply("pause")
-    assert await say(r, "sì") == ""  # the pause: only the system commands are answered
-    r.actions.system.apply("resume")
+    r.actions.system.apply("off")
+    assert await say(r, "sì") == ""  # off: only "accenditi" is answered
+    r.actions.system.apply("on")
     assert await say(r, "Claudio, sì") != "Fatto."
     assert rec.closed == []
 

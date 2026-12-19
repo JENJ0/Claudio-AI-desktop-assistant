@@ -272,7 +272,7 @@ class Scene:
             pc=PcSettings(),
         )
         actions = ActionRunner(self.recorder.ctx())
-        self.brain.silenced = lambda: actions.system.off or actions.system.paused
+        self.brain.silenced = lambda: actions.system.off
         self.responder = LocalResponder(
             matcher,
             actions,

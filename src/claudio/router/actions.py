@@ -1,4 +1,4 @@
-"""Level-1 actions (no confirmation needed) and the system commands (pause, wake up, shut
+"""Level-1 actions (no confirmation needed) and the system commands (off, on, shut
 down). Side effects go through ActionContext, so tests check what would run without
 launching anything."""
 
@@ -288,8 +288,8 @@ class ActionRunner:
         self.ctx.open_path(str(path))
 
     def _system(self, match: Match) -> str | None:
-        """The command's reply when something changed, params["already"] when not (pausing
-        while already paused)."""
+        """The command's reply when something changed, params["already"] when not (switching
+        off while already off)."""
         changed = self.system.apply(match.command.params["do"])
         return None if changed else str(match.command.params.get("already") or "")
 

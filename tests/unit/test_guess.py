@@ -636,19 +636,15 @@ async def test_the_number_said_is_kept(matcher: CommandMatcher) -> None:
 
 
 @pytest.mark.parametrize(
-    ("doubt", "settings", "paused"),
+    ("doubt", "settings"),
     [
-        (Doubt("Spenditi.", "not_a_request", close=False), {}, False),  # far: the TV
-        (Doubt("Spenditi.", "not_a_request"), {"enabled": False}, False),
-        (Doubt("Spenditi.", "not_a_request"), {}, True),
-        (Doubt("Spenditi.", "not_a_request"), {"near_floor": 95}, False),
+        (Doubt("Spenditi.", "not_a_request", close=False), {}),  # far: the TV
+        (Doubt("Spenditi.", "not_a_request"), {"enabled": False}),
+        (Doubt("Spenditi.", "not_a_request"), {"near_floor": 95}),
     ],
 )
-async def test_no_call(
-    matcher: CommandMatcher, doubt: Doubt, settings: dict[str, Any], paused: bool
-) -> None:
+async def test_no_call(matcher: CommandMatcher, doubt: Doubt, settings: dict[str, Any]) -> None:
     r, fake, _ = responder(matcher, Guess("spegniti", 0.99, "off"), **settings)
-    r.actions.system.paused = paused
     assert await r.guess(doubt) is None
     assert fake.calls == []
 

@@ -2,10 +2,10 @@
 
 A command Whisper garbled beyond the matcher ("Claudio, ok, la chata", "Audio alsa il volu")
 reaches Claude, which works out what the user meant, but had no tool for it: the volume, the
-media keys, the chat window, the spending, pausing or switching Claudio off are local
+media keys, the chat window, the spending and switching Claudio off are local
 actions. This tool runs them through the same ActionRunner as the router. Claude has its
 own tools for opening apps, folders and windows; the time and date come with each request;
-"basta", "ripeti" and "svegliati" never need Claude.
+"basta" and "ripeti" never need Claude.
 
 The command's reply is the router's. When Claude marks the call
 `last` (the command is the whole request), Claudio says that reply itself and Claude is not
@@ -27,13 +27,11 @@ from claudio.safety.confirmation import LEVEL_CONFIRM, YES_WORDS
 
 NAME = "claudio_command"
 ACTIONS = frozenset({"media_key", "chat", "system", "tell_spend"})
-NOT_OFFERED = frozenset({"resume"})  # params "do": Claude is never asked while paused
 # How Claudio reads a system command in its question (params "do"): in the first person, so
 # the echo of the question is not the command itself ("Spegniti?" heard back switches it off).
 # Each reading must stay under the said_again threshold against its command's phrases (the
 # invariant test checks it).
 FIRST_PERSON = {
-    "pause": "entro in pausa",
     "off": "mi spengo",
     "on": "mi riaccendo",
     "shutdown": "mi chiudo",
@@ -53,17 +51,13 @@ class CommandTool:
     ) -> None:
         self.actions = actions
         self.threshold = threshold  # the matcher's: how close counts as said
-        self.commands = {
-            cmd.id: cmd
-            for cmd in commands
-            if cmd.action in ACTIONS and cmd.params.get("do") not in NOT_OFFERED
-        }
+        self.commands = {cmd.id: cmd for cmd in commands if cmd.action in ACTIONS}
         listed = "; ".join(f"{cmd.id} ({cmd.phrases[0]})" for cmd in self.commands.values())
         self.definition: dict[str, Any] = {
             "name": NAME,
             "description": (
                 "Run one of Claudio's own commands: the volume, the music and video keys, "
-                "Claudio's chat window, today's AI spending, pausing Claudio or switching it "
+                "Claudio's chat window, today's AI spending or switching Claudio "
                 "off. Use it whenever the user asks for one of these, also when the words came "
                 f"out misheard. Commands: {listed}. number: only when the user said how many "
                 "(volume steps of 2 percent, songs to skip). last: true only when this "
@@ -89,8 +83,8 @@ class CommandTool:
         return cmd
 
     def level(self, args: Mapping[str, Any]) -> int:
-        """The command's own level; pausing and switching off are confirmed too: Claude only
-        guessed them from words the matcher could not read."""
+        """The command's own level; switching off is confirmed too: Claude only
+        guessed it from words the matcher could not read."""
         try:
             cmd = self.command(args)
         except UnknownCommand:

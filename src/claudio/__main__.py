@@ -144,8 +144,8 @@ def build_responder(
         home=home,
         clock=clock,
     )
-    if brain is not None:  # off or paused, Claude asks no question
-        brain.silenced = lambda: actions.system.off or actions.system.paused
+    if brain is not None:  # off, Claude asks no question
+        brain.silenced = lambda: actions.system.off
     guesser = None
     if brain is not None and settings.guess.enabled:
         from claudio.brain.guess import Guesser
@@ -190,7 +190,7 @@ def build_pc_tools(
     home: Path | None = None,
 ) -> PcTools | None:
     """The tools Claude acts on the PC with: Windows only, and only with [pc] enabled.
-    `commands`: Claudio's own commands (volume, chat, pause...) as one more tool; `memory`:
+    `commands`: Claudio's own commands (volume, chat, off...) as one more tool; `memory`:
     "remember" and "forget". `desktop` and `home`: a fake desktop and home (the replay gate);
     None: Windows and the user's folder."""
     if not settings.pc.enabled:
@@ -465,19 +465,19 @@ def switch_notice(
     say: Callable[[str], Awaitable[bool]], system: SystemControl, names: dict[str, str]
 ) -> Callable[[str], None]:
     """capture.on_switch: says the microphone Claudio moved to on his own, with `say`
-    (announce_after). Off or paused at the switch: only the log, never later; going off or
-    paused drops the notice not said yet, and so does a newer switch. Never raises: it runs
+    (announce_after). Off at the switch: only the log, never later; going off
+    drops the notice not said yet, and so does a newer switch. Never raises: it runs
     inside the capture's error handling, where an exception reads as a lost microphone."""
-    from claudio.system import OFF, PAUSE
+    from claudio.system import OFF
 
     waiting: list[asyncio.Future[bool]] = []  # the last notice, referenced or it may be collected
 
     def drop_when_silenced(what: str) -> None:
-        """Never said after "accenditi" or "svegliati"."""
-        if what not in (OFF, PAUSE) or not waiting:
+        """Never said after "accenditi"."""
+        if what != OFF or not waiting:
             return
         if waiting.pop().cancel():  # False: said already
-            log.info("Avviso del cambio di microfono non detto: spento o in pausa")
+            log.info("Avviso del cambio di microfono non detto: spento")
 
     system.subscribe(drop_when_silenced)
 
@@ -486,8 +486,8 @@ def switch_notice(
             if waiting:
                 waiting.pop().cancel()  # it named a microphone already left
             text = SWITCH_NOTICE.format(target=switch_target(full_name, names))
-            if system.off or system.paused:
-                log.info("Avviso non detto, spento o in pausa: %s", text)
+            if system.off:
+                log.info("Avviso non detto, spento: %s", text)
                 return
             log.info("Avviso a voce: %s", text)
             waiting.append(asyncio.ensure_future(say(text)))  # a task on the running loop
@@ -499,7 +499,7 @@ def switch_notice(
 
 def free_to_switch(assistant: Any) -> Callable[[], bool]:
     """capture.may_switch: a switch of microphone waits for Claudio to be idle, and not checking
-    a wake word (still IDLE then). Off and paused are idle too: the switch is what lets him hear
+    a wake word (still IDLE then). Off is idle too: the switch is what lets him hear
     "accenditi" again."""
     from claudio.app import State
 
