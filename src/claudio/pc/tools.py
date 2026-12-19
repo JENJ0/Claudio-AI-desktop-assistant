@@ -70,6 +70,11 @@ BLIND_FRONT_WHY = (
     "focus_window first."
 )
 NO_WINDOW_WHY = "Not typed: no window is in front, so the keys have nowhere to go."
+# A private window shows its program, never its title (to Claude, or said to the user online).
+PRIVATE_SHOWN = "private window ({process})"
+PRIVATE_SPOKEN = "{app} (privata)"
+PRIVATE_NOT_READ = "That is a private window: it is never read."
+PRIVATE_NO_SCREENSHOT = "That is a private window: no screenshot."
 READ_CUT = "[...]"  # the last line of a window read that stopped before the end (pc/windows.py)
 READ_BACK_MIN_CHARS = 12  # a shorter text is found in any window: it proves nothing
 CHECK_CHARS = 40  # the start and the end of a typed text, looked for in the window afterwards
@@ -672,7 +677,7 @@ class PcTools:
             raise ToolFailed(
                 f'Not run: no window like "{query}" is open. Open it first, or name another.'
             ) from None
-        return _Expect(window.title, window)
+        return _Expect(self._spoken(window), window)
 
     async def _window_title(self, query: str) -> str:
         """The title of the window that would be used (so the user hears the real one)."""
@@ -680,7 +685,7 @@ class PcTools:
             window = await self._call(self._find_window, query)
         except Exception:
             return query or _SAY["active"]
-        return window.title
+        return self._spoken(window)
 
     async def run(self, call: ToolCall) -> ToolOutcome:
         """Run one call. Never raises: an error becomes a tool_result with is_error."""
@@ -766,8 +771,8 @@ class PcTools:
         if call.name == "focus_window":
             window = self._find_window(str(a.get("window", "")))
             if not self._brought_to_front(window):
-                raise ToolFailed(f'"{window.title}" did not come to the front.')
-            return f'"{window.title}" is now in front.'
+                raise ToolFailed(f'"{self._shown(window)}" did not come to the front.')
+            return f'"{self._shown(window)}" is now in front.'
         if call.name == "press_keys":
             combos = keys.parse_combos(list(a.get("keys") or []))
             if call.id in self._named:
@@ -782,7 +787,7 @@ class PcTools:
         if call.name == "close_window":
             window = self._find_window(str(a.get("window", "")))
             self.desktop.close(window)
-            return f'Asked "{window.title}" to close.'
+            return f'Asked "{self._shown(window)}" to close.'
         if call.name == "move_file":
             src = self.policy.check(str(a.get("source", "")))
             target = files.move(src, str(a.get("destination", "")), self.policy)
@@ -880,6 +885,7 @@ class PcTools:
         q = query.casefold().strip()
         packed = q.replace(" ", "")
 
+        # By title even when private: `query` is the name Claude itself just opened, not a guess.
         def matches(w: Window) -> bool:
             return q in w.title.casefold() or (by_process and packed in w.process.casefold())
 
@@ -1011,10 +1017,30 @@ class PcTools:
         if not windows:
             return "No open windows."
         lines = [
-            f"- {'[active] ' if w.active else ''}{w.title} ({w.process})"
+            f"- {'[active] ' if w.active else ''}{self._listed(w)}"
             for w in windows[: self.settings.max_windows]
         ]
         return "\n".join(lines)
+
+    def _listed(self, window: Window) -> str:
+        """One line of list_windows: the title and the program, or only the program."""
+        if self._private(window):
+            return self._shown(window)
+        return f"{window.title} ({window.process})"
+
+    def _shown(self, window: Window) -> str:
+        """The window as Claude sees it: its title, or only its program when it is private."""
+        if self._private(window):
+            return PRIVATE_SHOWN.format(process=window.process)
+        return window.title
+
+    def _spoken(self, window: Window) -> str:
+        """The window as the user hears it (the online voice too): its title, or only the name of
+        its program when it is private."""
+        if not self._private(window):
+            return window.title
+        app = window.process.strip().removesuffix(".exe").removesuffix(".EXE")
+        return PRIVATE_SPOKEN.format(app=app if app and app != "?" else "programma")
 
     def _find_window(self, query: str) -> Window:
         windows = [w for w in self.desktop.windows() if w.title.strip()]
@@ -1024,10 +1050,18 @@ class PcTools:
                 raise ToolFailed("no active window")
             return active[0]
         q = query.casefold().strip()
-        contains = [w for w in windows if q in w.title.casefold() or q == w.process.casefold()]
+
+        def named(w: Window) -> bool:
+            if self._private(w):  # only by its program, never by its title
+                return q in w.process.casefold()
+            return q in w.title.casefold() or q == w.process.casefold()
+
+        contains = [w for w in windows if named(w)]
         if contains:
             return sorted(contains, key=lambda w: not w.active)[0]
-        titles = {w.handle: f"{w.title} {w.process}" for w in windows}
+        titles = {
+            w.handle: w.process if self._private(w) else f"{w.title} {w.process}" for w in windows
+        }
         best = process.extractOne(query, titles, scorer=fuzz.WRatio, score_cutoff=WINDOW_CUTOFF)
         if best is None:
             raise ToolFailed(f'no window like "{query}": call list_windows')
@@ -1071,7 +1105,7 @@ class PcTools:
     def _read(self, query: str) -> str:
         window = self._find_window(query)
         if self._private(window):
-            raise ToolFailed(f'"{window.title}" is private (passwords): not read')
+            raise ToolFailed(PRIVATE_NOT_READ)
         text = self.desktop.read_window(
             window, self.settings.read_chars, self.settings.read_timeout_s
         )
@@ -1079,7 +1113,7 @@ class PcTools:
         if now is None:
             raise ToolFailed("The window closed while reading it.")
         if self._private(now):
-            raise ToolFailed(f'"{window.title}" is private (passwords): not read')
+            raise ToolFailed(PRIVATE_NOT_READ)
         return self._as_data(window, text)
 
     def _as_data(self, window: Window, text: str) -> str:
@@ -1107,7 +1141,7 @@ class PcTools:
         if whole_screen:
             active = [w for w in self.desktop.windows() if w.active]
             if active and self._private(active[0]):
-                raise ToolFailed(f'"{active[0].title}" is private (passwords): no screenshot')
+                raise ToolFailed(PRIVATE_NO_SCREENSHOT)
         else:
             try:
                 window = self._find_window(query)
@@ -1116,7 +1150,7 @@ class PcTools:
                     raise
                 window = None  # no active window (the desktop): the whole screen
             if window is not None and self._private(window):
-                raise ToolFailed(f'"{window.title}" is private (passwords): no screenshot')
+                raise ToolFailed(PRIVATE_NO_SCREENSHOT)
         image = self.desktop.screenshot(window)
         width, height = image.size
         side, quality = self.settings.screenshot_side, self.settings.screenshot_quality
@@ -1179,9 +1213,9 @@ class PcTools:
         was = named.window
         if window.handle != was.handle:
             there = (
-                f'another window titled "{window.title}" is in front'
+                f'another window titled "{self._shown(window)}" is in front'
                 if window.title == was.title
-                else f'"{window.title}" is in front, not "{was.title}"'
+                else f'"{self._shown(window)}" is in front, not "{self._shown(was)}"'
             )
             raise ToolFailed(
                 f"Nothing was typed: {there}, not the window the user agreed to. "
@@ -1189,8 +1223,8 @@ class PcTools:
             )
         if window.title != was.title and window.handle not in self._ran_into:
             raise ToolFailed(
-                f'Nothing was typed: the window now reads "{window.title}", it read '
-                f'"{was.title}" when the user agreed. Ask again if it should go there.'
+                f'Nothing was typed: the window now reads "{self._shown(window)}", it read '
+                f'"{self._shown(was)}" when the user agreed. Ask again if it should go there.'
             )
 
     def _note_ran_into(self, window: Window | None) -> None:

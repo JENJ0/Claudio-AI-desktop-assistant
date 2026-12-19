@@ -3588,7 +3588,8 @@ async def test_a_yes_after_the_front_changed_types_nothing_and_names_the_new_win
     await ask(b, "sì")
     assert not typed(desk)
     [result] = last_results(client)
-    assert result["is_error"] and '"KeePassXC"' in result["content"]
+    assert result["is_error"] and "private window (keepassxc.exe)" in result["content"]
+    assert "KeePassXC" not in result["content"]  # the private title is never told
     assert "YouTube - Google Chrome" in result["content"]
 
 

@@ -11,7 +11,7 @@ import pytest
 from claudio.config import PcSettings
 from claudio.pc import privacy
 from claudio.pc.tools import PcTools, ToolCall, Window
-from tests.unit.test_pc_tools import FakeDesktop
+from tests.unit.test_pc_tools import FakeDesktop, retitle
 
 
 @pytest.fixture
@@ -81,3 +81,70 @@ async def test_incognito_window_is_never_read_nor_shot(tools: PcTools, desk: Fak
     shot = await tools.run(call("look_at_screen", window="YouTube"))
     assert read.error and shot.error
     assert not [d for d in desk.done if d[0] in ("read", "screenshot")]
+
+
+# --- private titles never reach Claude or the online voice -------------------------------------
+
+SECRETS = ("Conti-banca", "Referto-medico")
+
+
+@pytest.fixture
+def private_desk(desk: FakeDesktop) -> FakeDesktop:
+    desk.open_windows = [
+        Window(1, "Senza nome - Blocco note", "notepad.exe", active=True),
+        Window(2, "YouTube - Google Chrome", "chrome.exe"),
+        Window(3, "Conti-banca.kdbx - KeePassXC", "keepassxc.exe"),
+        Window(4, "Referto-medico - Google Chrome", "chrome.exe", incognito=True),
+    ]
+    return desk
+
+
+def test_list_windows_hides_private_titles(tools: PcTools, private_desk: FakeDesktop) -> None:
+    shown = tools._list_windows()
+    assert "private window (keepassxc.exe)" in shown
+    assert "private window (chrome.exe)" in shown
+    assert "YouTube - Google Chrome" in shown
+    assert not any(secret in shown for secret in SECRETS)
+
+
+@pytest.mark.parametrize("window", ["keepassxc", "chrome"])
+@pytest.mark.parametrize("tool", ["focus_window", "close_window", "read_window", "look_at_screen"])
+async def test_no_tool_result_carries_a_private_title(
+    tools: PcTools, private_desk: FakeDesktop, tool: str, window: str
+) -> None:
+    if window == "chrome":  # the incognito window must be the only one of Chrome
+        private_desk.open_windows = [w for w in private_desk.open_windows if w.handle != 2]
+    outcome = await tools.run(call(tool, window=window))
+    assert not any(secret in outcome.text for secret in SECRETS)
+
+
+@pytest.mark.parametrize("tool", ["close_window", "type_text"])
+async def test_the_spoken_question_hides_a_private_title(
+    tools: PcTools, private_desk: FakeDesktop, tool: str
+) -> None:
+    extra = {"text": "ciao"} if tool == "type_text" else {}
+    said = await tools.describe_calls([call(tool, window="keepassxc", **extra)])
+    assert "keepassxc (privata)" in said
+    assert not any(secret in said for secret in SECRETS)
+
+
+async def test_a_private_window_is_found_only_by_its_program(
+    tools: PcTools, private_desk: FakeDesktop
+) -> None:
+    by_title = await tools.run(call("focus_window", window="Conti-banca"))
+    assert by_title.error
+    assert ("focus", "Conti-banca.kdbx - KeePassXC") not in private_desk.done
+    by_program = await tools.run(call("focus_window", window="keepassxc"))
+    assert not by_program.error
+    assert ("focus", "Conti-banca.kdbx - KeePassXC") in private_desk.done
+
+
+async def test_the_typed_into_check_hides_a_private_title(
+    tools: PcTools, private_desk: FakeDesktop
+) -> None:
+    named = call("type_text", text="ciao", window="chrome")
+    await tools.describe_calls([named])  # the question names the public Chrome tab
+    retitle(private_desk, 2, "Conti-banca password - Google Chrome")
+    outcome = await tools.run(named)
+    assert outcome.error and "Nothing was typed" in outcome.text
+    assert not any(secret in outcome.text for secret in SECRETS)
