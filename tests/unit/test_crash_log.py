@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from claudio.logging_setup import CRASH_LOG, enable_crash_log
+from claudio.logging_setup import CRASH_LOG, enable_crash_log, route_abort_to_crt
 
 
 def test_an_abort_leaves_every_threads_stack_in_the_crash_log(tmp_path: Path) -> None:
@@ -38,6 +38,7 @@ def test_an_abort_leaves_every_threads_stack_in_the_crash_log(tmp_path: Path) ->
 def armed(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """The handler is not really armed in these tests: pytest has its own."""
     calls: list[bool] = []
+    monkeypatch.setattr("claudio.logging_setup._load_ucrtbase", lambda: FakeCrt([]))
     monkeypatch.setattr("faulthandler.enable", lambda file, all_threads: calls.append(all_threads))
     return calls
 
@@ -60,3 +61,38 @@ def test_a_crash_log_that_cannot_be_opened_does_not_stop_claudio(
     not_a_folder.write_text("")
     enable_crash_log(not_a_folder)  # no exception: Claudio starts anyway, unarmed
     assert calls == []
+
+
+class FakeCrt:
+    """Stands in for ucrtbase: records the calls in the order they happen."""
+
+    def __init__(self, order: list[str]) -> None:
+        self.order = order
+
+    def abort(self) -> None: ...
+
+    def signal(self, number: int, handler: object) -> None:
+        self.order.append("signal")
+
+
+def test_abort_route_set_before_faulthandler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+    monkeypatch.setattr("claudio.logging_setup._load_ucrtbase", lambda: FakeCrt(order))
+    monkeypatch.setattr("faulthandler.enable", lambda file, all_threads: order.append("enable"))
+    enable_crash_log(tmp_path)
+    assert order == ["signal", "enable"]
+
+
+def test_abort_route_is_noop_without_ucrtbase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing() -> object:
+        raise OSError("no ucrtbase")
+
+    calls = armed(monkeypatch)
+    monkeypatch.setattr("claudio.logging_setup._load_ucrtbase", missing)
+    assert route_abort_to_crt() is False
+    enable_crash_log(tmp_path)
+    assert calls == [True]

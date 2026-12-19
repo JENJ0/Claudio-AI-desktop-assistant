@@ -3,19 +3,50 @@ native crash leaves behind."""
 
 from __future__ import annotations
 
+import ctypes
 import faulthandler
 import json
 import logging
 import logging.handlers
 import os
+import signal
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 _RESERVED = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
 CRASH_LOG = "crash.log"
 _crash_file: TextIO | None = None  # open for the whole run: faulthandler writes into it
+
+
+def _load_ucrtbase() -> Any:
+    lib = ctypes.CDLL("ucrtbase")
+    lib.signal.argtypes = [ctypes.c_int, ctypes.c_void_p]
+    lib.signal.restype = ctypes.c_void_p
+    return lib
+
+
+def route_abort_to_crt(lib: Any | None = None) -> bool:
+    """Make abort() raise the C runtime's own SIGABRT handler, which ends in __fastfail(7)
+    and so leaves the Windows dump. Without it, faulthandler's SIGABRT handler writes the
+    stack and then the process exits with code 3 and no dump. Call once, BEFORE
+    faulthandler.enable, which keeps this handler and chains to it. Returns False, without
+    raising, off Windows or when ucrtbase cannot be loaded."""
+    if lib is None:
+        if sys.platform != "win32":
+            return False
+        try:
+            lib = _load_ucrtbase()
+        except OSError as exc:
+            logging.getLogger(__name__).warning("ucrtbase non caricabile: %s", exc)
+            return False
+    try:
+        lib.signal(signal.SIGABRT, lib.abort)
+    except (AttributeError, ctypes.ArgumentError, OSError) as exc:
+        logging.getLogger(__name__).warning("SIGABRT non instradato a ucrtbase: %s", exc)
+        return False
+    return True
 
 
 def enable_crash_log(logs: Path) -> None:
@@ -32,6 +63,7 @@ def enable_crash_log(logs: Path) -> None:
     except OSError as exc:
         logging.getLogger(__name__).warning("Registro dei crash non apribile: %s", exc)
         return
+    route_abort_to_crt()
     faulthandler.enable(file, all_threads=True)
     _crash_file = file
 
