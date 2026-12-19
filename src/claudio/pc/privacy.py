@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
+from claudio.safety.private_words import has_private_word
+
 if TYPE_CHECKING:  # tools.py imports this module: the type alone is needed here
     from claudio.pc.tools import Window
 
@@ -38,8 +40,7 @@ def is_private(window: Window, words: Sequence[str]) -> bool:
     """True for an incognito window, or when a word is in its title or program name."""
     if window.incognito:
         return True
-    title = f"{window.title} {window.process}".casefold()
-    return any(word.casefold() in title for word in words)
+    return has_private_word(f"{window.title} {window.process}", words)
 
 
 def incognito_in(
@@ -50,13 +51,10 @@ def incognito_in(
 ) -> bool:
     """True when one of the first `max_nodes` node names carries the incognito mark.
     A walk that fails or outlasts `timeout_s` counts as incognito: when in doubt, private."""
-    started: float | None = None
+    started = clock()  # before the first node: the first read counts against the limit too
     try:
         for name in islice(names, max_nodes):
-            now = clock()
-            if started is None:
-                started = now
-            elif now - started > timeout_s:
+            if clock() - started > timeout_s:
                 return True
             if name.casefold().rstrip().endswith(INCOGNITO_MARK):
                 return True
@@ -72,15 +70,22 @@ def boxes_to_hide(
     shot: everything in front of `target`, but a click-through overlay only when it is private.
     shortcut: menus and dialogs of the same app above it are covered too, upgrade (owned windows
     shown) if the user needs them."""
+    if target is not None and all(layer.window.handle != target.handle for layer in layers):
+        raise ValueError("the target window is not among the layers")
     boxes: list[Box] = []
     for layer in layers:
         if target is not None and layer.window.handle == target.handle:
             break
         if private(layer.window) or (target is not None and not layer.click_through):
             boxes.append(layer.box)
-    else:
-        return boxes if target is None else []  # target not on screen: nothing to cover
     return boxes
+
+
+def touching(boxes: Sequence[Box], area: Box) -> list[Box]:
+    """The boxes that share at least one pixel with `area` (a box that only touches its edge
+    does not)."""
+    left, top, right, bottom = area
+    return [b for b in boxes if b[0] < right and b[2] > left and b[1] < bottom and b[3] > top]
 
 
 def black_out(image: Any, boxes: Sequence[Box], origin: tuple[int, int]) -> Any:

@@ -10,7 +10,7 @@ import pytest
 
 from claudio.app import Assistant, State
 from claudio.audio.vad import Endpointer
-from claudio.router.actions import ActionRunner
+from claudio.router.actions import ActionRunner, Target
 from claudio.router.matcher import Command, CommandMatcher, Match, load_commands
 from claudio.router.responder import LocalResponder
 from claudio.safety.confirmation import (
@@ -269,6 +269,17 @@ def test_question_falls_back_to_the_level(tmp_path: Path) -> None:
     assert "confermo" in question(Match(plain3, 100))
     own = Command(id="z", phrases=("z",), action="x", level=2, confirm="Sicuro?")
     assert question(Match(own, 100)) == "Sicuro?"
+
+
+def test_question_never_says_a_private_title() -> None:
+    close = Command(
+        id="c", phrases=("c",), action="close_window", level=2, confirm="Chiudo {window}."
+    )
+    words = ["credentials", "keepass"]
+    secret = question(Match(close, 100), Target(1, "credentials"), words)
+    assert "la finestra in primo piano" in secret and "credentials" not in secret
+    shown = question(Match(close, 100), Target(1, "Senza nome - Blocco note"), words)
+    assert shown == "Chiudo Blocco note."
 
 
 def test_user_answers_stay_after_english_goes() -> None:

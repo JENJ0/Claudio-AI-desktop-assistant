@@ -17,7 +17,7 @@ import os
 import subprocess
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -34,7 +34,9 @@ WM_CLOSE = 0x0010
 GW_OWNER = 4
 GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW = 0x00000080
-WS_EX_TRANSPARENT = 0x00000020  # clicks pass through to the window below
+WS_EX_TRANSPARENT = 0x00000020  # with WS_EX_LAYERED: clicks pass through to the window below
+WS_EX_LAYERED = 0x00080000
+INCOGNITO_YES_TTL_S = 10.0  # a "yes" is not read again for this long: a hung Chrome costs once
 DWMWA_CLOAKED = 14
 PASTE_SETTLE_S = 0.3
 READ_MAX_NODES = 2000  # elements visited by read_window: next to the time cap, for a huge tree
@@ -75,13 +77,30 @@ def _node_names(handle: int) -> Iterator[str]:
         queue.extend(info.children())
 
 
+def _hung(hwnd: int) -> bool:
+    """True when Windows says the window's program has stopped answering. A failed call counts
+    as not hung."""
+    try:
+        return bool(ctypes.windll.user32.IsHungAppWindow(hwnd))
+    except Exception:
+        return False
+
+
+def _click_through(style: int) -> bool:
+    """A transparent overlay: layered and transparent (the bit alone does not pass clicks)."""
+    return bool(style & WS_EX_TRANSPARENT) and bool(style & WS_EX_LAYERED)
+
+
 class WindowsDesktop:
-    def __init__(self) -> None:
-        # (handle, process id) of windows already found not incognito. Only the "no" is kept:
-        # a "yes" can be a slow or failed read, which must not stick to the window.
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        # (handle, process id) of windows found not incognito after a complete read: kept for
+        # good. A "yes" can be a slow, failed or hung read: it is kept INCOGNITO_YES_TTL_S only,
+        # as the time it was answered.
         # shortcut: a handle reused by the same Chrome process between two lists keeps the old
         # answer, upgrade if a live session shows it
         self._not_incognito: set[tuple[int, int]] = set()
+        self._incognito_until: dict[tuple[int, int], float] = {}
 
     def thread_init(self) -> None:
         try:
@@ -198,7 +217,7 @@ class WindowsDesktop:
             return True
 
         win32gui.EnumWindows(visit, None)
-        self._not_incognito &= seen  # forget the windows that are gone
+        self._forget_gone(seen)
         return found  # front to back (Z order)
 
     def layers(self) -> list[Layer]:
@@ -217,12 +236,12 @@ class WindowsDesktop:
             if box is None:
                 return True
             window = self._window_of(hwnd, win32gui.GetWindowText(hwnd), active, seen)
-            see_through = bool(win32gui.GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT)
+            see_through = _click_through(win32gui.GetWindowLong(hwnd, GWL_EXSTYLE))
             found.append(Layer(window, box, see_through))
             return True
 
         win32gui.EnumWindows(visit, None)
-        self._not_incognito &= seen
+        self._forget_gone(seen)
         return found
 
     def _window_of(self, hwnd: int, title: str, active: int, seen: set[tuple[int, int]]) -> Window:
@@ -245,10 +264,34 @@ class WindowsDesktop:
         seen.add(key)
         if key in self._not_incognito:
             return False
-        incognito = privacy.incognito_in(_node_names(hwnd))
-        if not incognito:
+        if self._incognito_until.get(key, -float("inf")) > self._clock():
+            return True
+        incognito = self._read_incognito(hwnd, key)
+        if incognito:
+            self._incognito_until[key] = self._clock() + INCOGNITO_YES_TTL_S
+        return incognito
+
+    def _read_incognito(self, hwnd: int, key: tuple[int, int]) -> bool:
+        """A hung window is private without a read (it would block the walk). A "no" is kept
+        only when all the nodes were read: a window just created may not have its mark yet."""
+        if _hung(hwnd):
+            return True
+        read = 0
+
+        def counted() -> Iterator[str]:
+            nonlocal read
+            for name in _node_names(hwnd):
+                read += 1
+                yield name
+
+        incognito = privacy.incognito_in(counted())
+        if not incognito and read >= privacy.INCOGNITO_NODES:
             self._not_incognito.add(key)
         return incognito
+
+    def _forget_gone(self, seen: set[tuple[int, int]]) -> None:
+        self._not_incognito &= seen
+        self._incognito_until = {k: t for k, t in self._incognito_until.items() if k in seen}
 
     def read_window(self, window: Window, max_chars: int, timeout_s: float) -> str:
         from pywinauto.uia_element_info import UIAElementInfo

@@ -10,9 +10,19 @@ from typing import Any
 import pytest
 
 from claudio.config import PcSettings
-from claudio.pc import privacy
+from claudio.pc import privacy, windows
 from claudio.pc.privacy import Box, Layer
-from claudio.pc.tools import HIDDEN_NOTE, MINIMISED_WHY, PcTools, ToolCall, Window
+from claudio.pc.tools import (
+    HIDDEN_NOTE,
+    MINIMISED_WHY,
+    MOVED_WHY,
+    PRIVATE_NO_SCREENSHOT,
+    PRIVATE_NOT_READ,
+    SCREENSHOT_SETTLE_S,
+    PcTools,
+    ToolCall,
+    Window,
+)
 from tests.unit.test_pc_tools import FakeDesktop, retitle
 
 
@@ -119,6 +129,13 @@ async def test_no_tool_result_carries_a_private_title(
         private_desk.open_windows = [w for w in private_desk.open_windows if w.handle != 2]
     outcome = await tools.run(call(tool, window=window))
     assert not any(secret in outcome.text for secret in SECRETS)
+    # the tool did what it should: a broken tool must not pass for "no title shown"
+    if tool in ("focus_window", "close_window"):
+        assert not outcome.error
+    elif tool == "read_window":
+        assert outcome.error and PRIVATE_NOT_READ in outcome.text
+    else:
+        assert outcome.error and PRIVATE_NO_SCREENSHOT in outcome.text
 
 
 @pytest.mark.parametrize("tool", ["close_window", "type_text"])
@@ -275,3 +292,188 @@ async def test_a_private_window_appearing_during_the_shot_is_masked(
     ]
     out = await tools.run(call("look_at_screen", whole_screen=True))
     assert not out.error and spy == [([(7, 8, 90, 91)], (0, 0))]
+
+
+async def test_a_window_private_before_the_shot_is_refused(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    secret = replace(NOTEPAD, title=".env - Blocco note")
+    desk.layer_script = [[Layer(secret, (0, 0, 9, 9))], [Layer(NOTEPAD, (0, 0, 9, 9))]]
+    out = await tools.run(call("look_at_screen"))
+    assert out.error and out.text == PRIVATE_NO_SCREENSHOT and out.image is None
+
+
+async def test_a_window_that_moved_during_the_shot_is_refused(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.layer_script = [[Layer(NOTEPAD, (0, 0, 9, 9))], [Layer(NOTEPAD, (5, 5, 20, 20))]]
+    out = await tools.run(call("look_at_screen"))
+    assert out.error and out.text == MOVED_WHY and out.image is None
+
+
+# --- only what touches the photographed area counts ------------------------------
+
+
+def test_touching_keeps_boxes_that_overlap_the_area() -> None:
+    area = (100, 100, 200, 200)
+    inside, across, outside = (120, 120, 130, 130), (50, 150, 150, 160), (300, 300, 400, 400)
+    edge_only = (200, 100, 250, 200)  # shares the border line, not a pixel
+    assert privacy.touching([inside, across, outside, edge_only], area) == [inside, across]
+
+
+async def test_a_box_outside_the_shot_adds_no_black_and_no_note(
+    tools: PcTools, desk: FakeDesktop, spy: list[Any]
+) -> None:
+    taskbar = Window(7, "Taskbar", "explorer.exe")
+    layers = [Layer(taskbar, (0, 0, 5, 5)), Layer(NOTEPAD, (10, 20, 300, 400))]
+    desk.layer_script = [layers, layers]
+    out = await tools.run(call("look_at_screen"))
+    assert not out.error and HIDDEN_NOTE not in out.text and spy == []
+
+
+def test_boxes_to_hide_refuses_a_target_that_is_not_listed() -> None:
+    with pytest.raises(ValueError):
+        privacy.boxes_to_hide([Layer(CHROME, (0, 0, 9, 9))], NOTEPAD, private)
+
+
+# --- the click-through rule -----------------------------------------------------------------------
+
+
+def test_click_through_needs_both_style_bits() -> None:
+    assert windows._click_through(windows.WS_EX_TRANSPARENT | windows.WS_EX_LAYERED)
+    assert not windows._click_through(windows.WS_EX_TRANSPARENT)  # a plain "transparent" window
+    assert not windows._click_through(windows.WS_EX_LAYERED)
+
+
+# --- Chrome's incognito check: cache and hung windows --------------------------------------------
+
+
+class Walks:
+    """A fake `_node_names`: counts the walks and the names read, answers `names` for each."""
+
+    def __init__(self, names: list[str]) -> None:
+        self.names = names
+        self.walks = 0
+        self.read = 0
+
+    def __call__(self, handle: int) -> Iterator[str]:
+        self.walks += 1
+        for name in self.names:
+            self.read += 1
+            yield name
+
+
+class Time:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock() -> Time:
+    return Time()
+
+
+def chrome_desktop(
+    monkeypatch: pytest.MonkeyPatch, names: list[str], clock: Time, hung: bool = False
+) -> tuple[Any, Walks]:
+    walks = Walks(names)
+    monkeypatch.setattr(windows, "_node_names", walks)
+    monkeypatch.setattr(windows, "_hung", lambda hwnd: hung)
+    return windows.WindowsDesktop(clock=clock), walks
+
+
+def is_incognito(desktop: Any) -> bool:
+    return bool(desktop._is_incognito(5, 50, "chrome.exe", set()))
+
+
+def test_a_complete_no_is_cached(monkeypatch: pytest.MonkeyPatch, clock: Time) -> None:
+    desktop, walks = chrome_desktop(monkeypatch, ["plain"] * 30, clock)
+    assert not is_incognito(desktop) and not is_incognito(desktop)
+    assert walks.walks == 1
+
+
+def test_a_short_no_is_read_again(monkeypatch: pytest.MonkeyPatch, clock: Time) -> None:
+    desktop, walks = chrome_desktop(monkeypatch, ["plain"] * 3, clock)  # a window just created
+    assert not is_incognito(desktop) and not is_incognito(desktop)
+    assert walks.walks == 2
+
+
+def test_a_yes_is_kept_for_a_while_then_read_again(
+    monkeypatch: pytest.MonkeyPatch, clock: Time
+) -> None:
+    desktop, walks = chrome_desktop(monkeypatch, ["x", "Chrome (Incognito)"], clock)
+    assert is_incognito(desktop) and is_incognito(desktop)
+    assert walks.walks == 1
+    clock.now += windows.INCOGNITO_YES_TTL_S + 1
+    assert is_incognito(desktop)
+    assert walks.walks == 2
+
+
+def test_a_hung_window_is_private_without_a_walk(
+    monkeypatch: pytest.MonkeyPatch, clock: Time
+) -> None:
+    desktop, walks = chrome_desktop(monkeypatch, ["plain"] * 30, clock, hung=True)
+    assert is_incognito(desktop) and is_incognito(desktop)
+    assert walks.walks == 0
+
+
+def test_the_clock_starts_before_the_first_node() -> None:
+    ticks = iter([0.0, privacy.INCOGNITO_TIMEOUT_S + 0.1])  # before the walk, at the first name
+    assert privacy.incognito_in(["plain"], clock=lambda: next(ticks))
+
+
+# --- the screenshot waits for a window that has just moved --------------------------------------
+
+
+class Pause:
+    """A clock and a sleep that move together; `sleeps` lists the waits asked."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+        self.sleeps: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+@pytest.fixture
+def pause() -> Pause:
+    return Pause()
+
+
+@pytest.fixture
+def paused_tools(desk: FakeDesktop, tmp_path: Path, pause: Pause) -> Any:
+    t = PcTools(desk, PcSettings(), home=tmp_path, clock=pause.clock, sleep=pause.sleep)
+    yield t
+    t.close()
+
+
+async def test_a_shot_right_after_a_focus_waits_for_the_window(
+    paused_tools: PcTools, pause: Pause
+) -> None:
+    await paused_tools.run(call("focus_window", window="Chrome"))
+    pause.now += 0.1
+    pause.sleeps.clear()
+    await paused_tools.run(call("look_at_screen", whole_screen=True))
+    assert pause.sleeps == [pytest.approx(SCREENSHOT_SETTLE_S - 0.1)]
+
+
+async def test_a_shot_without_a_recent_change_does_not_wait(
+    paused_tools: PcTools, pause: Pause
+) -> None:
+    await paused_tools.run(call("focus_window", window="Chrome"))
+    pause.now += 5
+    pause.sleeps.clear()
+    await paused_tools.run(call("look_at_screen", whole_screen=True))
+    assert pause.sleeps == []
+    fresh = PcTools(FakeDesktop(), PcSettings(), clock=pause.clock, sleep=pause.sleep)
+    await fresh.run(call("look_at_screen", whole_screen=True))
+    assert pause.sleeps == []
+    fresh.close()

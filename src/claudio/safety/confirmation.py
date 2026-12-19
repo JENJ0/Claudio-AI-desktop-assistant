@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import enum
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from claudio.router.actions import Target
 from claudio.router.matcher import Match
 from claudio.router.normalizer import GREETINGS, is_wake_word, normalize, strip_wake_words
+from claudio.safety.private_words import has_private_word
 
 LEVEL_SAFE, LEVEL_CONFIRM, LEVEL_EXPLICIT = 1, 2, 3
 LEVELS = (LEVEL_SAFE, LEVEL_CONFIRM, LEVEL_EXPLICIT)
@@ -152,11 +154,13 @@ class Pending:
         return self.match.command.level
 
 
-def question(match: Match, target: Target | None = None) -> str:
+def question(match: Match, target: Target | None = None, private_words: Sequence[str] = ()) -> str:
     """What CLAUDIO asks before running `match`: the command's own `confirm` text (for level 3,
     the summary of what will happen), else the generic one of its level. `{window}` in it
-    becomes the program of `target`."""
+    becomes the program of `target`, or "the window in front" when its title holds one of
+    `private_words`: the question is read out, online too, and never says a private title."""
     cmd = match.command
     if cmd.confirm:
-        return cmd.confirm.replace("{window}", target.name if target else WINDOW_IN_FRONT)
+        named = target is not None and not has_private_word(target.title, private_words)
+        return cmd.confirm.replace("{window}", target.name if target and named else WINDOW_IN_FRONT)
     return ASK_LEVEL_3 if cmd.level >= LEVEL_EXPLICIT else ASK_LEVEL_2

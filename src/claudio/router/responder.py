@@ -110,7 +110,9 @@ class LocalResponder:
         guess: GuessSettings | None = None,
         clock: Callable[[], float] = time.monotonic,
         memory: MemoryVoice | None = None,
+        private_words: Sequence[str] = (),
     ) -> None:
+        self.private_words = private_words  # a window with one of these is never named aloud
         self.matcher = matcher
         self.actions = actions
         self.unknown_reply = unknown_reply or UNKNOWN_REPLY
@@ -236,7 +238,7 @@ class LocalResponder:
         """The question `pending` was last asked with."""
         if pending.asked_again:
             return self._ask_again(pending.match, pending.level)
-        return question(pending.match, pending.target)
+        return question(pending.match, pending.target, self.private_words)
 
     def _fallback_waits(self) -> bool:
         return (
@@ -568,7 +570,7 @@ class LocalResponder:
                 f" «{target.title}»" if target else "",
                 extra={"route": "confirm", "level": match.command.level},
             )
-            yield question(match, target)
+            yield question(match, target, self.private_words)
             return
         async for chunk in self._execute(match):
             yield chunk
@@ -644,7 +646,7 @@ class LocalResponder:
                 "asked_unheard": True,
             }
             log.info("Domanda non sentita: la ripeto (%s)", match.command.id)
-            yield question(match, pending.target)
+            yield question(match, pending.target, self.private_words)
             return
         if unheard and answer is Answer.YES:
             answer = Answer.UNCLEAR  # nobody heard the question, even said again: never a yes
@@ -723,7 +725,7 @@ class LocalResponder:
                 "asked_again_by_name": True,
             }
             log.info("Il nome sopra la domanda: stesso comando, chiedo di nuovo (%s)", what)
-            yield question(waiting.match, waiting.target)
+            yield question(waiting.match, waiting.target, self.private_words)
             return
         log.info("Il nome sopra la domanda: %s annullato", what)
         if what == "claude" and self.fallback_cancel is not None:

@@ -54,6 +54,8 @@ URL_CHARS = 2000
 WINDOW_WAIT_S = 3.0  # how long a window named by Claude (or just launched) is waited for
 WINDOW_POLL_S = 0.2
 WINDOW_SETTLE_S = 0.4  # a window that just appeared: its text field takes the focus a bit later
+# estimate: Windows' restore animation, ~200-250 ms, not measured
+SCREENSHOT_SETTLE_S = 0.4  # a shot waits this long after the front window was moved
 OBSERVE_READ_MIN_S = 0.2  # a tool that looks at its effect always leaves this much to the read
 KEYS_MAX_CHARS = 500  # key by key at 20 ms a key: 6000 characters would take 2 minutes, unstoppable
 # These return before the front has moved (Popen, startfile, a key that Windows acts on later): it
@@ -78,6 +80,7 @@ PRIVATE_NO_SCREENSHOT = "That is a private window: no screenshot."
 MINIMISED_WHY = (
     '"{window}" is minimised or off screen: call focus_window first if the user wants it seen.'
 )
+MOVED_WHY = "The window moved while the screenshot was taken: try again."
 HIDDEN_NOTE = "black areas hide private windows or windows in front of it"
 READ_CUT = "[...]"  # the last line of a window read that stopped before the end (pc/windows.py)
 READ_BACK_MIN_CHARS = 12  # a shorter text is found in any window: it proves nothing
@@ -404,6 +407,7 @@ class PcTools:
         self.safe_keys = frozenset(_canonical_or_none(k) for k in settings.safe_keys) - {None}
         self.clock = clock
         self.sleep = sleep
+        self._front_moved_at = -float("inf")  # the last time Claudio moved the front window
         self._launched: App | None = None  # the last app started in this request
         self._launch_failed = False  # the last open_app of this request did not start
         self._free: set[str] = set()  # type_text calls `prepare` expects in a free_typing window
@@ -766,6 +770,7 @@ class PcTools:
             path = self._locate(str(a.get("path", "")))
             files.check_openable(path)
             self.desktop.open_path(path)
+            self._front_moved_at = self.clock()
             return self._seen_opening(f"Opened {files.shorten(path, self.policy.home)}", path.name)
         if call.name == "search_files":
             return self._search(str(a.get("query", "")), a.get("kind"))
@@ -787,6 +792,7 @@ class PcTools:
             if call.id in self._named:
                 self._check_named(call.id, self._active_or_none())
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
+            self._front_moved_at = self.clock()
             self._note_ran_into(self._active_or_none())
             return "Pressed " + ", ".join(combos) + "."
         if call.name == "type_text":
@@ -862,6 +868,7 @@ class PcTools:
                 raise ToolFailed(f'no app called "{name}" in the Start menu. Closest: {hint}')
             app = by_name[best[0]]
         self.desktop.launch(app)
+        self._front_moved_at = self.clock()
         self._launch_failed = False
         self._launched = app
         return self._seen_opening(f"Started {app.name}", app.name, by_process=True)
@@ -1145,7 +1152,15 @@ class PcTools:
             f"<<<\n{text}\n>>>"
         )
 
+    def _wait_for_the_front(self) -> None:
+        """A window Claudio has just moved is still animating: wait for the rest of the settle
+        time before reading the windows and taking the shot."""
+        left = SCREENSHOT_SETTLE_S - (self.clock() - self._front_moved_at)
+        if left > 0:
+            self.sleep(left)
+
     def _look(self, query: str, whole_screen: bool) -> ToolOutcome:
+        self._wait_for_the_front()
         window: Window | None = None
         if not whole_screen:
             try:
@@ -1158,8 +1173,15 @@ class PcTools:
                 raise ToolFailed(PRIVATE_NO_SCREENSHOT)
         before = self.desktop.layers()
         origin = (0, 0)
+        asked_box: privacy.Box | None = None
         if window is not None:
-            origin = self._box_of(window, before)
+            asked = self._layer_of(window, before)
+            if asked is None:
+                raise ToolFailed(MINIMISED_WHY.format(window=self._shown(window)))
+            if self._private(asked.window):  # private in the list read just before the shot
+                raise ToolFailed(PRIVATE_NO_SCREENSHOT)
+            asked_box = asked.box
+            origin = asked.box[0], asked.box[1]
         image = self.desktop.screenshot(window)
         if image is None:
             if window is None:
@@ -1172,13 +1194,17 @@ class PcTools:
                 raise ToolFailed(MINIMISED_WHY.format(window=self._shown(window)))
             if self._private(now.window):  # it turned private while the shot was taken
                 raise ToolFailed(PRIVATE_NO_SCREENSHOT)
+            if now.box != asked_box:
+                raise ToolFailed(MOVED_WHY)
         # shortcut: a window that moves between the two lists and the grab is covered where it
         # was, upgrade if a live session shows a leak.
         boxes = privacy.boxes_to_hide(before, window, self._private)
         boxes += [b for b in privacy.boxes_to_hide(after, window, self._private) if b not in boxes]
+        width, height = image.size
+        area = (origin[0], origin[1], origin[0] + width, origin[1] + height)
+        boxes = privacy.touching(boxes, area)  # a box outside the shot hides nothing
         if boxes:
             image = privacy.black_out(image, boxes, origin)
-        width, height = image.size
         side, quality = self.settings.screenshot_side, self.settings.screenshot_quality
         jpeg = screen.to_jpeg(image, side, quality)
         what = f'window "{window.title}"' if window is not None else "the whole screen"
@@ -1191,13 +1217,6 @@ class PcTools:
     @staticmethod
     def _layer_of(window: Window, layers: Sequence[privacy.Layer]) -> privacy.Layer | None:
         return next((layer for layer in layers if layer.window.handle == window.handle), None)
-
-    def _box_of(self, window: Window, layers: Sequence[privacy.Layer]) -> tuple[int, int]:
-        """The top left corner of `window`; a window not on screen is minimised: refused."""
-        layer = self._layer_of(window, layers)
-        if layer is None:
-            raise ToolFailed(MINIMISED_WHY.format(window=self._shown(window)))
-        return layer.box[0], layer.box[1]
 
     def _command(self, command: str) -> ToolOutcome:
         terminal.check(command)  # again: nothing on the deny list ever runs
@@ -1305,6 +1324,7 @@ class PcTools:
             self.desktop.focus(window)
         except Exception as exc:
             log.warning("Focus su %r non riuscito (%s)", window.title, exc)
+        self._front_moved_at = self.clock()
         if self._in_front(window):
             return True
         self.sleep(WINDOW_POLL_S)

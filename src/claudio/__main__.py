@@ -179,6 +179,7 @@ def build_responder(
         fallback_guess_info=(lambda: guesser.last_call) if guesser else None,
         guess=settings.guess,
         memory=memory,
+        private_words=settings.pc.private_windows,
     )
 
 
