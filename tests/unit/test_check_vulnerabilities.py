@@ -1,5 +1,6 @@
 """Tests for tools/check_vulnerabilities.py (no network: OSV is faked)."""
 
+import http.client
 import json
 import sys
 
@@ -35,12 +36,17 @@ def raising_os_error(url: str, body: bytes) -> bytes:
     raise OSError("network down")
 
 
+def raising_http_exception(url: str, body: bytes) -> bytes:
+    raise http.client.IncompleteRead(b"")
+
+
 @pytest.mark.parametrize(
     ("post", "expected_code"),
     [
         (fake_post_returning({"results": [{}, {}]}), 0),
         (fake_post_returning({"results": [{"vulns": [{"id": "GHSA-x"}]}, {}]}), 1),
         (raising_os_error, 2),
+        (raising_http_exception, 2),  # an answer cut short is "could not check", not "vulnerable"
         (fake_post_returning({"error": "nope"}), 2),
         (fake_post_returning({"results": [{}]}), 2),
         (lambda url, body: b"not json", 2),
@@ -53,3 +59,15 @@ def test_main_exit_codes(monkeypatch, capsys, post, expected_code) -> None:
     assert cv.main([]) == expected_code
     if expected_code == 1:
         assert "https://osv.dev/vulnerability/GHSA-x" in capsys.readouterr().out
+
+
+def test_an_empty_package_list_is_not_a_clean_result(monkeypatch, capsys) -> None:
+    """Nothing to check (a broken export) must not read as "no vulnerabilities"."""
+    monkeypatch.setattr(cv, "export_pinned_text", lambda: "# nothing pinned\n")
+    monkeypatch.setattr(cv, "post_to_osv", fake_post_returning({"results": []}))
+    assert cv.main([]) == 2
+    assert "no pinned packages" in capsys.readouterr().err
+
+
+def test_the_export_never_rewrites_the_lock_file() -> None:
+    assert "--frozen" in cv.UV_EXPORT_COMMAND

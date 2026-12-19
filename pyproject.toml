@@ -32,7 +32,7 @@ dependencies = [
     # pc/windows.py imports pywin32 directly (win32gui, win32process, win32com, pythoncom, win32clipboard).
     "pywin32>=312; sys_platform == 'win32'",
     "psutil>=5.9; sys_platform == 'win32'",  # the program behind each window
-    "pillow>=10.4",  # the last-resort screenshot to Haiku, shrunk to JPEG (v0.3.2)
+    "pillow>=10.4",  # the last-resort screenshot, shrunk to JPEG (v0.3.2)
     # The icon in the system tray (Phase 5). Pinned: 0.19.5 (09/2023) is the latest release,
     # no known advisories (OSV, 30/10/2026); it only adds `six`, already here via pywinauto.
     "pystray==0.19.5; sys_platform == 'win32'",

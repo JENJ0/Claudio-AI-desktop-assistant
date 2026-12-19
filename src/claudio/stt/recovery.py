@@ -25,7 +25,7 @@ from claudio.router.normalizer import normalize, only_wake_words
 from claudio.system import ON
 from claudio.wakeword.verifier import after_clipped_name
 
-# B1 measure of 01/12: "Radio" and "Audio" in front of the second opinion's command; the wake
+# Measure of 01/12: "Radio" and "Audio" in front of the second opinion's command; the wake
 # keeps CLIPPED_MAX_EDITS (2).
 RECOVERY_NAME_EDITS = 3
 NAME = "Claudio"  # the command prompt starts the way the user does

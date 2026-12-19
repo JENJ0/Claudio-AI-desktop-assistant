@@ -1,6 +1,6 @@
 """How the interruption tasks interact (group review): a question armed after the tray's off or
 pause,
-rule 6 for the router's own question, and the name rule reading the wake audio too."""
+the router's own question staying armed, and the name rule reading the wake audio too."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ ASK_CALL = (
 CLOSE = 7  # the handle of Recorder.front
 
 
-# --- I1: off while Claude thinks -------------------------------------------------
+# --- off while Claude thinks -------------------------------------------------
 
 
 async def test_a_question_is_not_spoken_when_the_tray_switched_off_meanwhile(
@@ -98,7 +98,7 @@ async def test_the_proposal_is_not_asked_while_off(make_scene) -> None:
     assert not scene.responder.awaiting
 
 
-# --- I2: rule 6 for the router's own question ----------------------------------------------
+# --- the router's own question stays armed ----------------------------------------------
 
 
 async def test_a_yes_over_the_playing_local_confermi_runs_the_command_once(make_scene) -> None:
@@ -140,7 +140,7 @@ async def test_a_yes_over_a_local_confermi_that_never_played_has_it_said_again(
     assert scene.client.calls == []
 
 
-# --- I3: the name heard by the wake audio -----------------------------------------------------
+# --- the name heard by the wake audio -----------------------------------------------------
 
 
 async def test_a_lone_name_then_a_request_cancels_a_waiting_local_question(make_scene) -> None:

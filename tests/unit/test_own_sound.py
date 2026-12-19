@@ -1829,7 +1829,7 @@ async def test_without_the_echo_measured_nothing_deaf_is_kept(
         ("", MONITOR, False),
     ],
 )
-async def test_the_deaf_voice_is_kept_only_on_a_pair_prova_m_measured(
+async def test_the_deaf_voice_is_kept_only_on_a_pair_with_a_measured_echo(
     fake_vad, vad_settings, matcher, microphone: str | None, output: str, kept: bool
 ) -> None:
     """Ruling 17 and D4 (23/11): on a microphone and output pair whose echo prova M never

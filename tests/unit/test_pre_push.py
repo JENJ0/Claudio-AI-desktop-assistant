@@ -58,3 +58,27 @@ def test_step_skipped_when_required_file_is_missing(tmp_path: Path, capsys) -> N
     assert result == 0
     assert calls == []
     assert "saltato" in capsys.readouterr().out
+
+
+def test_failed_replay_gate_says_to_close_claudio(capsys) -> None:
+    """Whisper loads on the GPU in the replay gate: with Claudio running it may have no VRAM."""
+    gate = next(step for step in pre_push.STEPS if step.name == "banco di prova")
+    result = pre_push.run([gate], lambda command: 1)
+
+    out = capsys.readouterr().out
+    assert result == 1
+    assert "VRAM" in out and "chiudilo" in out
+
+
+def test_a_failure_without_a_hint_prints_no_extra_line(capsys) -> None:
+    pre_push.run([pre_push.Step("a", ["a"], True)], lambda command: 1)
+
+    assert capsys.readouterr().out.strip().splitlines() == [
+        "== a",
+        "a: FALLITO (codice 1), push bloccato",
+    ]
+
+
+def test_the_hook_cannot_rewrite_the_lock_file() -> None:
+    hook = (PROJECT_ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
+    assert "uv run --locked " in hook

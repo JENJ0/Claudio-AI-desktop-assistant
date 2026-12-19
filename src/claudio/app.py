@@ -149,8 +149,8 @@ class BargeIn:
     # over the question's echo measured while it played (ReplyEcho), and never under min_dbfs.
     answer_over_echo_db: float = 10.0
     # Only on these (microphone, output) pairs, part of each name in any case: the microphone in
-    # use and the output the question came out of. Prova M measured their echo; on any other
-    # pair such a voice is left as before the answer over the question (Ruling 17).
+    # use and the output the question came out of. Their echo was measured; on any other
+    # pair such a voice is left as before the answer over the question.
     answer_over_echo_pairs: tuple[tuple[str, str], ...] = ()
     duck_volume: float = 0.3
     # (microphone part, output part, volume): on the first pair in use the reply is lowered to
@@ -196,7 +196,7 @@ class Going(NamedTuple):
     """The phrase over a question still going when the question ended: its frames
     from the first of its pre-roll, up to GOING_FRAMES, and how long its head that did not fit
     lasted (ms): voice lost, as the deaf voice before an answer is. `before`: the frames before
-    it since the barge-in listener last started over (Ruling 20)."""
+    it since the barge-in listener last started over."""
 
     frames: list[np.ndarray]
     lost_ms: int = 0
@@ -218,7 +218,7 @@ def question_sentences(question: str) -> list[str]:
 
 def before_question(piece: str, question: str) -> bool:
     """`piece` ends what `question` says before its last sentence, the one that asks: an answer
-    begun over it counts as one begun over the question (rule A: in the S bis the user's
+    begun over it counts as one begun over the question (on 19/11 the user's
     «Confermo.» began there twice)."""
     sentences = question_sentences(question)
     return len(sentences) > 1 and ends_question(piece, " ".join(sentences[:-1]))
@@ -364,11 +364,11 @@ class Assistant:
         self._phrase_from = 0
         self._phrase_piece = ""
         # The question's sentence an answer begun over the one before took over before it
-        # played (rule A, early-answer mark): the cut of the reply counts it as heard.
+        # played (early-answer mark): the cut of the reply counts it as heard.
         self._asked_over = ""
         # The phrase over the question still going when it ended: before the answer window's
         # deaf frames, how long its head that did not fit lasted (ms), and the frames heard
-        # before it since the listener last started over (Ruling 20).
+        # before it since the listener last started over.
         self._going: list[np.ndarray] = []
         self._going_lost_ms = 0
         self._going_before: list[np.ndarray] = []
@@ -399,7 +399,7 @@ class Assistant:
         # When the microphone may be hearing CLAUDIO itself (a beep, a reply, their tail):
         # the wake word and the windows that open after CLAUDIO spoke do not listen then.
         self.own_sound = OwnSound(endpointer.sample_rate, echo_tail_ms, answer_echo_tail_ms)
-        # The answer window's tail by the output a sound came out of (prova M: none with the
+        # The answer window's tail by the output a sound came out of (measured: none with the
         # headset); any other output gets answer_echo_tail_ms.
         self._answer_tail_default = answer_echo_tail_ms
         tails = answer_echo_tail_by_output or {}
@@ -417,7 +417,7 @@ class Assistant:
         # The reply this request cut, while its answer plays: kept for "continua" only after it.
         self._pending_rest: CutReply | None = None
         # The story a local answer was going back to, when a new request cut that answer: the
-        # new request goes back to it instead (H2 ter 13/11, the time asked twice).
+        # new request goes back to it instead (13/11: the time asked twice).
         self._carried: CutReply | None = None
         responder.can_resume = self._can_resume
         self.system.subscribe(self._forget_rest_when_off)  # also from the tray menu
@@ -809,8 +809,8 @@ class Assistant:
     def _check_words(
         self, name: str, score: float, text: str, info: dict[str, Any]
     ) -> tuple[str, str, str]:
-        """A check's log line: over its threshold Whisper only confirms the model (H2 quater,
-        13/11, read "Seconda possibilità ... 0.28" as a model under its 0.25). The score is the
+        """A check's log line: over its threshold Whisper only confirms the model (13/11: it
+        read "Seconda possibilità ... 0.28" as a model under its 0.25). The score is the
         first frame over the threshold: the peak and the frames dropped while Whisper listened
         tell whether a word was cut (the evidence still awaited)."""
         if self._check_detected:
@@ -978,7 +978,7 @@ class Assistant:
         """Of the frames heard before the phrase over the question going on, those as loud as a
         voice at the microphone (barge_in_min_dbfs, before the gain): a «no» that stopped before
         «va bene» began, which never reaches the floor (it raised it), counts as voice lost
-        (Ruling 20, «il no conta»)."""
+        («il no conta»)."""
         if self.barge_in is None:
             return []
         floor = self.barge_in.min_dbfs
@@ -989,10 +989,9 @@ class Assistant:
         most recent stretch clearly over the question's echo, before the gain (ReplyEcho), so
         a voice that goes on and a «sì» that ended while deaf are heard whole. Before the deaf
         frames, the phrase over the question still going when it ended. The audio before
-        and after the stretch is lost (deaf_answer: a «no» after a «sì» counts, I3), with the
-        voice heard before that phrase (Ruling 20). Nothing ([]) without a measured echo (caso
-        6), on a microphone and output pair whose echo prova M never measured (Ruling 17) or off
-        (caso 12)."""
+        and after the stretch is lost (deaf_answer: a «no» after a «sì» counts), with the
+        voice heard before that phrase. Nothing ([]) without a measured echo, on a microphone
+        and output pair whose echo the 17/11 measurement never covered, or off."""
         floor = self._answer_floor(self._sound_output)  # the question's, as its answer tail
         going, self._going = self._going, []
         heard_before, self._going_before = self._going_before, []
@@ -1007,7 +1006,7 @@ class Assistant:
             levels = [self._before_gain(loudest_dbfs(frame)) for frame in frames]
             stretch = recent_stretch(levels, floor, BRIDGE_FRAMES)
         kept = frames[stretch.start : stretch.stop]
-        lost = [*frames[: stretch.start], *frames[stretch.stop :]]  # a «no» after it counts (I3)
+        lost = [*frames[: stretch.start], *frames[stretch.stop :]]  # a «no» after it counts
         kept_ms = round(sum(map(len, kept)) * 1000 / self.endpointer.sample_rate)
         if floor is not None:
             inter.info["deaf_kept_ms"], inter.info["deaf_floor_dbfs"] = kept_ms, round(floor, 1)
@@ -1114,7 +1113,7 @@ class Assistant:
             if rest is not None and ok:
                 await self._resume_reply(rest, request, inter, barge.rest_s)
             return
-        # A question to Claude in between leaves the rest to "continua" (the user, H2 bis 13/11).
+        # A question to Claude in between leaves the rest to "continua" (the user, 13/11).
         if resume is None:
             return
         local = mine and route.get("route") in ("local", "memory")
@@ -1230,7 +1229,7 @@ class Assistant:
             going = await self._going_at_handover()
         else:
             # also a question on a pair never measured: as before the answer over the question
-            # (Ruling 17, echo measured on 23/11)
+            # (echo measured on 23/11)
             await self._judge_stranded()
         route = self.responder.last_route
         if route and route is not route_before:  # else it never reached the router
@@ -1406,10 +1405,9 @@ class Assistant:
         """Whisper's second opinion on a short phrase no command understands: the command it
         proposes, done at once (ANSWER) or asked about first ("Hai detto: ...?", ASK), None
         when there is none (stt/recovery.py, ~0.2 s, free). Any phrase can come through here,
-        e.g. one said over Claudio's reply once put back together (reliability iteration, 2.2). It
-        takes the
-        Whisper lock itself: never call it holding it. Whether the phrase is worth it (not the
-        echo, not an answer, not while off) is the caller's: see _may_recover()."""
+        e.g. one said over Claudio's reply once put back together (reliability iteration, 2.2).
+        It takes the Whisper lock itself: never call it holding it. Whether the phrase is worth
+        it (not the echo, not an answer, not while off) is the caller's: see _may_recover()."""
         recovery = self.command_recovery
         if recovery is None or not recovery.wants(text):
             return None
@@ -1458,7 +1456,6 @@ class Assistant:
         heard: Heard,
         inter: Interaction,
         alternatives: tuple[str, ...],
-        **more: str,
     ) -> Doubt:
         """What is known about a phrase Claude is asked to read (a drop's guess)."""
         noise = self.intake.noise
@@ -1474,7 +1471,6 @@ class Assistant:
             ),
             logprob=min((s.avg_logprob for s in heard.segments), default=None),
             said_before=self._said,
-            **more,
         )
 
     async def _guess_decision(
@@ -1623,7 +1619,7 @@ class Assistant:
                 log.exception("Trascrizioni alternative non riuscite")
                 return ()
             inter.info["alternatives_ms"] = round((self.clock() - start) * 1000)
-            self._candidates = candidates  # the pre-call and the note to Claude share one pass
+            self._candidates = candidates  # kept for the note to Claude
         return _distinct(text, candidates, self.alternatives)
 
     def _keeps_conversation(self, outcome: str, inter: Interaction) -> bool:
@@ -1729,21 +1725,21 @@ class Assistant:
 
     def _piece_playing(self) -> str:
         """The piece of the reply playing now ("": nothing plays).
-        shortcut: the boundary of an answer over the question (rule A: from the sentence
+        shortcut: the boundary of an answer over the question (the sentence
         right before it) is early. A piece counts from when its first block goes to the player,
         not when it is heard, and a phrase from its START, 300 ms after the voice began; with
         the fallback voice in groups (Voice, Kokoro: jack_group_chars) the piece before may hold
-        more sentences. The S bis (19/11) showed two answers begun 1.45 and 0.56 s before
-        «Confermi?», over the sentence before (caso 10 lost both). Upgrade when a live session
+        more sentences. The session of 19/11 showed two answers begun 1.45 and 0.56 s before
+        «Confermi?», over the sentence before (both were lost). Upgrade when a live session
         shows an answer begun earlier still, or a «sì» over the sentence before not meant as one."""
         played = self.speaker.played
         return played[-1] if self.state is State.SPEAKING and played else ""
 
     def _phrase_going(self, ep: Endpointer) -> Going:
         """The phrase the barge-in listener has open now: the one with a START (its slices
-        too), else a voice begun without one yet, with the Endpointer's pre-roll before it
-        (Ruling 3), as scripts/prova_m_analisi.barge_phrases reads it. Its frames from the one
-        its first sample is in."""
+        too), else a voice begun without one yet, with the Endpointer's pre-roll before it, as
+        scripts/prova_m_analisi.barge_phrases reads it. Its frames from the one its first sample
+        is in."""
         read = self._barge_fed - len(ep.leftover())
         if ep.started or self._barge_slices:
             begin = self._phrase_from
@@ -1825,7 +1821,7 @@ class Assistant:
     async def _going_at_handover(self) -> Going:
         """The reply asked a question, whose answer window opens next. The phrases
         over it are judged first, as at any reply's end; the one still going is not judged
-        here: it goes before the window's deaf frames, once (caso 14)."""
+        here: it goes before the window's deaf frames, once."""
         barge = self.barge_in
         if barge is None:
             return Going([])
@@ -1927,7 +1923,7 @@ class Assistant:
 
     def _next_barge_check(self, barge: BargeIn) -> None:
         """The phrase heard while Whisper was busy, if the reply is still being spoken. Heard
-        over a request now over, it is stale (caso 14): it never starts with the new one."""
+        over a request now over, it is stale: it never starts with the new one."""
         pending, self._barge_pending = self._barge_pending, None
         if pending is None or self._pending_request is not self._interaction:
             return
@@ -1971,7 +1967,7 @@ class Assistant:
             self._barge_pending = None
             return  # the reply had already ended, or someone already took over
         if self._interaction is not request:
-            # Heard over a reply now over, a question's answer window opened since (caso 14):
+            # Heard over a reply now over, a question's answer window opened since:
             # stale, it answers nothing.
             self._next_barge_check(barge)
             return
@@ -2020,7 +2016,7 @@ class Assistant:
         self.speaker.duck(None)
 
     async def _resume_in_closed_list(self, audio: np.ndarray, text: str) -> str:
-        """ "Claudio, continuo." said over the reply (H2 ter, 13/11): Whisper's n-best may hold
+        """ "Claudio, continuo." said over the reply (13/11): Whisper's n-best may hold
         "continua". Only a phrase with the name that no command understands, and not the
         reply's echo, pays for the extra pass. The caller holds the Whisper lock."""
         if (
@@ -2096,16 +2092,16 @@ class Assistant:
     def _left_alone(self, dbfs: float | None) -> None:
         """A phrase over the reply that Whisper heard and Claudio did not take (its echo, words
         not for it, anything else): its level before the gain is this reply's echo too, so an
-        answer over the question must be louder than it (I2, the user: a voice over the reply
+        answer over the question must be louder than it (the user: a voice over the reply
         before the question makes the answer wait for the window, as before the answer over the
         question)."""
         if self.reply_echo is not None and dbfs is not None:
             self.reply_echo.echo_phrase(self._before_gain(dbfs))
 
     def _measured_pair(self, output: str) -> bool:
-        """The microphone in use now and `output` (a name, "": unknown) are a pair prova M
-        measured the question's echo on: part of each name in BargeIn.answer_over_echo_pairs,
-        any case (Ruling 17, echo measured on 23/11). A microphone without a name is never
+        """The microphone in use now and `output` (a name, "": unknown) are a pair
+        whose question echo was measured: part of each name in BargeIn.answer_over_echo_pairs,
+        any case (echo measured on 23/11). A microphone without a name is never
         measured. The pairs'
         microphone part is short: the app knows only its first 31 characters (microphone_key)."""
         pairs = self.barge_in.answer_over_echo_pairs if self.barge_in is not None else ()
@@ -2143,7 +2139,7 @@ class Assistant:
     def _answer_floor(self, output: str) -> float | None:
         """The level a voice over the question, or in its answer window's deaf start, must
         reach before the gain (ReplyEcho), when it came out of `output`. None: no echo measured,
-        or measured on a microphone and output pair whose echo prova M never saw (it may be
+        or measured on a microphone and output pair whose echo was never measured (it may be
         louder): that voice is left as before the answer over the question."""
         if self.reply_echo is None or not self._measured_pair(output):
             return None
@@ -2159,10 +2155,10 @@ class Assistant:
 
     def _answers_question(self, text: str, dbfs: float | None, piece: str) -> bool:
         """A yes or a no to the question waiting, begun while its own sentence or the one right
-        before it played (rule A) and clearly louder than its echo, before the gain: its answer,
+        before it played and clearly louder than its echo, before the gain: its answer,
         whatever its words share with the question ("Confermo." and
-        "Confermi?"). Level 3 only with its explicit words. Begun earlier (caso 10), or on an
-        microphone and output pair never measured (Ruling 17), it is judged as before."""
+        "Confermi?"). Level 3 only with its explicit words. Begun earlier, or on an
+        microphone and output pair never measured, it is judged as before."""
         question = self.responder.question_waiting
         floor = self._answer_floor(self._output_playing())
         if not text or question is None or floor is None or dbfs is None:
@@ -2180,7 +2176,7 @@ class Assistant:
             self._kept(text),
             level_dbfs,
             floor,
-            " (frase prima)" if early else "",  # rule A, not the answer over the question
+            " (frase prima)" if early else "",  # an early answer, not the answer over the question
         )
         if early:  # early-answer mark: it answered, though the cut may come before it plays
             self._asked_over = question_sentences(asked)[-1]
@@ -2188,7 +2184,7 @@ class Assistant:
 
     def _played_and_asked(self) -> list[str]:
         """What the cut reply played, and the question's sentence an answer begun over the one
-        before took over (early-answer mark): it was answered, so rule 6 does not ask it again."""
+        before took over (early-answer mark): it was answered, so it is not asked again."""
         played, asked, self._asked_over = list(self.speaker.played), self._asked_over, ""
         if asked and not said_in(asked, " ".join(played)):
             played.append(asked)
@@ -2240,11 +2236,10 @@ class Assistant:
         )
 
     def _echo_free(self) -> bool:
-        """The microphone and output in use now are a pair prova M measured, and that output's
+        """The microphone and output in use now are a pair with a measured echo, and that output's
         answer tail is 0 ms: with the headset on the head CLAUDIO's voice does not reach the
         microphone (measured on 23/11); round the neck it may come back, so the text echo check
-        stays. Only for
-        the echo's level."""
+        stays. Only for the echo's level."""
         output = self._output_playing()
         return self._measured_pair(output) and self._answer_tail_on(output) == 0
 
@@ -2257,7 +2252,7 @@ class Assistant:
         if heard_wake_word(text):
             if not heard_wake_word(reply):
                 return False  # the name is the user talking to CLAUDIO
-            # The reply says it too (a story about CLAUDIO, H2 12/11): the words around it tell.
+            # The reply says it too (a story about CLAUDIO, 12/11): the words around it tell.
             return echo_around_name(text, " ".join(self.speaker.played), recent)
         min_similarity = self.barge_in.echo_similarity if self.barge_in is not None else 0.0
         return is_echo(text, recent, reply, min_similarity) or echo_of(text, reply)
@@ -2477,7 +2472,7 @@ class Assistant:
             self._unsaid_rest = CutReply(drained, played, self.clock(), rest=rest, handle=handle)
 
     def _story_rest(self, resume: CutReply | None) -> bool:
-        """Only a story waits for "continua" (the user, H2 ter 13/11): never a short answer, which
+        """Only a story waits for "continua" (the user, 13/11): never a short answer, which
         would take the story's place. A resumed reply was judged a story the first time."""
         if resume is None or resume.dropped or self.barge_in is None:
             return False
@@ -2507,9 +2502,9 @@ class Assistant:
             self.responder.cancel_pending()
 
     def _drop_deaf_when_switched(self, what: str) -> None:
-        """Off or on again (voice or tray) inside a window's deaf start: its frames so far go
-        (caso 12). On again, they were heard while off: none reaches Whisper or a file. The
-        phrase over the question going on goes too: the question is over."""
+        """Off or on again (voice or tray) inside a window's deaf start: its frames so far
+        go. On again, they were heard while off: none reaches Whisper or a file. The phrase over
+        the question going on goes too: the question is over."""
         if what in (OFF, ON):
             self._deaf.clear()
             self._deaf_heard = np.zeros(0, dtype=np.float32)
@@ -2583,7 +2578,7 @@ class Assistant:
         """ "Dicevo: ..." and the rest of a reply, if it was cut no longer than `max_age_s` ago."""
         if self.system.off or ends_the_reply(request) or self.clock() - cut.at > max_age_s:
             return  # off ("spegniti" cut it): nothing more is said
-        # A resumed reply cut in its first sentence starts with "Dicevo:" already (H2 bis 13/11).
+        # A resumed reply cut in its first sentence starts with "Dicevo:" already (13/11).
         rest = cut.rest.removeprefix(RESUME_PREFIX).lstrip()
         log.info("Riprendo la risposta interrotta: %r", rest[:60])
         inter.info["resumed"] = True
@@ -2663,8 +2658,7 @@ class Assistant:
 
     def _finish(self, outcome: str) -> None:
         # The early-answer mark ends with its request: an answer judged at the handover
-        # (_wait_for_checks)
-        # set it after the reply's cut, when the question had played whole.
+        # (_wait_for_checks) set it after the reply's cut, when the question had played whole.
         self._asked_over = ""
         inter = self._interaction
         if inter is not None:

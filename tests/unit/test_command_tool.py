@@ -706,7 +706,7 @@ async def test_claudes_question_waiting_is_the_one_it_said_with_its_level(
 async def test_claudes_question_waiting_holds_the_sentence_said_before_it(
     pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
 ) -> None:
-    """Rule A: an answer begun over the sentence said right before «Confermi?» counts,
+    """Early answer: an answer begun over the sentence said right before «Confermi?» counts,
     so the question waiting holds that sentence too, as the router's question does."""
     close = use("close_window", window="chrome")
     client = ScriptedClient(

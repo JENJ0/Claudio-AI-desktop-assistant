@@ -307,14 +307,13 @@ class ConversationSettings(BaseModel):
     barge_in_min_dbfs: float = Field(-42.0, le=0)
     # A voice over "Confermi?", or in the deaf start of the window for its answer, counts only
     # this many dB over the question's echo measured while it played (before the gain), never
-    # under barge_in_min_dbfs. 10: prova M (17/11), see claudio.toml.
+    # under barge_in_min_dbfs. 10: the echo measurement (17/11), see claudio.toml.
     answer_over_echo_db: float = Field(10.0, ge=0, le=30)
     # Only on these [microphone, output] pairs (part of each name, any case: the microphone in
-    # use, the output the question came out of) the rule above holds: prova M measured the
-    # question's echo with the headset's microphone, on the monitor and on the headset. On any
-    # other pair (the webcam with the monitor: measured on 23/11) a voice over the question, or in
-    # that
-    # deaf start, is left as before the answer over the question (Ruling 17: an echo never measured
+    # use, the output the question came out of) the rule above holds: the question's echo was
+    # measured with the headset's microphone, on the monitor and on the headset. On any other
+    # pair (the webcam with the monitor: measured on 23/11) a voice over the question, or in
+    # that deaf start, is left as before the answer over the question (an echo never measured
     # may be louder).
     # The microphone part is short: the app knows only its first 31 characters (microphone_key).
     answer_over_echo_pairs: list[tuple[str, str]] = Field(
@@ -345,7 +344,7 @@ class ConversationSettings(BaseModel):
     # the room still echoes it. 0 = deaf only while the sound plays.
     echo_tail_ms: int = Field(400, ge=0, le=2000)
     # The same for the window that listens for the answer to "Confermi?", on an output not in
-    # answer_echo_tail_by_output. Never longer than echo_tail_ms. 200: prova M (16/11), see
+    # answer_echo_tail_by_output. Never longer than echo_tail_ms. 200: measured on 16/11, see
     # claudio.toml.
     answer_echo_tail_ms: int = Field(200, ge=0, le=2000)
     # The answer tail of an output by its name: the first key found in it, any case, wins.
@@ -512,7 +511,6 @@ class PcSettings(BaseModel):
 
     enabled: bool = True  # false (or not Windows): Claude answers but cannot act
     max_rounds: int = Field(4, ge=1, le=10)  # tool round trips per request
-    max_tokens: int = Field(400, ge=64, le=4096)  # per call when tools are offered
     # Level 2: only "Confermi?" (the user, 23/10). False: the action is read out first. Level 3
     # always says what will run: an explicit yes needs to know to what.
     confirm_brief: bool = True
@@ -601,7 +599,7 @@ class MemorySettings(BaseModel):
     max_items: int = Field(500, ge=1, le=5000)
     max_chars: int = Field(300, ge=20, le=2000)  # one memory: a spoken sentence
     tools: bool = True  # Claude may save and forget too (needs [pc] enabled)
-    # Claude saves lasting preferences without being asked, and says so (the user 30/10: B1)
+    # Claude saves lasting preferences without being asked, and says so (the user 30/10)
     learn: bool = True
 
 
@@ -676,6 +674,9 @@ class Settings(BaseSettings):
         return path if path.is_absolute() else PROJECT_ROOT / path
 
 
+WHERE_TO_LOOK = "(in claudio.toml, nel .env o nell'ambiente)"  # a key can come from any of them
+
+
 def load_settings(path: Path | None = None, **overrides: Any) -> Settings:
     """Load settings; raise ConfigError with a readable message on problems."""
     path = path or Path(os.environ.get("CLAUDIO_CONFIG", DEFAULT_CONFIG))
@@ -687,9 +688,9 @@ def load_settings(path: Path | None = None, **overrides: Any) -> Settings:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path}: TOML non valido ({exc})") from exc
     except SettingsError as exc:  # a value in .env or the environment that cannot be read
-        raise ConfigError(f"{path}: valori non validi -> {exc}") from exc
+        raise ConfigError(f"{path}: valori non validi {WHERE_TO_LOOK} -> {exc}") from exc
     except ValidationError as exc:
         problems = "; ".join(
             f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in exc.errors()
         )
-        raise ConfigError(f"{path}: valori non validi -> {problems}") from exc
+        raise ConfigError(f"{path}: valori non validi {WHERE_TO_LOOK} -> {problems}") from exc

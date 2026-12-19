@@ -21,6 +21,8 @@ class Step:
     blocking: bool
     # The step is skipped (with a warning) when this file does not exist.
     requires: Path | None = None
+    # An extra line printed when a blocking step fails (a cause that is not in the code).
+    hint: str = ""
 
 
 # The hook already runs inside `uv run`, so sys.executable is the project's Python.
@@ -33,6 +35,7 @@ STEPS: list[Step] = [
         [sys.executable, "scripts/replay_gate.py", "--report"],
         True,
         requires=REPLAY_MANIFEST,
+        hint="Se Claudio è acceso, Whisper può non avere VRAM: chiudilo e riprova.",
     ),
     Step("vulnerabilità", [sys.executable, "tools/check_vulnerabilities.py"], False),
 ]
@@ -51,6 +54,8 @@ def run(steps: list[Step], runner: Callable[[list[str]], int]) -> int:
             continue
         if step.blocking:
             print(f"{step.name}: FALLITO (codice {code}), push bloccato")
+            if step.hint:
+                print(step.hint)
             return 1
         warnings.append(f"{step.name}: avviso (codice {code}), il push prosegue")
     for warning in warnings:

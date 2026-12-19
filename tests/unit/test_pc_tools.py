@@ -1101,6 +1101,19 @@ NOT_RUN_SAID = NOT_RUN_CUT
 SCENE = "apri il blocco note e scrivi il piano"
 
 
+async def test_a_text_cut_at_the_token_limit_is_never_typed_and_said_not_run(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The notepad opens, then type_text is cut at the limit: nothing is typed (half a text would
+    land in the document), Claudio says it did not run, and the call is logged as cut."""
+    client = ScriptedClient(OPEN_NOTEPAD, CUT_TYPE)
+    b = acting_brain(pricing, client, tools)
+    said = await ask(b, SCENE)
+    assert said.endswith(NOT_RUN_SAID)
+    assert "type_text() not_run_cut" in b.last_call["tools"]
+    assert not [d for d in desk.done if d[0] in ("paste", "keys")]
+
+
 async def test_a_tool_runs_once_after_a_broken_stream(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
@@ -3590,7 +3603,7 @@ async def test_a_yes_with_the_same_window_in_front_types(
     assert len(typed(desk)) == 1
 
 
-# "Claudio, sì" said over the question (Task 9b, rule 6)
+# "Claudio, sì" said over the question (Task 9b)
 
 WRITTEN = (["Scritto."], "end_turn", [text("Scritto.")])
 
@@ -3905,7 +3918,7 @@ async def test_a_window_opened_by_the_same_reply_may_be_named_before_it_exists(
 async def test_the_named_tab_switched_before_the_yes_gets_neither_the_text_nor_the_enter(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """H2 step 13: Chrome is named, the tab becomes Gmail before the yes."""
+    """Chrome is named, the tab becomes Gmail before the yes."""
     client = ScriptedClient(
         ([], "tool_use", [INTO_CHROME_CIAO, ENTER]), (["No."], "end_turn", [text("No.")])
     )

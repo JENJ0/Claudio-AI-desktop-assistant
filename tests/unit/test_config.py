@@ -21,16 +21,16 @@ MEASURED_PAIRS = [
 ]
 
 
-def test_answers_over_the_echo_hold_only_on_the_pairs_prova_m_measured() -> None:
+def test_answers_over_the_echo_hold_only_on_the_pairs_with_a_measured_echo() -> None:
     """Measured on 23/11: the headset's microphone with the monitor and with the headset, shipped
     and by default. The webcam with the monitor was never measured."""
     assert ConversationSettings().answer_over_echo_pairs == MEASURED_PAIRS
     assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_pairs == MEASURED_PAIRS
 
 
-def test_the_margin_over_the_echo_is_prova_ms_by_default() -> None:
+def test_the_margin_over_the_echo_is_10_db_by_default() -> None:
     """Without its line in claudio.toml an answer over the echo must still be 10 dB
-    over it, the margin prova M was read with (as the shipped toml)."""
+    over it, the margin the 17/11 echo measurement was read with (as the shipped toml)."""
     assert ConversationSettings().answer_over_echo_db == 10.0
     assert load_settings(DEFAULT_CONFIG).conversation.answer_over_echo_db == 10.0
 
@@ -129,6 +129,7 @@ def test_claude_defaults_match_committed_toml(field: str) -> None:
         ("guess", "precall", "true"),
         ("pc", "retry_models", '["secret-value-123"]'),
         ("pc", "retry_max_tokens", "2048"),
+        ("pc", "max_tokens", "400"),
     ],
 )
 def test_removed_claude_keys_are_rejected_by_name(
@@ -142,6 +143,22 @@ def test_removed_claude_keys_are_rejected_by_name(
         load_settings(f)
     assert f"{section}.{key}" in str(exc.value)
     assert "secret-value-123" not in str(exc.value)
+
+
+def test_a_removed_key_from_the_environment_stops_the_start_without_its_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The key can come from the environment too: the error names it, says where to look
+    (toml, .env or environment) and never shows the value."""
+    f = tmp_path / "c.toml"
+    f.write_text("", encoding="utf-8")
+    monkeypatch.setenv("CLAUDIO_CLAUDE__SMART_MODEL", "x-secret-value")
+    with pytest.raises(ConfigError) as exc:
+        load_settings(f, _env_file=None)
+    message = str(exc.value)
+    assert "claude.smart_model" in message
+    assert "x-secret-value" not in message
+    assert "claudio.toml, nel .env o nell'ambiente" in message
 
 
 def test_defaults_when_sections_missing(tmp_path: Path) -> None:

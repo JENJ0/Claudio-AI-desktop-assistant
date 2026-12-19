@@ -1035,7 +1035,7 @@ async def test_the_turn_on_in_the_window_keeps_nothing_of_its_deaf_start(
 async def test_a_voice_heard_while_off_in_the_deaf_start_is_never_kept(
     fake_vad, vad_settings, matcher, tmp_path: Path, on_again: bool
 ) -> None:
-    """Caso 12: the tray switches Claudio off as the answer window opens, and on
+    """The tray switches Claudio off as the answer window opens, and on
     again (or not) before it listens. A voice in the deaf start, over the question's echo, was
     heard while off: it never reaches Whisper nor the .deaf.wav, and nothing is kept."""
     stt = HeardStt(["chiudi la finestra", f"sì, {WORD}"])

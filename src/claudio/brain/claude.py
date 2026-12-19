@@ -884,22 +884,20 @@ class ClaudeBrain:
             params["cache_control"] = {"type": "ephemeral"}
         return params
 
-    def _params(
-        self, messages: list[dict[str, Any]], tools: bool = True, last_round: bool = False
-    ) -> dict[str, Any]:
+    def _params(self, messages: list[dict[str, Any]], last_round: bool = False) -> dict[str, Any]:
         """The tool list is always the same (the PC tools): it is the start of the cached prefix,
         and within a turn `system` and `tools` must not change (preserved thinking). On the last
         round: words only."""
         s = self.settings
         params = self._common(s.model, reply_cap(s, self.pc, bool(self.tools)), messages)
         params["output_config"] = {"effort": s.effort}
-        if tools and self.tools:
+        if self.tools:
             # A long tool input can arrive in one block: it gets the time it needs.
             params["timeout"] = _tools_timeout(s, self.pc)
         if not s.thinking:  # thinking on is the default: no `thinking` key
             off = "between_tools" if s.model in s.between_tools_models else "disabled"
             params["thinking"] = {"type": off}  # Sonnet 5.5 answers 400 to "disabled"
-        if tools and self.tools is not None:
+        if self.tools is not None:
             params["tools"] = self.tools.definitions()
             if last_round:
                 params["tool_choice"] = {"type": "none"}

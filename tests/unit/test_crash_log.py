@@ -14,13 +14,21 @@ from claudio.logging_setup import CRASH_LOG, enable_crash_log, route_abort_to_cr
 
 def test_an_abort_leaves_every_threads_stack_in_the_crash_log(tmp_path: Path) -> None:
     """The real thing, in a child process: abort() (how the exit crashed since 26/11) is
-    written down with the stack of the thread that called it and of the others."""
+    written down with the stack of the thread that called it and of the others. The child does
+    not route abort() to the C runtime (the loader is replaced): that route ends in a Windows
+    dump in %LOCALAPPDATA%\\CrashDumps that nothing here would delete. The slow test in
+    tests/integration/test_abort_dump.py covers the route and deletes its own dump."""
     script = textwrap.dedent(
         f"""
         import os, threading, time
         from pathlib import Path
+        import claudio.logging_setup as logging_setup
         from claudio.logging_setup import enable_crash_log
 
+        def no_ucrtbase():
+            raise OSError("not routed in this test: it would leave a Windows dump")
+
+        logging_setup._load_ucrtbase = no_ucrtbase
         enable_crash_log(Path({str(tmp_path)!r}))
         threading.Thread(target=time.sleep, args=(60,), name="sleeper", daemon=True).start()
         time.sleep(0.2)
@@ -75,6 +83,7 @@ class FakeCrt:
         self.order.append("signal")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the route is set only on Windows")
 def test_abort_route_set_before_faulthandler(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

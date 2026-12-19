@@ -401,7 +401,7 @@ class LocalResponder:
         return self.fallback_cut(played, handle)
 
     def _disarm_unheard(self, played: Sequence[str]) -> None:
-        """Like Claude's question (rule 6): it stays armed, and a yes or no has it said again."""
+        """Like Claude's question: it stays armed, and a yes or no has it said again."""
         pending = self._pending
         if pending is None or not pending.heard:
             return
@@ -635,7 +635,7 @@ class LocalResponder:
             return
         unheard = not pending.heard
         if unheard and not pending.said_unheard and answer is not Answer.UNCLEAR:
-            # The voice never got to the question: it is said again, once (rule 6).
+            # The voice never got to the question: it is said again, once.
             self._pending = replace(pending, heard=True, said_unheard=True, asked=self.clock())
             self.last_route = {
                 "route": "confirm",

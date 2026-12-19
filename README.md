@@ -116,13 +116,13 @@ with what was just said (`echo_similarity`). After every sound of its own (a rep
 "Sono pronto") nothing listens until the speakers have played it out (CLAUDIO measures their
 delay) plus `echo_tail_ms` for the room: not the wake word, not the conversation window, not the
 answer to "Confermi?" (it never confirms its own question); that last window has its own tail,
-`answer_echo_tail_ms`, chosen by output (prova M): 200 ms with the monitor and any output not
+`answer_echo_tail_ms`, chosen by output (measured 16-17/11): 200 ms with the monitor and any output not
 listed, 0 with the headset in `answer_echo_tail_by_output` (part of the output's name = ms), so a
 quick "sì" is heard whole. Headphones still work best. All of it is in `[conversation]` (`window_s = 0` turns the window
 off, `barge_in = false` the listening while speaking, `barge_in_mode` how it reacts).
 
 The answer to "Confermi?" may also come over the question itself. On the outputs whose echo
-prova M measured (`answer_over_echo_outputs`: the monitor and the PULSE 3D headset), CLAUDIO
+was measured on 17/11 (`answer_over_echo_outputs`: the monitor and the PULSE 3D headset), CLAUDIO
 measures the echo of the reply while it plays, before the microphone's gain, and trusts a voice
 only `answer_over_echo_db` (10 dB) over it, and never under `barge_in_min_dbfs`. Such a voice
 counts in two places: a "sì" or a "no" said over the question's own last sentence answers it at
@@ -136,7 +136,7 @@ wait for the window, as before. "No" counts: voice lost around what was kept (a 
 after a "sì", the start of a phrase too long to keep) makes the answer unclear, and the question
 is asked again. On any other output both are heard as before.
 Known limit: on the headset the question's echo is digital silence, so the floor is
-`barge_in_min_dbfs` (-42), and in prova M the TV reached -41 to -36 dBFS on its microphone. A
+`barge_in_min_dbfs` (-42), and in the 17/11 echo measurement the TV reached -41 to -36 dBFS on its microphone. A
 "sì" from the TV over "Confermi?" is then told from yours only by Whisper's words and by being no
 more than `answer_below_request_db` (15 dB, `[noise]`) under the request, as in the answer window
 after the beep: it can run the action.

@@ -5,6 +5,7 @@ could not be reached or answered badly. Only package names and versions
 are sent to OSV.
 """
 
+import http.client
 import json
 import subprocess
 import sys
@@ -17,6 +18,7 @@ REQUEST_TIMEOUT_SECONDS = 30
 UV_EXPORT_COMMAND = [
     "uv",
     "export",
+    "--frozen",  # never rewrite uv.lock from a hook
     "--no-hashes",
     "--no-header",
     "--no-annotate",
@@ -86,9 +88,12 @@ def main(argv: list[str] | None = None) -> int:
     """Print vulnerable pinned packages; return the exit code."""
     try:
         packages = pinned_packages(export_pinned_text())
+        if not packages:  # a broken export is "could not check", never "no vulnerabilities"
+            raise OsvError("no pinned packages found in the uv export")
         found = vulnerable(packages, post_to_osv)
     except (
         OSError,
+        http.client.HTTPException,  # an answer cut short: not an OSError
         OsvError,
         subprocess.SubprocessError,
         AttributeError,

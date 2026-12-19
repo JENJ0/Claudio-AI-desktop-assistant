@@ -38,7 +38,7 @@ STORY = [  # a long reply, one sentence per chunk (as Haiku streams it)
 ]
 ASKING_STORY = [*STORY[:-1], STORY[-1] + " ", "Vuoi il seguito?"]  # Haiku's habit
 SENTENCES = [s.strip() for s in STORY]
-# H2 12/11: Claude's stories had CLAUDIO as their hero, so the name no longer told the user's voice
+# 12/11: Claude's stories had CLAUDIO as their hero, so the name no longer told the user's voice
 # from the reply's echo. Over HERO "Claudio, che ore sono?" is mostly the reply's words
 # (claudio, che, ore); over MOON its long words sound like the reply's (claudio, sono ~ solo).
 HERO = [
@@ -798,7 +798,7 @@ async def test_17_13_story_then_new_request_does_not_resume(make_scene) -> None:
 
 @pytest.mark.parametrize("story", [HERO, MOON], ids=["word-share", "echo-of"])
 async def test_the_name_over_a_story_about_claudio_is_user(make_scene, story: list[str]) -> None:
-    """H2 12/11 steps 1-3: the name said over a reply that says it too was taken for the echo,
+    """12/11: the name said over a reply that says it too was taken for the echo,
     so no request over a story about CLAUDIO ever stopped it."""
     scene = make_scene(text_reply(*story), sentence_frames=PLAY, window_s=4.0)
     await scene.say("raccontami una storia")
@@ -972,7 +972,7 @@ async def test_continua_after_switching_off_and_on_goes_to_claude(make_scene) ->
 
 
 async def test_a_later_claude_answer_keeps_the_rest(make_scene) -> None:
-    """H2 bis 13/11, the user's rule: a question to Claude in between ("quanto dista la Luna?")
+    """13/11, the user's rule: a question to Claude in between ("quanto dista la Luna?")
     leaves the story's missing text to "continua", for free."""
     scene = make_scene(text_reply(*STORY), text_reply("Parigi."), sentence_frames=PLAY)
     await stop_the_story(scene)
@@ -986,7 +986,7 @@ async def test_a_later_claude_answer_keeps_the_rest(make_scene) -> None:
 
 
 async def test_a_story_for_a_doubtful_request_waits_for_continua(make_scene) -> None:
-    """H2 bis 13/11 step 2: the story answered a phrase Whisper doubted, so it does not go on
+    """The story answered a phrase Whisper doubted, so it does not go on
     by itself after a question to Claude; "continua" still says its missing text, for free."""
     scene = make_scene(
         text_reply(*STORY),
@@ -1011,7 +1011,7 @@ async def test_a_story_for_a_doubtful_request_waits_for_continua(make_scene) -> 
 
 
 async def test_riprendi_over_the_resumed_story_lets_it_go_on(make_scene) -> None:
-    """H2 bis 13/11 step 4, the user's rule A: "Riprendi?" said over "Dicevo: ..." asks for what is
+    """the user's rule (13/11): "Riprendi?" said over "Dicevo: ..." asks for what is
     already playing. Nothing older waits, so CLAUDIO goes on: no cut, no Claude."""
     scene = make_scene(text_reply(*STORY), text_reply("Dimmi."), sentence_frames=PLAY)
     await scene.say("raccontami una storia")
@@ -1026,7 +1026,7 @@ async def test_riprendi_over_the_resumed_story_lets_it_go_on(make_scene) -> None
 
 
 async def test_a_resumed_story_cut_again_says_dicevo_once(make_scene) -> None:
-    """H2 bis 13/11: the second "Dicevo" said "Dicevo: Dicevo: Uscì di casa..."."""
+    """The second "Dicevo" said "Dicevo: Dicevo: Uscì di casa..."."""
     scene = make_scene(text_reply(*STORY), text_reply("Dimmi."), sentence_frames=PLAY)
     await scene.say("raccontami una storia")
     await scene.until_speaking()
@@ -1098,7 +1098,7 @@ async def test_continua_over_the_answer_that_cut_the_story_goes_back_to_it(make_
     assert api_calls(scene) == 2
 
 
-# Answers as long as H2 ter's (over resume_min_chars, so length alone keeps them) but two
+# Answers as long as the 13/11 ones (over resume_min_chars, so length alone keeps them) but two
 # sentences: no stories.
 PARIS = text_reply(
     "Parigi è la capitale della Francia, amico, e ci vivono più di due milioni di persone, "
@@ -1122,7 +1122,7 @@ def story_resumed(scene: Scene) -> bool:
 async def test_riprendi_after_questions_over_short_answers_goes_back_to_the_story(
     make_scene,
 ) -> None:
-    """H2 ter 13/11 step 1: a question said over a short answer erased the story, and
+    """A question said over a short answer erased the story, and
     "riprendi" said that answer's last sentence again. Only stories wait for "continua"."""
     scene = make_scene(
         text_reply(*STORY), PARIS, MADRID, text_reply("Dimmi."), sentence_frames=PLAY
@@ -1138,9 +1138,9 @@ async def test_riprendi_after_questions_over_short_answers_goes_back_to_the_stor
 
 
 async def test_continuo_over_the_resumed_story_is_read_in_the_closed_list(make_scene) -> None:
-    """H2 ter 13/11: Whisper wrote "Claudio, continuo." over the reply; its n-best held
+    """Whisper wrote "Claudio, continuo." over the reply; its n-best held
     "continua", but only the request after the cut looked at it. Now the check over the reply
-    does: rule A, the story goes on, no cut and no Claude."""
+    does: the story goes on, no cut and no Claude."""
     scene = make_scene(text_reply(*STORY), text_reply("Dimmi."), sentence_frames=PLAY)
     await scene.say("raccontami una storia")
     await scene.until_speaking()
@@ -1155,7 +1155,7 @@ async def test_continuo_over_the_resumed_story_is_read_in_the_closed_list(make_s
 
 
 async def test_the_time_cut_by_another_time_goes_back_to_the_story(make_scene) -> None:
-    """H2 ter 13/11 step 4: the time took 10 s (Voice failed), so the user asked again over it. The
+    """The time took 10 s (Voice failed), so the user asked again over it. The
     story the first local answer was going back to goes on after the second one."""
     scene = make_scene(
         text_reply(*STORY), text_reply("Dimmi."), sentence_frames=PLAY, start_frames=60
@@ -1301,8 +1301,8 @@ async def test_dropped_action_answers_for_the_handles_turn_not_the_newest(make_s
 
 
 async def test_a_yes_over_the_playing_confermi_runs_the_action_once(make_scene, home: Path) -> None:
-    """Rule 6 through the Assistant: "Confermi?" is playing, "Claudio, sì" takes over the reply
-    and is the answer, so the action runs and Haiku goes on."""
+    """The armed question through the Assistant: "Confermi?" is playing, "Claudio, sì" takes over
+    the reply and is the answer, so the action runs and Haiku goes on."""
     desk = FakeDesktop()
     words = "Scrivo ciao."
     call = (
