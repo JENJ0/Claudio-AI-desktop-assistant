@@ -784,3 +784,19 @@ def test_command_tool_offers_no_pause(tool: CommandTool) -> None:
     offered = set(tool.definition["input_schema"]["properties"]["command"]["enum"])
     assert not offered & {"pause", "resume"}
     assert {"off", "on", "shutdown"} <= offered
+
+
+def test_the_router_question_gets_the_private_words(tmp_path: Path) -> None:
+    """Without the list, the spoken question would say a private title aloud."""
+    settings = load_settings()
+    settings = settings.model_copy(
+        update={
+            "cost": settings.cost.model_copy(update={"db_file": tmp_path / "spend.db"}),
+            "memory": settings.memory.model_copy(update={"enabled": False}),
+        }
+    )
+    responder = build_responder(settings, Recorder().ctx())
+    try:
+        assert list(responder.private_words) == settings.pc.private_windows
+    finally:
+        responder.fallback.__self__.tools.close()  # type: ignore[union-attr]

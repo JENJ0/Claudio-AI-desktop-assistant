@@ -477,3 +477,14 @@ async def test_a_shot_without_a_recent_change_does_not_wait(
     await fresh.run(call("look_at_screen", whole_screen=True))
     assert pause.sleeps == []
     fresh.close()
+
+
+async def test_a_shot_right_after_a_close_waits_for_the_window(
+    paused_tools: PcTools, pause: Pause
+) -> None:
+    """A private window still fading out must not land in the shot."""
+    await paused_tools.run(call("close_window", window="Chrome"))
+    pause.now += 0.1
+    pause.sleeps.clear()
+    await paused_tools.run(call("look_at_screen", whole_screen=True))
+    assert pause.sleeps == [pytest.approx(SCREENSHOT_SETTLE_S - 0.1)]

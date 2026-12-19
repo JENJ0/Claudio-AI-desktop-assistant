@@ -802,6 +802,7 @@ class PcTools:
         if call.name == "close_window":
             window = self._find_window(str(a.get("window", "")))
             self.desktop.close(window)
+            self._front_moved_at = self.clock()  # its fade-out must not land in a shot
             return f'Asked "{self._shown(window)}" to close.'
         if call.name == "move_file":
             src = self.policy.check(str(a.get("source", "")))
