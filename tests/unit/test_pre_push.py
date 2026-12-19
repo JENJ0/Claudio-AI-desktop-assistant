@@ -1,5 +1,6 @@
 """Tests for tools/pre_push.py (the runner is fake: no real process is started)."""
 
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -63,6 +64,8 @@ def test_step_skipped_when_required_file_is_missing(tmp_path: Path, capsys) -> N
 def test_failed_replay_gate_says_to_close_claudio(capsys) -> None:
     """Whisper loads on the GPU in the replay gate: with Claudio running it may have no VRAM."""
     gate = next(step for step in pre_push.STEPS if step.name == "banco di prova")
+    # samples/ is outside Git: without this the step is skipped on a clean checkout (CI).
+    gate = dataclasses.replace(gate, requires=None)
     result = pre_push.run([gate], lambda command: 1)
 
     out = capsys.readouterr().out
