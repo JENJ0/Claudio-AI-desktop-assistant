@@ -6,14 +6,14 @@ Sei un team senior: software architect, Python developer esperto, DevOps enginee
 
 ## Obiettivo
 
-Costruire "Claudio", un assistente vocale per Windows in Python che:
+Costruire "Claudio", il mio assistente personale a voce per Windows in Python, e insieme un progetto per imparare e una vetrina (la repo pubblica è nel mio CV). In ordine d'importanza (ridefinito il 19/12/2026, dettaglio in `piani/roadmap.md`):
 
-- si avvia da solo all'accensione del PC e resta attivo nella system tray finché non lo chiudo;
-- si attiva con la parola chiave "Hey Claudio" oppure solo "Claudio";
-- ascolta, capisce e risponde a voce solo in italiano, con poca latenza e audio pulito (decisione D5, pulizia e lingua, di `piani/roadmap.md`);
-- controlla il PC: apre programmi e cartelle, cerca file, digita tasti, esegue comandi, legge le finestre e, solo se serve, guarda lo schermo;
-- ricorda preferenze e contesto tra una sessione e l'altra;
-- in futuro si collega anche all'iPhone tramite Comandi Rapidi.
+1. **Capire bene e rispondere bene:** audio pulito anche con le casse, pochi errori sulle frasi che contano e sui comandi, una sola voce, solo italiano, poca latenza. Si attiva con «Claudio» (anche «Hey Claudio»).
+2. **Mani sul PC:** apre e usa programmi, cartelle e file, cerca, digita, esegue comandi, legge le finestre e, solo se serve, guarda lo schermo; un tasto ferma tutto.
+3. **Contesto a richiesta:** quando chiedo, guarda cosa sto facendo e decide se c'entra.
+4. **Sa chi sono:** preferenze, lavori, progetti; ricorda le conversazioni recenti e cosa ho fatto sul PC.
+
+Si avvia da solo all'accesso e resta nella system tray finché non lo chiudo. Telefono, casa e aggiornamenti automatici sono idee per dopo.
 
 ## Priorità, in quest'ordine
 
@@ -29,10 +29,10 @@ Costruire "Claudio", un assistente vocale per Windows in Python che:
 - **Audio**: cattura con sounddevice, nessuna riduzione rumore (scelta approvata: Silero VAD basta), rilevamento voce con Silero VAD per capire subito quando ho finito di parlare.
 - **Speech-to-text**: faster-whisper in locale, usando la GPU se c'è.
 - **Router locale**: i comandi frequenti ("apri Chrome", "apri Download", "volume su") vengono riconosciuti senza LLM, a costo zero.
-- **LLM**: API Anthropic. Sonnet 5.5 è il modello principale (thinking adattivo, effort basso), in prova fino al verdetto della decisione D6, Sonnet in prova, di `piani/roadmap.md`. Haiku solo per le letture brevi e veloci: oggi le ipotesi sui comandi (`[guess]`); la lettura delle frasi incerte prima di Sonnet (`[guess] precall`) c'è ma è spenta. Usa il tool use e permetti più azioni in una sola risposta.
+- **LLM**: API Anthropic. Sonnet 5.5 è il modello principale (thinking adattivo, effort basso), confermato il 19/12 sui dati di spesa. Haiku solo per le ipotesi sui comandi (`[guess]`); la lettura delle frasi incerte prima di Sonnet (`[guess] precall`), spenta, esce con il lavoro di pulizia insieme all'escalation verso Sonnet e al retry forzato. Usa il tool use e permetti più azioni in una sola risposta.
 - **Azioni sul PC**: subprocess, pywinauto (UI Automation e `send_keys`), pywin32 per le finestre (anche il «chiudi la finestra» del router: nomina il programma in primo piano nella domanda e al sì chiude quella finestra con `WM_CLOSE`), ctypes per i tasti multimediali. Il testo lungo o con a capo (`paste_min_chars`) si incolla con Ctrl+V dagli appunti, che poi tornano come prima. Si leggono le finestre come testo; per lo screenshot vedi «Regole per i costi».
-- **Text-to-speech**: con `engine = "elevenlabs"` parla una voce ElevenLabs (online, `eleven_v4_turbo`, HTTP in streaming con `httpx2`; decisione D10, voce online, di `piani/roadmap.md`). Se la rete o la chiave non rispondono, la risposta passa a Voice locale, poi a Kokoro e a Piper; all'avvio Claudio lo dice, a sessione avviata solo il log. Voice (Qwen3-TTS) gira in un processo separato sulla GPU. Con ElevenLabs il worker di Voice si carica solo al primo guasto o all'avvio se la voce online non va (`jack_on_demand`); a sessione avviata il caricamento non fa aspettare (parla subito Kokoro). Non c'è un timer: Voice si chiude alla prima frase online riuscita dopo `jack_idle_close_s` in cui non ha parlato. Quando Voice parte all'avvio, le risposte lo aspettano fino a `jack_first_wait_s` dal suo avvio, poi parla Kokoro; se Voice non risponde parla subito Kokoro, e Piper solo se Kokoro non si carica. Il pacchetto `piper-tts` serve comunque: Kokoro usa parti private del suo espeak-ng. Il testo va a gruppi di frasi secondo la voce in cima alla catena: ElevenLabs a gruppi di `eleven_group_chars` (0 = frase per frase), Voice di `jack_group_chars` (anche quando parla la voce di riserva), Kokoro e Piper frase per frase. Il motore lo sceglie `config/claudio.toml`: nel codice il default è ancora `kokoro`.
-- **Memoria persistente**: SQLite locale, `data/memory.db`, con fatti e regole (tabella `memories`). A ogni richiesta va un blocco fisso con le regole e i fatti più recenti; solo i fatti che non ci stanno si cercano per pertinenza. Le conversazioni si salvano in `data/claudio.db` (le mostra `claudio --ui`), ma Claude non le rilegge: riceve solo la cronologia breve (vedi «Regole per i costi»). Come allungare il contesto lo sceglie F7.
+- **Text-to-speech**: con `engine = "elevenlabs"` parla una voce ElevenLabs (online, `eleven_v4_turbo`, HTTP in streaming con `httpx2`).  **Deciso il 19/12 (lavoro «voce e arresto»):** due modalità mai mescolate, «solo online» e «solo locale», che si cambiano a voce e dal menu; se la voce online cade, una frase registrata e la risposta scritta; Kokoro, Piper e `piper-tts` escono. Fino ad allora vale la catena descritta qui. Se la rete o la chiave non rispondono, la risposta passa a Voice locale, poi a Kokoro e a Piper; all'avvio Claudio lo dice, a sessione avviata solo il log. Voice (Qwen3-TTS) gira in un processo separato sulla GPU. Con ElevenLabs il worker di Voice si carica solo al primo guasto o all'avvio se la voce online non va (`jack_on_demand`); a sessione avviata il caricamento non fa aspettare (parla subito Kokoro). Non c'è un timer: Voice si chiude alla prima frase online riuscita dopo `jack_idle_close_s` in cui non ha parlato. Quando Voice parte all'avvio, le risposte lo aspettano fino a `jack_first_wait_s` dal suo avvio, poi parla Kokoro; se Voice non risponde parla subito Kokoro, e Piper solo se Kokoro non si carica. Il pacchetto `piper-tts` serve comunque: Kokoro usa parti private del suo espeak-ng. Il testo va a gruppi di frasi secondo la voce in cima alla catena: ElevenLabs a gruppi di `eleven_group_chars` (0 = frase per frase), Voice di `jack_group_chars` (anche quando parla la voce di riserva), Kokoro e Piper frase per frase. Il motore lo sceglie `config/claudio.toml`: nel codice il default è ancora `kokoro`.
+- **Memoria persistente**: SQLite locale, `data/memory.db`, con fatti e regole (tabella `memories`). A ogni richiesta va un blocco fisso con le regole e i fatti più recenti; solo i fatti che non ci stanno si cercano per pertinenza. Le conversazioni si salvano in `data/claudio.db` (le mostra `claudio --ui`), ma Claude non le rilegge: riceve solo la cronologia breve (vedi «Regole per i costi»). Deciso il 19/12 (lavoro «contesto a richiesta e chi è the user»): all'apertura della sessione d'ascolto le conversazioni degli ultimi 3 giorni, e un profilo in `data/profilo.md`.
 - **CLAUDIO.md** (personalità e tono): `config/CLAUDIO.md` si copia in `data/CLAUDIO.md`, fuori da Git, solo se manca. Si legge all'avvio e va in coda al system prompt. Si modifica a mano e la modifica vale dal riavvio. Le regole dette a voce ("ricordati che da ora in poi...") e quello che Claudio impara vanno in `data/memory.db`, non in questo file.
 - **Avvio**: Utilità di pianificazione di Windows all'accesso, icona nella system tray.
 - **Aggiornamenti** (da fare, non ancora pianificati): all'avvio Claudio controllerà le release sul mio repo GitHub (solo versioni taggate e passate in CI). Se ce n'è una nuova chiederà conferma a voce con il riepilogo delle novità, la installerà, si riavvierà e, se la nuova versione non supera il controllo all'avvio, tornerà da solo alla precedente. Non sovrascriverà mai `data/CLAUDIO.md`, i comandi personalizzati e `.env`; oggi però `config/commands.toml` è in Git, e va risolto prima.
@@ -47,6 +47,8 @@ Costruire "Claudio", un assistente vocale per Windows in Python che:
 - "Claudio, accenditi": si riaccende (vale anche dalla pausa).
 - "Claudio, chiuditi": chiude il programma in modo pulito.
 
+Deciso il 19/12: la pausa esce con il lavoro di pulizia. Con il lavoro «sessione d'ascolto» la finestra di 6 s diventa una sessione di 60 s che riparte a ogni mia parola e si chiude con «stop» o «spegniti»; se lo spento resta lo decide la misura della VRAM.
+
 ## Regole per i costi
 
 - Prima il router locale (gratis), poi Sonnet; Haiku solo per le letture brevi a basso costo.
@@ -54,8 +56,8 @@ Costruire "Claudio", un assistente vocale per Windows in Python che:
 - Cronologia breve e senza riassunti: le ultime domande e risposte (`history_turns`), azzerata dopo un silenzio (`history_reset_s`) e al riavvio; `max_tokens` sempre limitato.
 - Screenshot solo se leggere la finestra non basta o se chiedo qualcosa di visivo, a bassa risoluzione. La regola sta solo nel prompt (prompt di sistema e descrizione di `look_at_screen`): il codice non la impone.
 - Contatore di spesa per ogni richiesta, salvato su SQLite, con budget giornaliero configurabile, avviso vocale all'80% e blocco al 100%.
-- Voce online (ElevenLabs): il costo di ogni richiesta (intestazione `character-cost`) va su SQLite (tabella `voice` di `data/spend.db`); uso e limite del mese si leggono dall'API all'avvio. Avviso vocale una volta al mese all'80%; al 100%, o quando l'API risponde 402 (crediti finiti), parla Voice locale fino al reset e lo dice. Il tetto proprio della chiave non si legge dall'API.
-- Modelli in `config/claudio.toml`, prezzi in `config/pricing.toml`, mai scritti nel codice. I default di `ClaudeSettings` in `config.py` sono ancora Haiku con thinking spento: vale la configurazione, e si sistemano al verdetto della decisione D6, Sonnet in prova (R2 del report «Connettere Claudio»).
+- Voce online (ElevenLabs): il costo di ogni richiesta (intestazione `character-cost`) va su SQLite (tabella `voice` di `data/spend.db`); uso e limite del mese si leggono dall'API all'avvio. Avviso vocale una volta al mese all'80%; al 100%, o quando l'API risponde 402 (crediti finiti), parla Voice locale fino al reset e lo dice (dal lavoro «voce e arresto», con «solo online»: frase registrata e risposta scritta). Il tetto proprio della chiave non si legge dall'API.
+- Modelli in `config/claudio.toml`, prezzi in `config/pricing.toml`, mai scritti nel codice. I default di `ClaudeSettings` in `config.py` sono ancora Haiku con thinking spento: vale la configurazione, e passano a Sonnet con il lavoro di pulizia.
 
 ## Sicurezza
 
@@ -65,20 +67,20 @@ Costruire "Claudio", un assistente vocale per Windows in Python che:
 - Chiavi API (Anthropic, ElevenLabs) solo in `.env`, mai nel codice né su Git.
 - Log di tutte le azioni eseguite.
 
-## Fasi
+## Lavori
 
-Ordine e perimetro dei lavori: `piani/roadmap.md`; dove un piano dice un ordine diverso, vale la roadmap. Il dettaglio di ogni gruppo sta nel file della sua versione (`piani/v0.4.2-affidabilita.md`, `piani/v0.4.3-jack-all-avvio.md`): l'elenco è in «Dove sta il dettaglio» della roadmap. Le sigle (fasi F, gruppi G, decisioni D, prove) si scrivono sempre con il loro nome accanto; la legenda è in fondo alla roadmap.
+Ordine e perimetro: `piani/roadmap.md`, «Lavori, in ordine»; dove un piano dice un ordine diverso, vale la roadmap. Il piano del lavoro aperto sta in `piani/lavoro/<nome>.md`. **Niente sigle** (19/12/2026): lavori, decisioni e prove si chiamano con nomi che dicono cosa sono, in chat, nei piani, nel codice e nei test; le sigle vecchie restano solo nella storia dei piani.
 
 ## Metodo di lavoro
 
-- Una fase alla volta. Prima di scrivere codice proponi un piano breve e aspetta la mia approvazione.
-- Ogni gruppo si chiude con test automatici (pytest) e la sua prova a mano. Un diff che realizza una scelta già presa (un piano approvato, una scelta fatta su card) si committa in locale senza chiedere, dopo test e revisione, e si mostra dopo. Le card servono solo per le scelte che contano e spettano a the user: comportamento di Claudio, sicurezza, costi, alternative valide, azioni distruttive o irreversibili (the user, 20/11/2026). Il push sul ramo si chiede sempre. Al rilascio: gate di rilascio, PR verso `main` con CI verde, poi il tag di versione (v0.4.2, v0.4.3...).
-- Dopo ogni gruppo fermati: riassumi cosa è stato fatto, i costi stimati, la latenza misurata e i rischi, poi aspetta la mia revisione.
+- Un lavoro alla volta. Prima di scrivere codice proponi un piano breve e aspetta la mia approvazione.
+- Ogni lavoro si chiude con test automatici (pytest), una revisione indipendente dell'intero lavoro (più la verifica di sicurezza se tocca azioni, conferme, ascolto o privacy) e una sola mia sessione di prova a mano. Un diff che realizza una scelta già presa (un piano approvato, una scelta fatta su card) si committa in locale senza chiedere, dopo test e revisione, e si mostra dopo. Le card servono solo per le scelte che contano e spettano a the user: comportamento di Claudio, sicurezza, costi, alternative valide, azioni distruttive o irreversibili (the user, 20/11/2026). Il push sul ramo si chiede sempre. Al rilascio: controlli di rilascio, PR verso `main` con CI verde, poi il tag di versione (il prossimo è v0.5.0, dopo la sessione d'ascolto).
+- Dopo ogni lavoro fermati: riassumi cosa è stato fatto, i costi stimati, la latenza misurata e i rischi, poi aspetta la mia revisione.
 - Mantieni aggiornati README.md e CHANGELOG.md.
 - Un agente in esecuzione da oltre 30 minuti va controllato a 30 minuti e poi ogni 10: processi attivi (anche shell, non solo Python), file cambiati, report. Un messaggio che dice «sta aspettando» non è una prova.
-- Le prove a mano di the user ancora aperte stanno tutte in `piani/prove-aperte.md`, passo passo con comandi ed esito atteso, aggiornato a ogni gruppo. A prova fatta l'esito va in poche righe nel file della versione (`piani/v<versione>-<tema>.md`) e la guida esce da `prove-aperte.md`.
+- Le prove a mano di the user ancora aperte stanno tutte in `piani/prove-a-mano.md`, passo passo con comandi ed esito atteso. A prova fatta l'esito va in poche righe in «Esiti delle prove» di `piani/roadmap.md` e la guida esce da `prove-a-mano.md`.
 - Se una scelta tecnica ha alternative valide, presentale con pro, contro e costi prima di decidere.
-- I piani (`piani/`) non stanno in questo repository: hanno un repository Git loro, privato, dentro `piani/` (scelta di the user, 19/11/2026). Le modifiche ai piani si committano lì (`git -C piani ...`), con la stessa regola del codice: senza card se riportano o realizzano scelte già prese, e il diff si mostra dopo. Il file `.ignore` li tiene visibili alla ricerca. Sono cinque file (roadmap, un file per versione, prove aperte, la pagina «Claudio spiegato») più `piani/lavoro/`, che tiene solo il piano dei task del sottogruppo aperto e si svuota alla sua chiusura.
+- I piani (`piani/`) non stanno in questo repository: hanno un repository Git loro, privato, dentro `piani/` (scelta di the user, 19/11/2026). Le modifiche ai piani si committano lì (`git -C piani ...`), con la stessa regola del codice: senza card se riportano o realizzano scelte già prese, e il diff si mostra dopo. Il file `.ignore` li tiene visibili alla ricerca. Sono la roadmap, le prove a mano e la pagina «Claudio spiegato», più `piani/lavoro/`, che tiene solo il piano del lavoro aperto e si svuota alla sua chiusura. I piani fino al 19/12/2026 stanno nel tag `prima-del-revamp`.
 - Misura sempre la latenza (fine del parlato → primo campione udibile, per percorso: locale, conferma, Claude; `m1_ms` e `m2_ms` restano per continuità) e il costo per richiesta.
 
 ## Ambiente
@@ -90,7 +92,7 @@ Ordine e perimetro dei lavori: `piani/roadmap.md`; dove un piano dice un ordine 
 ## Uso dei token
 
 - Non leggere file grossi (`models/`, `uv.lock`, log interi): usa `grep`/`tail` o le righe precise.
-- Un thread per fase di `piani/roadmap.md`; il contesto passa tramite i piani e la memoria.
+- Un thread per lavoro di `piani/roadmap.md`; il contesto passa tramite i piani e la memoria.
 - Non proporre un thread nuovo prima di 500k token di contesto: si continua nello stesso.
   Avvisa the user a 500k e di nuovo a 700k. Il conteggio si misura dal file della sessione
   (`usage` dell'ultima risposta: input + cache letta + cache scritta), non si stima.
