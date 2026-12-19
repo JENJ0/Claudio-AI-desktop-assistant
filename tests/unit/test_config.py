@@ -7,6 +7,7 @@ from claudio.audio.devices import microphone_key
 from claudio.config import (
     DEFAULT_CONFIG,
     AudioSettings,
+    ClaudeSettings,
     ConfigError,
     ConversationSettings,
     PcSettings,
@@ -103,11 +104,44 @@ def test_shipped_daily_budget_stays_within_80_dollars_a_month() -> None:
     assert load_settings(DEFAULT_CONFIG).cost.daily_budget * 31 <= 80
 
 
-def test_type_max_chars_fits_the_retry_tokens() -> None:
+def test_type_max_chars_fits_the_tools_tokens() -> None:
     from claudio.brain.claude import CHARS_PER_TOKEN
 
     pc = load_settings(DEFAULT_CONFIG).pc
-    assert pc.type_max_chars <= pc.retry_max_tokens * CHARS_PER_TOKEN
+    assert pc.type_max_chars <= pc.tools_max_tokens * CHARS_PER_TOKEN
+
+
+@pytest.mark.parametrize(
+    "field", ["model", "thinking", "effort", "thinking_max_tokens", "max_tokens"]
+)
+def test_claude_defaults_match_committed_toml(field: str) -> None:
+    """Sonnet 5.5 is the main model: the code's defaults are the shipped values, so a
+    toml without a line (or a test with no arguments) gets the same request."""
+    assert getattr(ClaudeSettings(), field) == getattr(load_settings(DEFAULT_CONFIG).claude, field)
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("claude", "smart_model", '"secret-value-123"'),
+        ("claude", "escalate", "true"),
+        ("claude", "offer_phrases", '["secret-value-123"]'),
+        ("guess", "precall", "true"),
+        ("pc", "retry_models", '["secret-value-123"]'),
+        ("pc", "retry_max_tokens", "2048"),
+    ],
+)
+def test_removed_claude_keys_are_rejected_by_name(
+    tmp_path: Path, section: str, key: str, value: str
+) -> None:
+    """A line of the old Haiku-era path stops Claudio at start, naming the key and never
+    showing its value (a valid one too: the key is what is wrong)."""
+    f = tmp_path / "c.toml"
+    f.write_text(f"[{section}]\n{key} = {value}\n", encoding="utf-8")
+    with pytest.raises(ConfigError) as exc:
+        load_settings(f)
+    assert f"{section}.{key}" in str(exc.value)
+    assert "secret-value-123" not in str(exc.value)
 
 
 def test_defaults_when_sections_missing(tmp_path: Path) -> None:
@@ -181,8 +215,6 @@ def test_replies_and_phrases_are_plain_text_and_lists(tmp_path: Path) -> None:
     s = load_settings(DEFAULT_CONFIG)
     assert s.router.unknown_reply == "Questo non lo so ancora fare."
     assert s.router.error_reply == "Non ci sono riuscito."
-    assert "pensaci bene" in s.claude.smart_phrases and "a fondo" in s.claude.offer_phrases
-    assert "barzelletta" in s.claude.no_offer_phrases
     f = tmp_path / "c.toml"
     f.write_text('[router]\nunknown_reply = "Non lo so."\n', encoding="utf-8")
     assert load_settings(f).router.unknown_reply == "Non lo so."
@@ -202,7 +234,7 @@ def test_plain_replies_in_env_load(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     "line",
     [
         '[router]\nunknown_reply = { it = "Non lo so." }\n',
-        '[claude]\nsmart_phrases = { it = ["pensaci bene"] }\n',
+        '[claude]\nbetween_tools_models = { it = ["claude-sonnet-5-5"] }\n',
     ],
 )
 def test_the_old_per_language_forms_are_rejected(tmp_path: Path, line: str) -> None:

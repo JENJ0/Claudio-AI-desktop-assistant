@@ -1504,12 +1504,8 @@ async def test_a_cut_phrase_gets_no_second_opinion(fake_vad, vad_settings, match
     async def recover(*args, **kwargs):
         asked.append("recover")
 
-    async def precall(*args, **kwargs):
-        asked.append("precall")
-
     assistant._may_recover = lambda decision, heard: True  # type: ignore[method-assign]
     assistant._recover_command = recover  # type: ignore[method-assign]
-    assistant._precall = precall  # type: ignore[method-assign]
     inter = Interaction(
         clock=assistant.clock,
         info={"wake_word": BARGE_IN, "echo_before_name": "Ciao anche a te."},

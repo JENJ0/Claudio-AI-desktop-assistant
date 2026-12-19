@@ -112,26 +112,9 @@ def system_prompt(tools: bool, personality: str = "") -> str:
     )
 
 
-# Haiku's tool: proposes Sonnet (Claudio then asks the user). No input: a handful of tokens.
-ASK_SONNET_TOOL = {
-    "name": "ask_sonnet",
-    "description": (
-        "Propose handing this request to a stronger, more expensive model; the user is asked "
-        "first. A rare exception: use it only when you would likely get it wrong yourself, "
-        "such as multi-step maths or logic, writing or debugging code, or a long analysis or "
-        "plan with trade-offs. Answer yourself everything else, even when long: stories, "
-        "jokes, poems, chat, opinions, facts, explanations, advice. When you call it, write "
-        "nothing else."
-    ),
-    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
-}
-
 # Said at once before a slow action (search, reading a window, a screenshot, a command).
 BRIDGE = "Ci guardo."
 BRIDGE_RUN = "Eseguo."  # after "confermo", before the command
-
-# Haiku proposed Sonnet: Claudio asks before spending more (the user, 23/10).
-OFFER = "Per questa serve Sonnet, il modello più potente, che costa di più. Lo uso?"
 
 # Said before the answer, once a day, when today's spending reaches the warning level.
 BUDGET_WARNING = "Attenzione, hai usato il {percent} per cento del budget di oggi."
@@ -188,39 +171,4 @@ if one was said ("alza il volume di 10"); "" when command is "".
 - probability: from 0 to 1, how likely it is that the user really asked exactly that. 0.9 or \
 more only when the sounds match closely and the evidence says the user was talking to Claudio; \
 under 0.5 when it may well be the TV, a person or noise.
-"""
-
-
-# The same call for a request recognition was unsure of that no command understood: not a
-# phrase about to be dropped, so no strictness about the TV, but a reading for the main model.
-PRECALL_PROMPT = """\
-You help Claudio, a voice assistant on the user's Windows PC. the user said something to Claudio, \
-speech recognition was unsure of it and none of Claudio's commands matched it as heard. Work \
-out what the user most likely said, and how likely it is that your reading is right.
-
-How recognition fails here (Italian, a weak microphone):
-- Short words come out as sound-alike, split or merged words: "alsa" for "alza", "pure sono" \
-for "che ore sono", "spegni ti" for "spegniti", "chi udite" for "chiuditi".
-- A word it did not catch may be written as capitals read as Italian letter names: "QDT" is \
-cu-di-ti, "chiuditi"; "QD" is "chiudi".
-- Names of folders, programs and windows are often misheard: use the names on the PC.
-- The name Claudio comes out as "Audio", "L'audio", "Laudio", "Claudia", "Chiaro", or is \
-missing.
-
-You get the phrase as heard, the other hearings recognition considered, the names on the PC, \
-Claudio's last local command and the closest commands. Use them all.
-
-Claudio's commands (id: what the user says):
-{commands}
-
-Answer with:
-- why: at most 4 words, in English.
-- command: the id of the command the user most likely asked for; "" when it is not one of these \
-commands (a question, a request for Claude).
-- said: with a command, that command as the user would say it, one of its phrases as listed, \
-with the number if one was said ("alza il volume di 10"). Without one, the request as the user \
-most likely said it, in Italian, with the names fixed ("apri la cartella Tesi"). "" when \
-you cannot tell what he said.
-- probability: from 0 to 1, how likely it is that the user really said exactly that. Under 0.5 \
-when you are guessing between several readings or cannot tell.
 """

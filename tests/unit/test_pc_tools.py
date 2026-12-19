@@ -29,14 +29,13 @@ from claudio.brain.claude import (
     ClaudeBrain,
     _Turn,
 )
-from claudio.brain.prompts import NOT_RUN_CUT, REFUSED, SYSTEM_PROMPT_TOOLS
+from claudio.brain.prompts import NOT_RUN_CUT, SYSTEM_PROMPT_TOOLS
 from claudio.config import DEFAULT_CONFIG, ClaudeSettings, PcSettings, load_settings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.pc.files import Found
 from claudio.pc.keys import parse_combos, to_send_keys
 from claudio.pc.terminal import CommandResult
 from claudio.pc.tools import DEFINITIONS, LEVELS, App, PcTools, ToolCall, Window
-from claudio.protocols import CUT_SHORT
 from claudio.resume import DrainedStream
 from claudio.router.matcher import CommandMatcher
 from claudio.safety.confirmation import ASK_AGAIN, ASK_AGAIN_EXPLICIT
@@ -48,7 +47,6 @@ from tests.unit.test_claude_brain import (
     USAGE,
     Break,
     BreakingClient,
-    FakeStream,
     FlakyClient,
     Monotonic,
     RefusingClient,
@@ -514,7 +512,7 @@ async def test_level_1_runs_and_haiku_answers(
     assert ("launch", "Spotify") in desk.done
     first, second = client.calls
     assert first["system"][0]["text"] == SYSTEM_PROMPT_TOOLS
-    assert [t["name"] for t in first["tools"]][:2] == ["ask_sonnet", "open_app"]
+    assert [t["name"] for t in first["tools"]][:2] == ["open_app", "open_path"]
     assert first["tools"] == second["tools"]  # same prefix: cached
     assert second["messages"][-2]["content"][0]["type"] == "tool_use"
     result = second["messages"][-1]["content"][0]
@@ -788,22 +786,6 @@ async def test_a_typing_cancelled_while_running_stays_in_the_history(
     assert b.last_call["tools"][0].endswith(" interrupted")
 
 
-async def test_a_retried_call_cancelled_while_running_is_not_said_to_have_never_run(
-    pricing: Pricing, tools: PcTools, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    started = await hang_in_run(tools, monkeypatch)
-    cut = ([], "max_tokens", [use("type_text", text="Pia", window="blocco note")])
-    whole = ([], "tool_use", [use("type_text", text=PLAN, window="blocco note")])
-    b = acting_brain(pricing, ScriptedClient(cut, whole), tools)
-    task = asyncio.create_task(ask(b, "scrivi nel blocco note"))
-    await asyncio.wait_for(started.wait(), 5)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    answer = b._history[-1][1]
-    assert answer.endswith(f"{ACTIONS_NOTE}type_text interrupted]") and "did not run" not in answer
-
-
 async def test_a_confirmed_call_cancelled_while_running_stays_in_the_history(
     pricing: Pricing, tools: PcTools, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1046,7 +1028,7 @@ async def test_without_tools_the_old_prompt(pricing: Pricing) -> None:
         client, tracker(pricing, 1.0), ClaudeSettings(tell_time=False), clock=Monotonic()
     )
     await ask(b, "ciao")
-    assert [t["name"] for t in client.calls[0]["tools"]] == ["ask_sonnet"]
+    assert "tools" not in client.calls[0]
     assert client.calls[0]["system"][0]["text"] != SYSTEM_PROMPT_TOOLS
 
 
@@ -1102,12 +1084,12 @@ async def test_a_call_cut_by_max_tokens_never_runs(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     cut = (["Apro"], "max_tokens", [use("open_app", name="spot")])
-    client = ScriptedClient(cut, cut)  # the retry is cut too
+    client = ScriptedClient(cut)
     await ask(acting_brain(pricing, client, tools), "apri spotify")
-    assert not [d for d in desk.done if d[0] == "launch"] and len(client.calls) == 2
+    assert not [d for d in desk.done if d[0] == "launch"] and len(client.calls) == 1
 
 
-# --- G1: a call cut at the token limit is retried once, or Claudio says it did not run it ---
+# --- a call cut at the token limit never runs: Claudio says it did not run it ---------------
 
 PLAN = "p" * 3000
 NOT_RUN_TYPE = "[Claudio did not run: type_text, cut at the token limit]"
@@ -1117,166 +1099,6 @@ OPEN_NOTEPAD = ([], "tool_use", [use("open_app", name="blocco note")])
 CUT_TYPE = ([SAID_BEFORE], "max_tokens", [text(SAID_BEFORE), use("type_text", text="Pia")])
 NOT_RUN_SAID = NOT_RUN_CUT
 SCENE = "apri il blocco note e scrivi il piano"
-
-
-async def test_the_long_notepad_scene_writes_everything(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    client = ScriptedClient(
-        OPEN_NOTEPAD,
-        CUT_TYPE,
-        ([], "tool_use", [use("type_text", text=PLAN)]),
-        (["Scritto"], "end_turn", [text("Scritto")]),
-    )
-    b = acting_brain(pricing, client, tools)
-    said = await ask(b, SCENE)
-    assert ("paste", PLAN) in desk.done
-    _, cut, retry, _ = client.calls
-    assert retry["max_tokens"] == 2048 and retry["timeout"] == 60.0
-    assert retry["tool_choice"] == {"type": "tool", "name": "type_text"}
-    assert retry["messages"] == cut["messages"]
-    assert "Mi fermo qui" not in said and said.endswith("Scritto")
-    assert b.last_call["cut"] == "tool_use" and b.last_call["cut_retry"] == "ok"
-    assert "type_text() not_run_cut" not in b.last_call["tools"]
-    assert "did not run" not in b._history[-1][1]  # it ran in the end
-    # The fourth request carries the retry's whole input, never the cut leg's half one.
-    sent = [
-        block["input"]
-        for m in client.calls[3]["messages"]
-        if m["role"] == "assistant" and isinstance(m["content"], list)
-        for block in m["content"]
-        if block["type"] == "tool_use"
-    ]
-    assert {"text": PLAN} in sent and {"text": "Pia"} not in sent
-
-
-async def test_a_double_cut_says_not_done_and_notes_it(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    client = ScriptedClient(OPEN_NOTEPAD, CUT_TYPE, CUT_TYPE)
-    b = acting_brain(pricing, client, tools)
-    chunks = [c async for c in b.ask(SCENE)]
-    said = "".join(chunks)
-    assert not any(c is CUT_SHORT for c in chunks)  # a cut call is not a cut sentence
-    assert said.endswith(f"{SAID_BEFORE} {NOT_RUN_SAID}")
-    assert len(client.calls) == 3
-    assert not [d for d in desk.done if d[0] in ("paste", "keys")]
-    assert b.last_call["cut_retry"] == "cut"
-    assert "type_text() not_run_cut" in b.last_call["tools"]
-    answer = b._history[-1][1]
-    assert answer.endswith(f"{NOT_RUN_SAID} {NOT_RUN_TYPE} {ACTIONS_NOTE}open_app ok]")
-
-
-@pytest.mark.parametrize(("answer", "typed"), [("no", False), ("sì", True)])
-async def test_a_retried_call_still_asks_for_the_yes(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop, answer: str, typed: bool
-) -> None:
-    cut = (["Ok. "], "max_tokens", [text("Ok. "), use("type_text", text="ci", window="chrome")])
-    client = ScriptedClient(
-        cut,
-        ([], "tool_use", [use("type_text", text="ciao", window="chrome")]),
-        (["Scritto."], "end_turn", []),
-    )
-    b = acting_brain(pricing, client, tools)
-    assert (await ask(b, "scrivi ciao su chrome")).endswith("Confermi?")
-    assert b.awaiting and not [d for d in desk.done if d[0] == "keys"]
-    await ask(b, answer)
-    assert (("keys", "ciao") in desk.done) is typed
-
-
-async def test_a_retried_call_refused_at_the_yes_stays_not_run(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    """The note goes only when the call really runs: the retry bringing it is not enough."""
-    cut = (["Ok. "], "max_tokens", [text("Ok. "), use("type_text", text="ci", window="chrome")])
-    client = ScriptedClient(cut, ([], "tool_use", [use("type_text", text="ciao", window="chrome")]))
-    b = acting_brain(pricing, client, tools)
-    await ask(b, "scrivi ciao su chrome")
-    await ask(b, "no")
-    assert b._history[-1][1].endswith(NOT_RUN_TYPE)
-
-
-async def test_the_retry_never_speaks_its_own_text(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    babble = "z" * 3000
-    client = ScriptedClient(
-        OPEN_NOTEPAD,
-        CUT_TYPE,
-        ([babble], "tool_use", [text(babble), use("type_text", text=PLAN)]),
-        (["Scritto"], "end_turn", []),
-    )
-    b = acting_brain(pricing, client, tools)
-    said = await ask(b, SCENE)
-    assert "zzz" not in said and "zzz" not in b._history[-1][1]
-    assert ("paste", PLAN) in desk.done
-
-
-async def test_the_bridge_is_said_before_a_retry_when_nothing_was_said(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    client = ScriptedClient(
-        ([], "max_tokens", [use("type_text", text="Pia")]),
-        ([], "tool_use", [use("type_text", text=PLAN)]),
-        (["Ok"], "end_turn", []),
-    )
-    b = acting_brain(pricing, client, tools)
-    assert (await ask(b, "scrivi il piano")).startswith("Ci guardo.")
-    assert "Ci guardo" not in b._history[-1][1]  # Haiku would imitate it
-
-
-async def test_no_retry_on_a_model_that_refuses_forced_tools(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    client = ScriptedClient(OPEN_NOTEPAD, CUT_TYPE)
-    b = acting_brain(pricing, client, tools, retry_models=["claude-opus-5-5"])
-    said = await ask(b, SCENE)
-    assert len(client.calls) == 2 and all("tool_choice" not in c for c in client.calls)
-    assert said.endswith(NOT_RUN_SAID) and b.last_call["cut_retry"] == "skipped"
-    assert not [d for d in desk.done if d[0] in ("paste", "keys")]
-
-
-class HangingStream(FakeStream):
-    def __init__(self) -> None:
-        super().__init__([], USAGE, "end_turn", None)
-
-    @property
-    def text_stream(self) -> Any:
-        async def gen() -> Any:
-            await asyncio.Event().wait()
-            yield ""
-
-        return gen()
-
-
-class HangingRetry(ScriptedClient):
-    """Its third request (the retry) never answers."""
-
-    def stream(self, **params: Any) -> Any:
-        if len(self.calls) < 2:
-            return super().stream(**params)
-        self.calls.append(params)
-        return HangingStream()
-
-
-async def test_basta_during_the_retry_runs_nothing(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    client = HangingRetry(OPEN_NOTEPAD, CUT_TYPE)
-    b = acting_brain(pricing, client, tools)
-    task = asyncio.create_task(ask(b, SCENE))
-    await asyncio.sleep(0.05)
-    assert len(client.calls) == 3  # the retry is under way
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert list(b._history) == [
-        (
-            SCENE,
-            f"{SAID_BEFORE} {CUT_NOTE} {NOT_RUN_TYPE} {ACTIONS_NOTE}open_app ok]",
-        )
-    ]
-    assert not [d for d in desk.done if d[0] in ("paste", "keys")]
 
 
 async def test_a_tool_runs_once_after_a_broken_stream(
@@ -1309,18 +1131,6 @@ async def test_a_retry_drops_the_broken_fragment_from_the_history(
     await ask(b, "apri il blocco note")
     assert list(b._history) == [("apri il blocco note", "Il Blocco note è già aperto.")]
     assert "promised" not in b.last_call
-
-
-async def test_no_stream_retry_on_a_silent_leg(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    """The forced retry of a cut tool call gets no second retry: it would send another call."""
-    cut = (["Ora scrivo. "], "max_tokens", [use("type_text", text="x" * 10)])
-    client = FlakyClient(cut, Break([], ssl.SSLError("[SSL] record layer failure")))
-    b = acting_brain(pricing, client, tools)
-    await ask(b, SCENE)
-    assert len(client.calls) == 2 and "stream_retry" not in b.last_call
-    assert b.last_call["cut_retry"] == "error"
 
 
 # --- a new request said over the reply: its stream goes on for "Dicevo", no action starts from it
@@ -1382,44 +1192,6 @@ def typed_anything(desk: FakeDesktop) -> bool:
     return any(d[0] in ("paste", "keys") for d in desk.done)
 
 
-@pytest.mark.parametrize(
-    ("window", "words"),
-    [
-        ("blocco note", SAID_BEFORE),
-        ("chrome", SAID_BEFORE),
-        ("chrome", "Scrivo il piano in Chrome."),  # 1 sentence: held, so never said
-    ],
-    ids=["level-1", "level-2", "level-2-short"],
-)
-async def test_a_new_request_during_the_retry_runs_nothing(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop, window: str, words: str
-) -> None:
-    cut = ([words], "max_tokens", [text(words), use("type_text", text="Pia", window=window)])
-    whole = ([], "tool_use", [use("type_text", text=PLAN, window=window)])
-    client = HeldCall(2, OPEN_NOTEPAD, cut, whole)
-    b = acting_brain(pricing, client, tools)
-    drained = await cut_by_a_new_request(b, client)
-    assert not typed_anything(desk) and not b.awaiting
-    assert "Confermi" not in drained.text
-    # A held preamble is never said: the retry only covers the wait with the bridge.
-    said = words if words == SAID_BEFORE else "Ci guardo."
-    assert drained.text == said
-    kept = f"{words} {CUT_NOTE}" if words == SAID_BEFORE else CUT_BEFORE_NOTE
-    assert list(b._history) == [(SCENE, f"{kept} {STOPPED_TYPE} {ACTIONS_NOTE}open_app ok]")]
-
-
-async def test_a_new_request_during_a_retry_with_no_call_says_nothing_more(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    client = HeldCall(2, OPEN_NOTEPAD, CUT_TYPE, CUT_TYPE)
-    b = acting_brain(pricing, client, tools)
-    drained = await cut_by_a_new_request(b, client)
-    assert NOT_RUN_SAID not in drained.text  # nobody is listening: no sentence for "Dicevo"
-    assert list(b._history) == [
-        (SCENE, f"{SAID_BEFORE} {CUT_NOTE} {STOPPED_TYPE} {ACTIONS_NOTE}open_app ok]")
-    ]
-
-
 async def test_a_question_nobody_heard_is_never_armed(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
@@ -1436,7 +1208,7 @@ async def test_a_question_nobody_heard_is_never_armed(
     assert not typed_anything(desk)
 
 
-async def test_a_call_cut_after_a_new_request_is_not_retried(
+async def test_a_call_cut_after_a_new_request_is_noted_not_run(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     client = HeldCall(0, CUT_TYPE)
@@ -1492,17 +1264,6 @@ async def test_the_words_of_a_reply_with_no_call_are_kept_as_always(
     drained = await cut_by_a_new_request(b, client)
     assert drained.text == "C'era una volta. Fine."
     assert list(b._history) == [(SCENE, "C'era una volta. Fine.")]
-
-
-async def test_sonnet_is_not_offered_by_a_reply_nobody_hears(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    client = HeldCall(0, ([], "tool_use", [use("ask_sonnet")]), (["Prego."], "end_turn", []))
-    b = acting_brain(pricing, client, tools)
-    drained = await cut_by_a_new_request(b, client, "spiegami la fotosintesi")
-    assert "Sonnet" not in drained.text and b.last_call.get("escalated") != "offered"
-    assert await ask(b, "sì") == "Prego."  # a new request, not the yes to an offer nobody heard
-    assert client.calls[-1]["model"] != "claude-sonnet-5-5"
 
 
 async def test_a_tool_that_ran_before_a_new_request_keeps_its_note(
@@ -1604,26 +1365,13 @@ def test_the_stop_and_the_cut_are_wired_where_built(tmp_path: Path, desk: FakeDe
         brain.tools.close()
 
 
-async def test_an_api_error_during_the_retry_keeps_the_note(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    client = BreakingClient(
-        httpx2.RemoteProtocolError("peer closed"), OPEN_NOTEPAD, CUT_TYPE, ([], "end_turn", [])
-    )
-    b = acting_brain(pricing, client, tools)
-    said = await ask(b, SCENE)
-    assert said.endswith(f"{SAID_BEFORE} {NETWORK_SAID}") and NOT_RUN_SAID not in said
-    assert b.last_call["cut_retry"] == "error"
-    assert b._history[-1][1].endswith(f"{NOT_RUN_TYPE} {ACTIONS_NOTE}open_app ok]")
-
-
 # focus_window brings no text in: a note that read_window did not run stays clean.
 FOCUS_NOTEPAD = ([], "tool_use", [use("focus_window", window="blocco note")])
 
 
 async def test_a_tool_that_never_ran_is_not_outside_text(pricing: Pricing, tools: PcTools) -> None:
     cut = ([], "max_tokens", [use("read_window", window="blocco note")])
-    b = acting_brain(pricing, ScriptedClient(FOCUS_NOTEPAD, cut, cut), tools)
+    b = acting_brain(pricing, ScriptedClient(FOCUS_NOTEPAD, cut), tools)
     await ask(b, "apri il blocco note e leggilo")
     note = "[Claudio did not run: read_window, cut at the token limit]"
     assert b._history[-1][1].endswith(f"{note} {ACTIONS_NOTE}focus_window ok]")
@@ -1639,57 +1387,13 @@ async def test_a_tool_that_never_ran_is_not_outside_text(pricing: Pricing, tools
     assert b._read_outside()
 
 
-async def test_sonnet_is_not_offered_in_the_middle_of_an_action(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    client = ScriptedClient(
-        ([], "tool_use", [use("list_windows"), use("ask_sonnet")]),
-        (["Ecco."], "end_turn", []),
-    )
-    b = acting_brain(pricing, client, tools)
-    assert await ask(b, "guarda le finestre") == "Ecco."
-    sent = client.calls[1]["messages"][-2]["content"]
-    assert [blk["name"] for blk in sent] == ["list_windows"]  # every tool_use has its result
-
-
-async def test_a_tool_that_ran_in_a_later_round_loses_its_not_run_note(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    both = ([], "max_tokens", [use("open_app", name="blocco note"), use("type_text", text="Pia")])
-    client = ScriptedClient(
-        both,
-        OPEN_NOTEPAD,  # the retry brings only the first tool
-        CUT_TYPE,  # the second round cuts type_text again
-        ([], "tool_use", [use("type_text", text=PLAN)]),
-        (["Scritto"], "end_turn", []),
-    )
-    b = acting_brain(pricing, client, tools)
-    await ask(b, SCENE)
-    assert ("paste", PLAN) in desk.done
-    assert "did not run" not in b._history[-1][1]
-
-
-async def test_a_tool_the_retry_did_not_bring_keeps_its_note(
-    pricing: Pricing, tools: PcTools
-) -> None:
+async def test_every_tool_of_a_cut_reply_keeps_its_note(pricing: Pricing, tools: PcTools) -> None:
     both = ([], "max_tokens", [use("open_app", name="blocco note"), use("search_files", query="x")])
-    client = ScriptedClient(both, OPEN_NOTEPAD, (["Fatto"], "end_turn", []))
+    client = ScriptedClient(both)
     b = acting_brain(pricing, client, tools)
     await ask(b, SCENE)
-    note = "[Claudio did not run: search_files, cut at the token limit]"
-    assert b._history[-1][1].endswith(f"{note} {ACTIONS_NOTE}open_app ok]")
-
-
-async def test_a_slow_tool_after_a_retry_does_not_say_the_bridge_twice(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    read = use("read_window", window="blocco note")
-    client = ScriptedClient(
-        ([], "max_tokens", [read]), ([], "tool_use", [read]), (["Dice ciao"], "end_turn", [])
-    )
-    b = acting_brain(pricing, client, tools)
-    said = await ask(b, "leggimi il blocco note")
-    assert said.count("Ci guardo") == 1 and "Ci guardo" not in b._history[-1][1]
+    note = "[Claudio did not run: open_app, search_files, cut at the token limit]"
+    assert b._history[-1][1].endswith(note) and len(client.calls) == 1
 
 
 async def test_the_bridge_is_said_once_per_reply(pricing: Pricing, tools: PcTools) -> None:
@@ -1710,26 +1414,6 @@ async def test_the_bridge_stays_out_of_the_history(pricing: Pricing, tools: PcTo
     assert list(b._history) == [
         ("leggimi il blocco note", "Dice ciao [Claudio ran: read_window ok]")
     ]
-
-
-async def test_a_retry_cut_in_words_only_says_it_did_not_run(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    client = ScriptedClient(OPEN_NOTEPAD, CUT_TYPE, (["Boh"], "max_tokens", [text("Boh")]))
-    b = acting_brain(pricing, client, tools)
-    said = await ask(b, SCENE)
-    assert said.endswith(f"{SAID_BEFORE} {NOT_RUN_SAID}") and "Mi fermo qui" not in said
-    assert "Boh" not in said
-    assert b.last_call["cut"] == "tool_use" and b.last_call["cut_retry"] == "cut"
-
-
-async def test_a_refused_retry_says_so_and_keeps_the_note(pricing: Pricing, tools: PcTools) -> None:
-    client = ScriptedClient(OPEN_NOTEPAD, CUT_TYPE, ([], "refusal", []))
-    b = acting_brain(pricing, client, tools)
-    said = await ask(b, SCENE)
-    assert said.endswith(f"{SAID_BEFORE} {REFUSED}") and NOT_RUN_SAID not in said
-    assert b.last_call["cut_retry"] == "error"
-    assert b._history[-1][1].endswith(f"{NOT_RUN_TYPE} {ACTIONS_NOTE}open_app ok]")
 
 
 # --- what the tools observe -------------------------------------------------------------------
@@ -3228,37 +2912,13 @@ async def test_no_promise_on_the_last_round_where_tool_choice_is_none(
     assert "promised" not in b.last_call
 
 
-async def test_no_promise_on_the_sonnet_leg(pricing: Pricing, tools: PcTools) -> None:
-    client = ScriptedClient((["Ho aperto il file."], "end_turn", []))
-    b = acting_brain(pricing, client, tools)
-    await ask(b, "Pensaci bene: quanto fa 17 per 23?")
-    assert client.calls[0]["model"] == "claude-sonnet-5-5" and "tools" not in client.calls[0]
-    assert "promised" not in b.last_call
-
-
 async def test_no_promise_when_the_pc_tools_are_off(pricing: Pricing) -> None:
     client = ScriptedClient(([PROMISE], "end_turn", [text(PROMISE)]))
     b = ClaudeBrain(
         client, tracker(pricing, 1.0), ClaudeSettings(tell_time=False), clock=Monotonic()
     )
     await ask(b, SCENE)
-    assert [t["name"] for t in client.calls[0]["tools"]] == [
-        "ask_sonnet"
-    ]  # offered, but no PC tool
-    assert "promised" not in b.last_call
-
-
-async def test_the_words_of_a_forced_retry_are_never_a_promise(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    cut = ([SAID_BEFORE], "max_tokens", [text(SAID_BEFORE), use("type_text", text="Pia")])
-    client = ScriptedClient(
-        OPEN_NOTEPAD,
-        cut,
-        ([PROMISE], "end_turn", [text(PROMISE)]),  # the retry only talks
-    )
-    b = acting_brain(pricing, client, tools)
-    await ask(b, SCENE)
+    assert "tools" not in client.calls[0]  # no PC tool, so nothing to promise
     assert "promised" not in b.last_call
 
 
@@ -3361,15 +3021,11 @@ async def test_a_reply_past_the_char_limit_flows(pricing: Pricing, tools: PcTool
 
 
 async def test_no_hold_when_tools_are_not_offered(pricing: Pricing, tools: PcTools) -> None:
-    """The last round (tool_choice none) and Sonnet (no tools): the words flow as they come."""
+    """The last round (tool_choice none): the words flow as they come."""
     last = ScriptedClient(([], "tool_use", [SPOTIFY]), (["Fatto. ", "Davvero."], "end_turn", []))
     b = acting_brain(pricing, last, tools, max_rounds=2)
     assert [c async for c in b.ask("apri spotify")] == ["Fatto. ", "Davvero."]
     assert last.calls[1]["tool_choice"] == {"type": "none"}
-    sonnet = ScriptedClient((["Fa 391. ", "Davvero."], "end_turn", []))
-    b = acting_brain(pricing, sonnet, tools)
-    assert [c async for c in b.ask("Pensaci bene: 17 per 23?")] == ["Fa 391. ", "Davvero."]
-    assert "tools" not in sonnet.calls[0]
 
 
 async def test_a_promise_still_reads_the_held_words(pricing: Pricing, tools: PcTools) -> None:
@@ -3482,32 +3138,6 @@ async def test_a_blank_held_text_is_not_a_word(pricing: Pricing, tools: PcTools)
 
 CLOSE_ASKED = 'Chiudo la finestra "YouTube - Google Chrome". Confermi?'
 TYPE_PLAN = use("type_text", text=PLAN, window="chrome")
-
-
-async def test_a_short_preamble_before_a_cut_call_is_said_with_its_question(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    """05/11: "Scrivo il piano in Chrome." was held on the cut leg, the retry leg was empty."""
-    words = "Scrivo il piano in Chrome."
-    client = ScriptedClient(
-        ([words], "max_tokens", [text(words), use("type_text", text="Pia", window="chrome")]),
-        ([], "tool_use", [TYPE_PLAN]),
-    )
-    b = acting_brain(pricing, client, tools)
-    assert (await ask(b, SCENE)).endswith(f"{words} Confermi?")
-
-
-async def test_words_and_a_handoff_with_nobody_to_propose_are_said(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    client = ScriptedClient(
-        ([], "tool_use", [CHROME_CLOSE]),
-        (["Chiusa, amico."], "tool_use", [text("Chiusa, amico."), use("ask_sonnet")]),
-    )
-    b = acting_brain(pricing, client, tools)
-    await ask(b, "chiudi chrome")
-    assert await ask(b, "sì") == "Chiusa, amico."
-    assert b._history[-1][1].count("Chiusa, amico.") == 1
 
 
 async def test_an_unsaid_question_reads_the_action_out(pricing: Pricing, tools: PcTools) -> None:
@@ -3625,18 +3255,6 @@ async def test_the_held_words_of_a_broken_attempt_do_not_come_back(
     )
     reply = await ask(acting_brain(pricing, client, tools), "chiudi chrome")
     assert "Apro" not in reply and reply == CLOSE_ASKED
-
-
-async def test_a_cut_call_of_a_silent_model_says_the_bridge_then_reads_the_action_out(
-    pricing: Pricing, tools: PcTools
-) -> None:
-    """ "Ci guardo." names no action: it does not count as something said."""
-    client = ScriptedClient(
-        ([], "max_tokens", [use("close_window", window="chro")]),
-        ([], "tool_use", [CHROME_CLOSE]),
-    )
-    b = acting_brain(pricing, client, tools)
-    assert await ask(b, "chiudi chrome") == f"Ci guardo. {CLOSE_ASKED}"
 
 
 async def test_a_second_question_after_a_yes_names_its_window(
@@ -4501,7 +4119,6 @@ async def test_sonnet_rounds_resend_system_tools_and_thinking_unchanged(
     assert ("thinking" in first) is (not thinking)
     assert first.get("thinking", {"type": "between_tools"}) == {"type": "between_tools"}
     assert_one_turn_prefix(client.calls)
-    assert all(t["name"] != "ask_sonnet" for t in first["tools"])
     assert second["messages"][len(first["messages"])]["content"][0] == REPLAYED_EMPTY
     assert "sig0" not in b._history[-1][1]
 
@@ -4560,16 +4177,14 @@ async def test_a_thinking_note_that_promises_is_not_a_promise(
 @pytest.mark.parametrize(
     ("settings", "with_tools", "expected"),
     [
-        ({"model": SONNET}, True, 2048),  # no forced retry there: the room is given at once
-        ({"model": "claude-haiku-5-5"}, True, 400),  # Haiku keeps its forced retry
-        ({"model": SONNET, "thinking": True}, True, 2898),  # retry room + thinking room
+        ({"model": SONNET, "thinking": False}, True, 2048),  # the tools room: a long input fits
+        ({"model": SONNET, "thinking": True}, True, 2898),  # tools room + thinking room
         ({"model": SONNET, "thinking": True, "thinking_max_tokens": 4096}, True, 6144),
-        ({"model": "claude-haiku-5-5", "thinking": True}, True, 850),  # Haiku: max(), as before
         ({"model": SONNET, "thinking": True}, False, 850),  # no tools: unchanged
-        ({"model": SONNET}, False, 300),  # no tools: settings.max_tokens
+        ({"model": SONNET, "thinking": False}, False, 300),  # no tools: settings.max_tokens
     ],
 )
-async def test_a_model_without_the_forced_retry_gets_the_retry_room_at_once(
+async def test_a_request_with_tools_gets_the_tools_room_at_once(
     pricing: Pricing, tools: PcTools, settings: dict[str, Any], with_tools: bool, expected: int
 ) -> None:
     client = ScriptedClient((["Ok."], "end_turn", [text("Ok.")]))
@@ -4587,13 +4202,13 @@ async def test_a_model_without_the_forced_retry_gets_the_retry_room_at_once(
 
 @pytest.mark.parametrize(
     ("model", "with_tools", "long_read"),
-    [(SONNET, True, True), ("claude-haiku-5-5", True, False), (SONNET, False, False)],
+    [(SONNET, True, True), (SONNET, False, False)],
 )
-async def test_only_a_round_with_no_retry_gets_the_long_read_timeout(
+async def test_only_a_round_with_tools_gets_the_long_read_timeout(
     pricing: Pricing, tools: PcTools, model: str, with_tools: bool, long_read: bool
 ) -> None:
-    """A long tool input can arrive in one block: Sonnet has no cut-and-retry, so its first
-    round already waits the retry's 60 s (read only; connecting still fails fast)."""
+    """A long tool input can arrive in one block: a round with tools waits `tools_timeout_s`
+    (60 s, read only; connecting still fails fast)."""
     client = ScriptedClient((["Ok."], "end_turn", [text("Ok.")]))
     b = ClaudeBrain(
         client,

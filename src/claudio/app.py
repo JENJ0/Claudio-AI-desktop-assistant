@@ -28,7 +28,6 @@ from claudio.intake import (
     FOLLOW_UP,
     GUESSED_DROPS,
     NEVER_GUESSED,
-    PRECALL,
     Decision,
     Doubt,
     Heard,
@@ -103,7 +102,6 @@ ECHO_GRACE_MS = 300
 # the reply were dropped as its echo).
 ECHO_VOICE_MS = 1000
 OTHER_HEARINGS = 3  # of Whisper's other guesses, given to Claude with a phrase to guess
-NEARBY_CHARS = 1000  # of the PC's folder, program and window names given to the pre-call
 # A phrase said over the reply is judged whole: its slices are only checked for "basta" while
 # the voice goes on, up to this long (then it is judged anyway: the TV never pauses).
 BARGE_PHRASE_MAX_S = 8.0
@@ -347,7 +345,6 @@ class Assistant:
         # Whisper's second opinion, local and free, before Claude's guess (stt/recovery.py).
         self.command_recovery = command_recovery
         self._candidates: list[str] | None = None  # the closed list's n-best, when it ran
-        self._reading = ""  # Haiku's pre-call reading of a request no command matches
         self._barge_checking = False
         # A phrase heard over the reply while Whisper was busy (audio, loudest dBFS), the piece
         # of the reply that played when the first phrase in it began, and the request whose
@@ -1142,7 +1139,6 @@ class Assistant:
         """The phrase as Whisper heard it: its text and Whisper's confidence in it. The Whisper
         lock is free again on return (_decide's passes take it themselves)."""
         self._candidates = None
-        self._reading = ""
         continued, self._continued = self._continued, None
         if not self.endpointer.extended:
             continued = None  # left over from a phrase that ended another way
@@ -1242,7 +1238,7 @@ class Assistant:
             self.responder.cancel_pending()
         elif not follow_up:
             # An error or silence never leaves an action armed (a phrase said over the reply does:
-            # it is the answer); a real cut also drops the offer.
+            # it is the answer).
             cut = outcome in ("interrupted", "stopped") and self._takeover is None
             self.responder.cancel_pending(cut=cut, takeover=self._takeover is not None)
         self._finish(outcome)
@@ -1330,10 +1326,6 @@ class Assistant:
             # A cut phrase gets no guess: its segments are the whole phrase's, echo included.
             recovery = (None if cut else await self._recover(decision, heard, inter)) or decision
             return replace(recovery, named=named)
-        if decision.kind is Kind.ANSWER and not cut:
-            precalled = await self._precall(audio, decision, heard, inter)
-            if precalled is not None:
-                return replace(precalled, named=named)
         return replace(decision, named=named)
 
     def _below_request(self, speech_dbfs: float | None) -> float | None:
@@ -1458,48 +1450,6 @@ class Assistant:
         doubt = self._doubt(text, decision.reason, heard, inter, self._other_hearings(text))
         return (await self._guess_decision(doubt, "guessed", inter))[0]
 
-    async def _precall(
-        self,
-        audio: np.ndarray,
-        decision: Decision,
-        heard: Heard,
-        inter: Interaction,
-    ) -> Decision | None:
-        """A request Whisper was unsure of and no command understands, before it goes to the
-        main model: Haiku reads it (brain/guess.py, [guess] precall). A command it reads is
-        decided as a guess is (done, or "Hai detto: ...?"; levels 2-3 ask by themselves), any
-        other reading goes to Claude with the request in `_reading`. None: nothing changes."""
-        text = decision.text
-        if (
-            self.guess is None
-            or self.on_heard is None
-            or self.unsure_logprob is None
-            or not text
-            or self._silenced()
-            or not unsure(heard.segments, self.unsure_logprob)
-            or self.responder.awaiting
-            or self.responder.answer_expected  # Claude just asked: this is its answer
-            or self.responder.understands(text)
-        ):
-            return None
-        alternatives = await self._alternatives(audio, text, inter)
-        names = getattr(self.transcriber, "vocabulary", None)  # Whisper's prompt names
-        doubt = self._doubt(
-            text,
-            PRECALL,
-            heard,
-            inter,
-            alternatives,
-            nearby=(names() if names else "")[:NEARBY_CHARS],
-            # shortcut: the last request's command, empty after a Claude reply; upgrade when
-            # the pre-call needs the last local command whatever came between
-            last_command=str(self.responder.last_route.get("command", "")),
-        )
-        decided, recovery = await self._guess_decision(doubt, "precall", inter)
-        if decided is None and recovery is not None:
-            self._reading = recovery.said
-        return decided
-
     def _doubt(
         self,
         text: str,
@@ -1509,7 +1459,7 @@ class Assistant:
         alternatives: tuple[str, ...],
         **more: str,
     ) -> Doubt:
-        """What is known about a phrase Claude is asked to read (a drop's guess, the pre-call)."""
+        """What is known about a phrase Claude is asked to read (a drop's guess)."""
         noise = self.intake.noise
         return Doubt(
             text=text,
@@ -1648,7 +1598,7 @@ class Assistant:
             alternatives = await self._alternatives(audio, text, inter)
             if self.alternatives > 0:
                 alternatives += _second_opinion(text, alternatives, inter.info.get("recovery"))
-            hearing = Hearing(True, alternatives, addressed, self._reading)
+            hearing = Hearing(True, alternatives, addressed)
             inter.info["stt_unsure"] = True
             if hearing.alternatives:
                 inter.info["stt_alternatives"] = list(hearing.alternatives)
@@ -2509,7 +2459,7 @@ class Assistant:
             return
         if not self.speaker.played:
             return  # nothing was heard: nothing for "continua"
-        # `awaiting` still matters for a question that was heard whole ("Lo uso?"); one that was
+        # `awaiting` still matters for a question that was heard whole ("Confermi?"); one that was
         # not heard stays armed too (marked unheard), so it also ends here.
         if (
             self.responder.awaiting
@@ -2615,7 +2565,7 @@ class Assistant:
             log.info("Non riprendo la risposta interrotta: la sua azione è stata fermata")
             return replace(cut, dropped=True)
         if self.responder.awaiting:
-            return None  # it asked something ("Lo uso?"): not a story to go on with
+            return None  # it asked something ("Confermi?"): not a story to go on with
         if not cut.resumed and not worth_resuming(cut.stream.text, self.barge_in.resume_min_chars):
             # (a resumed reply was judged whole the first time: "Dicevo: <rest>" may be short)
             log.info("Non riprendo la risposta interrotta: troppo breve")

@@ -159,18 +159,14 @@ conversation window (no wake word) a phrase goes to Claude only when it sounds a
 reply and closes the API stream; "ripeti" repeats it. Settings: `[claude]` in
 `config/claudio.toml` (`enabled = false` for local only).
 
-The main model is **Sonnet 5.5** (adaptive thinking, low effort), on trial: if real use costs
-too much, Haiku 5.5 goes back to being the main model, as in every release so far. A Sonnet
+The main model is **Sonnet 5.5** (adaptive thinking, low effort), confirmed on 19/12/2026 on
+the spending data; Haiku 5.5 only guesses misheard commands (`[guess]`). A Sonnet
 reply with a cold cache cost 0.017 USD in the one call measured so far, almost all of it for
 writing the ~6,500-token prompt to the cache (2.50 USD per million tokens). Within 5 minutes of
 the previous call the prompt is read from the cache instead, at 0.10 USD per million (5 % of the
 input price): about 0.002 USD a reply, by calculation. "pensaci bene" / "think hard" need no
 second model: Sonnet reads them as part of the request. Claude also knows the current date and
 time.
-
-With Haiku as the main model (`model = "claude-haiku-5-5"`, `thinking = false`), Sonnet is a
-second model, never used without your yes: Haiku proposes it and Claudio asks "Lo uso?" ("sì" / "no"), or start the
-request with "pensaci bene". `smart_model = ""` keeps Haiku only.
 
 **Misheard commands.** A short phrase no command understands (up to 6 words, a question too:
 "Scaniti.", "Chi ce l'ha fatta?" said for "chiudi la chat") first gets Whisper's second opinion,

@@ -223,7 +223,6 @@ async def test_a_cut_at_the_commands_own_reply_is_marked(pricing: Pricing, tools
 async def test_nothing_claude_meant_to_add_is_dropped(pricing: Pricing, tools: PcTools) -> None:
     """Review of 5.3: the shortcut ends a request only when Claude marked the command
     `last` and nothing else ran or was asked for in it."""
-    sonnet = SimpleNamespace(type="tool_use", id="tu_s", name="ask_sonnet", input={})
     client = ScriptedClient(
         # "abbassa il volume e dimmi che ore sono": not marked, the time comes next.
         ([], "tool_use", [use(NAME, command="volume_down")]),
@@ -232,15 +231,11 @@ async def test_nothing_claude_meant_to_add_is_dropped(pricing: Pricing, tools: P
         ([], "tool_use", [use("open_app", name="spotify")]),
         ([], "tool_use", [use(NAME, command="volume_up", last=True)]),
         (["Spotify aperto e volume alzato."], "end_turn", []),
-        # "abbassa il volume e parlami della relatività": Haiku also asks for Sonnet.
-        ([], "tool_use", [use(NAME, command="volume_down", last=True), sonnet]),
-        (["La relatività dice che..."], "end_turn", []),
     )
     b = acting_brain(pricing, client, tools)
     assert await ask(b, "abbassa il volume e dimmi che ore sono") == "Fatto, e sono le 21:30."
     assert await ask(b, "apri spotify e poi alza il volume") == "Spotify aperto e volume alzato."
-    assert await ask(b, "abbassa e parlami della relatività") == "La relatività dice che..."
-    assert len(client.calls) == 7
+    assert len(client.calls) == 5
 
 
 async def test_switching_off_waits_for_the_yes(

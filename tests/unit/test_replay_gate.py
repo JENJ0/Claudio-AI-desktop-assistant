@@ -1009,7 +1009,7 @@ async def test_the_real_sdk_message_survives_record_and_replay(tmp_path: Path) -
     assert "api_key" not in saved_text.lower() and "x-api" not in saved_text.lower()
 
 
-async def test_a_forced_retry_has_its_own_cassette(tmp_path: Path) -> None:
+async def test_a_forced_tool_choice_has_its_own_cassette(tmp_path: Path) -> None:
     forced = {**PARAMS, "tool_choice": {"type": "tool", "name": "type_text"}}
     assert rg.cassette_key(forced) != rg.cassette_key(PARAMS)
     loose = {**forced, "timeout": 10.0, "max_tokens": 2048}
@@ -1049,29 +1049,6 @@ async def test_a_call_cut_at_max_tokens_survives_record_and_replay(tmp_path: Pat
         ("tool_use", "type_text"),
     ]
     assert saved.content[1].input == {"text": "Pia"}  # the partial block is still there
-
-
-def test_a_cut_then_a_retry_records_and_replays_only_what_ran(
-    settings: Settings, tmp_path: Path
-) -> None:
-    # The forced retry runs only on Haiku (Sonnet answers 400 to tool_choice): pin it.
-    haiku = settings.claude.model_copy(update={"model": "claude-haiku-5-5"})
-    settings = settings.model_copy(update={"claude": haiku})
-    expect = {"route": "claude", "tools": ["open_app"], "args": [["open_app", {"name": "Chrome"}]]}
-    say = SimpleNamespace(type="text", text="Apro.")
-    script = ScriptedClient(
-        (["Apro."], "max_tokens", [say, use("open_app", name="Chr")]),
-        ([], "tool_use", [use("open_app", name="Chrome")]),
-        (["Fatto."], "end_turn", [SimpleNamespace(type="text", text="Fatto.")]),
-    )
-    recorded, harness = claude_gate(settings, tmp_path, expect, script)
-    assert recorded.passed and not recorded.failed, recorded.reasons
-    assert rg.read_outcome(harness).args == ('open_app {"name": "Chrome"}',)
-    assert len(list((tmp_path / "cassettes").glob("*.json"))) == 3
-    replay, again = claude_gate(settings, tmp_path, expect, None, "w2")
-    assert replay.passed and not replay.failed and replay.misses == [], replay.reasons
-    row = rg.request_row(list(again.assistant.history))
-    assert row["cut_retry"] == "ok"  # the brain saw a CUT_CALL through the cassette
 
 
 def test_a_tool_that_never_ran_is_not_counted_as_run() -> None:
@@ -1304,9 +1281,7 @@ def test_the_estimate_prices_every_round_at_the_cap_the_brain_sends(
     from claudio.cost.pricing import Usage
 
     pricing = gate_harness(settings, tmp_path / "p").tracker.pricing
-    claude = settings.claude.model_copy(
-        update={"model": "claude-sonnet-5-5", "thinking": True, "escalate": False}
-    )
+    claude = settings.claude.model_copy(update={"model": "claude-sonnet-5-5", "thinking": True})
     pc = settings.pc.model_copy(update={"max_rounds": 1})
     shipped = settings.model_copy(update={"claude": claude, "pc": pc})
     tokens = math.ceil(10_000 / rg.TOKEN_CHARS_FLOOR)
@@ -1325,20 +1300,14 @@ def test_the_estimate_is_a_real_upper_bound(
     from claudio.cost.pricing import Usage
 
     pricing = gate_harness(settings, tmp_path / "p").tracker.pricing
+    from claudio.brain.claude import reply_cap
+
     claude = settings.claude
-    assert claude.smart_model
-    sonnet = pricing.cost(
-        claude.smart_model,
-        Usage(cache_write_1h_tokens=5000, output_tokens=claude.smart_max_tokens),
-    )
-    haiku = pricing.cost(
-        claude.model,
-        Usage(
-            cache_write_1h_tokens=5000, output_tokens=max(claude.max_tokens, settings.pc.max_tokens)
-        ),
-    )
+    tokens = math.ceil(10_000 / rg.TOKEN_CHARS_FLOOR)
+    cap = reply_cap(claude, settings.pc, with_tools=True)
+    main = pricing.cost(claude.model, Usage(cache_write_1h_tokens=tokens, output_tokens=cap))
     one = rg.upper_bound_usd(1, 10_000, settings, pricing)
-    assert one >= sonnet * settings.pc.max_rounds > haiku  # the dearest model, every round
+    assert one == pytest.approx(main * settings.pc.max_rounds)  # the main model, every round
     assert rg.upper_bound_usd(3, 10_000, settings, pricing) == pytest.approx(3 * one)
     # a miss hides the later clips of its scene: the count says so
     corpus, first, last = two_clip_scene(tmp_path, {})

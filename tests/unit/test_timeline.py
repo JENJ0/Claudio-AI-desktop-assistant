@@ -537,22 +537,14 @@ SAY_THEN_CALL = (
     "tool_use",
     [text("".join(STORY)), use("type_text", text=PLAN, **INTO_CHROME)],
 )
-# The first leg is cut at the token limit; the retry's own words come slowly and are never said.
-SAY_THEN_CUT = (
-    STORY[:1],
-    "max_tokens",
-    [text(STORY[0]), use("type_text", text="Il", **INTO_CHROME)],
-)
-SLOW_RETRY = (list("abcdefgh"), "tool_use", [use("type_text", text=PLAN, **INTO_CHROME)])
 OVER_THE_LEG = pytest.param((SAY_THEN_CALL,), id="the-call-comes-after-the-request")
-OVER_THE_RETRY = pytest.param((SAY_THEN_CUT, SLOW_RETRY), id="during-the-retry")
 
 
 def typed_anything(desk: FakeDesktop) -> bool:
     return any(done[0] in ("keys", "paste") for done in desk.done)
 
 
-@pytest.mark.parametrize("replies", [OVER_THE_LEG, OVER_THE_RETRY])
+@pytest.mark.parametrize("replies", [OVER_THE_LEG])
 async def test_a_thanks_over_the_reply_is_no_yes_to_a_question_nobody_heard(
     make_scene, home: Path, replies: tuple[Any, ...]
 ) -> None:
@@ -576,7 +568,7 @@ async def test_a_thanks_over_the_reply_is_no_yes_to_a_question_nobody_heard(
     assert "[Claudio did not run: type_text" in scene.remembered[0][1]
 
 
-@pytest.mark.parametrize("replies", [OVER_THE_LEG, OVER_THE_RETRY])
+@pytest.mark.parametrize("replies", [OVER_THE_LEG])
 async def test_a_request_over_the_reply_gets_its_own_answer(
     make_scene, home: Path, replies: tuple[Any, ...]
 ) -> None:

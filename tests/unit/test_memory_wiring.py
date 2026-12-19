@@ -445,26 +445,6 @@ async def test_a_forgotten_memory_leaves_the_conversation(
     assert len(client.calls[2]["system"]) == 1  # no memory block left either
 
 
-async def test_a_story_in_a_recalled_fact_does_not_block_sonnet(
-    pricing: Pricing, store: MemoryStore
-) -> None:
-    """review: "storia" in a recalled fact counted as a story asked for."""
-    from tests.unit.test_claude_brain import HANDOFF
-
-    store.add("Luca adora la storia romana")
-    client = ScriptedClient(([], "tool_use", HANDOFF))
-    b = ClaudeBrain(
-        client,
-        tracker(pricing, 1.0),
-        ClaudeSettings(tell_time=False),
-        clock=Monotonic(),
-        memory=MemoryPrompt(store, block_chars=0, relevant=3),
-    )
-    reply = await ask(b, "quale università dovrebbe scegliere Luca tra Bologna e Padova")
-    assert "[memory, data:" in client.calls[0]["messages"][-1]["content"]
-    assert reply.endswith("Lo uso?") and b.last_call["escalated"] == "offered"
-
-
 async def test_one_memory_block_for_every_round_of_a_request(
     pricing: Pricing, store: MemoryStore
 ) -> None:
@@ -765,31 +745,6 @@ async def test_a_memory_phrase_is_no_command_over_the_reply(
     assert r.understands("da ora in poi parla in rima")
     assert not r.understands("da ora in poi parla in rima", memory=False)
     assert r.understands("che ore sono", memory=False)
-
-
-async def test_the_sonnet_offer_after_a_forget(pricing: Pricing, store: MemoryStore) -> None:
-    """recheck: the "sì" to "Lo uso?" sent the memory forgotten in between."""
-    store.add("Anna è allergica alle noci")
-    client = ScriptedClient((["Ok."], "end_turn", []))
-    b = brain(pricing, client, store)
-    assert (await ask(b, "spiegami in dettaglio un menu per Anna")).endswith("Lo uso?")
-    store.remove([1])
-    await ask(b, "sì")
-    assert "noci" not in str(client.calls[-1])
-
-
-async def test_a_forget_after_the_offer_still_clears_the_conversation(
-    pricing: Pricing, store: MemoryStore
-) -> None:
-    """Dropping the offer only looks at the forget: the new request still starts over."""
-    store.add("Anna è allergica alle noci")
-    client = ScriptedClient(*[(["Ok."], "end_turn", [])] * 2)
-    b = brain(pricing, client, store)
-    await ask(b, "cosa cucino per Anna?")
-    assert (await ask(b, "spiegami in dettaglio un menu per Anna")).endswith("Lo uso?")
-    store.remove([1])
-    await ask(b, "sì")
-    assert client.calls[-1]["messages"] == [{"role": "user", "content": "sì"}]
 
 
 async def test_without_history_a_fact_goes_every_time(pricing: Pricing, store: MemoryStore) -> None:

@@ -11,7 +11,6 @@ import pytest
 
 from claudio.app import State
 from claudio.brain.claude import LOCAL_NOTE
-from claudio.brain.prompts import OFFER
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.intake import Decision, Kind
 from claudio.metrics import Interaction
@@ -19,7 +18,7 @@ from claudio.router.matcher import CommandMatcher
 from claudio.safety.confirmation import ASK_AGAIN, CANCELLED, NOT_UNDERSTOOD
 from tests.unit import test_timeline
 from tests.unit.test_actions import Recorder
-from tests.unit.test_claude_brain import HANDOFF, Monotonic, ScriptedClient, ask, brain
+from tests.unit.test_claude_brain import Monotonic
 from tests.unit.test_cost import PRICES
 from tests.unit.test_local_question import local, say
 from tests.unit.test_pc_tools import FakeDesktop, text, use
@@ -103,15 +102,6 @@ async def test_a_pause_ends_a_question_the_router_asked_before_it(
     r.actions.system.apply("resume")
     assert await say(r, "Claudio, sì") != "Fatto."
     assert rec.closed == []
-
-
-async def test_the_sonnet_offer_is_not_made_while_paused(pricing: Pricing) -> None:
-    client = ScriptedClient((["Domanda complessa."], "tool_use", HANDOFF))
-    b = brain(pricing, client)
-    b.silenced = lambda: True
-    said = await ask(b, "spiegami il mutuo variabile")
-    assert OFFER not in said
-    assert b._offer is None
 
 
 async def test_the_proposal_is_not_asked_while_off(make_scene) -> None:

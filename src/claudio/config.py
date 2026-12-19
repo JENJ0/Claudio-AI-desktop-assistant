@@ -9,6 +9,7 @@ from typing import Any, ClassVar, Literal
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     SecretStr,
     ValidationError,
@@ -426,10 +427,9 @@ class GuessSettings(BaseModel):
     like a command: Haiku guesses what the user said and how likely it is (brain/guess.py).
     Only those phrases cost a call (1-1.5 s, ~0.0001 $); the others are dropped for free."""
 
+    model_config = ConfigDict(extra="forbid")  # a removed or misspelled key stops the start
+
     enabled: bool = True  # needs [claude] enabled
-    # Haiku also reads a request Whisper was unsure of and no command understands, before the
-    # main model gets it (one more call, ~1-1.5 s, only on those requests).
-    precall: bool = False
     near_floor: float = Field(65.0, ge=0, le=100)  # closeness (letters or sound) to a command
     act_at: float = Field(0.8, gt=0, le=1)  # Claude this sure: the request is answered at once
     ask_at: float = Field(0.5, gt=0, le=1)  # from here up to act_at: "Hai detto: ...?"
@@ -476,13 +476,15 @@ class CostSettings(BaseModel):
 class ClaudeSettings(BaseModel):
     """Claude answers what no local command understands (Phase 2)."""
 
+    model_config = ConfigDict(extra="forbid")  # a removed or misspelled key stops the start
+
     enabled: bool = True  # false: Claudio stays local-only ("Questo non lo so ancora fare")
-    model: str = "claude-haiku-5-5"  # must be in the prices file
+    model: str = "claude-sonnet-5-5"  # must be in the prices file
     max_tokens: int = Field(300, ge=16, le=4096)  # a spoken reply: a few sentences
     effort: Literal["low", "medium", "high"] = "low"  # low: fastest first word
-    # False: Haiku is told not to think ("disabled"), Sonnet 5.5 gets "between_tools" (no extended
-    # thinking; "disabled" is a 400 there). True: adaptive thinking, capped by thinking_max_tokens.
-    thinking: bool = False
+    # False: Sonnet 5.5 gets "between_tools" (no extended thinking; "disabled" is a 400 there),
+    # any other model "disabled". True: adaptive thinking, capped by thinking_max_tokens.
+    thinking: bool = True
     # Models that take {"type": "between_tools"} (only at effort high or below: `effort` is capped).
     between_tools_models: list[str] = Field(default_factory=lambda: ["claude-sonnet-5-5"])
     thinking_max_tokens: int = Field(850, ge=64, le=8192)  # max_tokens with thinking on
@@ -493,51 +495,17 @@ class ClaudeSettings(BaseModel):
     cache: bool = True  # prompt caching: from the 2nd turn the conversation is read at 10 %
     tell_time: bool = True  # the local date and time go with every request (after the cache)
     keepalive_s: float = Field(60.0, ge=0, le=600)  # keep the HTTPS connection open between turns
-    # Sonnet for what needs reasoning: Haiku hands a request over with the `ask_sonnet` tool,
-    # or the user asks for it ("pensaci bene"). Empty smart_model: Haiku only. When `model` is
-    # smart_model there is no hand-over, no offer and "pensaci bene" is a normal request.
-    smart_model: str = "claude-sonnet-5-5"  # must be in the prices file
-    smart_max_tokens: int = Field(1024, ge=64, le=8192)  # its thinking counts here too
-    smart_effort: Literal["low", "medium", "high"] = "low"
-    escalate: bool = True  # Haiku may call Sonnet by itself (one short tool definition per call)
     # The personality (CLAUDIO.md), after the system prompt: read once at start, so it is
     # cached. Missing: copied from config/CLAUDIO.md. Longer than the limit: cut (it costs).
     personality_file: Path = Path("data/CLAUDIO.md")
     personality_max_chars: int = Field(3000, ge=0, le=20000)  # 0 = no personality
-    smart_phrases: list[str] = Field(
-        default_factory=lambda: ["pensaci bene", "ragionaci", "ragiona bene", "pensaci su"]
-    )
-    # A request for detail: Claudio proposes Sonnet at once ("Lo uso?"), no Haiku call.
-    offer_phrases: list[str] = Field(
-        default_factory=lambda: [
-            "in dettaglio",
-            "nel dettaglio",
-            "approfondisci",
-            "spiegami bene",
-            "a fondo",
-        ]
-    )
-    # Stories, jokes, poems: Haiku tells them itself, never "Lo uso?" (the user, 25/10).
-    no_offer_phrases: list[str] = Field(
-        default_factory=lambda: [
-            "storia",
-            "storie",
-            "storiella",
-            "favola",
-            "fiaba",
-            "barzelletta",
-            "barzellette",
-            "poesia",
-            "filastrocca",
-            "racconta",
-            "raccontami",
-        ]
-    )
 
 
 class PcSettings(BaseModel):
     """Claude acts on the PC with tools (Phase 3). the user chose "Equilibrata" (23/10): harmless
     keys without a question, apps from the Start menu, files only in the user folder."""
+
+    model_config = ConfigDict(extra="forbid")  # a removed or misspelled key stops the start
 
     enabled: bool = True  # false (or not Windows): Claude answers but cannot act
     max_rounds: int = Field(4, ge=1, le=10)  # tool round trips per request
@@ -554,13 +522,11 @@ class PcSettings(BaseModel):
             *("ctrl+plus", "ctrl+minus", "ctrl+0"),
         ]
     )  # level 1; every other combination asks first. [] = always ask
-    type_max_chars: int = Field(6000, ge=1, le=10000)  # must fit retry_max_tokens (3 chars a token)
-    # A tool call cut at max_tokens is asked again once, with the first tool forced. Only models
-    # in retry_models take a forced tool_choice (Sonnet and Opus 5.5 answer 400): any other main
-    # model is never retried and sends retry_max_tokens as max_tokens from the first round.
-    retry_max_tokens: int = Field(2048, ge=64, le=8192)
-    retry_timeout_s: float = Field(60.0, gt=0, le=300)  # a long tool input can arrive in one block
-    retry_models: list[str] = Field(default_factory=lambda: ["claude-haiku-5-5"])
+    type_max_chars: int = Field(6000, ge=1, le=10000)  # must fit tools_max_tokens (3 chars a token)
+    # The max_tokens of a request with tools, before the thinking room (a long tool input, such as
+    # a typed text, must fit in one reply: a call cut at the limit does not run).
+    tools_max_tokens: int = Field(2048, ge=64, le=8192)
+    tools_timeout_s: float = Field(60.0, gt=0, le=300)  # a long tool input can arrive in one block
     read_chars: int = Field(1500, ge=100, le=10000)  # window text sent to Claude
     read_timeout_s: float = Field(2.0, gt=0, le=30)  # slow apps (Electron) stop here
     # How long a tool waits to see what it did (a window opening, typed text showing up).

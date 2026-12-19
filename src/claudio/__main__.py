@@ -275,18 +275,10 @@ def build_brain(
             else None
         ),
     )
-    if brain.smart_model is not None:
-        try:
-            tracker.pricing.price(brain.smart_model)
-        except PricingError as exc:
-            log.error("Sonnet spento, solo Haiku: %s", exc)
-            brain.smart_model = None
-    second = brain.smart_model if brain.smart_model not in (None, claude.model) else None
     log.info(
-        "Claude: %s (ragionamenti: %s), max %d token (con strumenti %d), thinking %s, "
+        "Claude: %s, max %d token (con strumenti %d), thinking %s, "
         "cache %s, budget %.2f al giorno, personalità %d caratteri",
         claude.model,
-        second or "-",
         reply_cap(claude, settings.pc, with_tools=False),
         reply_cap(claude, settings.pc, with_tools=True),
         "on" if claude.thinking else "off",

@@ -1,22 +1,20 @@
 """Claude answers what the local router does not understand, streamed sentence by sentence.
 
-Haiku answers first. What needs reasoning may go to Sonnet, never without the user's yes: Haiku
-proposes it with the `ask_sonnet` tool and Claudio asks "Vuoi che usi Sonnet?" (yes: Sonnet
-answers the question; no: Haiku does), or the user asks for it ("pensaci bene").
+Sonnet answers (adaptive thinking at low effort, see `[claude]`).
 
 Every call goes through the spending counter: `check()` before (80 % warning said aloud once a
 day, nothing sent at 100 %) and `record()` after, also when the reply is cut short by "basta"
 (the tokens already generated are billed by Anthropic).
 
-With the PC tools (Phase 3), Haiku also acts: open, search, read windows, type... Several
+With the PC tools (Phase 3), Claude also acts: open, search, read windows, type... Several
 tools may come in one reply, up to `[pc] max_rounds` round trips per request. A level 2-3
 action stops the loop: Claudio says what it will do and asks; the next request is the answer
 (the responder reports `awaiting`, so the assistant listens without the wake word).
 
-v0.3.2: Haiku may also look at the screen (a small screenshot) and run one PowerShell command
+v0.3.2: Claude may also look at the screen (a small screenshot) and run one PowerShell command
 per reply, always at level 3. A command on the deny list is refused before the user is asked;
 the exact command is shown in the chat window (opened if needed), never read aloud. Before a
-slow action Claudio says "Ci guardo" when Haiku said nothing yet."""
+slow action Claudio says "Ci guardo" when Claude said nothing yet."""
 
 from __future__ import annotations
 
@@ -34,7 +32,6 @@ from typing import TYPE_CHECKING, Any
 from claudio.brain.promises import promises_action
 from claudio.brain.prompts import (
     API_ERROR,
-    ASK_SONNET_TOOL,
     BAD_KEY,
     BRIDGE,
     BRIDGE_RUN,
@@ -44,7 +41,6 @@ from claudio.brain.prompts import (
     NETWORK_ERROR,
     NO_KEY,
     NOT_RUN_CUT,
-    OFFER,
     REFUSED,
     system_prompt,
 )
@@ -52,9 +48,8 @@ from claudio.config import ClaudeSettings, PcSettings
 from claudio.cost.pricing import CacheTtl, Usage
 from claudio.cost.tracker import BudgetState, CostTracker
 from claudio.intake import Hearing
-from claudio.memory.prompt import without_recalled
 from claudio.protocols import CUT_SHORT
-from claudio.router.normalizer import normalize, said_in
+from claudio.router.normalizer import said_in
 from claudio.safety.confirmation import (
     ACTION_TTL_S,
     ASK_AGAIN,
@@ -86,7 +81,6 @@ log = logging.getLogger(__name__)
 CACHE_TTL: CacheTtl = "5m"  # the default TTL of `cache_control`: what a cache write costs
 CHARS_PER_TOKEN = 3  # estimate for a reply cut short before the API sent its output count
 _MARKDOWN = re.compile(r"[*#`]+")  # read aloud as "asterisco": never sent to the voice
-OFFER_TTL_S = 60.0  # "Vuoi che usi Sonnet?" waits this long for its answer
 LOCAL_NOTE = "[Claudio answered: its own command, not Claude]"  # after a local reply
 ACTIONS_NOTE = "[Claudio ran: "  # history note after a reply: "[Claudio ran: open_app ok]"
 # ... and for a call that never ran: "[Claudio did not run: type_text, cut at the token limit]"
@@ -132,7 +126,7 @@ class StreamEnd(Enum):
     """How one API call ended. `_stream` and `_loop` decide from this alone."""
 
     DONE = "done"
-    CUT_WORDS = "cut_words"  # max_tokens inside the words (or only an ask_sonnet call)
+    CUT_WORDS = "cut_words"  # max_tokens inside the words
     CUT_CALL = "cut_call"  # max_tokens with a tool_use block: its arguments may be half
     REFUSED = "refused"
     PROMISED = "promised"  # end_turn with tools offered, no call, and words that promise one
@@ -161,11 +155,11 @@ def _has_tool_use(final: Any) -> bool:
 
 
 def _called_tools(final: Any) -> list[str]:
-    """Names of the tool_use blocks of a message, in order, without ask_sonnet."""
+    """Names of the tool_use blocks of a message, in order."""
     return [
         block.name
         for block in getattr(final, "content", None) or []
-        if getattr(block, "type", None) == "tool_use" and block.name != ASK_SONNET_TOOL["name"]
+        if getattr(block, "type", None) == "tool_use"
     ]
 
 
@@ -192,11 +186,6 @@ class ClaudeBrain:
         self.settings = settings
         self.clock = clock
         self.wall = wall  # local date and time, told to Claude with each request
-        # Sonnet, when it has prices (the builder clears it otherwise): None = Haiku only.
-        self.smart_model: str | None = settings.smart_model or None
-        self._smart_phrases = _normalized(settings.smart_phrases)
-        self._offer_phrases = _normalized(settings.offer_phrases)
-        self._no_offer_phrases = _normalized(settings.no_offer_phrases)
         self._history: deque[tuple[str, str]] = deque(maxlen=settings.history_turns or None)
         self._last_turn = -float("inf")
         self._last_contact = -float("inf")  # last time the connection to the API was used
@@ -204,9 +193,6 @@ class ClaudeBrain:
         # The warm-up's round trip for the next request: (ms, new connection, started at).
         self._rtt: tuple[int, bool, float] | None = None
         self._asked_at = -float("inf")  # when the last request went out
-        # Haiku proposed Sonnet and Claudio asked "Vuoi che usi Sonnet?": (messages, when).
-        # The next request is the answer.
-        self._offer: tuple[list[dict[str, Any]], float] | None = None
         self.last_call: dict[str, Any] = {}  # model, tokens, cost of the last call (metrics)
         self.tools = tools  # None: Claude answers but cannot act on the PC
         # Built once: the same text at every call is what the cache reads back.
@@ -251,16 +237,13 @@ class ClaudeBrain:
 
     def cancel_pending(self, cut: bool = False) -> None:
         """A request is over (it runs at the end of every one, not only after a cut): the
-        action Claude asked "Confermi?" for is not run. The Sonnet offer ("Lo uso?") is dropped
-        only when `cut`, the user stopped the reply ("basta"): otherwise it waits for the "sì"."""
+        action Claude asked "Confermi?" for is not run. `cut` (the reply was stopped) is still
+        passed by the responder's callback and changes nothing here since the offer went."""
         if self._action is not None:
             action, self._action = self._action, None
             names = ", ".join(c.name for c in action.calls)
             log.info("Conferma scaduta: %s non eseguito", names, extra={"route": "tool"})
             self._drop(action, NOT_CONFIRMED_WHY if action.heard else NOT_HEARD_WHY)
-        if cut and self._offer is not None:
-            log.info("Offerta di Sonnet scaduta: interrotta", extra={"route": "tool"})
-            self._offer = None
 
     def note_local(self, question: str, answer: str) -> None:
         """A local command answered `question`: Claude's next request sees the turn, marked as
@@ -283,10 +266,9 @@ class ClaudeBrain:
     def reply_cut(self, played: Sequence[str], handle: object | None = None) -> object | None:
         """The reply was cut: `played` is what the voice started saying of it, and that is all
         the history keeps of it (also the words still to arrive); the replies of the same turn
-        before it stay. An offer whose words were not among them is not waiting for an answer;
-        an action's question is, but its next answer only has it said again. Returns the cut
-        turn: passed back as `handle` later (after "Dicevo", when other turns came since), it
-        rewrites that turn and no other."""
+        before it stay. An action's question stays armed, but its next answer only has it said
+        again. Returns the cut turn: passed back as `handle` later (after "Dicevo", when other
+        turns came since), it rewrites that turn and no other."""
         turn = handle if isinstance(handle, _Turn) else self._turn
         if turn is None:
             return None
@@ -310,9 +292,6 @@ class ClaudeBrain:
         action = self._action
         if action is not None and action.turn is turn:
             action.heard = False  # stays armed: a "sì" or "no" has the question said again
-        if self._offer is not None and turn is self._turn:  # the offer is this reply's
-            log.info("Offerta di Sonnet non sentita: annullata", extra={"route": "tool"})
-            self._offer = None
 
     def _drop(self, action: _Action, why: str) -> None:
         """An armed action will not run: its turn goes into the history with the note."""
@@ -358,34 +337,6 @@ class ClaudeBrain:
         if self._asked_at < start:
             self._rtt = (_ms_since(start, self.clock()), new, start)
 
-    @property
-    def sonnet_is_main(self) -> bool:
-        """The main model is Sonnet itself: there is no one to hand over to, no offer, no
-        `ask_sonnet`, and "pensaci bene" is an ordinary request."""
-        return self.smart_model is not None and self.smart_model == self.settings.model
-
-    def wants_smart(self, text: str) -> bool:
-        """the user asked for Sonnet in words ("pensaci bene...")."""
-        return (
-            self.smart_model is not None
-            and not self.sonnet_is_main
-            and _says(text, self._smart_phrases)
-        )
-
-    def wants_offer(self, text: str) -> bool:
-        """the user asked for detail ("spiegami in dettaglio..."): Sonnet is proposed at once,
-        without a Haiku call (Haiku at low effort often answered these itself)."""
-        return (
-            self.smart_model is not None
-            and not self.sonnet_is_main
-            and _says(text, self._offer_phrases)
-            and not self.never_offer(text)
-        )
-
-    def never_offer(self, text: str) -> bool:
-        """A story, a joke, a poem: Haiku is good enough, even for a long one (the user, 25/10)."""
-        return _says(text, self._no_offer_phrases)
-
     async def ask(self, text: str) -> AsyncGenerator[str, None]:
         """Claude's reply to `text`, as it arrives. Problems become one short
         spoken sentence: Claudio never goes silent and never crashes because of the API."""
@@ -423,35 +374,18 @@ class ClaudeBrain:
                 yield chunk
 
     def _route(self, text: str, start: float) -> AsyncGenerator[str, None]:
-        """Who answers `text`, not started yet: what waits for an answer comes first (an action,
-        then an offer); anything else is a new request."""
+        """Who answers `text`, not started yet: an action waiting for its answer comes first;
+        anything else is a new request."""
         action = self._pending_action(text)
         if action is not None:
             return self._confirm(action, text, start)
-        answered = self._answered_offer(text)
-        if answered is not None:
-            # The reply to "Vuoi che usi Sonnet?": the question it was about, not "sì".
-            messages, answer = answered
-            if answer is Answer.YES:
-                log.info("Sonnet approvato")
-                self.last_call["escalated"] = "approved"
-                return self._sonnet(messages, start)
-            log.info("Sonnet rifiutato: risponde Haiku")
-            return self._haiku(messages, start, tools=False)
         messages = self._messages(text)
         if self.tools is not None:
             # Text read from a window or a file earlier in this conversation may still be in
             # Claude's own words: a memory it saves then needs the user's yes too.
             self.tools.begin_request(self._read_outside())
-        if self.wants_smart(text):  # the user asked for it: that is the approval
-            log.info("Richiesta di ragionare: chiedo direttamente a Sonnet")
-            self.last_call["escalated"] = "asked"
-            return self._sonnet(messages, start)
-        if self.settings.escalate and self.wants_offer(text):
-            log.info("Richiesta dettagliata: propongo Sonnet")
-            return self._propose(messages)
         turn = _Turn(messages[-1]["content"])
-        return self._loop(messages, start, turn, 0, offer_from=messages)
+        return self._loop(messages, start, turn, 0)
 
     def _pending_action(self, text: str) -> _Action | None:
         """The action `text` answers: None when none waits. Whatever is not a clear yes or no
@@ -475,52 +409,14 @@ class ClaudeBrain:
             and self.tools.repeats(action.calls, text)
         )
 
-    def _answered_offer(self, text: str) -> tuple[list[dict[str, Any]], Answer] | None:
-        """The offer `text` answers (its messages) and the answer: None when none
-        waits, it cannot be sent any more or `text` is not a yes or a no."""
-        offer = self._take_offer()
-        if offer is None:
-            return None
-        if self.memory is not None and self.memory.forget_pending:
-            # A memory was forgotten after "Lo uso?": the question kept the old memories
-            # (and a history that may quote them), so it is not sent again.
-            log.info("Ricordo dimenticato dopo la proposta di Sonnet: proposta annullata")
-            return None
-        answer = parse_answer(text)
-        if answer is Answer.UNCLEAR:
-            return None
-        return offer, answer
-
-    async def _propose(
-        self,
-        messages: list[dict[str, Any]],
-        lead: str = "",
-        turn: _Turn | None = None,
-    ) -> AsyncGenerator[str, None]:
-        """Ask "Vuoi che usi Sonnet?" and keep the question: the next request is the answer."""
-        if self.silenced():  # off or paused: the offer is not made, Haiku's words are all
-            log.info("Offerta di Sonnet non fatta: spento o in pausa", extra={"route": "tool"})
-            if turn is not None:
-                turn.complete = True
-                self._remember(turn)
-            return
-        question = OFFER
-        if turn is None:
-            turn = self._turn = _Turn(messages[-1]["content"])
-        turn.asked = question
-        self._offer = (messages, self.clock())
-        self.last_call["escalated"] = "offered"
-        yield lead + question
-
     async def _loop(
         self,
         messages: list[dict[str, Any]],
         start: float,
         turn: _Turn,
         round_no: int,
-        offer_from: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[str, None]:
-        """Haiku, with its tools, until it answers in words: each round runs the level-1
+        """Claude, with its tools, until it answers in words: each round runs the level-1
         calls and sends their results back; a level 2-3 call stops here and asks first."""
         # Only within this reply: after a yes the turn holds the question, already spoken.
         # True = words the voice really kept (a fragment dropped by a stream retry is not).
@@ -535,47 +431,22 @@ class ClaudeBrain:
                 last = round_no >= self.pc.max_rounds - 1
                 params = self._params(messages, last_round=last)
                 leg = streaming = _Leg(turn)
-                async with contextlib.aclosing(self._stream(params, start, leg)) as haiku:
-                    async for chunk in haiku:
+                async with contextlib.aclosing(self._stream(params, start, leg)) as reply:
+                    async for chunk in reply:
                         yield chunk
                 said_here = said_here or bool("".join(leg.parts).strip())
                 turn.parts.extend(leg.parts)
                 streaming = None
-                if turn.stopped and (leg.calls or leg.cut_tools or leg.handoff):
+                if turn.stopped and (leg.calls or leg.cut_tools):
                     self._end_stopped(turn, leg)
                     return
                 if leg.end is StreamEnd.CUT_CALL:
-                    # At once: a "basta" during the retry finds the right note. It stays until the
-                    # call really runs (`_Turn.ran`), also after a "no" or a "basta" before that.
+                    # A call cut at max_tokens may hold half its arguments: it never runs.
+                    # The note stays until the call really runs (`_Turn.ran`).
                     turn.note_not_run(leg.cut_tools)
-                    cut, leg = leg, _Leg(turn)
-                    streaming = leg
-                    async with contextlib.aclosing(
-                        self._retry_cut(params, cut, leg, turn, start, said_here)
-                    ) as retry:
-                        async for chunk in retry:
-                            said_here = said_here or bool(chunk.strip())
-                            yield chunk
-                    turn.parts.extend(leg.parts)
-                    streaming = None
-                    if turn.stopped:
-                        self._end_stopped(turn, leg)
-                        return
-                    if not leg.calls:
-                        if said := self._end_not_run(turn):
-                            yield said
-                        return
-                    leg.held = cut.held  # the words before the cut call wait for its question
-                if reply := self._handed_over(leg, offer_from, turn, start):
-                    async for chunk in reply:
-                        yield chunk
+                    if said := self._end_not_run(turn):
+                        yield said
                     return
-                if leg.handoff and not leg.calls and leg.held.strip():
-                    # Nobody proposes Sonnet (after a yes): the words are all there is to say.
-                    said, leg.held = leg.held, ""
-                    self._mark_word({}, self.clock(), start, "claude_first_ms")
-                    turn.parts.append(said)
-                    yield said
                 if not leg.complete or not leg.calls or self.tools is None:
                     turn.complete = leg.complete
                     self._remember(turn)
@@ -607,7 +478,7 @@ class ClaudeBrain:
                 if said := self._before_tools(turn, leg, active, said_here):
                     said_here = True
                     yield said
-                alone = not turn.done and not leg.handoff  # nothing else in this request
+                alone = not turn.done  # nothing else in this request
                 results, own = await self._run_calls(leg.calls, refused, turn)
                 if own is not None and alone:
                     if said := self._end_with(turn, own):
@@ -621,52 +492,11 @@ class ClaudeBrain:
             self._remember_cut(turn)  # "continua la storia" must know what was cut
             raise
 
-    async def _retry_cut(
-        self,
-        params: dict[str, Any],
-        cut: _Leg,
-        leg: _Leg,
-        turn: _Turn,
-        start: float,
-        said_here: bool,
-    ) -> AsyncGenerator[str, None]:
-        """Ask again, once, for the first tool of the `cut` reply: same request, more
-        tokens, that tool forced, the model's own words thrown away. Fills `leg`; says
-        a sentence only to cover the wait or for an error (the caller says the rest)."""
-        if self.settings.model not in self.pc.retry_models:
-            self.last_call["cut_retry"] = "skipped"  # Sonnet and Opus answer 400 to tool_choice
-            return
-        if said_here:
-            gap = _space(turn)  # ends the sentence: it is said while the retry runs
-            turn.parts.append(gap)
-            if gap:
-                yield gap
-        elif self.pc.bridge:
-            yield BRIDGE + " "  # not in turn.parts: Haiku would copy it
-        retry = {
-            **params,
-            "max_tokens": self.pc.retry_max_tokens,
-            "tool_choice": {"type": "tool", "name": cut.cut_tools[0]},
-            "timeout": self.pc.retry_timeout_s,
-        }
-        async with contextlib.aclosing(self._stream(retry, start, leg, silent=True)) as stream:
-            async for chunk in stream:
-                yield chunk
-        if leg.end in (StreamEnd.ERROR, StreamEnd.REFUSED):
-            self.last_call["cut_retry"] = "error"
-        elif leg.calls:
-            self.last_call["cut_retry"] = "ok"
-        else:
-            self.last_call["cut_retry"] = "cut"
-
     def _end_not_run(self, turn: _Turn) -> str:
-        """The retry gave no whole call: say so (an error already said its own sentence), keep
-        the note and end the reply."""
+        """A call was cut at the token limit: say so, keep the note and end the reply."""
         self.last_call.setdefault("tools", []).extend(f"{n}() not_run_cut" for n in turn.not_run)
-        said = ""
-        if self.last_call.get("cut_retry") != "error":
-            said = _space(turn) + NOT_RUN_CUT
-            turn.parts.append(said)
+        said = _space(turn) + NOT_RUN_CUT
+        turn.parts.append(said)
         turn.complete = True
         self._remember(turn)
         return said
@@ -690,29 +520,6 @@ class ClaudeBrain:
             ", ".join(names),
             extra={"route": "tool"},
         )
-
-    def _handed_over(
-        self,
-        leg: _Leg,
-        offer_from: list[dict[str, Any]] | None,
-        turn: _Turn,
-        start: float,
-    ) -> AsyncGenerator[str, None] | None:
-        """Who goes on, not started yet, when Haiku asked for Sonnet and called nothing else:
-        None when nobody does and its reply ends as it is."""
-        if not leg.handoff or leg.calls or offer_from is None:
-            return None
-        # the user's words only: a "storia" in a recalled memory is not a story asked for
-        if self.never_offer(without_recalled(offer_from[-1]["content"])):
-            # Haiku asked for Sonnet for a story: it tells it itself, no question.
-            log.info("Sonnet chiesto per una storia: risponde Haiku")
-            self.last_call["escalated"] = "skipped"
-            return self._haiku(offer_from, start, tools=False)
-        if self.smart_model and not self.sonnet_is_main:
-            # Never Sonnet without a yes (the user, 23/10): ask, keep the question.
-            log.info("Haiku propone Sonnet: chiedo conferma")
-            return self._propose(offer_from, _space(turn), turn)
-        return None
 
     def _ask_first(
         self,
@@ -738,7 +545,6 @@ class ClaudeBrain:
         level = max(self.tools.level(c) for c in confirm)
         self._action = _Action(messages, leg.calls, turn, level, round_no)
         self._action.refused = refused
-        self._action.handoff = leg.handoff
         self._action.asked = self.clock()
         self._show(confirm)
         self._note_tools(confirm, "ask")
@@ -773,7 +579,7 @@ class ClaudeBrain:
         return said
 
     async def _confirm(self, action: _Action, text: str, start: float) -> AsyncGenerator[str, None]:
-        """The answer to "Confermi?": yes runs the calls and Haiku goes on; anything else
+        """The answer to "Confermi?": yes runs the calls and Claude goes on; anything else
         cancels (a TV in the background never confirms an action)."""
         self._turn = action.turn
         action.turn.stopped = False  # a phrase said over the question is its answer: calls may run
@@ -808,7 +614,7 @@ class ClaudeBrain:
             c.name in SLOW_TOOLS and c.id not in action.refused for c in action.calls
         ):
             yield BRIDGE_RUN + " "
-        alone = not action.turn.done and not action.handoff
+        alone = not action.turn.done
         try:
             results, own = await self._run_calls(action.calls, action.refused, action.turn)
         except asyncio.CancelledError:  # outside `_loop`: its note must not be lost
@@ -821,8 +627,8 @@ class ClaudeBrain:
         messages = [*action.messages, {"role": "user", "content": results}]
         async with contextlib.aclosing(
             self._loop(messages, start, action.turn, action.round_no + 1)
-        ) as haiku:
-            async for chunk in haiku:
+        ) as rounds:
+            async for chunk in rounds:
                 yield chunk
 
     @staticmethod
@@ -925,7 +731,7 @@ class ClaudeBrain:
 
     def _end_with(self, turn: _Turn, words: str, new_reply: bool = False) -> str:
         """Only Claudio's own commands ran, marked `last` by Claude, and nothing else in this
-        request (no earlier round, no Sonnet): their reply ends it, without a second call
+        request (no earlier round): their reply ends it, without a second call
         whose only job was "Fatto, amico" (IT-1 5.3: +0.6-1 s and one more call).
         Returns what to say ("" = nothing: the media keys are silent, as with the router);
         a `new_reply` (after "sì") starts without the space that joins it to the turn."""
@@ -966,50 +772,6 @@ class ClaudeBrain:
         if action is None or self.clock() - action.asked > ACTION_TTL_S:
             return None
         return action
-
-    def _take_offer(self) -> list[dict[str, Any]] | None:
-        offer, self._offer = self._offer, None
-        if offer is None or self.clock() - offer[1] > OFFER_TTL_S:
-            return None
-        return offer[0]
-
-    async def _haiku(
-        self, messages: list[dict[str, Any]], start: float, tools: bool = True
-    ) -> AsyncGenerator[str, None]:
-        turn = self._turn = _Turn(messages[-1]["content"])
-        leg = _Leg(turn)
-        try:
-            async with contextlib.aclosing(
-                self._stream(self._params(messages, tools), start, leg)
-            ) as haiku:
-                async for chunk in haiku:
-                    yield chunk
-        except (GeneratorExit, asyncio.CancelledError):
-            turn.parts.extend(leg.parts)
-            self._remember_cut(turn)
-            raise
-        turn.parts.extend(leg.parts)
-        turn.complete = leg.complete
-        self._remember(turn)
-
-    async def _sonnet(
-        self, messages: list[dict[str, Any]], start: float
-    ) -> AsyncGenerator[str, None]:
-        turn = self._turn = _Turn(messages[-1]["content"])
-        leg = _Leg(turn)
-        try:
-            async with contextlib.aclosing(
-                self._stream(self._smart_params(messages), start, leg, "smart_first_ms")
-            ) as sonnet:
-                async for chunk in sonnet:
-                    yield chunk
-        except (GeneratorExit, asyncio.CancelledError):
-            turn.parts.extend(leg.parts)
-            self._remember_cut(turn)
-            raise
-        turn.parts.extend(leg.parts)
-        turn.complete = leg.complete
-        self._remember(turn)
 
     def _read_outside(self) -> bool:
         """The conversation sent with the next request ran a tool that read outside text."""
@@ -1091,8 +853,6 @@ class ClaudeBrain:
         if hearing is not None and hearing.unsure:
             others = " / ".join(f'"{_quoted(a)}"' for a in hearing.alternatives)
             fields.append(f"unsure: {others}" if others else "unsure")
-            if hearing.reading:
-                fields.append(f'Haiku read: "{_quoted(hearing.reading)}"')
         return f"[{' | '.join(fields)}]" if fields else ""
 
     def _common(
@@ -1127,36 +887,22 @@ class ClaudeBrain:
     def _params(
         self, messages: list[dict[str, Any]], tools: bool = True, last_round: bool = False
     ) -> dict[str, Any]:
-        """The tool list is always the same (ask_sonnet first unless Sonnet is the main model,
-        then the PC tools): it is the start of the cached prefix, and within a turn `system` and
-        `tools` must not change (preserved thinking). On the last round: words only."""
+        """The tool list is always the same (the PC tools): it is the start of the cached prefix,
+        and within a turn `system` and `tools` must not change (preserved thinking). On the last
+        round: words only."""
         s = self.settings
         params = self._common(s.model, reply_cap(s, self.pc, bool(self.tools)), messages)
         params["output_config"] = {"effort": s.effort}
-        if tools and self.tools and s.model not in self.pc.retry_models:
-            # Same room as the retry would have: a long tool input can arrive in one block.
-            params["timeout"] = _retry_timeout(s, self.pc)
+        if tools and self.tools:
+            # A long tool input can arrive in one block: it gets the time it needs.
+            params["timeout"] = _tools_timeout(s, self.pc)
         if not s.thinking:  # thinking on is the default: no `thinking` key
             off = "between_tools" if s.model in s.between_tools_models else "disabled"
             params["thinking"] = {"type": off}  # Sonnet 5.5 answers 400 to "disabled"
-        listed: list[dict[str, Any]] = []
-        if tools and s.escalate and self.smart_model is not None and not self.sonnet_is_main:
-            listed.append(ASK_SONNET_TOOL)
         if tools and self.tools is not None:
-            listed.extend(self.tools.definitions())
-        if listed:
-            params["tools"] = listed
-            if last_round and self.tools is not None:
+            params["tools"] = self.tools.definitions()
+            if last_round:
                 params["tool_choice"] = {"type": "none"}
-        return params
-
-    def _smart_params(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
-        """Sonnet thinks (adaptive thinking, its default: "disabled" is refused on Sonnet 5.5);
-        a low effort keeps the wait short."""
-        s = self.settings
-        assert self.smart_model is not None
-        params = self._common(self.smart_model, s.smart_max_tokens, messages)
-        params["output_config"] = {"effort": s.smart_effort}
         return params
 
     async def _stream(
@@ -1164,17 +910,14 @@ class ClaudeBrain:
         params: dict[str, Any],
         start: float,
         leg: _Leg,
-        first_key: str = "claude_first_ms",
-        silent: bool = False,
     ) -> AsyncGenerator[str, None]:
-        """One API call. `silent`: the model's words are read but not said nor kept (the
-        retry of a cut call); the fixed error sentences are still said."""
+        """One API call; the fixed error sentences are said here too."""
         import anthropic
         import httpx2
 
         model = params["model"]
-        # No PC tools, no tools in the call (Sonnet) or tool_choice none (last round): no action
-        # can be promised, and no call can follow the first words.
+        # No PC tools, no tools in the call or tool_choice none (last round): no action can be
+        # promised, and no call can follow the first words.
         offered = (
             self.tools is not None
             and "tools" in params
@@ -1191,7 +934,7 @@ class ClaudeBrain:
             stream: Any = None
             final: Any = None
             sent = self.clock()
-            # Per call (IT-1 5.2): request -> first token (the API sends its HTTP headers with
+            # Per call: request -> first token (the API sends its HTTP headers with
             # it: measured equal on 30/10, so this counts tool-only calls too), -> first word
             # to say, -> end. The network alone is the warm-up's round trip (api_rtt_ms).
             timing: dict[str, int] = {}
@@ -1202,13 +945,11 @@ class ClaudeBrain:
                     # aclosing: a "basta" at the yield closes this first, then the API stream.
                     async with contextlib.aclosing(_said_text(stream.text_stream)) as words:
                         async for clean in words:
-                            if silent:
-                                continue
                             if hold is not None:
                                 clean = hold.feed(clean)
                                 leg.held = hold.held
                             if clean.strip():
-                                self._mark_word(timing, sent, start, first_key)
+                                self._mark_word(timing, sent, start)
                             if clean:
                                 leg.parts.append(clean)
                                 yield clean
@@ -1217,7 +958,7 @@ class ClaudeBrain:
                         # No call follows: what waited is said now, before any closing sentence.
                         said, leg.held = leg.held, ""
                         if said.strip():
-                            self._mark_word(timing, sent, start, first_key)
+                            self._mark_word(timing, sent, start)
                         leg.parts.append(said)
                         yield said
             except anthropic.AuthenticationError:
@@ -1234,7 +975,7 @@ class ClaudeBrain:
                 httpx2.DecodingError,
                 OSError,
             ) as exc:
-                if self._retry_broken(exc, stream, attempt, silent, leg.turn.stopped):
+                if self._retry_broken(exc, stream, attempt, leg.turn.stopped):
                     yield CUT_SHORT
                     continue
                 log.error("Claude non raggiungibile: %s", exc)
@@ -1261,7 +1002,7 @@ class ClaudeBrain:
                 return
             # JSONDecodeError, UnicodeDecodeError and jiter's errors are ValueErrors.
             except ValueError as exc:
-                if self._retry_broken(exc, stream, attempt, silent, leg.turn.stopped):
+                if self._retry_broken(exc, stream, attempt, leg.turn.stopped):
                     yield CUT_SHORT
                     continue
                 log.exception("Claude: evento illeggibile nello stream: %s", exc)
@@ -1291,14 +1032,14 @@ class ClaudeBrain:
             return
         if end is StreamEnd.CUT_CALL:
             # 17:12:48 on 05/11: a long type_text was cut and Claudio said it had written it.
-            # No closing sentence: the loop retries the call or says it did not run.
+            # No closing sentence: the loop says it did not run.
             log.warning("Claude: chiamata tagliata al limite di %d token", params["max_tokens"])
             self.last_call["cut"] = "tool_use"
         elif end is StreamEnd.PROMISED:
             # 17:04:15 on 05/11: "dovrei aprire la cartella AMD", no call. Only logged, no text.
             log.info("Promessa senza azione", extra={"route": "tool"})
             self.last_call["promised"] = True
-        elif end is StreamEnd.CUT_WORDS and not silent:
+        elif end is StreamEnd.CUT_WORDS:
             # 30/10: a story stopped inside "Attraverso" and the voice said "Attra". The
             # marker drops the unfinished sentence; the closing one stays in the history too,
             # so a later "continua" makes sense to Claude.
@@ -1311,20 +1052,18 @@ class ClaudeBrain:
         leg.read(final)
         leg.complete = True
 
-    def _mark_word(self, timing: dict[str, int], sent: float, start: float, first_key: str) -> None:
+    def _mark_word(self, timing: dict[str, int], sent: float, start: float) -> None:
         """The first word that is really said: the first of this call and of the request."""
         if "word_ms" not in timing:
             timing["word_ms"] = _ms_since(sent, self.clock())
-        if first_key not in self.last_call:
-            self.last_call[first_key] = round((self.clock() - start) * 1000)
+        if "claude_first_ms" not in self.last_call:
+            self.last_call["claude_first_ms"] = round((self.clock() - start) * 1000)
 
-    def _retry_broken(
-        self, exc: BaseException, stream: Any, attempt: int, silent: bool, stopped: bool
-    ) -> bool:
+    def _retry_broken(self, exc: BaseException, stream: Any, attempt: int, stopped: bool) -> bool:
         """07/11: ~2% of calls broke mid-reply ([SSL] record layer failure) and the request was
         lost. Retry once, only if the reply had begun (before it the SDK retried already) and
         nothing says to stop: the call of a broken round never started, so nothing runs twice."""
-        if stream is None or attempt > 1 or silent or stopped:
+        if stream is None or attempt > 1 or stopped:
             return False
         log.warning("Claude: stream interrotto, riprovo una volta: %s", exc)
         self.last_call["stream_retry"] = True
@@ -1373,7 +1112,7 @@ class ClaudeBrain:
                 ", interrotta (stima)" if cut else "",
                 extra={"claude_call": {"model": model, **timing}},
             )
-            # Haiku then Sonnet: the metrics show the last model and the sum of both calls.
+            # Several calls in one request: the metrics show the last model and the sums.
             prev = self.last_call
             self.last_call.update(
                 model=model,
@@ -1390,14 +1129,13 @@ class ClaudeBrain:
 
 
 class _Leg:
-    """One API call of an answer: its text, whether it finished, whether Haiku handed over,
-    the PC tools it called and its content (sent back with the tool results)."""
+    """One API call of an answer: its text, whether it finished, the PC tools it called and
+    its content (sent back with the tool results)."""
 
     def __init__(self, turn: _Turn) -> None:
         self.turn = turn  # whose stop it reads
         self.parts: list[str] = []
         self.complete = False
-        self.handoff = False
         self.calls: list[ToolCall] = []
         self.content: list[dict[str, Any]] = []
         self.end = StreamEnd.DONE
@@ -1436,12 +1174,8 @@ class _Leg:
                         "input": args,
                     }
                 )
-                if block.name == ASK_SONNET_TOOL["name"]:
-                    self.handoff = True
-                elif getattr(final, "stop_reason", None) == "tool_use":
+                if getattr(final, "stop_reason", None) == "tool_use":
                     self.calls.append(ToolCall(getattr(block, "id", ""), block.name, args))
-        if self.handoff and self.calls:  # Sonnet in the middle of an action: not now
-            self.content = [b for b in self.content if b.get("name") != ASK_SONNET_TOOL["name"]]
 
 
 class _Turn:
@@ -1460,7 +1194,7 @@ class _Turn:
         self.heard: str | None = None  # what the voice started saying, once cut (None: not cut)
         self.written: tuple[str, str] | None = None  # its line in the history, to rewrite
         self.reply_from = 0  # where the reply being spoken starts in `parts`: a "sì" begins one
-        self.asked = ""  # the question it ended on, if any: "Confermi?", "Lo uso?"
+        self.asked = ""  # the question it ended on, if any: "Confermi?"
 
     def note_not_run(self, names: Iterable[str]) -> None:
         # shortcut: two calls of one tool share one note, lost when one of them runs; upgrade when
@@ -1495,7 +1229,6 @@ class _Action:
         self.asked_again = False  # the answer was not heard once: the second question is the last
         self.heard = True  # False: the voice never got to the question, the next phrase repeats it
         self.said_unheard = False  # it was said again once for that: the next phrase is a plain one
-        self.handoff = False  # Haiku also asked for Sonnet: Claude goes on after the calls
 
 
 class _Hold:
@@ -1620,22 +1353,20 @@ def _quoted(text: str) -> str:
 
 
 def reply_cap(settings: ClaudeSettings, pc: PcSettings, with_tools: bool) -> int:
-    """The max_tokens of a main-model request (thinking counts in it). With tools, a model
-    outside `retry_models` has no forced retry and gets the retry's room at once, plus the
-    thinking room when thinking is on."""
-    cap = settings.max_tokens
+    """The max_tokens of a main-model request (thinking counts in it). With tools, the room of
+    `[pc] tools_max_tokens` (a call cut at the limit does not run), plus the thinking room when
+    thinking is on."""
     if with_tools:
-        if settings.model not in pc.retry_models:
-            cap = pc.retry_max_tokens
-            return cap + settings.thinking_max_tokens if settings.thinking else cap
-        cap = max(cap, pc.max_tokens)
+        cap = pc.tools_max_tokens
+        return cap + settings.thinking_max_tokens if settings.thinking else cap
+    cap = settings.max_tokens
     return max(settings.thinking_max_tokens, cap) if settings.thinking else cap
 
 
-def _retry_timeout(settings: ClaudeSettings, pc: PcSettings) -> Any:
+def _tools_timeout(settings: ClaudeSettings, pc: PcSettings) -> Any:
     import anthropic
 
-    return anthropic.Timeout(settings.timeout_s, read=pc.retry_timeout_s)
+    return anthropic.Timeout(settings.timeout_s, read=pc.tools_timeout_s)
 
 
 def _space(turn: _Turn | _Leg) -> str:
@@ -1657,13 +1388,3 @@ def make_client(api_key: str, timeout_s: float, keepalive_s: float = 60.0) -> An
     return anthropic.AsyncAnthropic(
         api_key=api_key, timeout=timeout_s, max_retries=1, http_client=http
     )
-
-
-def _normalized(phrases: list[str]) -> list[str]:
-    return [normalize(p, drop_fillers=False) for p in phrases if p.strip()]
-
-
-def _says(text: str, phrases: list[str]) -> bool:
-    """One of the phrases is in `text`."""
-    said = f" {normalize(text, drop_fillers=False)} "
-    return any(f" {p} " in said for p in phrases)
