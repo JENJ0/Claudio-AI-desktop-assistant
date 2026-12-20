@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -20,6 +20,7 @@ from claudio.audio.devices import (
     microphone_key,
     pick_device,
     stream_settings,
+    wants_raw,
 )
 from claudio.audio.level import soft_limit
 from claudio.audio.switching import MicrophoneChooser, Switch
@@ -56,11 +57,13 @@ class AudioCapture:
         queue_size: int = 64,
         gain_db: float = 0.0,
         windows_default: Callable[[], str | None] | None = None,
+        raw_names: Sequence[str] = (),
     ) -> None:
         self.sample_rate = sample_rate
         self.block_size = block_size
         self.device = device
         self.queue_size = queue_size
+        self.raw_names = raw_names  # microphones opened in RAW mode (decided at every open)
         self.gain = 1.0
         self.set_gain_db(gain_db)
         self.overflows = 0
@@ -196,6 +199,8 @@ class AudioCapture:
                 index = self._pick_index(opened_on, portaudio_default) if chosen is None else chosen
                 # Away from Windows' microphone: R3 listens to it to go back.
                 windows = None if chosen is None else self._pick_index(opened_on, False)
+                raw = wants_raw(describe_device(index, "input"), self.raw_names)
+                extra = stream_settings(index, raw=raw)
                 # The watched microphones close with this block: before any re-scan or reopen.
                 with (
                     contextlib.ExitStack() as watched,
@@ -206,10 +211,12 @@ class AudioCapture:
                         dtype="int16",
                         device=index,
                         callback=callback,
-                        extra_settings=stream_settings(index),
+                        extra_settings=extra,
                     ),
                 ):
                     description = self._announce(index)
+                    if raw and extra is not None:  # RAW exists only under WASAPI
+                        log.info("Microfono in modo RAW, senza gli effetti di Windows")
                     if self.watch is not None:
                         self.watch.open(watched, index, description)
                     back = device_name(description) if away and chosen is None else None

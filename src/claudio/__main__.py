@@ -948,6 +948,7 @@ async def run_assistant(
         settings.audio.block_size,
         settings.audio.input_device,
         gain_db=settings.audio.input_gain_db,
+        raw_names=settings.echo.raw_microphones if settings.echo.cancel else (),
     )
     level = (
         AutoGain(

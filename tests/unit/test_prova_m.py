@@ -351,7 +351,7 @@ async def test_the_microphone_is_read_while_the_question_plays(
     monkeypatch.setitem(sys.modules, "sounddevice", ThreadedSd(BLOCK, BLOCK_S))
     monkeypatch.setattr(capture, "pick_device", lambda spec, kind, default=None: 1)
     monkeypatch.setattr(capture, "describe_device", lambda index, kind: "Microfono (finto)")
-    monkeypatch.setattr(capture, "stream_settings", lambda index: None)
+    monkeypatch.setattr(capture, "stream_settings", lambda index, raw=False: None)
     # A queue of two frames: a loop blocked by one write (four blocks) would drop some.
     microphone = capture.AudioCapture(RATE, BLOCK, prova_m.MICROPHONE, queue_size=2)
     mic = prova_m.MicLog(RATE, BLOCK)

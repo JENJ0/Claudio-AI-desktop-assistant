@@ -10,7 +10,7 @@ import types
 import numpy as np
 import pytest
 
-from claudio.audio import capture, watch
+from claudio.audio import capture, devices, watch
 from claudio.audio.switching import Switch
 
 
@@ -72,7 +72,7 @@ def fake_sd(monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setitem(sys.modules, "sounddevice", sd)
         monkeypatch.setattr(capture, "pick_device", lambda spec, kind, default=None: 1)
         monkeypatch.setattr(capture, "describe_device", lambda index, kind: "Webcam C270")
-        monkeypatch.setattr(capture, "stream_settings", lambda index: None)
+        monkeypatch.setattr(capture, "stream_settings", lambda index, raw=False: None)
         monkeypatch.setattr(capture, "match_endpoint", lambda name, kind: None)  # not listed
         monkeypatch.setattr(capture, "RETRY_S", 0.0)
         monkeypatch.setattr(watch, "candidate_inputs", lambda: [])  # no other microphone
@@ -824,3 +824,62 @@ def test_one_failed_rescan_after_a_long_absence_does_not_give_up(fake_sd) -> Non
     sd._initialize = fails_once_late
     frames, error = take_or_error(sd)
     assert error is None and len(frames) == 1 and sd.initializes == 100
+
+
+# --- RAW microphone (Windows effects off) ---
+
+
+@pytest.fixture
+def wasapi_device(monkeypatch: pytest.MonkeyPatch):
+    """sounddevice's device queries say device 1 is a WASAPI one; nothing is opened."""
+    import sounddevice as sd
+
+    monkeypatch.setattr(sd, "query_devices", lambda device=None, kind=None: {"hostapi": 0})
+    monkeypatch.setattr(sd, "query_hostapis", lambda index=None: {"name": "Windows WASAPI"})
+
+
+def test_raw_stream_settings_set_the_raw_option(wasapi_device) -> None:
+    settings = devices.stream_settings(1, raw=True)
+    assert settings._streaminfo.streamOption == devices.RAW_STREAM_OPTION == 1
+    assert settings._streaminfo.version == 1  # PortAudio refuses any other value
+    assert settings._streaminfo.flags & 0x40  # auto_convert stays on
+
+
+def test_stream_settings_without_raw_are_unchanged(wasapi_device) -> None:
+    settings = devices.stream_settings(1)
+    assert settings._streaminfo.streamOption == 0
+    assert settings._streaminfo.flags & 0x40
+
+
+def test_sounddevice_still_has_the_raw_field() -> None:
+    """Guard: streamOption is a private field of sounddevice 0.5.6; an upgrade may drop it."""
+    import sounddevice as sd
+
+    assert hasattr(sd.WasapiSettings()._streaminfo, "streamOption")
+
+
+def test_raw_only_for_listed_microphones() -> None:
+    names = ["C270"]
+    assert devices.wants_raw("Microfono (Logi C270 HD WebCam) (Windows WASAPI)", names)
+    assert devices.wants_raw("microfono (logi c270 hd webcam)", names)
+    assert devices.wants_raw("Mic (Logi C270 HD WebCam)", ["c270"])
+    assert not devices.wants_raw("Cuffie (Wireless Stereo Headset)", names)
+    assert not devices.wants_raw("Microfono (Logi C270 HD WebCam)", ())
+
+
+def test_capture_opens_raw_only_the_main_stream(fake_sd, monkeypatch) -> None:
+    """The main stream asks for RAW by the microphone's name; the watched ones never do."""
+    sd = fake_sd(failures=0)
+    monkeypatch.setattr(
+        capture, "describe_device", lambda index, kind: "Microfono (Logi C270 HD WebCam)"
+    )
+    asked: list[tuple[int | None, bool]] = []
+    monkeypatch.setattr(
+        capture, "stream_settings", lambda index, raw=False: asked.append((index, raw))
+    )
+    asyncio.run(take(1, capture.AudioCapture(16000, 4, device="C270", raw_names=["c270"])))
+    assert asked == [(1, True)]
+    assert sd.opened == 1
+    asked.clear()
+    asyncio.run(take(1, capture.AudioCapture(16000, 4, device="C270")))
+    assert asked == [(1, False)]  # no list: no RAW

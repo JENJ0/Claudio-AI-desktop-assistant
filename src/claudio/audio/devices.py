@@ -6,6 +6,7 @@ import contextlib
 import logging
 import sys
 import threading
+from collections.abc import Sequence
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -175,15 +176,32 @@ def microphone_key(description: str) -> str:
     return device_name(description)[:MME_NAME_LENGTH]
 
 
-def stream_settings(device: int | None) -> Any:
+RAW_STREAM_OPTION = 1  # eStreamOptionRaw in pa_win_wasapi.h: no Windows audio effects
+
+
+def stream_settings(device: int | None, raw: bool = False) -> Any:
     """WASAPI shared mode only accepts the mixer's rate (e.g. 48 kHz): let Windows convert
-    our 16 kHz / 22.05 kHz streams. Other host APIs convert on their own."""
+    our 16 kHz / 22.05 kHz streams. Other host APIs convert on their own.
+
+    `raw`: also open the stream in RAW mode (no Windows effects). sounddevice has no argument
+    for it, so the private field is set; `version` stays 1 (PortAudio refuses any other)."""
     if device is None:
         return None
     import sounddevice as sd
 
     api = sd.query_hostapis(sd.query_devices(device)["hostapi"])["name"]
-    return sd.WasapiSettings(auto_convert=True) if PREFERRED_HOST_API in api else None
+    if PREFERRED_HOST_API not in api:
+        return None
+    settings = sd.WasapiSettings(auto_convert=True)
+    if raw:
+        settings._streaminfo.streamOption = RAW_STREAM_OPTION
+    return settings
+
+
+def wants_raw(description: str, names: Sequence[str]) -> bool:
+    """Whether the microphone's description contains one of `names` (case ignored)."""
+    lowered = description.lower()
+    return any(name.lower() in lowered for name in names)
 
 
 # Inputs that are not a microphone: they hear what the PC plays (Claudio's own voice).
