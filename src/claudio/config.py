@@ -630,7 +630,7 @@ class EchoSettings(BaseModel):
     # Part of the Windows name of the microphones opened RAW (no Windows effects).
     raw_microphones: list[str] = ["C270"]
     # Delay hint for AEC3, in ms: the loopback runs ahead of what the microphone hears.
-    reference_delay_ms: int = Field(44, ge=0, le=500)
+    reference_delay_ms: int = Field(63, ge=0, le=500)
 
 
 class Settings(BaseSettings):

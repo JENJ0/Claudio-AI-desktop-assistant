@@ -362,9 +362,10 @@ bridge = true                  # say "Ci guardo" before a slow action
 [echo]
 cancel = true                  # false: the microphone goes through as it is
 raw_microphones = ["C270"]     # part of the Windows name: opened RAW, without Windows' effects
-# AEC3's delay hint. Measured offline on 20/12: 64 ms (played:raw 75.4 minus played:loopback 11.2),
-# minus the 20 ms the reference reads behind the loopback's head (MARGIN_MS). To be measured again live.
-reference_delay_ms = 44
+# AEC3's delay hint: how late the microphone hears the reference. Measured live on 20/12 on a
+# tape (C270 RAW, monitor): 60.7-62.8 ms over a 46 s reply. AEC3 took out the same 10 dB with
+# any hint from 0 to 100 ms: it finds the delay on its own, this is only a starting point.
+reference_delay_ms = 63
 
 # The chat window (uv run claudio --ui): what you write there reaches the running assistant.
 [chat]
