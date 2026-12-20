@@ -28,8 +28,8 @@ if __package__ in (None, ""):  # started as a file: put tools/ on the path befor
 
 from claudio.audio import effects_windows
 from claudio.audio.effects import Reading
+from claudio.audio.wasapi import StreamMode, open_capture, output_names
 from claudio.config import PROJECT_ROOT, load_settings
-from echo_lab.wasapi import StreamMode, open_capture, output_names
 
 WINDOWS_AEC = "{6F64ADBE-8211-11E2-8C70-2C27D7F001FA}"  # ksmedia.h: acoustic echo cancellation
 CAPTURE_SECONDS = 2.0

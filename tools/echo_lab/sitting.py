@@ -37,9 +37,9 @@ import numpy as np
 if __package__ in (None, ""):  # started as a file: put tools/ on the path before echo_lab
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from claudio.audio.wasapi import Capture, StreamMode, open_capture
 from claudio.config import PROJECT_ROOT, load_settings
 from echo_lab.probe import peak_dbfs
-from echo_lab.wasapi import Capture, StreamMode, open_capture
 
 RATE = 16_000
 START_SILENCE_S = 30.0  # the room's noise, and the base of the fourth number
@@ -899,7 +899,7 @@ def microphone_volume(name: str) -> float | None:
     try:
         from pycaw.pycaw import AudioUtilities
 
-        from echo_lab.wasapi import _find_device
+        from claudio.audio.wasapi import _find_device
 
         return _scalar_volume(_find_device(AudioUtilities.GetDeviceEnumerator(), name, "default"))
     except Exception as exc:  # a missing volume does not stop the sitting

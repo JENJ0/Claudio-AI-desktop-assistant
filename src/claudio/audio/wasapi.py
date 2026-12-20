@@ -149,9 +149,14 @@ class PacketAssembler:
       the track and shift everything after it. The clock, not the device position: on the real
       PC the position moved 320 or 480 per 160-frame packet at 16 kHz (20/12), in the device's
       own units. Each packet is checked against the previous one only, so the slow drift
-      between the PC's clock and the device's never accumulates into made-up zeros."""
+      between the PC's clock and the device's never accumulates into made-up zeros.
+    - With `max_gap_s` the zeros of one gap are cut to that length (the gap still counts once):
+      a live use never needs an hour of silence in RAM. None keeps the exact timeline."""
 
-    def __init__(self, channels: int, dtype: Any, rate: int) -> None:
+    def __init__(
+        self, channels: int, dtype: Any, rate: int, max_gap_s: float | None = None
+    ) -> None:
+        self._max_gap_frames = None if max_gap_s is None else round(max_gap_s * rate)
         self._channels = channels
         self._dtype = dtype
         self._rate = rate
@@ -170,6 +175,8 @@ class PacketAssembler:
             late = (clock - self._expected_clock) / CLOCK_TICKS_PER_SECOND
             if late > GAP_TOLERANCE_SECONDS:
                 missing = round(late * self._rate)
+                if self._max_gap_frames is not None:
+                    missing = min(missing, self._max_gap_frames)
                 self._chunks.append(np.zeros((missing, self._channels), dtype=self._dtype))
                 counted = True
         if counted:
@@ -323,7 +330,10 @@ def _use_mix_format(client: Any, stream_flags: int) -> tuple[int, int, Any]:
 class Capture:
     """One WASAPI capture stream. start(), then read() as often as wanted, then close()."""
 
-    def __init__(self, endpoint_name: str, mode: StreamMode) -> None:
+    def __init__(
+        self, endpoint_name: str, mode: StreamMode, max_gap_s: float | None = None
+    ) -> None:
+        self._max_gap_s = max_gap_s
         self._endpoint_name = endpoint_name
         self._mode = mode
         self._thread = threading.Thread(target=self._run, name=f"wasapi-{mode}", daemon=True)
@@ -393,7 +403,7 @@ class Capture:
             rate, channels, dtype = _use_mix_format(client, stream_flags)
             self.converted = True
         capture = client.GetService(IAudioCaptureClient._iid_).QueryInterface(IAudioCaptureClient)
-        assembler = PacketAssembler(channels, dtype, rate)
+        assembler = PacketAssembler(channels, dtype, rate, self._max_gap_s)
         self._assembler = assembler
         converter = StreamConverter(rate)
         block_bytes = channels * np.dtype(dtype).itemsize
@@ -437,7 +447,8 @@ class Capture:
             self._stop.wait(POLL_SECONDS)
 
 
-def open_capture(endpoint_name: str, mode: StreamMode) -> Capture:
+def open_capture(endpoint_name: str, mode: StreamMode, max_gap_s: float | None = None) -> Capture:
     """A Capture not yet started. `endpoint_name` is the Windows name of a microphone (an
-    output for loopback); "" is Windows' default device of that direction."""
-    return Capture(endpoint_name, mode)
+    output for loopback); "" is Windows' default device of that direction. `max_gap_s`: the
+    zeros filling one gap are at most this long (None: the exact timeline)."""
+    return Capture(endpoint_name, mode, max_gap_s)

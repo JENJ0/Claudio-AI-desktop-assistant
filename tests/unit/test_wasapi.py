@@ -1,18 +1,13 @@
-"""Tests for tools/echo_lab/wasapi.py: only the pure parts, no audio device is ever opened."""
+"""Tests for src/claudio/audio/wasapi.py: only the pure parts, no audio device is ever opened."""
 
 import ctypes
 import struct
-import sys
 
 import numpy as np
 import pytest
-
-from claudio.config import PROJECT_ROOT
-
-sys.path.insert(0, str(PROJECT_ROOT / "tools"))
-
-from echo_lab import wasapi
 from pycaw.api.audioclient.depend import WAVEFORMATEX
+
+from claudio.audio import wasapi
 
 SILENT, DISCONTINUITY = 2, 1  # AUDCLNT_BUFFERFLAGS_SILENT, ..._DATA_DISCONTINUITY
 
@@ -67,6 +62,17 @@ def test_clock_gap_becomes_zeros() -> None:
     assert (got[:160] == 1000).all()
     assert not got[160:800].any()
     assert (got[800:] == 1000).all()
+    assert joined.discontinuities == 1
+
+
+def test_a_capped_gap_has_at_most_max_gap_s_of_zeros() -> None:
+    joined = wasapi.PacketAssembler(channels=1, dtype=np.int16, rate=16_000, max_gap_s=0.5)
+    joined.add(packet(160), 160, 0, T0)
+    joined.add(packet(160), 160, 0, T0 + PACKET + 1000 * PACKET)  # 10 s of nothing
+    got = joined.take()[:, 0]
+    assert len(got) == 160 + 8_000 + 160
+    assert not got[160:8_160].any()
+    assert (got[8_160:] == 1000).all()
     assert joined.discontinuities == 1
 
 
