@@ -643,6 +643,15 @@ def test_a_long_soundtrack_is_read_only_for_its_first_seconds(tmp_path: Path) ->
     assert len(to_16k_mono(path)) == 3 * RATE
 
 
+def test_a_long_soundtrack_is_cut_at_120_seconds_by_load_long_track(tmp_path: Path) -> None:
+    import soundfile as sf
+    from echo_lab.sitting import TRACK_SECONDS, load_long_track
+
+    path = tmp_path / "long.wav"
+    sf.write(path, np.full(130 * 8000, 0.1, dtype=np.float32), 8000)  # 130 s at 8 kHz
+    assert len(load_long_track(path, "--musica")) == TRACK_SECONDS * RATE == 120 * RATE
+
+
 def test_the_folder_name_has_the_seconds_and_cached_replies_without_text_are_counted() -> None:
     from datetime import datetime
 

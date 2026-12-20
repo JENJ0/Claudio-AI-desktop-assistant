@@ -52,9 +52,10 @@ class Mixture:
     references: dict[str, np.ndarray]  # "loopback" and "played", same length as `mic`
     span: tuple[int, int]  # where the phrase sits inside `mic`, in samples
     reply_text: str | None
-    # Per reference, the delay (ms) of the microphone behind it, estimated on this mixture's
-    # own warm-up; None where the estimate failed (the measurement then uses the global one).
-    delay_ms: dict[str, int | None] = field(default_factory=dict)
+    # Per reference, the delay of the microphone behind it with its strength, estimated on this
+    # mixture's own warm-up; None where the estimate failed. The measurement trusts it only if
+    # it is strong and close to the whole sitting's one, else it uses that one.
+    delays: dict[str, Delay | None] = field(default_factory=dict)
 
 
 @dataclass(eq=False)
@@ -328,13 +329,12 @@ def _delay_samples(sitting: Sitting, key: str, missing: set[str]) -> int:
 
 def _mixture_delays(
     references: dict[str, np.ndarray], mic: np.ndarray, warm: int
-) -> dict[str, int | None]:
+) -> dict[str, Delay | None]:
     """The delay of the microphone behind each reference, on the warm-up of the mixture."""
-    found: dict[str, int | None] = {}
-    for name, reference in references.items():
-        delay = estimate_delay(reference[:warm], mic[:warm], RATE)
-        found[name] = None if delay is None else round(delay.samples * 1000 / RATE)
-    return found
+    return {
+        name: estimate_delay(reference[:warm], mic[:warm], RATE)
+        for name, reference in references.items()
+    }
 
 
 def _reply_text(stretch: _Stretch, start: int, end: int) -> str | None:

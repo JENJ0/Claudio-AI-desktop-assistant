@@ -17,7 +17,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 
 import numpy as np
 
@@ -32,6 +32,7 @@ from claudio.config import Settings, load_settings
 from claudio.router.matcher import CommandMatcher, load_commands
 from claudio.wakeword.verifier import name_at_start, wake_confirmed
 from echo_lab import engines
+from echo_lab.align import estimate_delay
 from echo_lab.count import PHANTOM_KINDS, TOTAL, BaseNumbers, HeardPhrase, Phantoms, phantoms, score
 from echo_lab.engines import Canceller, CpuStats, EngineName
 from echo_lab.mix import (
@@ -45,6 +46,7 @@ from echo_lab.mix import (
     build_mixtures,
     load_clean_phrases,
     load_sitting,
+    voice_onset,
 )
 from echo_lab.sitting import (
     RATE,
@@ -75,13 +77,20 @@ SECONDS_PER_MIXTURE = (
     1.0  # the exact cut only; one canceller run over ~8 s, Whisper on the cut, the wake word
 )
 ECHO_PASS_FACTOR = 0.3  # per second of the sitting: canceller, speech detector, wake word
-LIVE_CUT_FACTOR = 0.5  # the live cut adds a scan of the mixture: that much of SECONDS_PER_MIXTURE
+# The live cut adds a scan of the mixture with the speech detector and, in general, one more
+# Whisper run (only on the phrases that touch the span, about as long as the exact cut): about
+# that much of SECONDS_PER_MIXTURE (estimate, not measured).
+LIVE_CUT_FACTOR = 0.6
 DRIFT_LIMIT_PPM = 10.0
 MIN_DELAY_STRENGTH = 0.2
+DELAY_TOLERANCE_MS = 20.0  # a mixture's own delay may differ this much from the global one...
+ECHO_DELAY_SOUND_S = 60.0  # ...and the echo alone is given the delay of this much sound
 LOOPBACK_SPREAD_DB = 1.0  # more than this between replies: Windows touched the volume
 LEVEL_DIFFERENCE_DB = 3.0  # the sitting's phrases against the test sets' ones
 MIN_MEAN_SQUARE = 1e-6  # a reply quieter than this (-60 dBFS) tells nothing about a ratio
 DURATION_TOLERANCE = 0.001  # recorded length against expected
+BELOW_NOISE: Literal["below_noise"] = "below_noise"  # the echo left is under the room's noise
+Attenuation = float | Literal["below_noise"] | None  # None: no data to tell
 
 
 class WakeDetector(Protocol):
@@ -109,7 +118,7 @@ class EchoOnly:
     """What one signal does on the echo alone, with nobody speaking."""
 
     phantoms: dict[str, Phantoms]  # "total" and one per kind of PC audio
-    attenuation_db: dict[str, float | None]
+    attenuation_db: dict[str, Attenuation]
     cpu: CpuStats | None
 
 
@@ -127,18 +136,30 @@ class Row:
     # The same two, with the cut the live endpointer makes instead of the exact span.
     numbers_live: dict[str, BaseNumbers] = field(default_factory=dict)
     heard_live: dict[str, str] = field(default_factory=dict)
+    # Per condition, how many phrases `flush` closed in the live cut (see `live_hearing`).
+    live_flushed: dict[str, int] = field(default_factory=dict)
 
     @property
     def phantoms(self) -> dict[str, Phantoms]:
         return self.echo_only.phantoms
 
     @property
-    def attenuation_db(self) -> dict[str, float | None]:
+    def attenuation_db(self) -> dict[str, Attenuation]:
         return self.echo_only.attenuation_db
 
     @property
     def cpu(self) -> CpuStats | None:
         return self.echo_only.cpu
+
+
+@dataclass(frozen=True)
+class OnsetStats:
+    """Where the voice starts in the clean clips of one set: a loud click at the start (the
+    Enter key) can make a clip give 0, which brings the splice back to its old behaviour."""
+
+    median_ms: float
+    zeros: int  # clips whose onset is 0
+    clips: int
 
 
 @dataclass
@@ -155,6 +176,7 @@ class Measurement:
     skipped: list[tuple[str, str]]
     warnings: list[str]
     partial: bool = False  # written after each pair of variant and engine, before the end
+    voice_onsets: dict[str, OnsetStats] = field(default_factory=dict)
 
 
 # --- small pure helpers ---------------------------------------------------------------------
@@ -184,10 +206,11 @@ def noise_power(signal: np.ndarray) -> float:
 
 def attenuation_db(
     mic: np.ndarray, out: np.ndarray, items: Sequence[Item], kind: str
-) -> float | None:
+) -> Attenuation:
     """10·log10(energy of the microphone / energy of the output) over the samples of the
-    items of `kind`, each with its own noise (from the first 30 s) taken out first. None when
-    one of the two is left with no energy."""
+    items of `kind`, each with its own noise (from the first 30 s) taken out first. If the
+    microphone has no energy left there is no echo to compare: None (no data). If only the
+    output has none, the echo left is under the room's noise: BELOW_NOISE (the best result)."""
     spans = [
         (round(i.start_s * RATE), round(i.start_s * RATE) + len(i.samples))
         for i in items
@@ -199,8 +222,10 @@ def attenuation_db(
         return sum(energy(signal[a:b]) - floor * len(signal[a:b]) for a, b in spans)
 
     before, after = net(mic), net(out)
-    if before <= 0 or after <= 0:
+    if before <= 0:
         return None
+    if after <= 0:
+        return BELOW_NOISE
     return round(10 * math.log10(before / after), 1)
 
 
@@ -241,6 +266,20 @@ def gain_by_group(
 
 def linear(gain_db: float) -> float:
     return 10 ** (gain_db / 20)
+
+
+def voice_onset_stats(phrases: Sequence[CleanPhrase]) -> dict[str, OnsetStats]:
+    """The median voice onset and the clips giving 0, per set of phrases (`v1-webcam`,
+    `seduta-default`, ...: the id without its number)."""
+    onsets: dict[str, list[int]] = defaultdict(list)
+    for clean in phrases:
+        onsets[clean.phrase.id.rsplit("-", 1)[0]].append(voice_onset(clean.audio))
+    return {
+        key: OnsetStats(
+            float(np.median(values)) * 1000 / RATE, sum(v == 0 for v in values), len(values)
+        )
+        for key, values in sorted(onsets.items())
+    }
 
 
 # --- listening ------------------------------------------------------------------------------
@@ -288,27 +327,36 @@ def count_session_wakes(signal: np.ndarray, gain: float, ins: Instruments) -> li
     return kept
 
 
-def scan_session(
+@dataclass(frozen=True)
+class _Closed:
+    """A phrase the speech detector closed, before Whisper has written it."""
+
+    start: int
+    end: int
+    audio: np.ndarray
+    level_dbfs: float
+    by_flush: bool  # still open at the end of the signal: closed by `flush`, not by the detector
+
+
+def closed_phrases(
     signal: np.ndarray, gain: float, gain_db: float, ins: Instruments, flush: bool = False
-) -> list[HeardPhrase]:
-    """The speech detector runs over the whole signal like an open listening session: every
-    phrase it closes is written by Whisper. Start and end are in samples (the start is the
-    detector's START less the speech it needed; the end ignores the silence it trims). With
-    `flush` a phrase still open at the end of the signal is closed there, as the session would
-    go on and close it (for a short mixture, which ends before the detector's silence does)."""
+) -> list[_Closed]:
+    """The speech detector runs over the whole signal like an open listening session and closes
+    its phrases (no Whisper here). Start and end are in samples (the start is the detector's
+    START less the speech it needed; the end ignores the silence it trims). With `flush` a
+    phrase still open at the end of the signal is closed there, as the session would go on and
+    close it (for a short mixture, which ends before the detector's silence does)."""
     gained = apply_gain(signal, gain)
     detector = ins.endpointer
     detector.reset()
     min_speech = round(detector.settings.min_speech_ms * RATE / 1000)
-    found: list[HeardPhrase] = []
+    found: list[_Closed] = []
     voice_start: int | None = None
     size = ins.block_size
 
-    def close(audio: np.ndarray, end: int) -> None:
+    def close(end: int, by_flush: bool) -> None:
         level = float(detector.stats()["speech_dbfs"]) - gain_db
-        why = stt_bench.unusable(audio)
-        text = "" if why else ins.transcribe(audio, ins.variant)
-        found.append(HeardPhrase(voice_start or 0, end, text, level))
+        found.append(_Closed(voice_start or 0, end, np.array(detector.audio()), level, by_flush))
 
     for start in range(0, len(gained), size):
         frame = gained[start : start + size]
@@ -320,7 +368,7 @@ def scan_session(
             detector.reset()
         elif event is EndpointEvent.END:
             trimmed = max(round(detector.trailing_silence_s * RATE) - RATE // 10, 0)
-            close(detector.audio(), position - len(detector.leftover()) - trimmed)
+            close(position - len(detector.leftover()) - trimmed, False)
             leftover = detector.leftover()
             detector.reset()
             voice_start = None
@@ -329,19 +377,45 @@ def scan_session(
                 if detector.started:
                     voice_start = position - min_speech
     if flush and detector.started:
-        close(detector.audio(), len(gained))
+        close(len(gained), True)
     return found
 
 
-def live_text(
+def _written(phrase: _Closed, ins: Instruments) -> HeardPhrase:
+    why = stt_bench.unusable(phrase.audio)
+    text = "" if why else ins.transcribe(phrase.audio, ins.variant)
+    return HeardPhrase(phrase.start, phrase.end, text, phrase.level_dbfs)
+
+
+def scan_session(
+    signal: np.ndarray, gain: float, gain_db: float, ins: Instruments, flush: bool = False
+) -> list[HeardPhrase]:
+    """`closed_phrases` with every phrase written by Whisper, as an open session does."""
+    return [_written(p, ins) for p in closed_phrases(signal, gain, gain_db, ins, flush)]
+
+
+class LiveHearing(NamedTuple):
+    text: str
+    flushed: int  # how many of the phrases in `text` were closed by `flush`
+
+
+def live_hearing(
     cleaned: np.ndarray, gain: float, gain_db: float, span: tuple[int, int], ins: Instruments
-) -> str:
+) -> LiveHearing:
     """What the live endpointer would send to Whisper for the phrase at `span`: the detector
-    scans the cleaned mixture from its start, and the text is the closed phrases that touch
-    the span, joined by a space. No phrase touching it: an empty text."""
+    scans the cleaned mixture from its start; first every phrase is closed, then only the ones
+    that touch the span are written, joined by a space. No phrase touching it: an empty text.
+
+    The mixture ends 0.5 s after the phrase, so a phrase can stay open at the end: `flush`
+    closes it. Live the detector would need a silence that long (800 ms after 1.5 s of speech,
+    or 15 s) and would attach more echo after the phrase: where `flushed` is not 0 the live cut
+    is optimistic."""
     first, last = span
-    heard = scan_session(cleaned, gain, gain_db, ins, flush=True)
-    return " ".join(p.text for p in heard if p.start < last and p.end > first and p.text.strip())
+    closed = closed_phrases(cleaned, gain, gain_db, ins, flush=True)
+    touching = [p for p in closed if p.start < last and p.end > first]
+    texts = [(_written(p, ins).text, p.by_flush) for p in touching]
+    kept = [(text, by_flush) for text, by_flush in texts if text.strip()]
+    return LiveHearing(" ".join(text for text, _ in kept), sum(by_flush for _, by_flush in kept))
 
 
 # --- the mixtures ---------------------------------------------------------------------------
@@ -352,13 +426,44 @@ def _delay_ms(sitting: Sitting, reference: str, track: str) -> int | None:
     return None if delay is None else round(delay.samples * 1000 / RATE)
 
 
-def _engine_delay_ms(mixture: Mixture, reference: str, global_ms: int | None, headset: bool) -> int:
-    """The delay handed to the engine: the one estimated on this mixture's warm-up, else the
-    whole sitting's, else 0. A headset take has no echo: 0."""
+def delay_tolerance_ms(drift_ppm: float, sitting_s: float) -> float:
+    """How far a mixture's own delay may be from the whole sitting's one: a fixed margin plus
+    what the clock drift moves the delay over the sitting."""
+    return DELAY_TOLERANCE_MS + abs(drift_ppm) * 1e-6 * sitting_s * 1000
+
+
+def _engine_delay_ms(
+    mixture: Mixture, reference: str, global_ms: int | None, headset: bool, tolerance_ms: float
+) -> int:
+    """The delay handed to the engine: the one estimated on this mixture's warm-up if it is
+    strong (at least MIN_DELAY_STRENGTH) and within `tolerance_ms` of the whole sitting's one
+    (a few seconds of music can lock on the wrong beat), else the whole sitting's, else 0. A
+    headset take has no echo: 0."""
     if headset:
         return 0
-    own = mixture.delay_ms.get(reference)
-    return own if own is not None else (global_ms or 0)
+    own = mixture.delays.get(reference)
+    if own is not None and own.strength >= MIN_DELAY_STRENGTH:
+        own_ms = round(own.samples * 1000 / RATE)
+        if global_ms is None or abs(own_ms - global_ms) <= tolerance_ms:
+            return own_ms
+    return global_ms or 0
+
+
+def echo_only_delay_ms(
+    sitting: Sitting, reference: str, variant: Variant, global_ms: int | None
+) -> int:
+    """The delay for the echo alone: estimated on the first ECHO_DELAY_SOUND_S seconds from the
+    first sound on, not on the whole sitting (the clock drift moves it over the sitting). If
+    that estimate fails or is weak: the whole sitting's, else 0."""
+    sounds = [item.start_s for item in sitting.items if item.kind != "silence"]
+    begin = round(min(sounds, default=0.0) * RATE)
+    end = begin + round(ECHO_DELAY_SOUND_S * RATE)
+    delay = estimate_delay(
+        sitting.tracks[reference][begin:end], sitting.tracks[variant][begin:end], RATE
+    )
+    if delay is None or delay.strength < MIN_DELAY_STRENGTH:
+        return global_ms or 0
+    return round(delay.samples * 1000 / RATE)
 
 
 def _clean_mixture(
@@ -470,6 +575,7 @@ class _EngineRun:
     kept: dict[str, bool]
     numbers: dict[str, BaseNumbers]
     numbers_live: dict[str, BaseNumbers]
+    flushed: dict[str, int]  # per condition: phrases closed by `flush` in the live cut
 
 
 def _measure_engine(
@@ -478,6 +584,7 @@ def _measure_engine(
     reference: str,
     mixtures: Sequence[Mixture],
     global_delay_ms: int | None,
+    delay_tolerance: float,
     microphone_of: Mapping[str, str],
     gains_db: dict[tuple[str, str], float],
     ins: Instruments,
@@ -489,15 +596,20 @@ def _measure_engine(
     heard: dict[str, str] = {}
     heard_live: dict[str, str] = {}
     kept: dict[str, bool] = {}
+    flushed: dict[str, int] = {condition: 0 for condition in CONDITIONS}
     for index, mixture in enumerate(mixtures, 1):
         microphone = microphone_of[mixture.phrase.id]
         gain_db = gains_db[(microphone, variant)]
         gain = linear(gain_db)
-        delay_ms = _engine_delay_ms(mixture, reference, global_delay_ms, microphone == "headset")
+        delay_ms = _engine_delay_ms(
+            mixture, reference, global_delay_ms, microphone == "headset", delay_tolerance
+        )
         cleaned = _clean_mixture(mixture, engine, reference, delay_ms, ins)
         text = _hear_mixture(mixture, cleaned, gain, ins)
         heard[mixture.id] = text
-        heard_live[mixture.id] = live_text(cleaned, gain, gain_db, mixture.span, ins)
+        live = live_hearing(cleaned, gain, gain_db, mixture.span, ins)
+        heard_live[mixture.id] = live.text
+        flushed[mixture.condition] += live.flushed
         kept[mixture.id] = wake_fires(cleaned, gain, ins) and wake_kept(text, ins)
         if index % PROGRESS_EVERY == 0:
             progress(f"  {variant}/{engine}: {index}/{len(mixtures)} mescolanze")
@@ -507,6 +619,7 @@ def _measure_engine(
         kept,
         _scores(mixtures, heard, microphone_of, ins.matcher),
         _scores(mixtures, heard_live, microphone_of, ins.matcher),
+        flushed,
     )
 
 
@@ -550,7 +663,12 @@ def sitting_warnings(sitting: Sitting) -> list[str]:
                 "compensa, ma controlla il ritardo."
             )
     for key, delay in sorted(sitting.delays.items()):
-        if delay is not None and delay.strength < MIN_DELAY_STRENGTH:
+        if delay is None:
+            warnings.append(
+                f"ritardo «{key}» non stimato su tutta la seduta: dove serve si usa 0, o quello "
+                "della singola mescolanza."
+            )
+        elif delay.strength < MIN_DELAY_STRENGTH:
             warnings.append(
                 f"ritardo «{key}» con forza {delay.strength:.2f} (sotto {MIN_DELAY_STRENGTH}): "
                 "poco affidabile."
@@ -594,6 +712,13 @@ def measure(
     rows: list[Row] = []
     total_mixtures = 0
     delays = _delays(sitting)
+    onsets = voice_onset_stats(clean_phrases)
+    for key, stats in onsets.items():
+        progress(
+            f"Inizio della voce «{key}»: mediana {stats.median_ms:.0f} ms, "
+            f"{stats.zeros}/{stats.clips} clip danno 0"
+        )
+    sitting_s = len(sitting.tracks["played"]) / RATE
     gains = {f"{mic}:{variant}": db for (mic, variant), db in gains_db.items()}
 
     def snapshot(communications: EchoOnly | None, partial: bool) -> Measurement:
@@ -610,6 +735,7 @@ def measure(
             list(skipped),
             list(warnings),
             partial,
+            dict(onsets),
         )
 
     for variant in VARIANTS:
@@ -631,12 +757,14 @@ def measure(
                     "seduta: ogni mescolanza usa il suo, o 0 ms."
                 )
             progress(f"{variant} / {engine}: {len(mixtures)} mescolanze")
+            tolerance = delay_tolerance_ms(sitting.drifts.get(variant) or 0.0, sitting_s)
             run = _measure_engine(
                 variant,
                 engine,
                 reference,
                 mixtures,
                 delay_ms,
+                tolerance,
                 microphone_of,
                 gains_db,
                 ins,
@@ -651,7 +779,7 @@ def measure(
                 ins,
                 settings,
                 echo_level_dbfs,
-                delay_ms or 0,
+                echo_only_delay_ms(sitting, reference, variant, delay_ms),
             )
             wakes = _count_wakes(mixtures, run.kept)
             rows.append(
@@ -667,6 +795,7 @@ def measure(
                     run.heard,
                     run.numbers_live,
                     run.heard_live,
+                    run.flushed,
                 )
             )
             if checkpoint is not None:
@@ -740,8 +869,23 @@ def _per_hour(count: int, hours: float) -> str:
     return f"{count} ({count / hours:.1f})" if hours > 0 else f"{count} ({DASH})"
 
 
-def _db(value: float | None) -> str:
-    return DASH if value is None else f"{value:.1f}"
+def _db(value: Attenuation) -> str:
+    if value is None:
+        return DASH
+    return "sotto il rumore" if value == BELOW_NOISE else f"{value:.1f}"
+
+
+def _flush_lines(rows: Sequence[Row]) -> list[str]:
+    lines = [
+        "Frasi chiuse da `flush` nel taglio dal vivo, per condizione (la mescolanza finisce "
+        "prima che il rilevatore chiuda da solo: dove non sono 0 il taglio dal vivo è "
+        "ottimista):",
+        "",
+    ]
+    for row in rows:
+        counts = ", ".join(f"{c} {row.live_flushed.get(c, 0)}" for c in CONDITIONS)
+        lines.append(f"- {row.engine}: {counts}")
+    return lines
 
 
 def _row_cells(row: Row) -> list[str]:
@@ -889,6 +1033,7 @@ def render_markdown(result: Measurement) -> str:
         cuts = [cell for r in rows for cell in _cut_rows(r)]
         lines += ["", f"### Taglio esatto e taglio dal vivo ({variant})", ""]
         lines += _markdown_table(CUT_HEADER, cuts)
+        lines += ["", *_flush_lines(rows)]
     lines += ["", "## Ritardo", ""]
     for key, delay in sorted(result.delays.items()):
         lines.append(
@@ -939,6 +1084,12 @@ def incomplete_reasons(meta: Mapping[str, Any]) -> list[str]:
     planned = max((e["start_s"] + e["length"] / RATE for e in playlist), default=0.0)
     if played_s < planned - 1 / RATE:
         reasons.append(f"ha suonato {played_s:.1f} s su {planned:.1f} s di scaletta")
+    underflows = int(meta.get("output_underflows") or 0)
+    if underflows > 0:
+        reasons.append(
+            f"l'uscita è rimasta indietro {underflows} volte: `played.wav` non è quello "
+            "che è uscito davvero"
+        )
     output_started = meta.get("output_started_at")
     for name, info in meta.get("tracks", {}).items():
         if info.get("discontinuities", 0) > 0:
@@ -953,6 +1104,24 @@ def incomplete_reasons(meta: Mapping[str, Any]) -> list[str]:
                 f"(oltre lo {DURATION_TOLERANCE * 100:g}%)"
             )
     return reasons
+
+
+def communications_warnings(meta: Mapping[str, Any]) -> list[str]:
+    """The Windows line (the `communications` track) cancels the echo only of the output it
+    is tied to: if that is not the output of the sitting it measures nothing."""
+    if "communications_output" not in meta:  # a sitting from before the field existed
+        return []
+    output, communications = meta.get("output"), meta["communications_output"]
+    if communications is None:
+        return [
+            "uscita per le comunicazioni non letta: la riga di Windows può non misurare niente."
+        ]
+    if communications != output:
+        return [
+            f"l'uscita per le comunicazioni («{communications}») non è quella della seduta "
+            f"(«{output}»): la riga di Windows non misura niente."
+        ]
+    return []
 
 
 def build_instruments(settings: Settings) -> Instruments:
@@ -1010,6 +1179,7 @@ def main(argv: list[str] | None = None) -> None:
             + "\nCon --forza la misuro lo stesso, con i motivi in testa a risultati.md."
         )
     notes = [f"seduta incompleta (forzata): {reason}" for reason in problems]
+    notes += communications_warnings(meta)
     level = echo_level_for(settings, meta.get("microphone", ""), meta.get("output", ""))
     sitting = load_sitting(folder)
     phrases = load_clean_phrases(folder)

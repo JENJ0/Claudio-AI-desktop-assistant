@@ -6,6 +6,7 @@ no device is opened. The sittings are synthetic and live in memory.
 
 import json
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -22,8 +23,8 @@ sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 from echo_lab import measure
 from echo_lab.align import Delay
 from echo_lab.count import HeardPhrase, Phrase, phantoms
-from echo_lab.mix import CleanPhrase, Sitting
-from echo_lab.sitting import RATE, Item
+from echo_lab.mix import CleanPhrase, Mixture, Sitting
+from echo_lab.sitting import RATE, TAIL_S, Item
 
 import stt_bench
 
@@ -65,7 +66,8 @@ def test_phantom_counts_only_non_empty_texts() -> None:
     phrases = [heard(5.0, ""), heard(7.0, "   "), heard(7.5, "boh"), heard(8.0, "ciao")]
     numbers = phantoms(phrases, scaletta(), settings())["total"]
     assert numbers.raw == 2
-    assert numbers.hours == pytest.approx((3.0 + 0.2 + 3.0) / 3600)  # what is not silence
+    # Every sound and the pause after it (the rule of the kinds); the first silence is nobody's.
+    assert numbers.hours == pytest.approx(11.0 / 3600)
     assert phantoms([], scaletta(), settings())["total"].raw == 0  # no phrases: zeros, no division
 
 
@@ -131,10 +133,20 @@ def test_phantoms_are_counted_per_kind_each_with_its_own_hours() -> None:
     counted = phantoms(phrases, kinds_playlist(), settings())
     assert counted["reply_ducked"].raw == 2 and counted["reply_full"].raw == 0
     assert counted["beep"].raw == 1 and counted["music"].raw == 1 and counted["video"].raw == 0
-    assert counted["reply_full"].hours == pytest.approx(2.0 / 3600)
-    assert counted["reply_ducked"].hours == pytest.approx(2.0 / 3600)
+    assert counted["reply_full"].hours == pytest.approx(3.0 / 3600)  # 2 s and the pause after
+    assert counted["reply_ducked"].hours == pytest.approx(3.0 / 3600)
     assert counted["total"].raw == 4
-    assert counted["total"].hours == pytest.approx(6.2 / 3600)
+    assert counted["total"].hours == pytest.approx(9.0 / 3600)
+
+
+def test_the_hours_of_a_kind_include_the_pause_that_follows_its_sound() -> None:
+    # A beep is 0.2 s of sound and 0.8 s of pause: a phrase in that pause is counted for the
+    # beep, so the hours of the beep must be the whole second, not the 0.2 s.
+    counted = phantoms([heard(7.5, "dopo il bip")], kinds_playlist(), settings())
+    assert counted["beep"].raw == 1
+    assert counted["beep"].hours == pytest.approx(1.0 / 3600)
+    kinds = ("reply_full", "reply_ducked", "beep", "music", "video")
+    assert sum(counted[k].hours for k in kinds) == pytest.approx(counted["total"].hours)
 
 
 def test_a_reply_tail_belongs_to_the_reply() -> None:
@@ -175,13 +187,29 @@ def test_attenuation_takes_out_the_noise_of_the_first_30_seconds() -> None:
     assert measure.attenuation_db(mic, out, items, "reply") == pytest.approx(20.0, abs=0.7)
 
 
-def test_attenuation_is_none_when_nothing_is_left_after_the_noise() -> None:
+def reply_playlist() -> list[Item]:
+    return [item("silence", 0.0, 30.0), item("reply", 30.0, 1.0)]
+
+
+def test_attenuation_is_missing_when_the_microphone_is_at_the_noise_during_the_reply() -> None:
+    # The microphone sits at the room's noise also while the reply plays: nothing to compare.
+    # (Without the noise taken out this was a 24 dB ratio.)
     total = 31 * RATE
-    mic = np.zeros(total, dtype=np.float32)
-    mic[: 30 * RATE] = 0.1  # loud before anything plays, quiet during the reply
-    out = np.full(total, 0.01, dtype=np.float32)
-    items = [item("silence", 0.0, 30.0), item("reply", 30.0, 1.0)]
-    assert measure.attenuation_db(mic, out, items, "reply") is None
+    mic = np.full(total, 0.125, dtype=np.float32)
+    out = np.full(total, 0.0078125, dtype=np.float32)
+    assert measure.attenuation_db(mic, out, reply_playlist(), "reply") is None
+    assert measure.attenuation_db(mic, out, reply_playlist(), "music") is None  # no such item
+
+
+def test_attenuation_says_below_the_noise_when_the_echo_is_gone() -> None:
+    total = 31 * RATE
+    mic = np.full(total, 0.125, dtype=np.float32)
+    mic[30 * RATE :] = 0.5  # a clear echo before the canceller
+    out = np.full(total, 0.0078125, dtype=np.float32)  # the room's noise, also during the reply
+    assert measure.attenuation_db(mic, out, reply_playlist(), "reply") == measure.BELOW_NOISE
+    assert measure._db(measure.BELOW_NOISE) == "sotto il rumore"
+    assert measure._db(None) == measure.DASH
+    assert measure._db(12.34) == "12.3"
 
 
 def test_a_sitting_that_is_not_whole_gives_its_reasons() -> None:
@@ -204,14 +232,88 @@ def test_a_sitting_that_is_not_whole_gives_its_reasons() -> None:
     assert "campioni" in text
 
 
-def test_measure_refuses_a_partial_sitting_unless_forced(tmp_path, monkeypatch, capsys) -> None:
-    meta = {"stopped_because": "interrotta da Ctrl+C", "playlist": [], "tracks": {}}
+def whole_meta() -> dict:
+    return {
+        "stopped_because": None,
+        "played_s": 10.0,
+        "output_started_at": 100.0,
+        "output_underflows": 0,
+        "playlist": [{"start_s": 0.0, "length": 10 * RATE}],
+        "tracks": {
+            "default": {
+                "samples": 10 * RATE + TAIL_S * RATE,
+                "discontinuities": 0,
+                "started_at": 100.0,
+            },
+        },
+    }
+
+
+def test_the_capture_lead_counts_in_the_expected_samples() -> None:
+    # The capture opened 0.5 s before the output: it holds 0.5 s more than played + tail.
+    meta = whole_meta()
+    meta["tracks"]["default"]["started_at"] = 99.5
+    meta["tracks"]["default"]["samples"] = round((0.5 + 10 + TAIL_S) * RATE)
+    assert measure.incomplete_reasons(meta) == []
+    meta["tracks"]["default"]["samples"] = round((10 + TAIL_S) * RATE)  # the lead is missing
+    assert "campioni" in " ".join(measure.incomplete_reasons(meta))
+
+
+def test_an_output_that_fell_behind_makes_the_sitting_incomplete() -> None:
+    meta = whole_meta()
+    meta["output_underflows"] = 3
+    reasons = measure.incomplete_reasons(meta)
+    assert len(reasons) == 1 and "3" in reasons[0] and "indietro" in reasons[0]
+
+
+def test_a_communications_line_that_is_not_the_output_is_a_warning() -> None:
+    same = {"output": "Casse", "communications_output": "Casse"}
+    assert measure.communications_warnings(same) == []
+    assert measure.communications_warnings({"output": "Casse"}) == []  # an older sitting
+    other = measure.communications_warnings({"output": "Casse", "communications_output": "Cuffia"})
+    assert len(other) == 1 and "Casse" in other[0] and "Cuffia" in other[0]
+    unread = measure.communications_warnings({"output": "Casse", "communications_output": None})
+    assert len(unread) == 1 and "non letta" in unread[0]
+
+
+def refuse_and_force_setup(tmp_path: Path, monkeypatch) -> list:
+    meta = {
+        "stopped_because": "interrotta da Ctrl+C",
+        "playlist": [],
+        "tracks": {},
+        "output": "Casse",
+        "communications_output": "Cuffia",
+    }
     (tmp_path / "seduta.json").write_text(json.dumps(meta), encoding="utf-8")
     monkeypatch.setattr(measure, "running_processes", lambda: [])
+    return []
+
+
+def test_measure_refuses_a_partial_sitting_unless_forced(tmp_path, monkeypatch, capsys) -> None:
+    refuse_and_force_setup(tmp_path, monkeypatch)
     with pytest.raises(SystemExit) as stop:
         measure.main([str(tmp_path)])
     assert "incompleta" in str(stop.value) and "Ctrl+C" in str(stop.value)
     assert "--forza" in measure.parser().format_help()
+
+
+def test_forced_measure_goes_on_with_the_reasons_first(tmp_path, monkeypatch, capsys) -> None:
+    refuse_and_force_setup(tmp_path, monkeypatch)
+    calls: list[dict] = []
+    written: list[Path] = []
+    fake_sitting = types.SimpleNamespace(tracks={"played": np.zeros(RATE, dtype=np.float32)})
+    phrase = CleanPhrase(Phrase("p", "ciao", None), phrase_audio(1), "default", "webcam")
+    monkeypatch.setattr(measure, "load_sitting", lambda folder: fake_sitting)
+    monkeypatch.setattr(measure, "load_clean_phrases", lambda folder: [phrase])
+    monkeypatch.setattr(measure, "build_instruments", lambda settings: object())
+    monkeypatch.setattr(measure, "measure", lambda *a, **k: calls.append(k) or "result")
+    monkeypatch.setattr(measure, "write_results", lambda result, folder: written.append(folder))
+    measure.main([str(tmp_path), "--forza"])
+    assert len(calls) == 1
+    notes = " | ".join(calls[0]["notes"])
+    assert "Ctrl+C" in notes and "forzata" in notes  # the reasons of the incomplete sitting
+    assert "Cuffia" in notes  # and the warning on the Windows line
+    assert written == [tmp_path]
 
 
 def ramp_sitting(tmp_path: Path, loopback_scales: tuple[float, float]) -> Sitting:
@@ -244,6 +346,82 @@ def test_drift_and_a_weak_delay_are_warnings(tmp_path: Path) -> None:
     assert "played:default" in text and "0.10" in text
 
 
+def test_a_delay_that_could_not_be_estimated_is_a_warning(tmp_path: Path) -> None:
+    sitting = ramp_sitting(tmp_path, (1.0, 1.0))
+    sitting.delays["played:loopback"] = None
+    sitting.delays["loopback:default"] = None
+    text = " ".join(measure.sitting_warnings(sitting))
+    assert "played:loopback" in text and "loopback:default" in text
+    assert text.count("non stimato") == 2
+
+
+def sitting_phrases_at(sitting_level: float, test_set_level: float) -> list[CleanPhrase]:
+    def clean(identifier: str, amplitude: float) -> CleanPhrase:
+        audio = (amplitude * phrase_audio(1) / 0.2).astype(np.float32)
+        return CleanPhrase(Phrase(identifier, "Che ore sono?", None), audio, "default", "webcam")
+
+    return [
+        clean("v1-webcam-01", test_set_level),
+        clean("v2-webcam-01", test_set_level),
+        clean("seduta-default-01", sitting_level),
+    ]
+
+
+def test_measure_warns_when_the_sitting_phrases_are_far_in_level(
+    tmp_path, matcher, fake_vad, vad_settings
+) -> None:
+    def run(sitting_level: float) -> measure.Measurement:
+        return measure.measure(
+            make_sitting(tmp_path),
+            sitting_phrases_at(sitting_level, 0.2),
+            instruments(matcher, fake_vad, vad_settings, "apri chrome"),
+            settings(),
+            seed=1,
+            echo_level_dbfs=EXPECTED_ECHO_DBFS,
+            warmup_s=0.2,
+            progress=lambda text: None,
+        )
+
+    far = run(0.02)  # 20 dB under the test sets
+    assert any("dB rispetto a quelle dei test set" in w for w in far.warnings)
+    assert not any("dB rispetto a quelle dei test set" in w for w in run(0.2).warnings)
+
+
+def test_the_voice_onset_of_each_set_is_printed_and_saved(
+    tmp_path, matcher, fake_vad, vad_settings
+) -> None:
+    lead = np.zeros(10240, dtype=np.float32)  # 640 ms before the voice
+
+    def clean(identifier: str, audio: np.ndarray) -> CleanPhrase:
+        return CleanPhrase(Phrase(identifier, "ciao", None), audio, "default", "webcam")
+
+    voice = phrase_audio(1)
+    phrases = [
+        clean("v1-webcam-01", np.concatenate([lead, voice])),
+        clean("v1-webcam-02", voice),  # onset 0
+        clean("v1-webcam-03", np.concatenate([lead, voice])),
+        clean("seduta-default-01", voice),
+    ]
+    stats = measure.voice_onset_stats(phrases)
+    assert stats["v1-webcam"] == measure.OnsetStats(median_ms=640.0, zeros=1, clips=3)
+    assert stats["seduta-default"] == measure.OnsetStats(median_ms=0.0, zeros=1, clips=1)
+    messages: list[str] = []
+    result = measure.measure(
+        make_sitting(tmp_path),
+        phrases,
+        instruments(matcher, fake_vad, vad_settings, "apri chrome"),
+        settings(),
+        seed=1,
+        echo_level_dbfs=None,
+        warmup_s=0.2,
+        progress=messages.append,
+    )
+    assert result.voice_onsets == stats
+    assert any("v1-webcam" in m and "640" in m and "1/3" in m for m in messages)
+    data = json.loads(json.dumps(measure.asdict(result), default=str))
+    assert data["voice_onsets"]["v1-webcam"] == {"median_ms": 640.0, "zeros": 1, "clips": 3}
+
+
 def test_a_level_far_from_the_test_sets_is_a_warning() -> None:
     def clean(identifier: str, amplitude: float) -> CleanPhrase:
         audio = (amplitude * np.ones(RATE)).astype(np.float32)
@@ -266,8 +444,41 @@ def test_the_live_cut_hears_what_the_detector_closes(matcher, fake_vad, vad_sett
     signal[RATE : RATE + RATE // 2] = burst
     on_it = (RATE, RATE + RATE // 2)
     away = (round(2.2 * RATE), round(2.6 * RATE))
-    assert measure.live_text(signal, 1.0, 0.0, on_it, ins) == "apri chrome"
-    assert measure.live_text(signal, 1.0, 0.0, away, ins) == ""
+    assert measure.live_hearing(signal, 1.0, 0.0, on_it, ins) == ("apri chrome", 0)
+    assert measure.live_hearing(signal, 1.0, 0.0, away, ins) == ("", 0)
+
+
+def test_the_live_cut_closes_a_phrase_still_open_at_the_end_and_counts_it(
+    matcher, fake_vad, vad_settings
+) -> None:
+    # The burst runs to the last sample: the detector has no silence to close it with, only
+    # `flush` does. The count of such phrases is what says the live cut is optimistic there.
+    ins = instruments(matcher, fake_vad, vad_settings, "apri chrome")
+    rng = np.random.default_rng(4)
+    signal = np.zeros(2 * RATE, dtype=np.int16)
+    signal[RATE:] = (9000 * rng.standard_normal(RATE)).astype(np.int16)
+    hearing = measure.live_hearing(signal, 1.0, 0.0, (RATE, 2 * RATE), ins)
+    assert hearing.text == "apri chrome" and hearing.flushed == 1
+
+
+def test_the_live_cut_writes_only_the_phrases_that_touch_the_span(
+    matcher, fake_vad, vad_settings
+) -> None:
+    written: list[int] = []
+
+    def transcribe(audio: np.ndarray, variant: stt_bench.Variant) -> str:
+        written.append(len(audio))
+        return "apri chrome"
+
+    ins = instruments(matcher, fake_vad, vad_settings, "x")
+    ins.transcribe = transcribe
+    rng = np.random.default_rng(5)
+    signal = np.zeros(5 * RATE, dtype=np.int16)
+    for first in (RATE, 3 * RATE):  # two phrases, closed by the silence between and after
+        signal[first : first + RATE // 2] = (9000 * rng.standard_normal(RATE // 2)).astype(np.int16)
+    hearing = measure.live_hearing(signal, 1.0, 0.0, (RATE, RATE + RATE // 2), ins)
+    assert hearing.text == "apri chrome"
+    assert len(written) == 1  # the second phrase is closed but never sent to Whisper
 
 
 def test_every_pair_is_written_before_the_end(tmp_path, matcher, fake_vad, vad_settings) -> None:
@@ -422,7 +633,9 @@ def test_report_has_a_row_per_engine_and_variant(tmp_path, matcher, fake_vad, va
         for engine in ("none", "aec3_loopback", "aec3_played", "webrtc_loopback"):
             assert main_table.count(f"| {engine} |") == 1
     assert "## Variante default" in report and "## Variante raw" in report
-    assert "communications" in report  # Windows' own cancellation, in the default table
+    default_table = report.split("## Variante default")[1].split("### Quarto numero")[0]
+    assert "| differenza di livello default→communications (Windows) |" in default_table
+    assert "communications" not in report.split("## Variante raw")[1].split("### Quarto")[0]
     assert "Ritardo" in report and "Deriva" in report
 
 
@@ -435,9 +648,8 @@ def test_engine_that_cancels_the_echo_leaves_no_phantom(
         rows[("default", "none")].phantoms["total"].raw >= 1
     )  # the burst alone is heard as a phrase
     assert rows[("default", "aec3_loopback")].phantoms["total"].raw == 0
-    assert rows[("default", "aec3_loopback")].attenuation_db["reply"] is None or (
-        rows[("default", "aec3_loopback")].attenuation_db["reply"] > 20
-    )
+    reply = rows[("default", "aec3_loopback")].attenuation_db["reply"]
+    assert reply == measure.BELOW_NOISE or (isinstance(reply, float) and reply > 20)
     # Over the quiet room alone the headset phrase is scored too.
     headset = rows[("default", "none")].numbers["headset:alone"]
     assert headset.commands + headset.claude_total == 1
@@ -480,6 +692,135 @@ def test_no_pair_is_said_in_the_report(tmp_path, matcher, fake_vad, vad_settings
         progress=lambda text: None,
     )
     assert "senza coppia" in measure.render_markdown(result).lower()
+
+
+def bare_mixture(delays: dict[str, Delay | None]) -> Mixture:
+    silence = np.zeros(10, dtype=np.float32)
+    return Mixture(
+        "default:music:p", Phrase("p", "x", None), "music", "default", silence,
+        {"loopback": silence, "played": silence}, (0, 10), None, delays,
+    )  # fmt: skip
+
+
+def test_a_mixture_delay_is_used_only_if_strong_and_near_the_global_one() -> None:
+    pick = measure._engine_delay_ms
+    strong = bare_mixture({"loopback": Delay(640, 0.9)})  # 40 ms
+    assert pick(strong, "loopback", None, False, 20.0) == 40  # nothing to compare with
+    assert pick(strong, "loopback", 30, False, 20.0) == 40  # 10 ms apart
+    assert pick(strong, "loopback", 10, False, 20.0) == 10  # 30 ms apart: the global one
+    assert pick(strong, "loopback", 10, False, 70.0) == 40  # a drift allows more
+    weak = bare_mixture({"loopback": Delay(640, 0.1)})
+    assert pick(weak, "loopback", 30, False, 20.0) == 30  # strength under 0.2: the global one
+    assert pick(weak, "loopback", None, False, 20.0) == 0
+    assert pick(bare_mixture({"loopback": None}), "loopback", 30, False, 20.0) == 30
+    assert pick(strong, "loopback", 30, True, 20.0) == 0  # a headset take has no echo
+
+
+def test_the_delay_tolerance_grows_with_the_drift_over_the_sitting() -> None:
+    assert measure.delay_tolerance_ms(0.0, 1000.0) == pytest.approx(20.0)
+    assert measure.delay_tolerance_ms(-50.0, 1000.0) == pytest.approx(70.0)  # 50 ppm · 1000 s
+
+
+def test_measure_hands_each_mixture_its_own_delay(
+    tmp_path, matcher, fake_vad, vad_settings, monkeypatch
+) -> None:
+    seen: list[tuple[str, int]] = []
+
+    def recording(name: str, delay_ms: int):
+        seen.append((name, delay_ms))
+        return fake_canceller(name, delay_ms)
+
+    real_build = measure.build_mixtures
+
+    def build(*args, **kwargs):
+        mixtures, skipped = real_build(*args, **kwargs)
+        for mixture in mixtures:
+            mixture.delays = {"loopback": Delay(320, 0.9), "played": Delay(320, 0.9)}  # 20 ms
+        return mixtures, skipped
+
+    monkeypatch.setattr(measure, "build_mixtures", build)
+    ins = instruments(matcher, fake_vad, vad_settings, "apri chrome")
+    ins.make_canceller = recording
+    measure.measure(
+        make_sitting(tmp_path),
+        clean_phrases(),
+        ins,
+        settings(),
+        seed=1,
+        echo_level_dbfs=EXPECTED_ECHO_DBFS,
+        warmup_s=0.2,
+        progress=lambda text: None,
+    )
+    assert 20 in {delay for name, delay in seen if name == "aec3_loopback"}
+
+
+def long_sitting(tmp_path: Path) -> Sitting:
+    """Silence 5 s, music 85 s. The microphone is 160 samples (10 ms) behind in the first 65 s
+    and 480 (30 ms) behind after, so only the early part tells 10 ms."""
+    rng = np.random.default_rng(9)
+    total = 90 * RATE
+    played = (0.1 * rng.standard_normal(total)).astype(np.float32)
+    played[: 5 * RATE] = 0
+    mic = np.zeros_like(played)
+    cut = 65 * RATE
+    mic[160:cut] = played[: cut - 160]
+    mic[cut + 480 :] = played[cut : total - 480]
+    items = [item("silence", 0.0, 5.0), item("music", 5.0, 85.0)]
+    tracks = {"played": played, "loopback": played, "default": mic}
+    return Sitting(tmp_path, tracks, items, 0.3, {"played:default": Delay(800, 0.9)})
+
+
+def test_the_echo_alone_uses_the_delay_of_the_first_60_seconds_with_sound(tmp_path: Path) -> None:
+    sitting = long_sitting(tmp_path)  # the whole-sitting delay (800 samples) is wrong on purpose
+    assert measure.echo_only_delay_ms(sitting, "played", "default", 50) == 10
+    sitting.tracks["default"] = np.zeros_like(sitting.tracks["played"])  # no echo found
+    assert measure.echo_only_delay_ms(sitting, "played", "default", 50) == 50  # the global one
+
+
+def test_measure_hands_the_echo_alone_the_early_delay(
+    tmp_path, matcher, fake_vad, vad_settings, monkeypatch
+) -> None:
+    handed: list[int] = []
+    real = measure._echo_only_through
+
+    def spy(*args, **kwargs):
+        handed.append(args[-1])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(measure, "_echo_only_through", spy)
+    sitting = long_sitting(tmp_path)
+    sitting.tracks["raw"] = sitting.tracks["default"]
+    measure.measure(
+        sitting,
+        [CleanPhrase(Phrase("s", "x", None), phrase_audio(1), "default", "webcam")],
+        instruments(matcher, fake_vad, vad_settings, "apri chrome"),
+        settings(),
+        seed=1,
+        echo_level_dbfs=None,
+        warmup_s=0.2,
+        progress=lambda text: None,
+    )
+    assert handed and set(handed) == {10}  # not the 50 ms of the whole sitting
+
+
+def test_the_phrases_closed_by_flush_are_counted_per_condition(
+    tmp_path, matcher, fake_vad, vad_settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        measure, "live_hearing", lambda *args, **kwargs: measure.LiveHearing("apri chrome", 1)
+    )
+    result = run_measure(tmp_path, matcher, fake_vad, vad_settings)
+    row = next(r for r in result.rows if r.variant == "default" and r.engine == "none")
+    wanted = {c: sum(f":{c}:" in key for key in row.heard) for c in measure.CONDITIONS}
+    assert row.live_flushed == wanted and sum(wanted.values()) > 0
+    measure.write_results(result, tmp_path)
+    data = json.loads((tmp_path / "risultati.json").read_text(encoding="utf-8"))
+    first = data["rows"][0]
+    assert first["live_flushed"] == {
+        c: sum(f":{c}:" in key for key in first["heard"]) for c in wanted
+    }
+    report = (tmp_path / "risultati.md").read_text(encoding="utf-8")
+    assert "chiuse da `flush`" in report and "ottimista" in report
 
 
 def test_help_loads_nothing(capsys: pytest.CaptureFixture[str]) -> None:

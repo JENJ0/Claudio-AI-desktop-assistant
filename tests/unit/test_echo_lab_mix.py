@@ -236,8 +236,11 @@ def test_each_mixture_estimates_its_own_delay(tmp_path: Path) -> None:
     )
     mixtures, _ = build_mixtures(sitting, [clean()], seed=1, warmup_s=1.0)
     music = by_condition(mixtures, "music")[0]
-    assert music.delay_ms == {"loopback": 31, "played": 31}  # 500 samples = 31.25 ms
-    assert by_condition(mixtures, "alone")[0].delay_ms == {"loopback": None, "played": None}
+    for name in ("loopback", "played"):
+        found = music.delays[name]
+        assert found is not None and found.samples == 500
+        assert found.strength > 0.2  # the strength goes along: the measurement judges with it
+    assert by_condition(mixtures, "alone")[0].delays == {"loopback": None, "played": None}
 
 
 def test_json_file_names_must_be_plain(tmp_path: Path) -> None:
@@ -247,6 +250,16 @@ def test_json_file_names_must_be_plain(tmp_path: Path) -> None:
     (tmp_path / "seduta.json").write_text(json.dumps(meta), encoding="utf-8")
     with pytest.raises(ValueError, match="nome di file"):
         load_sitting(tmp_path)
+
+
+def test_a_non_plain_file_name_in_frasi_json_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "frasi.json").write_text(
+        json.dumps([{"number": 1, "text": "ciao", "file": "../01.wav"}]), encoding="utf-8"
+    )
+    write_wav(tmp_path / "01.wav", phrase_audio(0.2))  # what `frasi/default/../01.wav` reaches
+    write_wav(tmp_path / "frasi" / "default" / "01.wav", phrase_audio(0.2))
+    with pytest.raises(ValueError, match="nome di file"):
+        load_clean_phrases(tmp_path, tmp_path / "no-data")
 
 
 def test_mix_never_runs_past_the_echo(tmp_path: Path) -> None:

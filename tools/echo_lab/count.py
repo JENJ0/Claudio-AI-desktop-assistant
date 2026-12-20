@@ -93,7 +93,7 @@ class Phantoms:
     after_defenses: int  # the same, the ones today's defenses do not drop
     wakes: int  # wake words kept by the second hearing
     wakes_after_defenses: int  # the same, the ones that do not fall while Claudio is deaf
-    hours: float  # hours of the PC's audio of this kind (what is not silence)
+    hours: float  # hours of this kind: its sound and the pause that follows it
 
 
 # The kinds of PC audio the fourth number is counted for, each with its own hours.
@@ -189,6 +189,20 @@ def _kind_at(items: Sequence[Item], sample: int) -> str | None:
     return None if last is None else _label(last)
 
 
+def _hours_per_kind(items: Sequence[Item]) -> dict[str, float]:
+    """The hours of each kind by the rule of `_kind_at`: a sound and the pause that follows it
+    (a phrase heard in that pause is counted for the kind, so its time must be too). The silence
+    before the first sound belongs to no kind."""
+    hours = {kind: 0.0 for kind in PHANTOM_KINDS}
+    current: str | None = None
+    for item in items:
+        if item.kind != "silence":
+            current = _label(item)
+        if current is not None:
+            hours[current] += len(item.samples) / RATE / 3600
+    return hours
+
+
 def _count(
     heard: Sequence[HeardPhrase],
     kept: Sequence[HeardPhrase],
@@ -216,10 +230,7 @@ def phantoms(
     heard = [p for p in phrases if p.text.strip()]
     kept = [p for p in heard if _passes_defenses(p, items, settings, echo_level_dbfs)]
     deaf = [w for w in wakes if _own_sound_at(items, w, tail_ms)]
-    hours = {kind: 0.0 for kind in PHANTOM_KINDS}
-    for item in items:
-        if item.kind != "silence":
-            hours[_label(item)] += len(item.samples) / RATE / 3600
+    hours = _hours_per_kind(items)
     counted = {TOTAL: _count(heard, kept, wakes, deaf, sum(hours.values()))}
     for kind in PHANTOM_KINDS:
         counted[kind] = _count(
