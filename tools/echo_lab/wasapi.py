@@ -242,7 +242,7 @@ def _category_and_options(mode: StreamMode) -> tuple[int, int]:
     return CATEGORY_OTHER, NO_OPTIONS  # default, and loopback on an output
 
 
-def _active_endpoints(enumerator: Any, flow: int) -> dict[str, str]:
+def active_endpoints(enumerator: Any, flow: int) -> dict[str, str]:
     """{ID: Windows name} of the active endpoints of one direction (see
     effects_windows._microphones, which does the same for microphones only)."""
     collection = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)
@@ -257,11 +257,24 @@ def _active_endpoints(enumerator: Any, flow: int) -> dict[str, str]:
     return found
 
 
+def output_names() -> list[str]:
+    """Windows names of the active outputs. Raises OSError with the reason, like Capture."""
+    ours = _co_initialize()
+    try:
+        return list(active_endpoints(AudioUtilities.GetDeviceEnumerator(), E_RENDER).values())
+    except Exception as exc:
+        failure = _reason(exc)
+    finally:
+        if ours:
+            comtypes.CoUninitialize()
+    raise OSError(failure)
+
+
 def _find_device(enumerator: Any, endpoint_name: str, mode: StreamMode) -> Any:
     flow = E_RENDER if mode == "loopback" else E_CAPTURE
     if endpoint_name == "":
         return enumerator.GetDefaultAudioEndpoint(flow, E_CONSOLE)
-    endpoints = _active_endpoints(enumerator, flow)
+    endpoints = active_endpoints(enumerator, flow)
     return enumerator.GetDevice(find_endpoint(endpoint_name, endpoints))
 
 

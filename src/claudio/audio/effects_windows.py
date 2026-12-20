@@ -23,8 +23,11 @@ SHARED_MODE, NO_FLAGS, BUFFER_HNS = 0, 0, 200_000  # 20 ms
 # The effects depend on the stream's category and options: Claudio's own (sounddevice's
 # WasapiSettings, devices.stream_settings) opens with category Other and no options.
 CATEGORY_OTHER, NO_OPTIONS = 0, 0
+CATEGORY_COMMUNICATIONS, RAW_OPTION = 3, 1  # AUDIO_STREAM_CATEGORY, AUDCLNT_STREAMOPTIONS_RAW
 EFFECT_ON = 1  # AUDIO_EFFECT_STATE_ON
 FRIENDLY_NAME = PROPERTYKEY(GUID("{A45C254E-DF1C-4EFD-8020-67D146A850E0}"), 14)
+# PKEY_Devices_AudioDevice_RawProcessingSupported: does the device accept the RAW option?
+RAW_PROCESSING_SUPPORTED = PROPERTYKEY(GUID("{8943B373-388C-4395-B557-BC6DBAFFAFDB}"), 2)
 
 # A prototype of our own: setting argtypes on windll.ole32's would change it for everyone.
 _co_task_mem_free = ctypes.WINFUNCTYPE(None, c_void_p)(("CoTaskMemFree", ctypes.windll.ole32))
@@ -135,6 +138,54 @@ def _reason(exc: Exception) -> str:
 
 
 def _read(name: str) -> Reading:
+    return read_mode(name, CATEGORY_OTHER, NO_OPTIONS)
+
+
+def read_mode(name: str, category: int, options: int) -> Reading:
+    """The effects of a stream opened with this category and these options (`_read` is the
+    one Claudio opens: Other, none). Raises OSError with the reason, like `read`."""
+    ours = _co_initialize()
+    try:
+        return _read_in_com(name, category, options)
+    except Exception as exc:
+        failure = _reason(exc)
+    finally:
+        if ours:
+            comtypes.CoUninitialize()
+    raise OSError(failure)
+
+
+def raw_support() -> list[tuple[str, bool | None]]:
+    """(Windows name, does it accept RAW?) of every active microphone; None when the device
+    does not say. Raises OSError with the reason, like `read`."""
+    ours = _co_initialize()
+    try:
+        enumerator = AudioUtilities.GetDeviceEnumerator()
+        return [
+            (name, _raw_property(enumerator.GetDevice(endpoint_id)))
+            for endpoint_id, name in _microphones(enumerator).items()
+        ]
+    except Exception as exc:
+        failure = _reason(exc)
+    finally:
+        if ours:
+            comtypes.CoUninitialize()
+    raise OSError(failure)
+
+
+def _raw_property(device: Any) -> bool | None:
+    try:
+        value = device.OpenPropertyStore(STGM_READ).GetValue(RAW_PROCESSING_SUPPORTED)
+    except Exception:  # one device that will not say must not stop the others
+        return None
+    try:
+        answer = value.GetValue()
+    finally:
+        value.clear()
+    return answer if isinstance(answer, bool) else None  # pycaw returns text for an empty value
+
+
+def _read_in_com(name: str, category: int, options: int) -> Reading:
     enumerator = AudioUtilities.GetDeviceEnumerator()
     endpoints = _microphones(enumerator)
     endpoint = find_endpoint(name, endpoints)
@@ -143,9 +194,7 @@ def _read(name: str) -> Reading:
         .Activate(IAudioClient2._iid_, comtypes.CLSCTX_ALL, None)
         .QueryInterface(IAudioClient2)
     )
-    properties = AudioClientProperties(
-        ctypes.sizeof(AudioClientProperties), 0, CATEGORY_OTHER, NO_OPTIONS
-    )
+    properties = AudioClientProperties(ctypes.sizeof(AudioClientProperties), 0, category, options)
     client.SetClientProperties(byref(properties))  # before Initialize, as PortAudio does
     mix_format = client.GetMixFormat()
     try:
