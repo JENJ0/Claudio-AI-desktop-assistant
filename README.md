@@ -379,8 +379,9 @@ in `data/microphone_effects.json`: once the effects are off, Windows turning the
 again. An effect Windows does not let anyone switch off on its own (the C270 webcam's noise
 suppression) goes away with "Ottimizzazione audio: No" in the microphone's Windows settings
 (Settings, System, Sound): seen on the headset. With `[echo] cancel` on, the C270 opens in RAW
-mode instead and its effects do not reach CLAUDIO (20/12: a noise floor of -41 dBFS in RAW,
--97 with the effects), though the check above still reads them in Windows' settings.
+mode instead and its effects do not reach CLAUDIO (20/12, in silence: -41 dBFS in RAW, nearly
+all of it the converter's DC offset, which AEC3 removes, against -97 with the effects), though
+the check above still reads them in Windows' settings.
 
 Echo cancellation (`[echo]`): with `cancel = true` CLAUDIO takes out of the microphone what the
 PC plays, with WebRTC's AEC3 (through `livekit`). The reference is the loopback of the output
