@@ -423,3 +423,34 @@ def _numbers_dict_for_tests(n):  # type: ignore[no-untyped-def]
     from echo_lab.tape_score import _numbers_dict
 
     return _numbers_dict(n)
+
+
+def test_longest_is_the_value_that_held_for_most_samples() -> None:
+    from echo_lab.tape_score import longest
+
+    assert longest(4.8, [[100, 0.0]], 1000) == 0.0  # 100 samples at 4.8, 900 at 0.0
+    assert longest(4.8, [[900, 0.0]], 1000) == 4.8
+    assert longest("a", [], 10) == "a"
+
+
+def test_the_tape_scores_with_the_gain_that_held_longest(tmp_path) -> None:
+    import json
+
+    import soundfile as sf
+    from echo_lab.tape_score import load_tape
+
+    sf.write(tmp_path / "nastro.wav", np.zeros((16000, 2), dtype=np.int16), 16000)
+    meta = {**GOOD_META, "sample_rate": 16000, "gain_db": 4.8, "gain_changes": [[1280, 0.0]]}
+    meta["speaking"] = []
+    (tmp_path / "nastro.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert load_tape(tmp_path).gain_db == 0.0
+
+
+def test_the_raw_check_uses_the_microphone_open_longest() -> None:
+    meta = {
+        **GOOD_META,
+        "microphone": "Microfono (2- Wireless Stereo Headset) (Windows WASAPI)",
+        "microphone_changes": [[0, GOOD_META["microphone"]]],
+    }
+    text = " ".join(header_warnings(_tape(**meta)))
+    assert "è cambiato" in text and "non è tra quelli in modo RAW" not in text

@@ -170,6 +170,8 @@ class LoopbackReference:
         if self._failing:
             self._failing = False
             log.info("Audio del PC per la cancellazione dell'eco di nuovo su %r", name)
+        else:
+            log.info("Audio del PC per la cancellazione dell'eco: loopback su %r", name)
 
     def _feed(self, data: np.ndarray, now: float) -> None:
         """Adds what the loopback gave, preceded by zeros for the dead time: the time since the

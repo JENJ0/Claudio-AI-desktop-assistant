@@ -1,5 +1,6 @@
 """Tests for the live loopback reference: fake capture and clock, no device, no sleeping."""
 
+import logging
 from collections.abc import Callable
 
 import numpy as np
@@ -367,3 +368,10 @@ def test_the_live_capture_adds_no_zeros_of_its_own(monkeypatch: pytest.MonkeyPat
     ref = LoopbackReference(endpoint=lambda: "Speakers", keep_s=1.5, clock=FakeClock())
     ref.step()
     assert calls == [("Speakers", "loopback", 0)]
+
+
+def test_the_first_open_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    rig = Rig()
+    with caplog.at_level(logging.INFO):
+        rig.ref.step()
+    assert any("loopback su" in r.getMessage() for r in caplog.records)

@@ -92,6 +92,16 @@ class TapeNumbers:
 # --- reading the tape and the list ----------------------------------------------------------
 
 
+def longest(first: Any, changes: Sequence[Sequence[Any]], total: int) -> Any:
+    """The value that held for the most samples: `first` from sample 0, then each
+    `[sample, value]` of `changes` until the next one or `total`."""
+    starts = [(0, first), *((int(at), value) for at, value in changes)]
+    spans: dict[Any, int] = {}
+    for (start, value), (end, _) in zip(starts, [*starts[1:], (total, None)], strict=True):
+        spans[value] = spans.get(value, 0) + max(end - start, 0)
+    return max(spans, key=lambda value: spans[value])
+
+
 def load_tape(folder: Path) -> Tape:
     wav, meta_file = folder / TAPE_WAV, folder / TAPE_JSON
     if not wav.is_file() or not meta_file.is_file():
@@ -109,7 +119,8 @@ def load_tape(folder: Path) -> Tape:
         audio[:, 0].copy(),
         audio[:, 1].copy(),
         int(rate),
-        float(meta["gain_db"]),
+        # The gain that held longest: the first block may be on Windows' muted headset.
+        float(longest(float(meta["gain_db"]), meta.get("gain_changes", []), len(audio))),
         [(int(a), int(b)) for a, b in meta["speaking"]],
         meta,
     )
@@ -358,9 +369,16 @@ def header_warnings(tape: Tape) -> list[str]:
     if not meta["cancel"]:
         warnings.append("La cancellazione era spenta (cancel falso): Claudio sentiva il microfono.")
     raw = meta.get("raw_microphones", [])
-    if not any(name and name.lower() in meta.get("microphone", "").lower() for name in raw):
+    changes = meta.get("microphone_changes", [])
+    microphone = str(longest(meta.get("microphone", ""), changes, len(tape.mic)))
+    if changes:
         warnings.append(
-            f"Il microfono aperto («{meta.get('microphone', '')}») non è tra quelli in modo RAW "
+            f"Il microfono è cambiato durante il nastro: conta «{microphone}», aperto più a lungo, "
+            f"con il suo guadagno ({tape.gain_db:+.1f} dB)."
+        )
+    if not any(name and name.lower() in microphone.lower() for name in raw):
+        warnings.append(
+            f"Il microfono aperto («{microphone}») non è tra quelli in modo RAW "
             f"({', '.join(raw) or 'nessuno'}): Claudio non l'ha aperto come lo si assume."
         )
     drift = [abs(db - tape.gain_db) for _, db in meta.get("gain_changes", [])]

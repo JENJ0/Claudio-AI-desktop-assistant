@@ -81,6 +81,9 @@ class TapeRecorder:
         self._microphone = ""
         self._output = ""
         self._gain_changes: list[list[float]] = []  # [sample, dB] at every move of the gain
+        # [sample, description] at every other microphone: Claudio may move off Windows' one
+        # (a muted headset) seconds after the start, with that microphone's own gain.
+        self._microphone_changes: list[list[object]] = []
         self._gaps: list[list[float]] = []  # [sample, seconds] of time missing from the WAV
         self._last_write: float | None = None
         self._failed_states: set[str] = set()
@@ -119,6 +122,7 @@ class TapeRecorder:
                 return
             else:
                 self._note_gain()
+                self._note_microphone()
             off = self._read_flag("spento", self._off, default=True)  # unsure: do not record
             block = np.zeros((len(mic), 2), dtype=np.int16)
             if not off:
@@ -152,6 +156,15 @@ class TapeRecorder:
         if self._last_write is not None and now - self._last_write > GAP_FACTOR * block_s:
             self._gaps.append([self._position, now - self._last_write - block_s])
         self._last_write = now
+
+    def _note_microphone(self) -> None:
+        try:
+            name = str(self._read_microphone())
+        except Exception:
+            return  # the first read already told
+        last = self._microphone_changes[-1][1] if self._microphone_changes else self._microphone
+        if name and name != last:
+            self._microphone_changes.append([self._position, name])
 
     def _note_gain(self) -> None:
         try:
@@ -234,6 +247,7 @@ class TapeRecorder:
                 "sample_rate": self._sample_rate,
                 **self._settings,
                 "microphone": self._microphone,
+                "microphone_changes": [list(c) for c in self._microphone_changes],
                 "output": self._output,
                 "gain_db": self._gain,
                 "gain_changes": [list(c) for c in self._gain_changes],

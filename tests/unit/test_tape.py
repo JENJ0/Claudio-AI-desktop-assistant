@@ -249,3 +249,16 @@ def test_a_crash_leaves_usable_files(tmp_path: Path) -> None:
     tape.close()
     _, final = read_back(tmp_path)
     assert final["stopped_because"] == "closed"
+
+
+def test_a_microphone_change_is_written_down(tmp_path: Path) -> None:
+    """On 20/12 the tape began on Windows' muted headset and Claudio moved to the C270 after 7 s:
+    the sidecar must say so, or the scorer takes the wrong microphone and gain."""
+    names = iter(["Cuffie (Windows WASAPI)", "Cuffie (Windows WASAPI)", "C270 (Windows WASAPI)"])
+    tape = TapeRecorder(tmp_path, RATE, Flag(), Flag(), microphone=lambda: next(names))
+    for _ in range(3):
+        tape.write(loud(), loud())
+    tape.close()
+    _, side = read_back(tmp_path)
+    assert side["microphone"] == "Cuffie (Windows WASAPI)"
+    assert side["microphone_changes"] == [[2 * BLOCK, "C270 (Windows WASAPI)"]]
