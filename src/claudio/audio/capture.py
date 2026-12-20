@@ -22,6 +22,7 @@ from claudio.audio.devices import (
     stream_settings,
     wants_raw,
 )
+from claudio.audio.echo_cancel import EchoCanceller
 from claudio.audio.level import soft_limit
 from claudio.audio.switching import MicrophoneChooser, Switch
 from claudio.audio.watch import MicrophoneWatch
@@ -58,12 +59,16 @@ class AudioCapture:
         gain_db: float = 0.0,
         windows_default: Callable[[], str | None] | None = None,
         raw_names: Sequence[str] = (),
+        canceller: EchoCanceller | None = None,
     ) -> None:
         self.sample_rate = sample_rate
         self.block_size = block_size
         self.device = device
         self.queue_size = queue_size
         self.raw_names = raw_names  # microphones opened in RAW mode (decided at every open)
+        # Takes the PC's audio out of every frame, before the gain; None: frames pass untouched.
+        self.canceller = canceller
+        self._last_microphone: str | None = None  # the key of the microphone opened before
         self.gain = 1.0
         self.set_gain_db(gain_db)
         self.overflows = 0
@@ -118,7 +123,9 @@ class AudioCapture:
                 log.debug("Stato audio in ingresso: %s", status)
             frame = indata[:, 0]
             if self.watch is not None:
-                self.watch.record_in_use(frame)
+                self.watch.record_in_use(frame)  # the microphone itself, before the cancellation
+            if self.canceller is not None:
+                frame = self.canceller.process(frame)  # never raises: a fault passes the block
             frame = apply_gain(frame, self.gain)
             loop.call_soon_threadsafe(put, frame)
 
@@ -144,6 +151,13 @@ class AudioCapture:
             f", guadagno +{20 * np.log10(self.gain):.0f} dB" if self.gain > 1 else "",
         )
         return description
+
+    def _reset_canceller_on_change(self, description: str) -> None:
+        """A different microphone than the one opened before: AEC3 starts from zero."""
+        key = microphone_key(description)
+        if self.canceller is not None and self._last_microphone not in (None, key):
+            self.canceller.reset()
+        self._last_microphone = key
 
     def _opened(self, told: str | None) -> None:
         """After every open: a switch waiting named the old streams; `told`, the microphone a
@@ -215,6 +229,7 @@ class AudioCapture:
                     ),
                 ):
                     description = self._announce(index)
+                    self._reset_canceller_on_change(description)
                     if raw and extra is not None:  # RAW exists only under WASAPI
                         log.info("Microfono in modo RAW, senza gli effetti di Windows")
                     if self.watch is not None:

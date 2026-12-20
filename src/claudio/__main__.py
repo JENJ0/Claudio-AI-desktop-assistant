@@ -28,7 +28,9 @@ from claudio.session_log import drop_old_lines
 
 if TYPE_CHECKING:
     from claudio.app import Assistant, BargeIn
+    from claudio.audio.echo_cancel import EchoCanceller
     from claudio.audio.level import AutoGain
+    from claudio.audio.loopback import LoopbackReference
     from claudio.audio.recorder import UtteranceRecorder
     from claudio.audio.vad import SileroVad
     from claudio.brain.claude import ClaudeBrain
@@ -870,6 +872,56 @@ def build_assistant(
     )
 
 
+ECHO_STATS_EVERY_S = 600.0  # the line with the canceller's CPU time, in the main thread
+
+
+def build_echo(
+    settings: Settings, output_name: Callable[[], str]
+) -> tuple[LoopbackReference | None, EchoCanceller | None]:
+    """The loopback reference (started) and the echo canceller; (None, None) with the
+    cancellation off. `output_name` gives the output Claudio speaks on, empty until the player
+    has opened one: the loopback follows it by its exact Windows name."""
+    if not settings.echo.cancel:
+        return None, None
+    from claudio.audio import loopback
+    from claudio.audio.devices import device_name
+    from claudio.audio.echo_cancel import EchoCanceller
+
+    def endpoint() -> str | None:
+        described = output_name()  # read once: the player may open an output in between
+        return device_name(described) if described else None
+
+    reference = loopback.LoopbackReference(
+        endpoint=endpoint,
+        sample_rate=settings.audio.sample_rate,
+    )
+    reference.start()
+    canceller = EchoCanceller(
+        reference.latest,
+        settings.audio.sample_rate,
+        settings.audio.block_size,
+        settings.echo.reference_delay_ms,
+    )
+    return reference, canceller
+
+
+def log_echo_stats(canceller: EchoCanceller | None) -> None:
+    """One line with the canceller's CPU time per 80 ms block; nothing before any block."""
+    stats = canceller.stats() if canceller is not None else None
+    if stats is not None:
+        log.info(
+            "Cancellazione dell'eco: CPU mediana %.2f ms, p95 %.2f ms ogni 80 ms",
+            stats.median_ms,
+            stats.p95_ms,
+        )
+
+
+async def echo_stats_every(canceller: EchoCanceller, seconds: float = ECHO_STATS_EVERY_S) -> None:
+    while True:
+        await asyncio.sleep(seconds)
+        log_echo_stats(canceller)
+
+
 async def run_assistant(
     settings: Settings, session: Path, chat_window: ChatLauncher | None = None
 ) -> None:
@@ -943,12 +995,14 @@ async def run_assistant(
         transcriber.device.upper(),
     )
     resolve_device(settings.audio.input_device, "input")  # fail fast on a wrong name
+    reference, canceller = build_echo(settings, lambda: speaker.player.output_name)
     capture = AudioCapture(
         settings.audio.sample_rate,
         settings.audio.block_size,
         settings.audio.input_device,
         gain_db=settings.audio.input_gain_db,
         raw_names=settings.echo.raw_microphones if settings.echo.cancel else (),
+        canceller=canceller,
     )
     level = (
         AutoGain(
@@ -1046,6 +1100,7 @@ async def run_assistant(
     capture.on_switch = switch_notice(
         announce_after(ready, assistant), system, settings.audio.microphone_names
     )
+    stats_task = asyncio.create_task(echo_stats_every(canceller)) if canceller is not None else None
     run = asyncio.create_task(assistant.run(capture.frames()))
     closer = asyncio.create_task(close_when_idle(assistant, system, run))
     try:
@@ -1059,6 +1114,11 @@ async def run_assistant(
         ready.cancel()
         if inbox is not None:
             inbox.cancel()
+        if stats_task is not None:
+            stats_task.cancel()
+        log_echo_stats(canceller)
+        if reference is not None:
+            reference.close()
         speaker.player.close()
         if chat_window is not None:
             chat_window.close()  # "chiuditi" or Ctrl+C: the window goes with Claudio

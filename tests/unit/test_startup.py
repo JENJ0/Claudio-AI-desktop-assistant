@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import ClassVar
 
 import pytest
 
@@ -423,3 +424,51 @@ async def test_run_assistant_loads_jack_at_start_only_when_the_online_voice_fail
     with pytest.raises(Stop):
         await entry.run_assistant(settings, tmp_path)
     assert calls == started
+
+
+class FakeLoopback:
+    created: ClassVar[list[FakeLoopback]] = []
+
+    def __init__(self, endpoint, **kwargs) -> None:
+        self.endpoint = endpoint
+        self.started = False
+        self.closed = False
+        FakeLoopback.created.append(self)
+
+    def start(self) -> None:
+        self.started = True
+
+    def latest(self, samples: int):
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_no_canceller_when_echo_is_off(monkeypatch) -> None:
+    from claudio import __main__ as entry
+    from claudio.audio import loopback
+    from claudio.config import load_settings
+
+    FakeLoopback.created.clear()
+    monkeypatch.setattr(loopback, "LoopbackReference", FakeLoopback)
+    settings = load_settings()
+    settings.echo.cancel = False
+    assert entry.build_echo(settings, lambda: "Speakers") == (None, None)
+    assert FakeLoopback.created == []
+
+
+def test_canceller_follows_the_speaker_output(monkeypatch) -> None:
+    from claudio import __main__ as entry
+    from claudio.audio import loopback
+    from claudio.config import load_settings
+
+    FakeLoopback.created.clear()
+    monkeypatch.setattr(loopback, "LoopbackReference", FakeLoopback)
+    settings = load_settings()
+    settings.echo.cancel = True
+    outputs = ["Speakers (Realtek) (Windows WASAPI)", ""]
+    loop, canceller = entry.build_echo(settings, lambda: outputs.pop(0))
+    assert loop is FakeLoopback.created[0] and loop.started and canceller is not None  # type: ignore[union-attr]
+    assert loop.endpoint() == "Speakers (Realtek)"  # type: ignore[union-attr]
+    assert loop.endpoint() is None  # the player has opened nothing yet

@@ -883,3 +883,84 @@ def test_capture_opens_raw_only_the_main_stream(fake_sd, monkeypatch) -> None:
     asked.clear()
     asyncio.run(take(1, capture.AudioCapture(16000, 4, device="C270")))
     assert asked == [(1, False)]  # no list: no RAW
+
+
+class ImmediateLoop:
+    """Stands in for the event loop: the frame reaches the queue at once."""
+
+    def call_soon_threadsafe(self, fn, *args) -> None:
+        fn(*args)
+
+
+class ZeroCanceller:
+    """Cancels everything; remembers the blocks it saw and how many resets it got."""
+
+    def __init__(self) -> None:
+        self.seen: list[np.ndarray] = []
+        self.resets = 0
+
+    def process(self, block: np.ndarray) -> np.ndarray:
+        self.seen.append(block.copy())
+        return np.zeros_like(block)
+
+    def reset(self) -> None:
+        self.resets += 1
+
+
+def test_capture_cancels_before_the_gain() -> None:
+    canceller = ZeroCanceller()
+    mic = capture.AudioCapture(16000, 4, device="C270", gain_db=20.0, canceller=canceller)  # type: ignore[arg-type]
+    queue: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=4)
+    callback = mic._frame_callback(ImmediateLoop(), queue)  # type: ignore[arg-type]
+    callback(np.full((4, 1), 100, np.int16), 4, None, None)
+    assert int(canceller.seen[0][0]) == 100  # the canceller got the raw block, not the gained one
+    assert not queue.get_nowait().any()  # a gain of 10 on zeros is still zeros
+
+
+def test_watch_sees_the_microphone_before_cancellation(fake_sd) -> None:
+    fake_sd(failures=0)
+    canceller = ZeroCanceller()
+    mic = capture.AudioCapture(16000, 4, device="auto", canceller=canceller)  # type: ignore[arg-type]
+    assert mic.watch is not None
+    heard: list[int] = []
+    mic.watch.record_in_use = lambda frame: heard.append(int(frame[0]))  # type: ignore[method-assign]
+    queue: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=4)
+    callback = mic._frame_callback(ImmediateLoop(), queue)  # type: ignore[arg-type]
+    callback(np.full((4, 1), 77, np.int16), 4, None, None)
+    assert heard == [77]  # the level the watch records is the microphone's, not the silenced one
+
+
+def test_canceller_resets_on_microphone_change(fake_sd, monkeypatch) -> None:
+    sd = fake_sd(failures=0)
+    canceller = ZeroCanceller()
+    names = ["Webcam C270 (Windows WASAPI)", "Cuffie (Wireless Head) (Windows WASAPI)"]
+    # The n-th stream to open is on the n-th microphone.
+    monkeypatch.setattr(
+        capture, "describe_device", lambda index, kind: names[min(max(sd.opened - 1, 0), 1)]
+    )
+    sd.values = (1,)
+    mic = capture.AudioCapture(16000, 4, device="C270", canceller=canceller)  # type: ignore[arg-type]
+
+    async def two_opens() -> None:
+        async for _ in mic.frames():
+            break
+        async for _ in mic.frames():  # a new generator: the stream opens again on another one
+            break
+
+    asyncio.run(two_opens())
+    assert canceller.resets == 1  # not at the first open, once at the change
+
+
+def test_canceller_does_not_reset_on_the_same_microphone(fake_sd) -> None:
+    sd = fake_sd(failures=0)
+    canceller = ZeroCanceller()
+    sd.values = (1,)
+    mic = capture.AudioCapture(16000, 4, device="C270", canceller=canceller)  # type: ignore[arg-type]
+
+    async def two_opens() -> None:
+        for _ in range(2):
+            async for _ in mic.frames():
+                break
+
+    asyncio.run(two_opens())
+    assert canceller.resets == 0
