@@ -69,6 +69,10 @@ class AudioCapture:
         # Takes the PC's audio out of every frame, before the gain; None: frames pass untouched.
         self.canceller = canceller
         self._last_microphone: str | None = None  # the key of the microphone opened before
+        # Microphones whose RAW open PortAudio refused while a plain open worked: no RAW for them
+        # for the rest of the run. Suspect: RAW failed, the plain open that tells is next.
+        self._raw_refused: set[str] = set()
+        self._raw_suspect: set[str] = set()
         self.gain = 1.0
         self.set_gain_db(gain_db)
         self.overflows = 0
@@ -208,13 +212,22 @@ class AudioCapture:
         away = False  # the stream open is one R1 chose: an error back to Windows' one is told too
         while True:
             index: int | None = None
+            raw_trying: str | None = None  # the microphone being opened in RAW, until it opens
+            key: str | None = None
             opened_on = self._windows_default()
             try:
                 index = self._pick_index(opened_on, portaudio_default) if chosen is None else chosen
                 # Away from Windows' microphone: R3 listens to it to go back.
                 windows = None if chosen is None else self._pick_index(opened_on, False)
-                raw = wants_raw(describe_device(index, "input"), self.raw_names)
+                description = describe_device(index, "input")
+                key = microphone_key(description)
+                skip_raw = key in self._raw_refused or key in self._raw_suspect
+                raw = wants_raw(description, self.raw_names) and not skip_raw
                 extra = stream_settings(index, raw=raw)
+                if raw and extra is not None:
+                    raw_trying = key
+                # Before the stream opens: no block may reach the old AEC3 after the change.
+                self._reset_canceller_on_change(description)
                 # The watched microphones close with this block: before any re-scan or reopen.
                 with (
                     contextlib.ExitStack() as watched,
@@ -228,8 +241,12 @@ class AudioCapture:
                         extra_settings=extra,
                     ),
                 ):
+                    raw_trying = None
+                    if key in self._raw_suspect:  # plain works right after RAW failed: RAW it is
+                        self._raw_suspect.discard(key)
+                        self._raw_refused.add(key)
+                        log.warning("Il microfono si apre solo senza il modo RAW: resta così")
                     description = self._announce(index)
-                    self._reset_canceller_on_change(description)
                     if raw and extra is not None:  # RAW exists only under WASAPI
                         log.info("Microfono in modo RAW, senza gli effetti di Windows")
                     if self.watch is not None:
@@ -275,6 +292,11 @@ class AudioCapture:
                     sd._terminate()
                     sd._initialize()
             except (sd.PortAudioError, TimeoutError, ValueError) as exc:
+                if raw_trying is not None and isinstance(exc, sd.PortAudioError):
+                    self._raw_suspect.add(raw_trying)  # never deaf for the RAW: next time without
+                    log.warning("Il microfono non si apre in modo RAW (%s): lo riapro senza", exc)
+                elif key is not None and key in self._raw_suspect:
+                    self._raw_suspect.discard(key)  # fails without RAW too: missing, not the RAW
                 lost_at = _warn_missing(exc, lost_at, retries)
                 retries += 1
                 if (

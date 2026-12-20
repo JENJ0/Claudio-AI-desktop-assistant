@@ -434,13 +434,17 @@ class FakeLoopback:
         self.endpoint = endpoint
         self.started = False
         self.closed = False
+        self.opens = 1
+        self.jumps = 0
+        self.taken: list[int] = []
         FakeLoopback.created.append(self)
 
     def start(self) -> None:
         self.started = True
 
-    def latest(self, samples: int):
-        return None
+    def take(self, samples: int):
+        self.taken.append(samples)
+        return np.zeros(samples, dtype=np.int16)
 
     def close(self) -> None:
         self.closed = True
@@ -475,6 +479,70 @@ def test_canceller_follows_the_speaker_output(monkeypatch) -> None:
     assert loop.endpoint() is None  # the player has opened nothing yet
 
 
+def test_a_non_wasapi_output_follows_the_windows_default(monkeypatch) -> None:
+    """The player fell back on PortAudio's default (MME): its name is no WASAPI endpoint's."""
+    from claudio import __main__ as entry
+    from claudio.audio import loopback
+    from claudio.config import load_settings
+
+    FakeLoopback.created.clear()
+    monkeypatch.setattr(loopback, "LoopbackReference", FakeLoopback)
+    settings = load_settings()
+    settings.echo.cancel = True
+    outputs = iter(["Mappatore suoni Microsoft - Output (MME)", "", "Speakers (Windows WASAPI)"])
+    entry.build_echo(settings, lambda: next(outputs))
+    endpoint = FakeLoopback.created[0].endpoint
+    assert endpoint() == ""  # Windows' default output
+    assert endpoint() is None  # still nothing opened
+    assert endpoint() == "Speakers"
+
+
+def test_the_canceller_reads_the_loopback_with_take_and_prepares_aec3(monkeypatch) -> None:
+    from claudio import __main__ as entry
+    from claudio.audio import echo_cancel, loopback
+    from claudio.config import load_settings
+
+    FakeLoopback.created.clear()
+    monkeypatch.setattr(loopback, "LoopbackReference", FakeLoopback)
+    built: list[int] = []
+    monkeypatch.setattr(echo_cancel, "_default_apm", lambda: built.append(1) or _real_apm())
+    settings = load_settings()
+    settings.echo.cancel = True
+    loop, canceller = entry.build_echo(settings, lambda: "")
+    assert canceller is not None and loop is not None
+    assert len(built) == 1  # built in build_echo, on the main thread
+    block = np.zeros(settings.audio.block_size, dtype=np.int16)
+    canceller.process(block)
+    assert loop.taken == [settings.audio.block_size] and len(built) == 1  # type: ignore[attr-defined]
+    loop.opens = 2  # type: ignore[attr-defined]  # the loopback opened again on another output
+    canceller.process(block)
+    assert len(built) == 2
+
+
+def _real_apm():
+    from livekit import rtc
+
+    return rtc.AudioProcessingModule(echo_cancellation=True)
+
+
+def test_echo_stats_line_counts_the_reference_jumps(caplog) -> None:
+    import logging
+
+    from claudio import __main__ as entry
+
+    class Canceller:
+        def stats(self):
+            from claudio.audio.echo_cancel import CpuStats
+
+            return CpuStats(0.3, 0.9)
+
+    loop = FakeLoopback(lambda: "")
+    loop.jumps = 4
+    with caplog.at_level(logging.INFO, logger=entry.__name__):
+        entry.log_echo_stats(Canceller(), loop)  # type: ignore[arg-type]
+    assert "ogni 80 ms, salti del riferimento 4" in caplog.text
+
+
 def test_tape_only_with_the_option(tmp_path) -> None:
     from claudio import __main__ as entry
     from claudio.config import load_settings
@@ -502,3 +570,63 @@ def test_tape_option_opens_the_loopback_without_cancelling(monkeypatch) -> None:
     assert loop is FakeLoopback.created[0] and loop.started and canceller is not None  # type: ignore[union-attr]
     assert canceller.process(np.zeros(settings.audio.block_size, dtype=np.int16)) is not None
     assert taps == [1]  # the tape sees the block although nothing is cancelled
+
+
+async def test_the_tape_and_the_loopback_close_when_start_up_fails(monkeypatch, tmp_path) -> None:
+    """They are born before the main try: a failure after them must still close them, the
+    tape first (the loopback feeds it)."""
+    from types import SimpleNamespace
+
+    from claudio import __main__ as entry
+    from claudio.audio import capture, devices
+
+    class Stop(Exception):
+        pass
+
+    events: list[str] = []
+
+    class FakeTape:
+        def write(self, mic, reference) -> None:
+            pass
+
+        def close(self) -> None:
+            events.append("tape")
+
+    class FakeReference:
+        def close(self) -> None:
+            events.append("loopback")
+
+    def boom(*args, **kwargs):
+        raise Stop
+
+    def fake_load_all(given, parallel=True):
+        speaker = SimpleNamespace(
+            synth=online(None, False),
+            player=SimpleNamespace(start=lambda: None, output_name="", close=lambda: None),
+        )
+        whisper = SimpleNamespace(vocabulary=None, model_name="tiny", device="cpu")
+        return {"whisper": whisper, "wake word": (None, None), "voce": speaker, "claude": None}
+
+    class FakeJack:
+        fallback = None
+
+        def start_in_background(self, on_done, wait_s=None) -> None:
+            pass
+
+        def wait_started(self, timeout=None) -> bool:
+            return True
+
+    monkeypatch.setattr(entry, "make_jack", lambda settings, session=None: FakeJack())
+    monkeypatch.setattr(entry, "load_all", fake_load_all)
+    monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
+    monkeypatch.setattr(entry, "build_vocabulary", lambda settings: SimpleNamespace(text=""))
+    monkeypatch.setattr(entry, "read_gpu", lambda: None)
+    monkeypatch.setattr(devices, "resolve_device", lambda spec, kind: 0)
+    monkeypatch.setattr(entry, "build_tape", lambda *args: FakeTape())
+    monkeypatch.setattr(entry, "build_echo", lambda *args: (FakeReference(), None))
+    monkeypatch.setattr(capture, "AudioCapture", boom)  # the failure, after both were born
+    base = _on_demand("elevenlabs", True)
+    settings = base.model_copy(update={"startup": base.startup.model_copy(update={"tray": False})})
+    with pytest.raises(Stop):
+        await entry.run_assistant(settings, tmp_path, tape_on=True)
+    assert events == ["tape", "loopback"]

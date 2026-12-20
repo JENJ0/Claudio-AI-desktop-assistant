@@ -38,6 +38,7 @@ log = logging.getLogger("claudio.supervisor")
 
 EXIT_CONFIG_ERROR = 2  # __main__.main() on a ConfigError
 FINAL_EXITS = frozenset({0, EXIT_CONFIG_ERROR, EXIT_ALREADY_RUNNING})
+TAPE_OPTION = "--nastro"  # recording the microphone and the PC's audio: never on a restart
 RESTART_DELAYS_S = (5.0, 30.0, 60.0)  # before the 1st, 2nd and 3rd restart in WINDOW_S
 WINDOW_S = 600.0  # a crash older than this is forgotten: one a day is always restarted
 LOG_FILE = "supervisor.log.jsonl"  # its own file: two processes rotating one fail on Windows
@@ -125,6 +126,9 @@ def supervise(
                 window_s / 60,
             )
             return code
+        if TAPE_OPTION in command:
+            command = [part for part in command if part != TAPE_OPTION]
+            log.warning("Riavvio senza %s: il nastro si accende solo a mano", TAPE_OPTION)
         delay = delays[len(crashes) - 1]
         log.warning(
             "CLAUDIO si è chiuso per errore (codice %d dopo %.0f s): lo riavvio tra %.0f s",

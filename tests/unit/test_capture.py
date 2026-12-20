@@ -31,12 +31,15 @@ class FakeSd(types.ModuleType):
         self.initializes = 0  # how many times PortAudio was started again
         self.initialize_failures = 0  # how many of those fail
         self.bad_devices: set[int | None] = set()  # the ones that never open
+        self.refuse_extra = False  # a stream asked with extra_settings (RAW) does not open
         sd = self
 
         class InputStream:
             def __init__(self, callback, device=None, **kwargs) -> None:
                 self.callback, self.device = callback, device
                 sd.devices.append(device)
+                if sd.refuse_extra and kwargs.get("extra_settings") is not None:
+                    raise sd.PortAudioError("Invalid stream info")
 
             def __enter__(self):
                 sd.opened += 1
@@ -934,9 +937,10 @@ def test_canceller_resets_on_microphone_change(fake_sd, monkeypatch) -> None:
     sd = fake_sd(failures=0)
     canceller = ZeroCanceller()
     names = ["Webcam C270 (Windows WASAPI)", "Cuffie (Wireless Head) (Windows WASAPI)"]
-    # The n-th stream to open is on the n-th microphone.
+    # The n-th stream to open is on the n-th microphone (read before it opens: one device
+    # per stream is recorded when the stream is built).
     monkeypatch.setattr(
-        capture, "describe_device", lambda index, kind: names[min(max(sd.opened - 1, 0), 1)]
+        capture, "describe_device", lambda index, kind: names[min(len(sd.devices), 1)]
     )
     sd.values = (1,)
     mic = capture.AudioCapture(16000, 4, device="C270", canceller=canceller)  # type: ignore[arg-type]
@@ -964,3 +968,111 @@ def test_canceller_does_not_reset_on_the_same_microphone(fake_sd) -> None:
 
     asyncio.run(two_opens())
     assert canceller.resets == 0
+
+
+def test_canceller_is_reset_before_the_new_stream_opens(fake_sd, monkeypatch) -> None:
+    """Only the new microphone's blocks may meet the new AEC3: no block passes in between."""
+    sd = fake_sd(failures=0)
+    canceller = ZeroCanceller()
+    names = ["Webcam C270 (Windows WASAPI)", "Cuffie (Wireless Head) (Windows WASAPI)"]
+    monkeypatch.setattr(
+        capture, "describe_device", lambda index, kind: names[min(len(sd.devices), 1)]
+    )
+    sd.values = (1,)
+    resets_when_built: list[int] = []
+    plain_stream = sd.InputStream
+
+    class Spy(plain_stream):  # type: ignore[valid-type, misc]
+        def __init__(self, *args, **kwargs) -> None:
+            resets_when_built.append(canceller.resets)
+            super().__init__(*args, **kwargs)
+
+    sd.InputStream = Spy
+    mic = capture.AudioCapture(16000, 4, device="C270", canceller=canceller)  # type: ignore[arg-type]
+
+    async def two_opens() -> None:
+        for _ in range(2):
+            async for _ in mic.frames():
+                break
+
+    asyncio.run(two_opens())
+    assert resets_when_built == [0, 1]  # already reset when the second stream is built
+
+
+class _NoStreamOption:
+    """A WasapiSettings stand-in whose private field cannot be set."""
+
+    __slots__ = ()
+
+
+class _RefusingStreamOption:
+    @property
+    def streamOption(self) -> int:
+        return 0
+
+    @streamOption.setter
+    def streamOption(self, value: int) -> None:
+        raise TypeError("read-only")
+
+
+@pytest.mark.parametrize("info", [_NoStreamOption, _RefusingStreamOption])
+def test_stream_settings_without_the_raw_field_log_and_go_on(
+    wasapi_device, monkeypatch, caplog: pytest.LogCaptureFixture, info
+) -> None:
+    import sounddevice as sd
+
+    class Settings:
+        def __init__(self, auto_convert: bool = False) -> None:
+            self._streaminfo = info()
+
+    monkeypatch.setattr(sd, "WasapiSettings", Settings)
+    with caplog.at_level(logging.INFO, logger=devices.__name__):
+        settings = devices.stream_settings(1, raw=True)
+    assert isinstance(settings, Settings)  # the stream still opens, without RAW
+    assert any("RAW" in r.getMessage() for r in caplog.records)
+
+
+def test_a_refused_raw_stream_reopens_without_raw_for_the_session(
+    fake_sd, monkeypatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    sd = fake_sd(failures=0)
+    sd.refuse_extra = True
+    monkeypatch.setattr(
+        capture, "describe_device", lambda index, kind: "Microfono (Logi C270 HD WebCam)"
+    )
+    asked: list[bool] = []
+
+    def settings(index, raw=False):
+        asked.append(raw)
+        return "RAW" if raw else None
+
+    monkeypatch.setattr(capture, "stream_settings", settings)
+    mic = capture.AudioCapture(16000, 4, device="C270", raw_names=["c270"])
+    with caplog.at_level(logging.INFO, logger=capture.__name__):
+        frames = asyncio.run(take(1, mic))
+        assert len(frames) == 1  # not deaf
+        asyncio.run(take(1, mic))  # a later open does not ask for RAW again
+    assert asked == [True, False, False]
+    said = [r.getMessage() for r in caplog.records]
+    assert len([m for m in said if "non si apre in modo RAW" in m]) == 1
+    assert len([m for m in said if "solo senza il modo RAW" in m]) == 1
+
+
+def test_an_unplugged_microphone_does_not_lose_its_raw(fake_sd, monkeypatch) -> None:
+    """RAW and plain both fail: the webcam is missing, not refusing RAW; plugged in again, it
+    opens in RAW."""
+    sd = fake_sd(failures=2)
+    monkeypatch.setattr(
+        capture, "describe_device", lambda index, kind: "Microfono (Logi C270 HD WebCam)"
+    )
+    asked: list[bool] = []
+
+    def settings(index, raw=False):
+        asked.append(raw)
+        return "RAW" if raw else None
+
+    monkeypatch.setattr(capture, "stream_settings", settings)
+    mic = capture.AudioCapture(16000, 4, device="C270", raw_names=["c270"])
+    assert len(asyncio.run(take(1, mic))) == 1
+    assert asked == [True, False, True]
+    assert sd.opened == 3

@@ -243,7 +243,7 @@ requires-dist = [
     { name = "pywinauto", marker = "sys_platform == 'win32'", specifier = ">=0.6.9" },
     { name = "rapidfuzz", specifier = ">=3.9" },
     { name = "scipy", specifier = ">=1.11" },
-    { name = "sounddevice", specifier = ">=0.5" },
+    { name = "sounddevice", specifier = "==0.5.6" },
     { name = "soundfile", specifier = ">=0.12" },
     { name = "uvicorn", specifier = ">=0.32" },
 ]

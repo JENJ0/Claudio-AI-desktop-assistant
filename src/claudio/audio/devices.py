@@ -194,7 +194,10 @@ def stream_settings(device: int | None, raw: bool = False) -> Any:
         return None
     settings = sd.WasapiSettings(auto_convert=True)
     if raw:
-        settings._streaminfo.streamOption = RAW_STREAM_OPTION
+        try:
+            settings._streaminfo.streamOption = RAW_STREAM_OPTION
+        except (AttributeError, TypeError) as exc:  # sounddevice changed its private field
+            log.warning("Modo RAW non disponibile (%s): apro il microfono senza", exc)
     return settings
 
 

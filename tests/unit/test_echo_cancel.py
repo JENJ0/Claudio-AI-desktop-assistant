@@ -72,16 +72,29 @@ def test_output_has_no_dc() -> None:
     assert abs(level_db) < 1.0
 
 
-def test_canceller_passes_through_without_reference(caplog: pytest.LogCaptureFixture) -> None:
+def test_canceller_runs_aec3_on_zeros_without_reference(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """No reference is a silent one: AEC3 still takes the RAW microphone's DC away."""
     taps: list[tuple[np.ndarray, np.ndarray]] = []
     canceller = EchoCanceller(lambda n: None, RATE, BLOCK, 40, tap=lambda m, r: taps.append((m, r)))
-    mic = (np.random.default_rng(1).standard_normal(BLOCK) * 1000).astype(np.int16)
+    rng = np.random.default_rng(3)
+    mic = (rng.standard_normal(4 * RATE) * 300 + 0.0078 * 32768).astype(np.int16)
     with caplog.at_level(logging.INFO):
-        for _ in range(3):
-            assert np.array_equal(canceller.process(mic), mic)
+        out = _run(canceller, mic, BLOCK)[RATE:]
+    assert abs(float(np.mean(out.astype(np.float64))) / 32768) < 0.001
     assert len([r for r in caplog.records if "ferma" in r.getMessage()]) == 1
-    assert len(taps) == 3
+    assert len(taps) == len(mic) // BLOCK
     assert not taps[0][1].any() and len(taps[0][1]) == BLOCK
+
+
+def test_the_block_passes_unchanged_only_on_an_engine_error() -> None:
+    def broken() -> Any:
+        raise RuntimeError("no engine")
+
+    canceller = EchoCanceller(lambda n: None, RATE, BLOCK, 40, apm_factory=broken)
+    mic = (np.random.default_rng(1).standard_normal(BLOCK) * 1000).astype(np.int16)
+    assert np.array_equal(canceller.process(mic), mic)
 
 
 def test_canceller_logs_the_return_of_the_reference(caplog: pytest.LogCaptureFixture) -> None:
@@ -168,7 +181,7 @@ def test_a_failing_tap_does_not_stop_the_block(caplog: pytest.LogCaptureFixture)
     def tap(mic: np.ndarray, reference: np.ndarray) -> None:
         raise OSError("disk full")
 
-    canceller = EchoCanceller(lambda n: None, RATE, BLOCK, 40, tap=tap)
+    canceller = EchoCanceller(lambda n: None, RATE, BLOCK, 40, enabled=False, tap=tap)
     mic = np.ones(BLOCK, np.int16)
     with caplog.at_level(logging.INFO):
         for _ in range(3):
@@ -218,3 +231,75 @@ def test_an_unexpected_error_is_logged_once(caplog: pytest.LogCaptureFixture) ->
         for _ in range(3):
             assert np.array_equal(canceller.process(mic), mic)
     assert len([r for r in caplog.records if "imprevisto" in r.getMessage()]) == 1
+
+
+def _counting_factory(built: list[Any]) -> Any:
+    def factory() -> Any:
+        from livekit import rtc
+
+        built.append(rtc.AudioProcessingModule(echo_cancellation=True))
+        return built[-1]
+
+    return factory
+
+
+def test_a_new_reference_generation_restarts_aec3() -> None:
+    built: list[Any] = []
+    generation = {"n": 1}
+    canceller = EchoCanceller(
+        lambda n: np.zeros(n, np.int16),
+        RATE,
+        BLOCK,
+        40,
+        apm_factory=_counting_factory(built),
+        reference_generation=lambda: generation["n"],
+    )
+    mic = np.zeros(BLOCK, np.int16)
+    canceller.process(mic)
+    canceller.process(mic)
+    assert len(built) == 1  # the first value only sets the starting point
+    generation["n"] = 2  # the loopback opened again, on another output
+    canceller.process(mic)
+    canceller.process(mic)
+    assert len(built) == 2
+
+
+def test_prepare_builds_the_first_engine_before_any_block() -> None:
+    built: list[Any] = []
+    canceller = EchoCanceller(
+        lambda n: np.zeros(n, np.int16), RATE, BLOCK, 40, apm_factory=_counting_factory(built)
+    )
+    canceller.prepare()
+    assert len(built) == 1
+    canceller.process(np.zeros(BLOCK, np.int16))
+    assert len(built) == 1  # the callback only uses it
+
+
+def test_prepare_does_nothing_when_disabled() -> None:
+    built: list[Any] = []
+    canceller = EchoCanceller(
+        lambda n: None, RATE, BLOCK, 40, enabled=False, apm_factory=_counting_factory(built)
+    )
+    canceller.prepare()
+    assert not built
+
+
+def test_a_failing_prepare_is_left_to_the_callback(caplog: pytest.LogCaptureFixture) -> None:
+    calls = {"n": 0}
+
+    def factory() -> Any:
+        calls["n"] += 1
+        raise RuntimeError("no engine")
+
+    canceller = EchoCanceller(lambda n: None, RATE, BLOCK, 40, apm_factory=factory)
+    canceller.prepare()  # must not raise: Claudio starts anyway
+    canceller.process(np.zeros(BLOCK, np.int16))
+    assert calls["n"] == 2
+
+
+def test_close_silences_the_state_lines(caplog: pytest.LogCaptureFixture) -> None:
+    canceller = EchoCanceller(lambda n: None, RATE, BLOCK, 40)
+    canceller.close()
+    with caplog.at_level(logging.INFO):
+        canceller.process(np.zeros(BLOCK, np.int16))
+    assert not caplog.records

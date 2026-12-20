@@ -6,7 +6,8 @@ reference, then the stream delay, then the microphone.
 
 Thread rules: `process()` runs on the callback thread. `reset()` may come from any other
 thread: it only raises a flag, and `process()` builds the new AEC3 on its own thread.
-`stats()` may be called from any thread."""
+`prepare()` runs on the main thread before the first block. `stats()` and `close()` may be
+called from any thread."""
 
 from __future__ import annotations
 
@@ -74,6 +75,7 @@ class EchoCanceller:
         enabled: bool = True,
         tap: Callable[[np.ndarray, np.ndarray], None] | None = None,
         apm_factory: Callable[[], Any] | None = None,
+        reference_generation: Callable[[], int] | None = None,
     ) -> None:
         self._frame_size = sample_rate * FRAME_MS // 1000
         if block_size % self._frame_size:
@@ -88,7 +90,11 @@ class EchoCanceller:
         self._enabled = enabled
         self._tap = tap
         self._apm_factory = apm_factory or _default_apm
+        # Changes when the reference is another stream (a new output): AEC3 starts from zero.
+        self._reference_generation = reference_generation
+        self._seen_generation: int | None = None
         self._apm: Any = None
+        self._closed = False
         self._reset_requested = threading.Event()
         self._no_reference = False  # state for the log: one line per change
         self._engine_failed = False
@@ -101,6 +107,27 @@ class EchoCanceller:
     def reset(self) -> None:
         """Ask for a new AEC3; it is built on the callback thread, at the next block."""
         self._reset_requested.set()
+
+    def prepare(self) -> None:
+        """Import livekit and build the first AEC3 here, on the main thread: the callback must
+        not lose 100+ ms on its first block. A failure is left to the callback (it logs it)."""
+        if not self._enabled:
+            return
+        try:
+            from livekit import rtc  # noqa: F401  (loads the native library now)
+
+            self._apm = self._apm_factory()
+        except Exception as exc:
+            log.warning("Cancellazione dell'eco: AEC3 non pronto all'avvio (%s)", exc)
+            self._apm = None
+
+    def close(self) -> None:
+        """From now on no state line goes to the log: the loopback is closing under us."""
+        self._closed = True
+
+    def _say(self, level: int, message: str, *args: object) -> None:
+        if not self._closed:
+            log.log(level, message, *args)
 
     def stats(self) -> CpuStats | None:
         with self._times_lock:
@@ -116,8 +143,10 @@ class EchoCanceller:
             self._unexpected_failed = False
         except Exception as exc:  # the callback must never raise
             if not self._unexpected_failed:  # one line, not one per block
-                log.warning(
-                    "Cancellazione dell'eco: errore imprevisto (%s), il blocco passa com'è", exc
+                self._say(
+                    logging.WARNING,
+                    "Cancellazione dell'eco: errore imprevisto (%s), il blocco passa com'è",
+                    exc,
                 )
             self._unexpected_failed = True
             out = block
@@ -129,15 +158,18 @@ class EchoCanceller:
         reference = self._reference(len(block))
         self._note_reference(reference is not None)
         self._call_tap(block, reference)
-        if not self._enabled or reference is None:
+        if not self._enabled:
             return block
-        return self._cancel(block, _fit(reference, len(block)))
+        # No reference is a silent one: AEC3 still removes the RAW microphone's DC offset, and
+        # the offline redo of a tape (which sees zeros there) matches the live run.
+        silent = np.zeros(len(block), dtype=np.int16)
+        return self._cancel(block, silent if reference is None else _fit(reference, len(block)))
 
     def _note_reference(self, available: bool) -> None:
         if not available and not self._no_reference:
-            log.warning("Cancellazione dell'eco ferma: niente audio del PC")
+            self._say(logging.WARNING, "Cancellazione dell'eco ferma: niente audio del PC")
         elif available and self._no_reference:
-            log.info("Cancellazione dell'eco ripresa")
+            self._say(logging.INFO, "Cancellazione dell'eco ripresa")
         self._no_reference = not available
 
     def _call_tap(self, block: np.ndarray, reference: np.ndarray | None) -> None:
@@ -148,11 +180,13 @@ class EchoCanceller:
             self._tap(block, _fit(shown, len(block)))
         except Exception as exc:
             if not self._tap_failed:
-                log.warning("Cancellazione dell'eco: il nastro ha dato errore (%s)", exc)
+                self._say(
+                    logging.WARNING, "Cancellazione dell'eco: il nastro ha dato errore (%s)", exc
+                )
             self._tap_failed = True
 
     def _cancel(self, block: np.ndarray, reference: np.ndarray) -> np.ndarray:
-        if self._reset_requested.is_set():
+        if self._reset_requested.is_set() or self._reference_changed():
             self._reset_requested.clear()
             self._apm = None
         try:
@@ -162,13 +196,26 @@ class EchoCanceller:
         except Exception as exc:
             self._apm = None  # a new AEC3 at the next block
             if not self._engine_failed:
-                log.warning("Cancellazione dell'eco: errore di AEC3 (%s), il blocco passa", exc)
+                self._say(
+                    logging.WARNING,
+                    "Cancellazione dell'eco: errore di AEC3 (%s), il blocco passa",
+                    exc,
+                )
             self._engine_failed = True
             return block
         if self._engine_failed:
-            log.info("Cancellazione dell'eco ripresa dopo l'errore")
+            self._say(logging.INFO, "Cancellazione dell'eco ripresa dopo l'errore")
             self._engine_failed = False
         return out
+
+    def _reference_changed(self) -> bool:
+        """Whether the reference is another stream than at the previous block."""
+        if self._reference_generation is None:
+            return False
+        current = self._reference_generation()
+        changed = self._seen_generation is not None and current != self._seen_generation
+        self._seen_generation = current
+        return changed
 
     def _run_frames(self, apm: Any, block: np.ndarray, reference: np.ndarray) -> np.ndarray:
         from livekit import rtc

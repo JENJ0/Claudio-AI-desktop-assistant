@@ -30,8 +30,10 @@ class Runs:
         self.now = 0.0
         self.calls = 0
         self.slept: list[float] = []
+        self.commands: list[list[str]] = []
 
     def run(self, command: Sequence[str]) -> int:
+        self.commands.append(list(command))
         self.calls += 1
         self.now += self.took
         return self.codes.pop(0)
@@ -56,6 +58,19 @@ def test_a_clean_close_ends_the_supervisor(code: int) -> None:
     assert go(runs) == code
     assert runs.calls == 1
     assert runs.slept == []
+
+
+def test_a_restart_after_a_crash_drops_the_tape_option(caplog: pytest.LogCaptureFixture) -> None:
+    """--nastro records up to an hour with a voice notice each time: never on its own again."""
+    runs = Runs([1, 1, 0])
+    with caplog.at_level(logging.WARNING):
+        code = supervise(
+            ["claudio", "--nastro", "--ui"], run=runs.run, sleep=runs.sleep, clock=runs.clock
+        )
+    assert code == 0
+    assert runs.commands[0] == ["claudio", "--nastro", "--ui"]
+    assert runs.commands[1:] == [["claudio", "--ui"], ["claudio", "--ui"]]
+    assert len([r for r in caplog.records if "--nastro" in r.getMessage()]) == 1
 
 
 @pytest.mark.parametrize("crash", [1, ACCESS_VIOLATION, ABORT_UNDER_FAULTHANDLER])

@@ -388,8 +388,9 @@ PC plays, with WebRTC's AEC3 (through `livekit`). The reference is the loopback 
 CLAUDIO speaks on, followed when Windows changes it, kept in RAM only (2 s). The cleaned audio
 reaches everything after it: the wake word, the speech detector, the barge-in and Whisper.
 Microphones whose name contains an entry of `raw_microphones` (the C270) open in RAW mode;
-`reference_delay_ms` tells AEC3 how far the loopback runs ahead of the microphone. Without the
-loopback, or on an AEC3 error, the microphone goes through as it is and the log says so.
+`reference_delay_ms` tells AEC3 how far the reference runs ahead of the microphone. Without the
+loopback AEC3 still runs, on a silent reference; on an AEC3 error the microphone goes through as
+it is, and the log says so.
 The log has the canceller's CPU time every 10 minutes (about 0.3 ms every 80 ms).
 `uv run claudio --nastro` also records, for that start only and one hour at most, a two-channel
 WAV (the microphone before the cancellation, and the reference) under `samples/nastro/`, out

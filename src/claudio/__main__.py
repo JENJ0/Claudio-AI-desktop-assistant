@@ -881,6 +881,7 @@ def build_assistant(
     )
 
 
+WASAPI_SUFFIX = "(Windows WASAPI)"  # how describe_device() ends for a WASAPI output
 ECHO_STATS_EVERY_S = 600.0  # the line with the canceller's CPU time, in the main thread
 
 
@@ -919,39 +920,58 @@ def build_echo(
 
     def endpoint() -> str | None:
         described = output_name()  # read once: the player may open an output in between
-        return device_name(described) if described else None
+        if not described:
+            return None
+        if not described.endswith(WASAPI_SUFFIX):  # e.g. MME's fallback: not an endpoint's name
+            return ""  # Windows' default output
+        return device_name(described)
 
     reference = loopback.LoopbackReference(
         endpoint=endpoint,
         sample_rate=settings.audio.sample_rate,
     )
     reference.start()
-    canceller = EchoCanceller(
-        reference.latest,
-        settings.audio.sample_rate,
-        settings.audio.block_size,
-        settings.echo.reference_delay_ms,
-        enabled=settings.echo.cancel,
-        tap=tape,
-    )
+    try:
+        canceller = EchoCanceller(
+            reference.take,
+            settings.audio.sample_rate,
+            settings.audio.block_size,
+            settings.echo.reference_delay_ms,
+            enabled=settings.echo.cancel,
+            tap=tape,
+            reference_generation=lambda: reference.opens,
+        )
+    except BaseException:  # e.g. a block size AEC3 cannot take: the loopback thread must stop
+        reference.close()
+        raise
+    canceller.prepare()  # livekit and the first AEC3 load here, not in the microphone callback
     return reference, canceller
 
 
-def log_echo_stats(canceller: EchoCanceller | None) -> None:
-    """One line with the canceller's CPU time per 80 ms block; nothing before any block."""
+def log_echo_stats(
+    canceller: EchoCanceller | None, reference: LoopbackReference | None = None
+) -> None:
+    """One line with the canceller's CPU time per 80 ms block and the reference's resyncs;
+    nothing before any block."""
     stats = canceller.stats() if canceller is not None else None
     if stats is not None:
         log.info(
-            "Cancellazione dell'eco: CPU mediana %.2f ms, p95 %.2f ms ogni 80 ms",
+            "Cancellazione dell'eco: CPU mediana %.2f ms, p95 %.2f ms ogni 80 ms, "
+            "salti del riferimento %d",
             stats.median_ms,
             stats.p95_ms,
+            reference.jumps if reference is not None else 0,
         )
 
 
-async def echo_stats_every(canceller: EchoCanceller, seconds: float = ECHO_STATS_EVERY_S) -> None:
+async def echo_stats_every(
+    canceller: EchoCanceller,
+    reference: LoopbackReference | None,
+    seconds: float = ECHO_STATS_EVERY_S,
+) -> None:
     while True:
         await asyncio.sleep(seconds)
-        log_echo_stats(canceller)
+        log_echo_stats(canceller, reference)
 
 
 async def run_assistant(
@@ -959,6 +979,19 @@ async def run_assistant(
     session: Path,
     chat_window: ChatLauncher | None = None,
     tape_on: bool = False,
+) -> None:
+    # The tape and the loopback are born early in _run_assistant and registered here: whatever
+    # fails after that, they close (the tape first: the loopback feeds it), once.
+    with contextlib.ExitStack() as cleanup:
+        await _run_assistant(settings, session, chat_window, tape_on, cleanup)
+
+
+async def _run_assistant(
+    settings: Settings,
+    session: Path,
+    chat_window: ChatLauncher | None,
+    tape_on: bool,
+    cleanup: contextlib.ExitStack,
 ) -> None:
     from claudio.app import State
     from claudio.audio.capture import AudioCapture
@@ -1039,9 +1072,18 @@ async def run_assistant(
         lambda: system.off,
         lambda: 20 * math.log10(late["capture"].gain),
     )
-    reference, canceller = build_echo(
-        settings, lambda: speaker.player.output_name, tape.write if tape else None
-    )
+    try:
+        reference, canceller = build_echo(
+            settings, lambda: speaker.player.output_name, tape.write if tape else None
+        )
+    except BaseException:  # build_echo closes its own loopback; the tape is ours
+        if tape is not None:
+            tape.close()
+        raise
+    if reference is not None:
+        cleanup.callback(reference.close)
+    if tape is not None:
+        cleanup.callback(tape.close)  # last in, first out: the tape closes before the loopback
     capture = AudioCapture(
         settings.audio.sample_rate,
         settings.audio.block_size,
@@ -1149,7 +1191,11 @@ async def run_assistant(
     capture.on_switch = switch_notice(
         announce_after(ready, assistant), system, settings.audio.microphone_names
     )
-    stats_task = asyncio.create_task(echo_stats_every(canceller)) if canceller is not None else None
+    stats_task = (
+        asyncio.create_task(echo_stats_every(canceller, reference))
+        if canceller is not None
+        else None
+    )
     run = asyncio.create_task(assistant.run(capture.frames()))
     closer = asyncio.create_task(close_when_idle(assistant, system, run))
     try:
@@ -1165,11 +1211,9 @@ async def run_assistant(
             inbox.cancel()
         if stats_task is not None:
             stats_task.cancel()
-        log_echo_stats(canceller)
-        if tape is not None:
-            tape.close()  # before the loopback: it is what feeds the tape
-        if reference is not None:
-            reference.close()
+        log_echo_stats(canceller, reference)
+        if canceller is not None:
+            canceller.close()  # the loopback closing under it is no news for the log
         speaker.player.close()
         if chat_window is not None:
             chat_window.close()  # "chiuditi" or Ctrl+C: the window goes with Claudio
