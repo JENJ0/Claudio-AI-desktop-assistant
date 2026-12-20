@@ -73,6 +73,12 @@ def test_a_restart_after_a_crash_drops_the_tape_option(caplog: pytest.LogCapture
     assert len([r for r in caplog.records if "--nastro" in r.getMessage()]) == 1
 
 
+def test_a_restart_also_drops_an_abbreviated_tape_option() -> None:
+    runs = Runs([1, 0])
+    supervise(["claudio", "--nast", "--ui"], run=runs.run, sleep=runs.sleep, clock=runs.clock)
+    assert runs.commands[1] == ["claudio", "--ui"]
+
+
 @pytest.mark.parametrize("crash", [1, ACCESS_VIOLATION, ABORT_UNDER_FAULTHANDLER])
 def test_a_crash_is_restarted(crash: int, caplog: pytest.LogCaptureFixture) -> None:
     runs = Runs([crash, 0])

@@ -39,6 +39,13 @@ log = logging.getLogger("claudio.supervisor")
 EXIT_CONFIG_ERROR = 2  # __main__.main() on a ConfigError
 FINAL_EXITS = frozenset({0, EXIT_CONFIG_ERROR, EXIT_ALREADY_RUNNING})
 TAPE_OPTION = "--nastro"  # recording the microphone and the PC's audio: never on a restart
+
+
+def _is_tape_option(part: str) -> bool:
+    """--nastro or an abbreviation argparse accepts for it (no other option starts with --n)."""
+    return len(part) >= 3 and TAPE_OPTION.startswith(part)
+
+
 RESTART_DELAYS_S = (5.0, 30.0, 60.0)  # before the 1st, 2nd and 3rd restart in WINDOW_S
 WINDOW_S = 600.0  # a crash older than this is forgotten: one a day is always restarted
 LOG_FILE = "supervisor.log.jsonl"  # its own file: two processes rotating one fail on Windows
@@ -126,8 +133,8 @@ def supervise(
                 window_s / 60,
             )
             return code
-        if TAPE_OPTION in command:
-            command = [part for part in command if part != TAPE_OPTION]
+        if any(_is_tape_option(part) for part in command):
+            command = [part for part in command if not _is_tape_option(part)]
             log.warning("Riavvio senza %s: il nastro si accende solo a mano", TAPE_OPTION)
         delay = delays[len(crashes) - 1]
         log.warning(

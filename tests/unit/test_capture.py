@@ -1084,3 +1084,29 @@ def test_the_microphone_property_holds_the_last_description(fake_sd) -> None:
     assert mic.microphone == ""  # nothing opened yet
     asyncio.run(take(1, mic))
     assert mic.microphone == "Webcam C270"
+
+
+def test_raw_applied_only_when_the_option_went_in(wasapi_device) -> None:
+    assert not devices.raw_applied(None)
+    assert not devices.raw_applied(devices.stream_settings(1))
+    assert devices.raw_applied(devices.stream_settings(1, raw=True))
+
+
+def test_a_refused_raw_retries_the_same_wasapi_microphone_not_mme(fake_sd, monkeypatch) -> None:
+    """Following Windows' microphone, a RAW refusal must not fall back to PortAudio's default
+    (MME, with Windows' effects and more latency): the same one opens again without RAW."""
+    sd = fake_sd(failures=0)
+    sd.refuse_extra = True
+    monkeypatch.setattr(
+        capture, "describe_device", lambda index, kind: "Microfono (Logi C270 HD WebCam)"
+    )
+    monkeypatch.setattr(capture, "stream_settings", lambda index, raw=False: "RAW" if raw else None)
+    mic = capture.AudioCapture(
+        16000,
+        4,
+        device="",
+        raw_names=["c270"],
+        windows_default=lambda: "Microfono (Logi C270 HD WebCam)",
+    )
+    assert len(asyncio.run(take(1, mic))) == 1
+    assert sd.devices[:2] == [1, 1]  # not [1, None]: PortAudio's default would be None

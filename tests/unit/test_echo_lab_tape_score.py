@@ -344,6 +344,11 @@ def test_a_clean_tape_has_no_warnings() -> None:
     assert header_warnings(_tape(**GOOD_META)) == []
 
 
+def test_the_raw_name_check_ignores_case() -> None:
+    meta = {**GOOD_META, "microphone": "Microfono (LOGI c270 HD WebCam) (Windows WASAPI)"}
+    assert header_warnings(_tape(**meta)) == []
+
+
 def test_header_warns_about_what_changes_the_tape() -> None:
     meta = {
         **GOOD_META,

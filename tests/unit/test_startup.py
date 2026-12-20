@@ -436,6 +436,7 @@ class FakeLoopback:
         self.closed = False
         self.opens = 1
         self.jumps = 0
+        self.pauses = 0
         self.taken: list[int] = []
         FakeLoopback.created.append(self)
 
@@ -537,10 +538,10 @@ def test_echo_stats_line_counts_the_reference_jumps(caplog) -> None:
             return CpuStats(0.3, 0.9)
 
     loop = FakeLoopback(lambda: "")
-    loop.jumps = 4
+    loop.jumps, loop.pauses = 4, 2
     with caplog.at_level(logging.INFO, logger="claudio"):
         entry.log_echo_stats(Canceller(), loop)  # type: ignore[arg-type]
-    assert "ogni 80 ms, salti del riferimento 4" in caplog.text
+    assert "ogni 80 ms, salti del riferimento 4, pause del loopback 2" in caplog.text
 
 
 def test_tape_only_with_the_option(tmp_path) -> None:

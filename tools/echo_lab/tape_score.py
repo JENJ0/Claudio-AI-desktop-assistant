@@ -358,7 +358,7 @@ def header_warnings(tape: Tape) -> list[str]:
     if not meta["cancel"]:
         warnings.append("La cancellazione era spenta (cancel falso): Claudio sentiva il microfono.")
     raw = meta.get("raw_microphones", [])
-    if not any(name and name in meta.get("microphone", "") for name in raw):
+    if not any(name and name.lower() in meta.get("microphone", "").lower() for name in raw):
         warnings.append(
             f"Il microfono aperto («{meta.get('microphone', '')}») non è tra quelli in modo RAW "
             f"({', '.join(raw) or 'nessuno'}): Claudio non l'ha aperto come lo si assume."

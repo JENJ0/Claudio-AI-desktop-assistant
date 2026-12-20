@@ -993,10 +993,11 @@ def log_echo_stats(
     if stats is not None:
         log.info(
             "Cancellazione dell'eco: CPU mediana %.2f ms, p95 %.2f ms ogni 80 ms, "
-            "salti del riferimento %d",
+            "salti del riferimento %d, pause del loopback %d",
             stats.median_ms,
             stats.p95_ms,
             reference.jumps if reference is not None else 0,
+            reference.pauses if reference is not None else 0,
         )
 
 

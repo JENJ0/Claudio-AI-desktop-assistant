@@ -182,6 +182,7 @@ def test_a_pause_advances_with_the_clock_and_never_doubles_its_zeros() -> None:
     # zeros counted twice would be 16000.
     assert abs(zeros - RATE // 2) <= 800
     assert rig.ref.jumps <= 1
+    assert rig.ref.pauses == 1  # one silent stretch, however many steps filled it
 
 
 def test_a_gap_shorter_than_the_tolerance_adds_no_zeros() -> None:

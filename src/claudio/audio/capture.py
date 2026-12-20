@@ -19,6 +19,7 @@ from claudio.audio.devices import (
     match_endpoint,
     microphone_key,
     pick_device,
+    raw_applied,
     stream_settings,
     wants_raw,
 )
@@ -249,7 +250,7 @@ class AudioCapture:
                         self._raw_refused.add(key)
                         log.warning("Il microfono si apre solo senza il modo RAW: resta così")
                     description = self._announce(index)
-                    if raw and extra is not None:  # RAW exists only under WASAPI
+                    if raw_applied(extra):  # RAW exists only under WASAPI, with the field
                         log.info("Microfono in modo RAW, senza gli effetti di Windows")
                     if self.watch is not None:
                         self.watch.open(watched, index, description)
@@ -307,6 +308,7 @@ class AudioCapture:
                     and chosen is None  # Windows' WASAPI microphone failed, not one R1 chose
                     and not stale  # an old index needs a re-scan, not MME's extra latency
                     and isinstance(exc, sd.PortAudioError)
+                    and raw_trying is None  # a refused RAW retries the same one without RAW
                 ):
                     portaudio_default = True
                 chosen = switch = None  # after an error, Windows' one: the indexes may change

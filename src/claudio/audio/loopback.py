@@ -61,6 +61,7 @@ class LoopbackReference:
         self._padded = 0  # zeros added for the current pause
         self.jumps = 0  # times the cursor jumped to the target
         self.opens = 0  # successful openings: a change means the stream is another one
+        self.pauses = 0  # silent stretches the thread filled with zeros from its own clock
         self._open = False
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="loopback-reference", daemon=True)
@@ -178,6 +179,8 @@ class LoopbackReference:
             if dead > DEAD_TIME_TOLERANCE_SECONDS:
                 missing = round(dead * self._rate) - self._padded
                 if missing > 0:
+                    if not self._padded:
+                        self.pauses += 1
                     self._push(np.zeros(min(missing, self._keep), dtype=np.int16))
                     self._padded += missing
             if len(data):

@@ -201,6 +201,13 @@ def stream_settings(device: int | None, raw: bool = False) -> Any:
     return settings
 
 
+def raw_applied(settings: Any) -> bool:
+    """Whether stream_settings() really put the RAW option in (False for None or a non-WASAPI
+    stream, and when sounddevice's private field was missing)."""
+    info = getattr(settings, "_streaminfo", None)
+    return getattr(info, "streamOption", None) == RAW_STREAM_OPTION
+
+
 def wants_raw(description: str, names: Sequence[str]) -> bool:
     """Whether the microphone's description contains one of `names` (case ignored)."""
     lowered = description.lower()
