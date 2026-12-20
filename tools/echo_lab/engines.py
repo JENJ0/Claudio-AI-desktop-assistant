@@ -4,16 +4,16 @@
 """
 
 import time
-from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
 
 import numpy as np
+
+from claudio.audio.echo_cancel import CpuStats, EchoCanceller, cpu_stats
 
 EngineName = Literal["none", "aec3_loopback", "aec3_played"]
 
 RATE = 16_000
 BLOCK = 160  # 10 ms at 16 kHz: the only size the cancellers accept
-BLOCKS_PER_GROUP = 8  # 80 ms
 
 
 class Canceller(Protocol):
@@ -22,44 +22,21 @@ class Canceller(Protocol):
         ...
 
 
-@dataclass(frozen=True)
-class CpuStats:
-    """Wall-clock time to process 80 ms of audio, in milliseconds."""
-
-    median_ms: float
-    p95_ms: float
-
-
 class _NoCanceller:
     def process(self, mic: np.ndarray, reference: np.ndarray) -> np.ndarray:
         return mic
 
 
 class _Aec3:
-    """WebRTC AEC3 through livekit: reference first, then the delay, then the microphone."""
+    """WebRTC AEC3 through livekit: the cancellation is Claudio's own `EchoCanceller`."""
 
     def __init__(self, delay_ms: int) -> None:
-        from livekit import rtc
-
-        self._rtc = rtc
-        self._delay_ms = delay_ms
-        self._apm = rtc.AudioProcessingModule(
-            echo_cancellation=True,
-            noise_suppression=False,
-            high_pass_filter=False,
-            auto_gain_control=False,
-        )
-
-    def _frame(self, block: np.ndarray) -> Any:
-        # bytearray: the module rewrites the frame in place and needs a writable buffer.
-        return self._rtc.AudioFrame(bytearray(block.tobytes()), RATE, 1, BLOCK)
+        self._reference = np.zeros(BLOCK, dtype=np.int16)
+        self._canceller = EchoCanceller(lambda _: self._reference, RATE, BLOCK, delay_ms)
 
     def process(self, mic: np.ndarray, reference: np.ndarray) -> np.ndarray:
-        self._apm.process_reverse_stream(self._frame(reference))
-        self._apm.set_stream_delay_ms(self._delay_ms)
-        frame = self._frame(mic)
-        self._apm.process_stream(frame)
-        return np.frombuffer(frame.data, dtype=np.int16).copy()
+        self._reference = reference
+        return self._canceller.process(mic)
 
 
 def make(name: EngineName, delay_ms: int) -> Canceller:
@@ -69,17 +46,6 @@ def make(name: EngineName, delay_ms: int) -> Canceller:
     if name in ("aec3_loopback", "aec3_played"):
         return _Aec3(delay_ms)
     raise ValueError(f"unknown engine: {name!r}")
-
-
-def cpu_stats(block_times_ms: list[float]) -> CpuStats:
-    """Median and 95th percentile of the time per group of 8 blocks (the last may be partial)."""
-    groups = [
-        sum(block_times_ms[i : i + BLOCKS_PER_GROUP])
-        for i in range(0, len(block_times_ms), BLOCKS_PER_GROUP)
-    ]
-    if not groups:
-        return CpuStats(0.0, 0.0)
-    return CpuStats(float(np.median(groups)), float(np.percentile(groups, 95)))
 
 
 def run(
