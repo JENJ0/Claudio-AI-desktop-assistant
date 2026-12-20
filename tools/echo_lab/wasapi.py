@@ -59,6 +59,8 @@ WAVEFORMATEX_BYTES = 18
 POLL_SECONDS = 0.005
 START_TIMEOUT_SECONDS = 10.0
 PLAUSIBLE_CLOCK_SECONDS = 1.0  # a packet's own clock is trusted when it is this close to now
+CLOCK_TICKS_PER_SECOND = 10_000_000  # QPC position: 100 ns
+GAP_TOLERANCE_SECONDS = 0.03  # later than this is a gap; less is a packet's jitter
 
 
 @dataclass(frozen=True)
@@ -139,37 +141,46 @@ class PacketAssembler:
     """Joins WASAPI packets into one gapless run of frames in the stream's own format.
 
     - A SILENT packet is zeros of its length (its buffer must not be read).
-    - A DATA_DISCONTINUITY packet is counted.
-    - A packet whose first frame is further along than the frames received so far (the device
-      position says so) gets the missing frames as zeros, and is counted. Loopback sends no
-      packet while nothing plays: without this a pause would shorten the track and shift
-      everything after it.
-    The first packet's position is the origin: the frames before it are not ours to invent."""
+    - A DATA_DISCONTINUITY packet is counted, except on the first packet: Windows sets the flag
+      on every stream's start.
+    - A packet that starts more than GAP_TOLERANCE_SECONDS after the previous one ended, on
+      the packets' own clock (QPC position, 100 ns), gets the missing frames as zeros and is
+      counted. Loopback sends no packet while nothing plays: without this a pause would shorten
+      the track and shift everything after it. The clock, not the device position: on the real
+      PC the position moved 320 or 480 per 160-frame packet at 16 kHz (20/12), in the device's
+      own units. Each packet is checked against the previous one only, so the slow drift
+      between the PC's clock and the device's never accumulates into made-up zeros."""
 
-    def __init__(self, channels: int, dtype: Any) -> None:
+    def __init__(self, channels: int, dtype: Any, rate: int) -> None:
         self._channels = channels
         self._dtype = dtype
+        self._rate = rate
         self._chunks: list[np.ndarray] = []
-        self._origin: int | None = None
-        self._received = 0  # frames so far, zeros included
+        self._expected_clock: int | None = None  # where the next packet should start
+        self._started = False
         self.discontinuities = 0
 
-    def add(self, samples: np.ndarray | None, frames: int, flags: int, position: int) -> None:
-        """`samples` is (frames, channels), or None for a silent packet."""
+    def add(self, samples: np.ndarray | None, frames: int, flags: int, clock: int) -> None:
+        """`samples` is (frames, channels), or None for a silent packet; `clock` is the QPC
+        position of its first frame, in 100 ns (0 or less: the packet has none)."""
         parsed = packet_flags(flags)
-        if self._origin is None:
-            self._origin = position
-        counted = parsed.discontinuity
-        missing = position - self._origin - self._received
-        if missing > 0:
-            self._append(np.zeros((missing, self._channels), dtype=self._dtype))
-            counted = True
+        counted = parsed.discontinuity and self._started
+        self._started = True
+        if clock > 0 and self._expected_clock is not None:
+            late = (clock - self._expected_clock) / CLOCK_TICKS_PER_SECOND
+            if late > GAP_TOLERANCE_SECONDS:
+                missing = round(late * self._rate)
+                self._chunks.append(np.zeros((missing, self._channels), dtype=self._dtype))
+                counted = True
         if counted:
             self.discontinuities += 1
         if parsed.silent or samples is None:
-            self._append(np.zeros((frames, self._channels), dtype=self._dtype))
+            self._chunks.append(np.zeros((frames, self._channels), dtype=self._dtype))
         else:
-            self._append(samples)
+            self._chunks.append(samples)
+        # A packet without a clock leaves nothing to compare the next one with.
+        duration = frames * CLOCK_TICKS_PER_SECOND // self._rate
+        self._expected_clock = clock + duration if clock > 0 else None
 
     def take(self) -> np.ndarray:
         """The frames since the last take, shape (frames, channels)."""
@@ -178,10 +189,6 @@ class PacketAssembler:
         taken = np.concatenate(self._chunks)
         self._chunks = []
         return taken
-
-    def _append(self, chunk: np.ndarray) -> None:
-        self._chunks.append(chunk)
-        self._received += len(chunk)
 
 
 def sample_dtype(format_tag: int, bits: int, extra: bytes) -> Any:
@@ -378,7 +385,7 @@ class Capture:
             rate, channels, dtype = _use_mix_format(client, stream_flags)
             self.converted = True
         capture = client.GetService(IAudioCaptureClient._iid_).QueryInterface(IAudioCaptureClient)
-        assembler = PacketAssembler(channels, dtype)
+        assembler = PacketAssembler(channels, dtype, rate)
         self._assembler = assembler
         converter = StreamConverter(rate)
         block_bytes = channels * np.dtype(dtype).itemsize
@@ -401,7 +408,7 @@ class Capture:
         first = True
         while not self._stop.is_set():
             while capture.GetNextPacketSize():
-                data, frames, flags, position, clock = capture.GetBuffer()
+                data, frames, flags, _position, clock = capture.GetBuffer()
                 try:
                     if first:
                         self.started_at = first_sample_time(clock, time.perf_counter())
@@ -410,7 +417,7 @@ class Capture:
                     if not packet_flags(flags).silent:
                         raw = ctypes.string_at(ctypes.cast(data, c_void_p), frames * block_bytes)
                         samples = np.frombuffer(raw, dtype=dtype).reshape(frames, channels)
-                    assembler.add(samples, frames, flags, position)
+                    assembler.add(samples, frames, flags, clock)
                 finally:
                     capture.ReleaseBuffer(frames)
             converted = converter.process(assembler.take())

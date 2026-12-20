@@ -26,55 +26,89 @@ def test_packet_flags_reads_both_bits() -> None:
     assert wasapi.packet_flags(3) == wasapi.PacketFlags(silent=True, discontinuity=True)
 
 
+TICKS = 10_000_000  # the packets' clock (QPC position) counts 100 ns
+T0 = 5_000 * TICKS  # some time after the PC started
+PACKET = TICKS // 100  # a 10 ms packet: 160 frames at 16 kHz
+
+
+def assembler(channels: int = 1, dtype: type = np.int16) -> wasapi.PacketAssembler:
+    return wasapi.PacketAssembler(channels=channels, dtype=dtype, rate=16_000)
+
+
 def test_silent_packet_becomes_zeros() -> None:
-    assembler = wasapi.PacketAssembler(channels=1, dtype=np.int16)
-    assembler.add(None, 160, SILENT, 0)  # the buffer of a silent packet must not be read
-    got = assembler.take()
+    joined = assembler()
+    joined.add(None, 160, SILENT, T0)  # the buffer of a silent packet must not be read
+    got = joined.take()
     assert got.shape == (160, 1)
     assert not got.any()
-    assert assembler.discontinuities == 0
+    assert joined.discontinuities == 0
 
 
 def test_discontinuity_is_counted() -> None:
-    assembler = wasapi.PacketAssembler(channels=1, dtype=np.int16)
-    assembler.add(packet(160), 160, 0, 0)
-    assembler.add(packet(160), 160, DISCONTINUITY, 160)
-    assert assembler.discontinuities == 1
-    assert len(assembler.take()) == 320
+    joined = assembler()
+    joined.add(packet(160), 160, 0, T0)
+    joined.add(packet(160), 160, DISCONTINUITY, T0 + PACKET)
+    assert joined.discontinuities == 1
+    assert len(joined.take()) == 320
 
 
-def test_position_gap_becomes_zeros() -> None:
-    assembler = wasapi.PacketAssembler(channels=1, dtype=np.int16)
-    assembler.add(packet(160), 160, 0, 0)
-    assembler.add(packet(160), 160, 0, 480)  # a pause: loopback sends nothing while silent
-    got = assembler.take()[:, 0]
-    assert len(got) == 640
+def test_the_first_packets_flag_marks_the_start_not_a_glitch() -> None:
+    joined = assembler()  # Windows sets DATA_DISCONTINUITY on every stream's first packet
+    joined.add(packet(160), 160, DISCONTINUITY, T0)
+    assert joined.discontinuities == 0
+
+
+def test_clock_gap_becomes_zeros() -> None:
+    joined = assembler()
+    joined.add(packet(160), 160, 0, T0)
+    joined.add(packet(160), 160, 0, T0 + PACKET + 4 * PACKET)  # loopback sends nothing in a pause
+    got = joined.take()[:, 0]
+    assert len(got) == 160 + 640 + 160
     assert (got[:160] == 1000).all()
-    assert not got[160:480].any()
-    assert (got[480:] == 1000).all()
-    assert assembler.discontinuities == 1
+    assert not got[160:800].any()
+    assert (got[800:] == 1000).all()
+    assert joined.discontinuities == 1
+
+
+def test_clock_jitter_is_not_a_gap() -> None:
+    joined = assembler()
+    joined.add(packet(160), 160, 0, T0)
+    joined.add(packet(160), 160, 0, T0 + PACKET + PACKET // 2)
+    assert len(joined.take()) == 320
+    assert joined.discontinuities == 0
+
+
+def test_steady_packets_have_no_gap() -> None:
+    # On the real PC the device position moved 320 or 480 per 160-frame packet (20/12): the
+    # gaps are measured on the clock, never on the device position.
+    joined = assembler()
+    for n in range(100):
+        joined.add(packet(160), 160, 0, T0 + n * PACKET)
+    assert len(joined.take()) == 16_000
+    assert joined.discontinuities == 0
 
 
 def test_gap_and_flag_on_one_packet_count_once() -> None:
-    assembler = wasapi.PacketAssembler(channels=1, dtype=np.int16)
-    assembler.add(packet(160), 160, 0, 0)
-    assembler.add(packet(160), 160, DISCONTINUITY, 480)
-    assert assembler.discontinuities == 1
+    joined = assembler()
+    joined.add(packet(160), 160, 0, T0)
+    joined.add(packet(160), 160, DISCONTINUITY, T0 + 5 * PACKET)
+    assert joined.discontinuities == 1
 
 
-def test_first_position_is_the_origin_not_a_gap() -> None:
-    assembler = wasapi.PacketAssembler(channels=1, dtype=np.int16)
-    assembler.add(packet(160), 160, 0, 90_000)
-    assembler.add(packet(160), 160, 0, 90_160)
-    assert len(assembler.take()) == 320
-    assert assembler.discontinuities == 0
+def test_a_clock_of_zero_or_going_back_is_no_gap() -> None:
+    joined = assembler()
+    joined.add(packet(160), 160, 0, T0)
+    joined.add(packet(160), 160, 0, 0)
+    joined.add(packet(160), 160, 0, T0 - PACKET)
+    assert len(joined.take()) == 480
+    assert joined.discontinuities == 0
 
 
 def test_take_empties_the_assembler() -> None:
-    assembler = wasapi.PacketAssembler(channels=2, dtype=np.float32)
-    assembler.add(np.ones((10, 2), dtype=np.float32), 10, 0, 0)
-    assert assembler.take().shape == (10, 2)
-    assert assembler.take().shape == (0, 2)
+    joined = assembler(channels=2, dtype=np.float32)
+    joined.add(np.ones((10, 2), dtype=np.float32), 10, 0, T0)
+    assert joined.take().shape == (10, 2)
+    assert joined.take().shape == (0, 2)
 
 
 def sine(rate: int, seconds: float, channels: int = 2) -> np.ndarray:
