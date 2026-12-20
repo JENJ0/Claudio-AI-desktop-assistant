@@ -56,6 +56,10 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
 ]
+echo-lab = [
+    "livekit==1.4.0",
+    "pywebrtc-audio==0.2.0",
+]
 
 [build-system]
 requires = ["hatchling"]
