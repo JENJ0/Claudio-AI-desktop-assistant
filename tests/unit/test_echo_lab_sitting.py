@@ -652,5 +652,36 @@ def test_the_folder_name_has_the_seconds_and_cached_replies_without_text_are_cou
 
 
 def test_the_first_record_says_the_sitting_is_still_running() -> None:
-    record = initial_record({"duck": 0.15})
+    record = initial_record({"duck": 0.15}, echo=True)
     assert record["stopped_because"] == "in corso" and record["duck"] == 0.15
+
+
+def test_dry_run_plays_silence_so_the_loopback_gets_packets() -> None:
+    # Loopback sends nothing while no stream plays (20/12, the probe): the dry run plays zeros.
+    speakers = FakeSpeakers(polls_until_end=None)
+    captures: dict[str, Any] = {"default": FakeCapture(), "loopback": FakeCapture()}
+    reason = dry_run(captures, speakers=speakers, seconds=0.05, say=lambda line: None, poll_s=0.01)
+    assert reason is None
+    assert speakers.started and speakers.stopped
+
+
+def test_dry_run_fails_a_track_that_got_no_samples() -> None:
+    captures: dict[str, Any] = {"default": FakeCapture(), "loopback": FakeCapture(chunk=0)}
+    reason = dry_run(captures, seconds=0.05, say=lambda line: None, poll_s=0.01)
+    assert reason is not None and "loopback" in reason
+
+
+def test_dry_run_closes_the_captures_when_a_start_fails_unexpectedly() -> None:
+    class Broken(FakeCapture):
+        def start(self) -> None:
+            raise RuntimeError("COM a pezzi")
+
+    captures: dict[str, Any] = {"default": FakeCapture(), "raw": Broken()}
+    with pytest.raises(RuntimeError):
+        dry_run(captures, seconds=0.05, say=lambda line: None, poll_s=0.01)
+    assert all(c.closed for c in captures.values())
+
+
+def test_a_phrases_only_sitting_is_not_left_running() -> None:
+    assert initial_record({"duck": 0.15}, echo=False)["stopped_because"] is None
+    assert initial_record({"duck": 0.15}, echo=True)["stopped_because"] == "in corso"

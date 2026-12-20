@@ -649,32 +649,43 @@ class _Meter:
 
 def dry_run(
     captures: Mapping[str, Capture],
+    speakers: Any = None,
     seconds: float = DRY_RUN_S,
     say: Callable[[str], None] = print,
     poll_s: float = POLL_S,
 ) -> str | None:
-    """Opens every capture together for `seconds`, plays nothing and writes no audio, then says
-    per track the samples, discontinuities, peak and clock source. Returns the reason of a
-    failure, or None."""
+    """Opens every capture together for `seconds` while `speakers` play digital silence (the
+    loopback gets no packet while nothing plays), writes no audio, then says per track the
+    samples, discontinuities, peak and clock source. A track with no sample fails the run.
+    Returns the reason of a failure, or None."""
     failed = threading.Event()
     meters = {name: _Meter() for name in captures}
     threads: dict[str, CaptureThread] = {}
-    reason = _start_all(captures)
+    reason: str | None = None
     try:
+        reason = _start_all(captures)
         if reason is None:
             for name, capture in captures.items():
                 threads[name] = CaptureThread(name, capture, meters[name].add, failed, poll_s)
                 threads[name].start()
+            if speakers is not None:
+                speakers.start()
             deadline = time.monotonic() + seconds
             while time.monotonic() < deadline and not failed.is_set():
                 time.sleep(poll_s)
     except KeyboardInterrupt:
         reason = "interrotta da Ctrl+C"
     finally:
+        if speakers is not None:
+            speakers.stop()
         for thread in threads.values():
             thread.halt()
         _close_all(captures)
     reason = reason or next((t.error for t in threads.values() if t.error), None)
+    if reason is None:
+        silent = [name for name, meter in meters.items() if meter.samples == 0]
+        if silent:
+            reason = f"nessun campione da: {', '.join(silent)}"
     for name, capture in captures.items():
         meter = meters[name]
         peak = "—" if meter.peak == 0 else f"{20 * math.log10(meter.peak / 32768):.1f} dBFS"
@@ -849,10 +860,12 @@ def sitting_folder_name(now: datetime) -> str:
     return now.strftime(FOLDER_FORMAT)  # with the seconds: two starts never share a folder
 
 
-def initial_record(meta: Mapping[str, Any]) -> dict[str, Any]:
-    """The first seduta.json, written before anything records: if the process is killed, the
-    folder says the sitting was still running and not that it ended whole."""
-    return {**meta, "stopped_because": "in corso", "playlist": []}
+def initial_record(meta: Mapping[str, Any], echo: bool) -> dict[str, Any]:
+    """The first seduta.json, written before anything records. With the echo part: if the
+    process is killed, the folder says the sitting was still running and not that it ended
+    whole (the echo part rewrites it at its end). Phrases only: nothing rewrites the top
+    reason, so it starts empty; the phrases' own reason goes under "phrases"."""
+    return {**meta, "stopped_because": "in corso" if echo else None, "playlist": []}
 
 
 def default_output_name() -> str:
@@ -952,7 +965,8 @@ def main(argv: list[str] | None = None) -> None:
     microphone = pick_microphone(args.microfono, settings.audio.input_device, names, input)
     entry = next(m for m in probe["microphones"] if m["name"] == microphone)
     modes = modes_to_open(entry, args.senza)
-    ensure_no_ducking(modes)
+    # Only the echo part and the dry run open Communications; the phrases never do.
+    ensure_no_ducking(modes if do_echo or args.prova else [])
     if args.prova:
         _dry_run_command(microphone, modes)
         return
@@ -996,7 +1010,7 @@ def main(argv: list[str] | None = None) -> None:
             "probe_date": probe.get("date"),
         }
     )
-    write_json(folder / SITTING_FILE, initial_record(meta))
+    write_json(folder / SITTING_FILE, initial_record(meta, echo=do_echo))
     print(f"Cartella: {folder}")
 
     if do_echo:
@@ -1023,11 +1037,12 @@ def main(argv: list[str] | None = None) -> None:
 def _dry_run_command(microphone: str, modes: Sequence[StreamMode]) -> None:
     """--prova: every chosen track open together for a few seconds, nothing played or saved."""
     print(f"\nMicrofono: {microphone}\nProva di {DRY_RUN_S:g} s, tracce: {', '.join(modes)}")
-    print("Non suono niente e non salvo audio.")
+    print("Suono solo silenzio digitale (non si sente) e non salvo audio.")
     captures: dict[str, Capture] = {
         mode: open_capture("" if mode == "loopback" else microphone, mode) for mode in modes
     }
-    reason = dry_run(captures)
+    silence = np.zeros(round(DRY_RUN_S * RATE), dtype=np.float32)  # inaudible
+    reason = dry_run(captures, Speakers(silence))
     print(f"\nProva fallita: {reason}" if reason else "\nProva riuscita: tutte le tracce partono.")
 
 
