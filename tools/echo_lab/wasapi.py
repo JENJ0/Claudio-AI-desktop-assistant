@@ -213,13 +213,20 @@ def mix_format_of(pointer: Any) -> tuple[int, int, Any]:
     return header.nSamplesPerSec, header.nChannels, dtype
 
 
-def first_sample_time(stream_clock_100ns: int, now: float) -> float:
-    """perf_counter time of a packet's first frame. The packet's own clock (QPC position, in
-    100 ns) is the same clock as perf_counter on Windows; it is used when it is close to now,
-    otherwise `now` stands in (a silent or odd packet may carry a clock that means nothing)."""
+def clock_source(stream_clock_100ns: int, now: float) -> str:
+    """Where the time of a packet's first frame comes from: "qpc" when the packet's own clock
+    (QPC position, in 100 ns: the same clock as perf_counter on Windows) is close to now,
+    otherwise "now" (a silent or odd packet may carry a clock that means nothing)."""
     seconds = stream_clock_100ns / 1e7
-    if 0 <= now - seconds <= PLAUSIBLE_CLOCK_SECONDS and stream_clock_100ns > 0:
-        return seconds
+    plausible = 0 <= now - seconds <= PLAUSIBLE_CLOCK_SECONDS and stream_clock_100ns > 0
+    return "qpc" if plausible else "now"
+
+
+def first_sample_time(stream_clock_100ns: int, now: float) -> float:
+    """perf_counter time of a packet's first frame: its own clock when `clock_source` trusts
+    it, otherwise `now`."""
+    if clock_source(stream_clock_100ns, now) == "qpc":
+        return stream_clock_100ns / 1e7
     return now
 
 
@@ -328,6 +335,7 @@ class Capture:
         self._assembler: PacketAssembler | None = None
         self.converted = False  # True: Windows refused 16 kHz and we convert the mix format
         self.started_at = 0.0
+        self.clock_source: str | None = None  # "qpc" or "now", once a packet came
 
     @property
     def discontinuities(self) -> int:
@@ -411,7 +419,9 @@ class Capture:
                 data, frames, flags, _position, clock = capture.GetBuffer()
                 try:
                     if first:
-                        self.started_at = first_sample_time(clock, time.perf_counter())
+                        now = time.perf_counter()
+                        self.started_at = first_sample_time(clock, now)
+                        self.clock_source = clock_source(clock, now)
                         first = False
                     samples = None
                     if not packet_flags(flags).silent:

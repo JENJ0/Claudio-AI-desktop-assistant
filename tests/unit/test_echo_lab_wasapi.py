@@ -181,3 +181,10 @@ def test_mix_format_reads_an_extensible_header_as_windows_lays_it_out() -> None:
     buffer = ctypes.create_string_buffer(header + extension)
     pointer = ctypes.cast(buffer, ctypes.POINTER(WAVEFORMATEX))
     assert wasapi.mix_format_of(pointer) == (48_000, 2, np.float32)
+
+
+def test_clock_source_says_where_the_first_sample_time_came_from() -> None:
+    assert wasapi.clock_source(int(99.98 * 1e7), 100.0) == "qpc"
+    assert wasapi.clock_source(0, 100.0) == "now"
+    assert wasapi.clock_source(int(40.0 * 1e7), 100.0) == "now"
+    assert wasapi.Capture("", "default").clock_source is None  # nothing received yet

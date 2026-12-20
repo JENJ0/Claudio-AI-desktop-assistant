@@ -20,19 +20,27 @@ from echo_lab import sitting
 from echo_lab.sitting import (
     RATE,
     Item,
+    Speakers,
     build_playlist,
     choose_microphone,
     claudio_is_running,
+    dry_run,
     duck_for_pair,
     ensure_claudio_closed,
+    ensure_no_ducking,
+    initial_record,
     jack_texts,
     modes_to_open,
     pick_microphone,
     played_track,
     read_answers,
+    read_ducking_preference,
     record_echo,
     record_phrases,
+    replies_without_text,
     scaled_to_rms,
+    sitting_folder_name,
+    to_16k_mono,
     total_seconds,
 )
 
@@ -264,6 +272,7 @@ class FakeCapture:
         self.started_at = 0.0
         self.converted = False
         self.discontinuities = 0
+        self.clock_source = "qpc"
         self._lock = threading.Lock()
 
     def start(self) -> None:
@@ -285,6 +294,7 @@ class FakeSpeakers:
     def __init__(self, polls_until_end: int | None) -> None:
         self.polls_until_end = polls_until_end
         self.frames_played = 0
+        self.underflows = 0
         self.started = self.stopped = False
 
     def start(self) -> float:
@@ -491,3 +501,156 @@ def test_jack_texts_come_from_the_takes_table(tmp_path: Path) -> None:
 
     assert jack_texts(table) == {"a.wav": "Sono pronto."}
     assert jack_texts(tmp_path / "missing.json") == {}
+
+
+# --- the corrections after the final review -------------------------------------------------
+
+
+class FakeRegistry:
+    """Stands in for winreg: one key with at most one value, or no key at all."""
+
+    HKEY_CURRENT_USER = "HKCU"
+    KEY_READ = 1
+
+    def __init__(self, value: Any = None, key_exists: bool = True) -> None:
+        self.value, self.key_exists = value, key_exists
+        self.opened: list[str] = []
+
+    def OpenKey(self, root: str, path: str, reserved: int, access: int) -> "FakeRegistry":
+        self.opened.append(f"{root}\\{path}")
+        if not self.key_exists:
+            raise FileNotFoundError(path)
+        return self
+
+    def __enter__(self) -> "FakeRegistry":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def QueryValueEx(self, key: "FakeRegistry", name: str) -> tuple[Any, int]:
+        if self.value is None or name != "UserDuckingPreference":
+            raise FileNotFoundError(name)
+        return self.value, 4
+
+
+def test_ducking_preference_is_read_only_from_the_right_key() -> None:
+    registry = FakeRegistry(3)
+    assert read_ducking_preference(registry) == 3
+    assert registry.opened == ["HKCU\\Software\\Microsoft\\Multimedia\\Audio"]
+    assert read_ducking_preference(FakeRegistry(None)) is None  # value absent
+    assert read_ducking_preference(FakeRegistry(key_exists=False)) is None
+
+
+def test_sitting_refuses_a_communications_track_while_windows_ducks() -> None:
+    ensure_no_ducking(["default", "communications", "loopback"], FakeRegistry(3))  # fine
+    for registry in (FakeRegistry(1), FakeRegistry(None), FakeRegistry(key_exists=False)):
+        with pytest.raises(SystemExit) as stop:
+            ensure_no_ducking(["default", "communications"], registry)
+        message = str(stop.value)
+        assert "mmsys.cpl" in message and "Non fare nulla" in message
+        assert "--senza communications" in message
+    untouched = FakeRegistry(1)
+    ensure_no_ducking(["default", "raw", "loopback"], untouched)  # no communications: no read
+    assert untouched.opened == []
+
+
+def test_a_track_can_be_left_out_of_the_sitting() -> None:
+    entry = {
+        "windows_aec": True,
+        "streams": {
+            "raw": {"opened": True, "samples": 100},
+            "communications": {"opened": True, "samples": 100},
+        },
+    }
+    assert modes_to_open(entry, ["raw"]) == ["default", "communications", "loopback"]
+    assert modes_to_open(entry, ["raw", "communications"]) == ["default", "loopback"]
+    help_text = sitting.parser().format_help()
+    assert "--senza" in help_text and "--prova" in help_text
+
+
+def test_dry_run_opens_every_track_and_writes_nothing(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    captures: dict[str, Any] = {
+        "default": FakeCapture(value=1000),
+        "raw": FakeCapture(value=0),
+        "loopback": FakeCapture(value=16384),
+    }
+    lines: list[str] = []
+    reason = dry_run(captures, seconds=0.1, say=lines.append, poll_s=0.01)
+    assert reason is None
+    assert all(c.started and c.closed for c in captures.values())
+    assert len(lines) == 3 and all("campioni" in line and "qpc" in line for line in lines)
+    assert "-6.0 dBFS" in lines[2] and "—" in lines[1].split("picco")[1]  # silent track: no peak
+    assert list(tmp_path.iterdir()) == []  # not a file written
+
+
+def test_dry_run_reports_a_track_that_does_not_start() -> None:
+    class Refusing(FakeCapture):
+        def start(self) -> None:
+            raise OSError("avvio della cattura scaduto")
+
+    captures: dict[str, Any] = {"default": FakeCapture(), "raw": Refusing()}
+    reason = dry_run(captures, seconds=0.05, say=lambda line: None, poll_s=0.01)
+    assert reason is not None and "raw" in reason
+    assert all(c.closed for c in captures.values())
+
+
+def test_output_underflows_are_counted_and_saved(tmp_path: Path) -> None:
+    class Status:
+        def __init__(self, underflow: bool) -> None:
+            self.output_underflow = underflow
+
+        def __bool__(self) -> bool:
+            return self.output_underflow
+
+    speakers = Speakers(np.zeros(1000, dtype=np.float32))
+    outdata = np.zeros((160, 1), dtype=np.float32)
+    for status in (Status(False), Status(True), Status(True)):
+        speakers._fill(outdata, 160, None, status)
+    assert speakers.underflows == 2
+    captures: dict[str, Any] = {"default": FakeCapture()}
+    fake = FakeSpeakers(polls_until_end=1)
+    fake.underflows = 4
+    record_echo(captures, fake, np.zeros(RATE, dtype=np.float32), [], tmp_path, {}, lambda s: None)
+    saved = json.loads((tmp_path / "seduta.json").read_text(encoding="utf-8"))
+    assert saved["output_underflows"] == 4
+    assert saved["tracks"]["default"]["clock_source"] == "qpc"
+
+
+def test_a_python_process_with_a_hidden_command_line_asks_for_enter() -> None:
+    hidden = [*BASE_PROCESSES, (500, "pythonw.exe", [])]
+    asked: list[str] = []
+
+    def enter(question: str) -> str:
+        asked.append(question)
+        return ""
+
+    ensure_claudio_closed(hidden, ignore=set(), confirm=enter)
+    assert len(asked) == 1 and "amministratore" in asked[0] and "500" in asked[0]
+    with pytest.raises(SystemExit):
+        ensure_claudio_closed(hidden, ignore=set(), confirm=lambda question: "no")
+    ensure_claudio_closed(hidden, ignore={500}, confirm=lambda question: "mai chiamata")
+
+
+def test_a_long_soundtrack_is_read_only_for_its_first_seconds(tmp_path: Path) -> None:
+    import soundfile as sf
+
+    path = tmp_path / "long.wav"
+    sf.write(path, np.full(3 * 8000, 0.1, dtype=np.float32), 8000)
+    audio = to_16k_mono(path, max_seconds=1.0)
+    assert len(audio) == RATE  # 1 s of the 3 s, resampled to 16 kHz
+    assert len(to_16k_mono(path)) == 3 * RATE
+
+
+def test_the_folder_name_has_the_seconds_and_cached_replies_without_text_are_counted() -> None:
+    from datetime import datetime
+
+    assert sitting_folder_name(datetime(2026, 12, 20, 14, 5, 9)) == "2026-12-20_14-05-09"
+    replies = [("uno", reply(0.1, 0.1)), (None, reply(0.1, 0.1)), (None, reply(0.1, 0.1))]
+    assert replies_without_text(replies) == 2
+
+
+def test_the_first_record_says_the_sitting_is_still_running() -> None:
+    record = initial_record({"duck": 0.15})
+    assert record["stopped_because"] == "in corso" and record["duck"] == 0.15

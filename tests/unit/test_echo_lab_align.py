@@ -65,3 +65,18 @@ def test_drift_needs_three_valid_windows() -> None:
     rng = np.random.default_rng(6)
     reference = rng.standard_normal(RATE * 20)
     assert estimate_drift_ppm(reference, reference, RATE, window_s=10.0) is None
+
+
+def test_drift_ignores_windows_locked_on_a_wrong_peak() -> None:
+    rng = np.random.default_rng(7)
+    size = RATE * 10
+    reference = rng.standard_normal(size * 10)
+    positions = np.arange(reference.size) * (1 - 100e-6) - 200
+    mic = 0.5 * np.interp(positions, np.arange(reference.size), reference, left=0.0)
+    mic += 0.05 * rng.standard_normal(mic.size)
+    for window in (8, 9):  # two windows at the end hear it 600 samples later
+        start = window * size
+        mic[start : start + size] = 0.5 * np.roll(reference[start : start + size], 800)
+    drift = estimate_drift_ppm(reference, mic, RATE)
+    assert drift is not None
+    assert abs(drift - 100) <= 25

@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import stt_bench
+from claudio.app import ECHO_MARGIN_DB
 from claudio.audio.own_sound import OwnSound
 from claudio.config import Settings
 from claudio.echo import echo_around_name, is_echo, recent_reply
@@ -91,7 +92,13 @@ class Phantoms:
     raw: int  # phrases with a text
     after_defenses: int  # the same, the ones today's defenses do not drop
     wakes: int  # wake words kept by the second hearing
-    hours: float  # hours of the PC's audio (everything of the playlist that is not silence)
+    wakes_after_defenses: int  # the same, the ones that do not fall while Claudio is deaf
+    hours: float  # hours of the PC's audio of this kind (what is not silence)
+
+
+# The kinds of PC audio the fourth number is counted for, each with its own hours.
+PHANTOM_KINDS = ("reply_full", "reply_ducked", "beep", "music", "video")
+TOTAL = "total"
 
 
 def _bounds(item: Item) -> tuple[int, int]:
@@ -155,9 +162,41 @@ def _passes_defenses(
         return True
     reply = _item_at(items, ("reply",), phrase.start)
     if reply is not None:
-        too_quiet = echo_level is not None and phrase.level_dbfs <= echo_level
+        # Claudio's rule (App._sounds_like_echo): echo when under the pair's echo + 3 dB
+        too_quiet = echo_level is not None and phrase.level_dbfs < echo_level + ECHO_MARGIN_DB
         return not (too_quiet or _echo_of_reply(phrase, items, reply, settings))
     return not _own_sound_at(items, phrase.start, settings.conversation.echo_tail_ms)
+
+
+def _label(item: Item) -> str:
+    if item.kind == "reply":
+        return "reply_full" if item.gain == 1.0 else "reply_ducked"
+    return item.kind
+
+
+def _kind_at(items: Sequence[Item], sample: int) -> str | None:
+    """The kind of PC audio `sample` belongs to: the item playing there or, in a pause, the last
+    sound before it (a reply's tail belongs to the reply). None before the first sound."""
+    last: Item | None = None
+    for item in items:
+        start, end = _bounds(item)
+        if start > sample:
+            break
+        if item.kind != "silence":
+            last = item
+        if sample < end:
+            break
+    return None if last is None else _label(last)
+
+
+def _count(
+    heard: Sequence[HeardPhrase],
+    kept: Sequence[HeardPhrase],
+    wakes: Sequence[int],
+    deaf_wakes: Sequence[int],
+    hours: float,
+) -> Phantoms:
+    return Phantoms(len(heard), len(kept), len(wakes), len(wakes) - len(deaf_wakes), hours)
 
 
 def phantoms(
@@ -165,12 +204,29 @@ def phantoms(
     items: Sequence[Item],
     settings: Settings,
     echo_level_dbfs: float | None = None,
-    wakes: int = 0,
-) -> Phantoms:
-    """Count the phrases the echo alone made. `echo_level_dbfs` is the fixed echo level of the
-    microphone and output pair in use (None: no pair, no level rule); `wakes` the wake words
-    kept, counted by the caller on the same signal."""
+    wakes: Sequence[int] = (),
+) -> dict[str, Phantoms]:
+    """Count the phrases the echo alone made, per kind of PC audio (`PHANTOM_KINDS`) and in
+    total, each with its own hours. `echo_level_dbfs` is the fixed echo level of the microphone
+    and output pair in use (None: no pair, no level rule); `wakes` are the samples where a wake
+    word was kept, found by the caller on the same signal. Raw wakes are all of them; after the
+    defenses are the ones that do not fall during a reply or a beep, or in the tail after one
+    (live, the wake word is deaf there)."""
+    tail_ms = settings.conversation.echo_tail_ms
     heard = [p for p in phrases if p.text.strip()]
     kept = [p for p in heard if _passes_defenses(p, items, settings, echo_level_dbfs)]
-    seconds = sum(len(i.samples) for i in items if i.kind != "silence") / RATE
-    return Phantoms(len(heard), len(kept), wakes, seconds / 3600)
+    deaf = [w for w in wakes if _own_sound_at(items, w, tail_ms)]
+    hours = {kind: 0.0 for kind in PHANTOM_KINDS}
+    for item in items:
+        if item.kind != "silence":
+            hours[_label(item)] += len(item.samples) / RATE / 3600
+    counted = {TOTAL: _count(heard, kept, wakes, deaf, sum(hours.values()))}
+    for kind in PHANTOM_KINDS:
+        counted[kind] = _count(
+            [p for p in heard if _kind_at(items, p.start) == kind],
+            [p for p in kept if _kind_at(items, p.start) == kind],
+            [w for w in wakes if _kind_at(items, w) == kind],
+            [w for w in deaf if _kind_at(items, w) == kind],
+            hours[kind],
+        )
+    return counted

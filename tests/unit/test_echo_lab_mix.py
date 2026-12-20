@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import pytest
 import soundfile as sf
 
 from claudio.config import PROJECT_ROOT, load_settings
@@ -14,6 +15,7 @@ from claudio.safety.confirmation import Answer
 sys.path.insert(0, str(PROJECT_ROOT / "tools"))
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
+from echo_lab.align import Delay
 from echo_lab.count import Phrase
 from echo_lab.mix import (
     CleanPhrase,
@@ -22,6 +24,7 @@ from echo_lab.mix import (
     build_mixtures,
     load_clean_phrases,
     load_sitting,
+    voice_onset,
 )
 from echo_lab.sitting import RATE, Item, item_json
 
@@ -145,6 +148,105 @@ def test_splice_switches_to_ducked_after_min_speech(tmp_path: Path) -> None:
     assert mixture.reply_text is not None
     assert "risposta" in mixture.reply_text
     assert by_condition(mixtures, "alone")[0].reply_text is None
+
+
+def position_of(value: float, scale: float) -> float:
+    return float(value) / scale / STEP
+
+
+def jump_index(window: np.ndarray, scale: float) -> tuple[int, float]:
+    """Where a ramp window jumps (the splice), and by how many samples beyond its normal step."""
+    steps = np.diff(window.astype(np.float64)) / scale / STEP - 1
+    index = int(np.argmax(np.abs(steps)))
+    return index + 1, float(steps[index])
+
+
+def test_voice_onset_is_the_first_loud_window() -> None:
+    voice = phrase_audio(0.3)
+    assert voice_onset(np.concatenate([np.zeros(10240, dtype=np.float32), voice])) == 10240
+    quiet = np.concatenate([voice[:2048] * 0.001, voice])  # 60 dB under: not the voice
+    assert voice_onset(quiet) == 2048
+    assert voice_onset(np.zeros(5000, dtype=np.float32)) == 0
+    assert voice_onset(np.zeros(0, dtype=np.float32)) == 0
+
+
+def test_splice_counts_from_the_start_of_the_voice(tmp_path: Path) -> None:
+    sitting = make_sitting(tmp_path)
+    lead = round(0.64 * RATE)  # the reaction time before the voice, as in a real clip
+    phrase = clean(np.concatenate([np.zeros(lead, dtype=np.float32), phrase_audio(0.2)]))
+    mixtures, _ = build_mixtures(sitting, [phrase], seed=3, warmup_s=WARMUP_S)
+    mixture = by_condition(mixtures, "claudio")[0]
+    barge = round(load_settings().conversation.barge_in_min_speech_ms * RATE / 1000)
+    joint = round(WARMUP_S * RATE) + lead + barge
+    index, extra = jump_index(mixture.references["played"], SCALES["played"])
+    assert index == joint
+    assert round(extra) == DUCK_SHIFT
+
+
+def test_each_track_joins_later_by_its_own_delay(tmp_path: Path) -> None:
+    sitting = make_sitting(tmp_path)
+    sitting.delays = {
+        "played:loopback": Delay(100, 1.0),
+        "played:default": Delay(240, 1.0),
+    }
+    phrase = clean()
+    mixtures, _ = build_mixtures(sitting, [phrase], seed=3, warmup_s=WARMUP_S)
+    mixture = by_condition(mixtures, "claudio")[0]
+    barge = round(load_settings().conversation.barge_in_min_speech_ms * RATE / 1000)
+    joint = round(WARMUP_S * RATE) + barge
+    assert jump_index(mixture.references["played"], SCALES["played"])[0] == joint
+    assert jump_index(mixture.references["loopback"], SCALES["loopback"])[0] == joint + 100
+    echo = echo_of(mixture, phrase)
+    assert jump_index(echo, SCALES["default"])[0] == joint + 240
+
+
+def test_a_missing_delay_joins_at_zero_and_says_so(tmp_path: Path, capsys) -> None:
+    sitting = make_sitting(tmp_path)
+    mixtures, _ = build_mixtures(sitting, [clean()], seed=3, warmup_s=WARMUP_S)
+    assert "played:default" in capsys.readouterr().out
+    assert mixtures
+
+
+def test_the_splice_matches_on_a_track_with_clock_drift(tmp_path: Path) -> None:
+    ppm = 50.0
+    sitting = make_sitting(tmp_path)
+    # The microphone clock runs slow: played sample p is at index p * (1 + ppm).
+    n = np.arange(len(sitting.tracks["played"]), dtype=np.float64)
+    sitting.tracks["default"] = (n / (1 + ppm * 1e-6) * STEP).astype(np.float32)
+    sitting.drifts = {"default": ppm}
+    phrase = clean()
+    mixtures, _ = build_mixtures(sitting, [phrase], seed=3, warmup_s=WARMUP_S)
+    mixture = by_condition(mixtures, "claudio")[0]
+    _, extra = jump_index(echo_of(mixture, phrase), 1.0)
+    # The ramp holds played time: the copy must be exactly DUCK_SHIFT later (uncompensated, the
+    # joint is off by DUCK_SHIFT * 50 ppm = 1.36 samples).
+    assert abs(extra - DUCK_SHIFT) <= 1
+
+
+def test_each_mixture_estimates_its_own_delay(tmp_path: Path) -> None:
+    items = make_items()
+    total = sum(len(item.samples) for item in items)
+    rng = np.random.default_rng(8)
+    played = (0.1 * rng.standard_normal(total)).astype(np.float32)
+    played[: 2 * RATE] = 0  # the first silence is really silent
+    default = np.zeros_like(played)
+    default[500:] = 0.5 * played[:-500]
+    sitting = Sitting(
+        tmp_path, {"played": played, "loopback": played, "default": default}, items, 0.3, {}
+    )
+    mixtures, _ = build_mixtures(sitting, [clean()], seed=1, warmup_s=1.0)
+    music = by_condition(mixtures, "music")[0]
+    assert music.delay_ms == {"loopback": 31, "played": 31}  # 500 samples = 31.25 ms
+    assert by_condition(mixtures, "alone")[0].delay_ms == {"loopback": None, "played": None}
+
+
+def test_json_file_names_must_be_plain(tmp_path: Path) -> None:
+    write_sitting_files(tmp_path)
+    meta = json.loads((tmp_path / "seduta.json").read_text(encoding="utf-8"))
+    meta["tracks"]["default"]["file"] = "../default.wav"
+    (tmp_path / "seduta.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ValueError, match="nome di file"):
+        load_sitting(tmp_path)
 
 
 def test_mix_never_runs_past_the_echo(tmp_path: Path) -> None:
@@ -284,7 +386,9 @@ def test_load_sitting_puts_every_track_on_the_played_timeline(tmp_path: Path) ->
         "loopback:raw",
         "played:default",
         "played:raw",
+        "played:loopback",
     }
+    assert set(sitting.drifts) == {"loopback", "default", "raw"}
 
 
 def write_wav(path: Path, audio: np.ndarray, rate: int = RATE) -> None:

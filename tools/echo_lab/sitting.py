@@ -2,11 +2,12 @@
 
 Run with Claudio closed:
   uv run python tools/echo_lab/sitting.py --musica PATH --video PATH [--solo-eco | --solo-frasi]
+  uv run python tools/echo_lab/sitting.py --prova      (5 s with every track open, no sound)
 
 Part one (echo): the PC plays a fixed playlist from its speakers (Claudio's cached replies, the
 beeps, music, the soundtrack of a video) while the microphone is recorded in several ways and
 the output is recorded in loopback. Part two (phrases): the PC is silent and the user reads 60
-phrases. Everything goes in samples/echo/<date>_<time>/, outside Git:
+phrases. Everything goes in samples/echo/<date>_<time with seconds>/, outside Git:
 
   default.wav raw.wav communications.wav loopback.wav   the tracks of part one (mono, 16 kHz)
   played.wav       the signal the speakers played, at 16 kHz, each item at its start
@@ -23,7 +24,7 @@ import sys
 import threading
 import time
 import wave
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import pairwise
@@ -60,6 +61,12 @@ ELEVEN_CACHE = PROJECT_ROOT / "data" / "eleven_cache"
 JACK_CACHE = PROJECT_ROOT / "data" / "jack_cache"
 JACK_TAKES = PROJECT_ROOT / "data" / "jack_takes.json"
 SITTING_FILE = "seduta.json"
+FOLDER_FORMAT = "%Y-%m-%d_%H-%M-%S"
+DRY_RUN_S = 5.0  # how long --prova keeps every track open
+DUCKING_KEY = r"Software\Microsoft\Multimedia\Audio"
+DUCKING_VALUE = "UserDuckingPreference"
+DUCKING_DO_NOTHING = 3  # "Non fare nulla" in the Communications tab of the sound control panel
+PYTHON_NAMES = ("python", "pythonw")
 
 Process = tuple[int, str, Sequence[str]]  # (pid, executable name, command line arguments)
 Phrase = tuple[str, str | None]  # (text, expected answer or None)
@@ -208,12 +215,37 @@ def claudio_is_running(processes: Sequence[Process], ignore: set[int]) -> bool:
     return any(_is_claudio(name, args) for pid, name, args in processes if pid not in ignore)
 
 
-def ensure_claudio_closed(processes: Sequence[Process], ignore: set[int]) -> None:
+def unreadable_python(processes: Sequence[Process], ignore: set[int]) -> list[int]:
+    """Python processes whose command line cannot be read (empty or access denied): one of
+    them could be Claudio started as administrator."""
+    return [
+        pid
+        for pid, name, args in processes
+        if pid not in ignore and PureWindowsPath(name).stem.casefold() in PYTHON_NAMES and not args
+    ]
+
+
+def ensure_claudio_closed(
+    processes: Sequence[Process], ignore: set[int], confirm: Callable[[str], str] = input
+) -> None:
+    """Stops if Claudio runs. If a python process hides its command line, says it could be
+    Claudio run as administrator and asks for Enter (`confirm` returns what was typed: anything
+    but nothing stops)."""
     if claudio_is_running(processes, ignore):
         raise SystemExit(
             "Claudio è acceso: chiudilo (anche dalla system tray) e rilancia la seduta. "
             "Con Claudio acceso il microfono e le casse non sono liberi."
         )
+    hidden = unreadable_python(processes, ignore)
+    if hidden:
+        answer = confirm(
+            f"Di {len(hidden)} processi python (pid {', '.join(map(str, hidden))}) non riesco a "
+            "leggere la riga di comando: potrebbe essere Claudio avviato come amministratore. "
+            "Controlla in Gestione attività e chiudilo. Invio per continuare, qualunque altra "
+            "cosa per fermarti: "
+        )
+        if answer.strip():
+            raise SystemExit("Fermata: chiudi Claudio e rilancia.")
 
 
 def running_processes() -> list[Process]:
@@ -283,19 +315,54 @@ def pick_microphone(
     return choose_microphone(names, ask, say)
 
 
-def modes_to_open(microphone: Mapping[str, Any]) -> list[StreamMode]:
+def modes_to_open(microphone: Mapping[str, Any], without: Collection[str] = ()) -> list[StreamMode]:
     """default always; raw only if the probe opened it and received samples; communications
-    only if Windows has echo cancellation there and the probe opened it; then loopback."""
+    only if Windows has echo cancellation there and the probe opened it; then loopback.
+    `without` ("raw", "communications") takes a track out, whatever the probe says."""
     streams = microphone.get("streams", {})
     raw = streams.get("raw") or {}
     communications = streams.get("communications") or {}
     modes: list[StreamMode] = ["default"]
-    if raw.get("opened") and raw.get("samples", 0) > 0:
+    if raw.get("opened") and raw.get("samples", 0) > 0 and "raw" not in without:
         modes.append("raw")
-    if microphone.get("windows_aec") and communications.get("opened"):
+    if (
+        microphone.get("windows_aec")
+        and communications.get("opened")
+        and "communications" not in without
+    ):
         modes.append("communications")
     modes.append("loopback")
     return modes
+
+
+def read_ducking_preference(registry: Any = None) -> int | None:
+    """Windows' "when Windows detects communications activity" setting, read-only from
+    HKCU\\Software\\Microsoft\\Multimedia\\Audio\\UserDuckingPreference: 3 means do nothing.
+    None when the value is absent (the factory setting, which lowers other sounds by 80%).
+    `registry` is the winreg module, or a stand-in in tests."""
+    if registry is None:
+        import winreg as registry
+    try:
+        with registry.OpenKey(registry.HKEY_CURRENT_USER, DUCKING_KEY, 0, registry.KEY_READ) as key:
+            value, _kind = registry.QueryValueEx(key, DUCKING_VALUE)
+    except FileNotFoundError:
+        return None
+    return int(value)
+
+
+def ensure_no_ducking(modes: Sequence[str], registry: Any = None) -> None:
+    """Opening a Communications stream makes Windows lower every other sound (by default), the
+    echo included: the sitting would record an echo lower than the real one. Refuse unless the
+    setting is "do nothing"."""
+    if "communications" not in modes:
+        return
+    if read_ducking_preference(registry) != DUCKING_DO_NOTHING:
+        raise SystemExit(
+            "Windows abbassa gli altri suoni quando si apre un flusso «Comunicazioni», e la "
+            "seduta registrerebbe un'eco più bassa del vero. Per evitarlo: Pannello di "
+            "controllo audio (premi Win+R, scrivi mmsys.cpl) → scheda Comunicazioni → «Non "
+            "fare nulla» → OK. Oppure rilancia con --senza communications."
+        )
 
 
 def latest_probe(folder: Path = ECHO_FOLDER) -> dict[str, Any]:
@@ -446,6 +513,7 @@ def _track_info(captures: Mapping[str, Capture], threads: Mapping[str, CaptureTh
             "started_at": capture.started_at,
             "converted": capture.converted,
             "discontinuities": capture.discontinuities,
+            "clock_source": capture.clock_source,
             "samples": threads[name].samples if name in threads else 0,
             "error": threads[name].error if name in threads else None,
         }
@@ -462,6 +530,7 @@ class Speakers:
         self._position = 0
         self._stream: Any = None
         self.frames_played = 0
+        self.underflows = 0  # callbacks Windows called late: played.wav would run ahead
 
     def start(self) -> float:
         """Starts the stream; returns the perf_counter taken just before it starts."""
@@ -483,6 +552,8 @@ class Speakers:
         return started
 
     def _fill(self, outdata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
+        if status and status.output_underflow:
+            self.underflows += 1
         piece = self._track[self._position : self._position + frames]
         outdata[: len(piece), 0] = piece
         outdata[len(piece) :, 0] = 0
@@ -554,12 +625,63 @@ def record_echo(
         {
             **meta,
             "stopped_because": reason,
+            "output_underflows": speakers.underflows,
             "output_started_at": output_started,
             "played_s": played / RATE,
             "tracks": _track_info(captures, threads),
             "playlist": [item_json(item) for item in items],
         },
     )
+    return reason
+
+
+class _Meter:
+    """The sink of a dry run: counts samples and keeps the peak, stores no audio."""
+
+    def __init__(self) -> None:
+        self.peak = 0
+        self.samples = 0
+
+    def add(self, chunk: np.ndarray) -> None:
+        self.samples += len(chunk)
+        self.peak = max(self.peak, int(np.max(np.abs(chunk.astype(np.int32)))))
+
+
+def dry_run(
+    captures: Mapping[str, Capture],
+    seconds: float = DRY_RUN_S,
+    say: Callable[[str], None] = print,
+    poll_s: float = POLL_S,
+) -> str | None:
+    """Opens every capture together for `seconds`, plays nothing and writes no audio, then says
+    per track the samples, discontinuities, peak and clock source. Returns the reason of a
+    failure, or None."""
+    failed = threading.Event()
+    meters = {name: _Meter() for name in captures}
+    threads: dict[str, CaptureThread] = {}
+    reason = _start_all(captures)
+    try:
+        if reason is None:
+            for name, capture in captures.items():
+                threads[name] = CaptureThread(name, capture, meters[name].add, failed, poll_s)
+                threads[name].start()
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline and not failed.is_set():
+                time.sleep(poll_s)
+    except KeyboardInterrupt:
+        reason = "interrotta da Ctrl+C"
+    finally:
+        for thread in threads.values():
+            thread.halt()
+        _close_all(captures)
+    reason = reason or next((t.error for t in threads.values() if t.error), None)
+    for name, capture in captures.items():
+        meter = meters[name]
+        peak = "—" if meter.peak == 0 else f"{20 * math.log10(meter.peak / 32768):.1f} dBFS"
+        say(
+            f"  {name}: {meter.samples} campioni, {capture.discontinuities} discontinuità, "
+            f"picco {peak}, orologio {capture.clock_source or '—'}"
+        )
     return reason
 
 
@@ -661,12 +783,17 @@ def _read_each_phrase(
 # --- main -----------------------------------------------------------------------------------
 
 
-def to_16k_mono(path: Path) -> np.ndarray:
-    """float32 mono at 16 kHz from any file soundfile reads. RuntimeError if it cannot."""
+def to_16k_mono(path: Path, max_seconds: float | None = None) -> np.ndarray:
+    """float32 mono at 16 kHz from any file soundfile reads (the first `max_seconds` of it
+    if given: a long soundtrack is never read whole). RuntimeError if it cannot."""
     import soundfile as sf
     from scipy.signal import resample_poly
 
-    data, rate = sf.read(path, dtype="float32", always_2d=True)
+    frames = -1
+    if max_seconds is not None:
+        info = sf.info(path)
+        frames = min(info.frames, math.ceil(max_seconds * info.samplerate))
+    data, rate = sf.read(path, frames=frames, dtype="float32", always_2d=True)
     mono = data.mean(axis=1)
     if rate != RATE:
         divisor = gcd(RATE, rate)
@@ -677,7 +804,7 @@ def to_16k_mono(path: Path) -> np.ndarray:
 def load_long_track(path: Path, label: str) -> np.ndarray:
     """The first 120 s of a music or video soundtrack file, or a clear refusal."""
     try:
-        audio = to_16k_mono(path)
+        audio = to_16k_mono(path, TRACK_SECONDS)
     except (RuntimeError, OSError) as exc:
         raise SystemExit(
             f"{label}: non riesco a leggere «{path}» ({exc}). Serve un file audio che "
@@ -713,24 +840,70 @@ def cached_replies(settings: Any) -> tuple[list[tuple[str | None, np.ndarray]], 
     return [(text, audio) for text, audio, _ in found], [source for _, _, source in found]
 
 
+def replies_without_text(replies: Sequence[tuple[str | None, np.ndarray]]) -> int:
+    """How many cached replies have no text: the measurement cannot compare their words."""
+    return sum(1 for text, _ in replies if text is None)
+
+
+def sitting_folder_name(now: datetime) -> str:
+    return now.strftime(FOLDER_FORMAT)  # with the seconds: two starts never share a folder
+
+
+def initial_record(meta: Mapping[str, Any]) -> dict[str, Any]:
+    """The first seduta.json, written before anything records: if the process is killed, the
+    folder says the sitting was still running and not that it ended whole."""
+    return {**meta, "stopped_because": "in corso", "playlist": []}
+
+
 def default_output_name() -> str:
     from claudio.audio.devices import WindowsDefaultOutput
 
     return WindowsDefaultOutput()() or ""
 
 
+def _scalar_volume(device: Any) -> float:
+    from comtypes import CLSCTX_ALL
+    from pycaw.pycaw import IAudioEndpointVolume
+
+    interface = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    endpoint = interface.QueryInterface(IAudioEndpointVolume)
+    return round(float(endpoint.GetMasterVolumeLevelScalar()), 3)
+
+
 def output_volume() -> float | None:
     """Master volume (0-1) of Windows' default output, read with pycaw; None if unreadable."""
     try:
-        from comtypes import CLSCTX_ALL
-        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        from pycaw.pycaw import AudioUtilities
 
-        device = AudioUtilities.GetDeviceEnumerator().GetDefaultAudioEndpoint(0, 1)
-        interface = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        endpoint = interface.QueryInterface(IAudioEndpointVolume)
-        return round(float(endpoint.GetMasterVolumeLevelScalar()), 3)
+        return _scalar_volume(AudioUtilities.GetDeviceEnumerator().GetDefaultAudioEndpoint(0, 1))
     except Exception as exc:  # a missing volume does not stop the sitting
         print(f"Volume dell'uscita non letto: {exc}")
+        return None
+
+
+def microphone_volume(name: str) -> float | None:
+    """Input volume (0-1) of the microphone `name` in Windows, like `output_volume`."""
+    try:
+        from pycaw.pycaw import AudioUtilities
+
+        from echo_lab.wasapi import _find_device
+
+        return _scalar_volume(_find_device(AudioUtilities.GetDeviceEnumerator(), name, "default"))
+    except Exception as exc:  # a missing volume does not stop the sitting
+        print(f"Volume del microfono non letto: {exc}")
+        return None
+
+
+def communications_output_name() -> str | None:
+    """Name of the output Windows uses for communications (the reference of its own echo
+    cancellation), which can differ from the default one; None if unreadable."""
+    try:
+        from pycaw.pycaw import AudioUtilities
+
+        device = AudioUtilities.GetDeviceEnumerator().GetDefaultAudioEndpoint(0, 2)
+        return str(AudioUtilities.CreateDevice(device).FriendlyName)
+    except Exception as exc:
+        print(f"Uscita per le comunicazioni non letta: {exc}")
         return None
 
 
@@ -747,6 +920,19 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--video", type=Path, help="colonna sonora di un video parlato (primi 120 s)")
     cli.add_argument("--microfono", help="nome del microfono (come nella sonda)")
     cli.add_argument("--seme", type=int, default=1, help="seme dell'ordine delle risposte")
+    cli.add_argument(
+        "--senza",
+        action="append",
+        choices=("raw", "communications"),
+        default=[],
+        help="non apre questa traccia (si può ripetere)",
+    )
+    cli.add_argument(
+        "--prova",
+        action="store_true",
+        help=f"apre insieme tutte le tracce per {DRY_RUN_S:g} s, senza suonare né scrivere "
+        "audio, stampa i numeri per traccia ed esce",
+    )
     part = cli.add_mutually_exclusive_group()
     part.add_argument("--solo-eco", action="store_true", help="solo la parte dell'eco")
     part.add_argument("--solo-frasi", action="store_true", help="solo la lettura delle frasi")
@@ -756,7 +942,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     args = parser().parse_args(argv)
     do_echo, do_phrases = not args.solo_frasi, not args.solo_eco
-    if do_echo and not (args.musica and args.video):
+    if do_echo and not args.prova and not (args.musica and args.video):
         raise SystemExit("Servono --musica e --video (due file audio), salvo con --solo-frasi.")
     ensure_claudio_closed(running_processes(), own_and_parent_pids())
 
@@ -765,7 +951,11 @@ def main(argv: list[str] | None = None) -> None:
     names = [m["name"] for m in probe["microphones"]]
     microphone = pick_microphone(args.microfono, settings.audio.input_device, names, input)
     entry = next(m for m in probe["microphones"] if m["name"] == microphone)
-    modes = modes_to_open(entry)
+    modes = modes_to_open(entry, args.senza)
+    ensure_no_ducking(modes)
+    if args.prova:
+        _dry_run_command(microphone, modes)
+        return
     output = default_output_name()
     barge = settings.conversation
     duck = duck_for_pair(microphone, output, barge.duck_volume_by_pair, barge.duck_volume)
@@ -775,31 +965,38 @@ def main(argv: list[str] | None = None) -> None:
     if do_echo:
         items, meta = _prepare_echo(settings, args, duck)
     total_s = total_seconds(items)
+    communications_output = communications_output_name()
     print(f"\nMicrofono: {microphone}\nUscita predefinita: {output or '(non letta)'}")
+    print(f"Uscita predefinita per le comunicazioni: {communications_output or '(non letta)'}")
     print(f"Tracce che apro: {', '.join(modes)}\nAbbassamento (duck): {duck}")
     if do_echo:
         print(f"Scaletta: {duration_text(total_s)}")
     if do_phrases:
         print(f"Frasi: {len(read_lines(PHRASES_FILE)) + len(read_answers(ANSWERS_FILE))}")
-    if "communications" in modes:
-        print("Prima di partire: Suoni → Comunicazioni → «Non fare nulla».")
+    print(
+        "\nPrivacy: la traccia loopback registra TUTTO l'audio del PC. Chiudi Discord e il "
+        "browser e attiva «Non disturbare» (Win+N), così non entrano notifiche, chiamate o "
+        "video nella registrazione."
+    )
     input("\nIl PC suonerà dalle casse. Invio per partire, Ctrl+C per annullare. ")
 
-    folder = ECHO_FOLDER / datetime.now().strftime("%Y-%m-%d_%H-%M")
+    folder = ECHO_FOLDER / sitting_folder_name(datetime.now())
     folder.mkdir(parents=True, exist_ok=True)
     meta.update(
         {
             "date": datetime.now().isoformat(timespec="seconds"),
             "microphone": microphone,
             "output": output,
+            "communications_output": communications_output,
             "modes": modes,
             "duck": duck,
             "output_volume": output_volume(),
+            "input_volume": microphone_volume(microphone),
             "seed": args.seme,
             "probe_date": probe.get("date"),
         }
     )
-    write_json(folder / SITTING_FILE, {**meta, "stopped_because": None, "playlist": []})
+    write_json(folder / SITTING_FILE, initial_record(meta))
     print(f"Cartella: {folder}")
 
     if do_echo:
@@ -823,12 +1020,25 @@ def main(argv: list[str] | None = None) -> None:
             print(f"\nLettura fermata: {reason}")
 
 
+def _dry_run_command(microphone: str, modes: Sequence[StreamMode]) -> None:
+    """--prova: every chosen track open together for a few seconds, nothing played or saved."""
+    print(f"\nMicrofono: {microphone}\nProva di {DRY_RUN_S:g} s, tracce: {', '.join(modes)}")
+    print("Non suono niente e non salvo audio.")
+    captures: dict[str, Capture] = {
+        mode: open_capture("" if mode == "loopback" else microphone, mode) for mode in modes
+    }
+    reason = dry_run(captures)
+    print(f"\nProva fallita: {reason}" if reason else "\nProva riuscita: tutte le tracce partono.")
+
+
 def _prepare_echo(settings: Any, args: argparse.Namespace, duck: float) -> tuple[list[Item], dict]:
     from claudio.audio.earcons import make_earcons
 
     replies, reply_files = cached_replies(settings)
     if not replies:
         raise SystemExit("Nessuna risposta in cache (data/eleven_cache, data/jack_cache).")
+    without_text = replies_without_text(replies)
+    print(f"Risposte in cache: {len(replies)}, senza testo: {without_text}.")
     earcons = make_earcons(RATE, settings.audio.beep_volume)
     beeps = [sound.astype(np.float32) / 32768.0 for sound in earcons.values()]
     music = load_long_track(args.musica, "--musica")
@@ -840,6 +1050,7 @@ def _prepare_echo(settings: Any, args: argparse.Namespace, duck: float) -> tuple
     items = build_playlist(replies, beeps, music, video, duck, args.seme)
     meta = {
         "reply_sources": reply_files,
+        "replies_without_text": without_text,
         "beep_names": list(earcons),
         "music": {"file": str(args.musica), "gain": music_gain, "seconds": len(music) / RATE},
         "video": {"file": str(args.video), "gain": video_gain, "seconds": len(video) / RATE},

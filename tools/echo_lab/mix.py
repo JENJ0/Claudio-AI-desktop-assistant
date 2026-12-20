@@ -8,7 +8,7 @@ through the speech-to-text. All signals are float32 in [-1, 1] at 16 kHz; a sum 
 import json
 import zlib
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -16,7 +16,7 @@ import numpy as np
 
 from claudio.config import PROJECT_ROOT, load_settings
 from claudio.safety.confirmation import Answer
-from echo_lab.align import Delay, estimate_delay
+from echo_lab.align import Delay, estimate_delay, estimate_drift_ppm
 from echo_lab.count import Phrase
 from echo_lab.sitting import PASSES, RATE, SITTING_FILE, Item, to_16k_mono
 
@@ -29,6 +29,9 @@ AFTER_PHRASE_S = 0.5  # the measurement cuts the phrase's span plus 0.5 s on eac
 HISS_DBFS = -70.0  # the room's noise in a headset take: never digital zeros
 TOO_LONG = "frase più lunga del tratto di eco"
 TESTSETS = (("stt_testset", "v1"), ("stt_testset_v2", "v2"))
+ONSET_WINDOW = 512  # 32 ms at 16 kHz
+ONSET_RANGE_DB = 25.0  # the voice starts at the first window this close to the loudest one
+MIC_TRACKS = ("default", "raw")
 
 
 @dataclass(eq=False)
@@ -49,6 +52,9 @@ class Mixture:
     references: dict[str, np.ndarray]  # "loopback" and "played", same length as `mic`
     span: tuple[int, int]  # where the phrase sits inside `mic`, in samples
     reply_text: str | None
+    # Per reference, the delay (ms) of the microphone behind it, estimated on this mixture's
+    # own warm-up; None where the estimate failed (the measurement then uses the global one).
+    delay_ms: dict[str, int | None] = field(default_factory=dict)
 
 
 @dataclass(eq=False)
@@ -60,7 +66,9 @@ class Sitting:
     tracks: dict[str, np.ndarray]
     items: list[Item]
     duck: float
-    delays: dict[str, Delay | None]  # "<reference>:<microphone track>", from estimate_delay
+    delays: dict[str, Delay | None]  # "<reference>:<track>", from estimate_delay
+    # Clock drift in ppm of each captured track against `played` (None: not estimated).
+    drifts: dict[str, float | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -72,6 +80,13 @@ class _Stretch:
     end: int
     ducked_shift: int | None = None
     replies: tuple[Item, ...] = ()
+
+
+def _plain_name(name: str) -> str:
+    """A file name read from a JSON, which must be a plain name: no folder, no `..`."""
+    if not isinstance(name, str) or not name or Path(name).name != name:
+        raise ValueError(f"nome di file non valido nel JSON: {name!r}")
+    return name
 
 
 # --- loading the sitting --------------------------------------------------------------------
@@ -101,7 +116,7 @@ def load_sitting(folder: Path) -> Sitting:
     played = to_16k_mono(folder / "played.wav")
     tracks = {"played": played}
     for name, info in meta["tracks"].items():
-        path = folder / info["file"]
+        path = folder / _plain_name(info["file"])
         if not path.exists() or info.get("started_at") is None:
             print(f"Traccia «{name}» assente nella seduta: saltata.")
             continue
@@ -121,14 +136,22 @@ def load_sitting(folder: Path) -> Sitting:
                 samples,
             )
         )
-    delays = {
-        f"{reference}:{mic}": estimate_delay(tracks[reference], tracks[mic], RATE)
+    pairs = [
+        (reference, mic)
         for reference in ("loopback", "played")
         if reference in tracks
-        for mic in ("default", "raw")
+        for mic in MIC_TRACKS
         if mic in tracks
+    ]
+    if "loopback" in tracks:
+        pairs.append(("played", "loopback"))  # the joint of the loopback follows this delay
+    delays = {f"{ref}:{mic}": estimate_delay(tracks[ref], tracks[mic], RATE) for ref, mic in pairs}
+    drifts = {
+        name: estimate_drift_ppm(played, track, RATE)
+        for name, track in tracks.items()
+        if name != "played"
     }
-    return Sitting(folder, tracks, items, float(meta["duck"]), delays)
+    return Sitting(folder, tracks, items, float(meta["duck"]), delays, drifts)
 
 
 # --- loading the clean phrases --------------------------------------------------------------
@@ -184,7 +207,7 @@ def _sitting_phrases(sitting_folder: Path) -> list[CleanPhrase]:
     found: list[CleanPhrase] = []
     for variant in ("default", "raw"):
         for row in rows:
-            audio = _read(sitting_folder / "frasi" / variant / row["file"])
+            audio = _read(sitting_folder / "frasi" / variant / _plain_name(row["file"]))
             if audio is not None:
                 expected = Answer(row["expected"]) if row.get("expected") else None
                 phrase = Phrase(f"seduta-{variant}-{row['number']:02d}", row["text"], expected)
@@ -270,13 +293,48 @@ def _headset_mixture(clean: CleanPhrase, warm: int, tail: int, rng: np.random.Ge
     )
 
 
-def _window(track: np.ndarray, begin: int, end: int, stretch: _Stretch, joint: int) -> np.ndarray:
-    """`track[begin:end]`, but from sample `joint` of the window on, the ducked copy."""
+def voice_onset(audio: np.ndarray) -> int:
+    """Where the voice starts: the first 32 ms window whose RMS is within 25 dB of the loudest
+    window's. 0 for a mute clip."""
+    windows = [audio[i : i + ONSET_WINDOW] for i in range(0, len(audio), ONSET_WINDOW)]
+    rms = np.array([np.sqrt(np.mean(w.astype(np.float64) ** 2)) for w in windows])
+    if len(rms) == 0 or rms.max() <= 0:
+        return 0
+    loud = np.flatnonzero(rms >= rms.max() * 10 ** (-ONSET_RANGE_DB / 20))
+    return int(loud[0]) * ONSET_WINDOW
+
+
+def _window(
+    track: np.ndarray, begin: int, end: int, stretch: _Stretch, joint: int, ppm: float = 0.0
+) -> np.ndarray:
+    """`track[begin:end]`, but from sample `joint` of the window on, the ducked copy. On a
+    captured track the copy is later by the shift stretched by the track's clock drift."""
     window = track[begin:end].copy()
     if stretch.ducked_shift is not None:
-        shift = stretch.ducked_shift
-        window[joint:] = track[begin + shift + joint : end + shift]
+        shift = round(stretch.ducked_shift * (1 + ppm * 1e-6))
+        joint = min(max(joint, 0), len(window))
+        piece = track[begin + shift + joint : end + shift]
+        window[joint : joint + len(piece)] = piece
     return window
+
+
+def _delay_samples(sitting: Sitting, key: str, missing: set[str]) -> int:
+    delay = sitting.delays.get(key)
+    if delay is None:
+        missing.add(key)
+        return 0
+    return delay.samples
+
+
+def _mixture_delays(
+    references: dict[str, np.ndarray], mic: np.ndarray, warm: int
+) -> dict[str, int | None]:
+    """The delay of the microphone behind each reference, on the warm-up of the mixture."""
+    found: dict[str, int | None] = {}
+    for name, reference in references.items():
+        delay = estimate_delay(reference[:warm], mic[:warm], RATE)
+        found[name] = None if delay is None else round(delay.samples * 1000 / RATE)
+    return found
 
 
 def _reply_text(stretch: _Stretch, start: int, end: int) -> str | None:
@@ -296,6 +354,7 @@ def _mix_one(
     seed: int,
     warmup_s: float,
     barge_samples: int,
+    missing: set[str],
 ) -> Mixture | str:
     """The mixture, or the reason it is skipped."""
     mixture_id = f"{clean.variant}:{condition}:{clean.phrase.id}"
@@ -319,12 +378,30 @@ def _mix_one(
     stretch = fitting[int(rng.integers(len(fitting)))]
     phrase_start = int(rng.integers(stretch.start + warm, stretch.end - tail - length + 1))
     begin, end = phrase_start - warm, phrase_start + length + tail
-    joint = warm + barge_samples
-    mic = _window(sitting.tracks[clean.variant], begin, end, stretch, joint)
+    # The joint, on the timeline of `played`: the barge-in needs 300 ms of *voice*, so it
+    # counts from where the voice starts. Each track meets it later by its own delay.
+    joint = warm + voice_onset(clean.audio) + barge_samples
+    mic_joint = joint + _delay_samples(sitting, f"played:{clean.variant}", missing)
+    loop_joint = joint + _delay_samples(sitting, "played:loopback", missing)
+    mic = _window(
+        sitting.tracks[clean.variant],
+        begin,
+        end,
+        stretch,
+        mic_joint,
+        sitting.drifts.get(clean.variant) or 0.0,
+    )
     mic[warm : warm + length] += clean.audio
     references = {
-        name: _window(sitting.tracks[name], begin, end, stretch, joint)
-        for name in ("loopback", "played")
+        "loopback": _window(
+            sitting.tracks["loopback"],
+            begin,
+            end,
+            stretch,
+            loop_joint,
+            sitting.drifts.get("loopback") or 0.0,
+        ),
+        "played": _window(sitting.tracks["played"], begin, end, stretch, joint),
     }
     text = _reply_text(stretch, phrase_start, phrase_start + length)
     return Mixture(
@@ -336,6 +413,7 @@ def _mix_one(
         references,
         (warm, warm + length),
         text if condition == "claudio" else None,
+        _mixture_delays(references, mic, warm),
     )
 
 
@@ -349,12 +427,17 @@ def build_mixtures(
     barge_samples = round(load_settings().conversation.barge_in_min_speech_ms * RATE / 1000)
     mixtures: list[Mixture] = []
     skipped: list[tuple[str, str]] = []
+    missing: set[str] = set()
     for clean in phrases:
         conditions = CONDITIONS[:1] if clean.microphone == "headset" else CONDITIONS
         for condition in conditions:
-            result = _mix_one(sitting, clean, condition, stretches, seed, warmup_s, barge_samples)
+            result = _mix_one(
+                sitting, clean, condition, stretches, seed, warmup_s, barge_samples, missing
+            )
             if isinstance(result, str):
                 skipped.append((f"{clean.variant}:{condition}:{clean.phrase.id}", result))
             else:
                 mixtures.append(result)
+    for key in sorted(missing):
+        print(f"Avviso: ritardo «{key}» non stimato, il giunto usa 0.")
     return mixtures, skipped

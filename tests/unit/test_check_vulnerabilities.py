@@ -71,3 +71,9 @@ def test_an_empty_package_list_is_not_a_clean_result(monkeypatch, capsys) -> Non
 
 def test_the_export_never_rewrites_the_lock_file() -> None:
     assert "--frozen" in cv.UV_EXPORT_COMMAND
+
+
+def test_the_export_includes_every_dependency_group() -> None:
+    # The echo-lab group (livekit, pywebrtc-audio) is outside the default groups: without
+    # --all-groups the pre-push check would never look at it.
+    assert "--all-groups" in cv.UV_EXPORT_COMMAND

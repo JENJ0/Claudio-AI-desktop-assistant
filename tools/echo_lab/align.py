@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.signal import correlate
+from scipy.stats import theilslopes
 
 # Normalized-correlation peak needed to trust a delay. Two unrelated noises peak at about
 # 0.015 over 1 s of lags (10 s windows); a real echo is far higher, but a 100 ppm clock drift
@@ -56,7 +57,9 @@ def estimate_delay(
 def estimate_drift_ppm(
     reference: np.ndarray, mic: np.ndarray, rate: int, window_s: float = 10.0
 ) -> float | None:
-    """Clock drift in ppm (positive when the delay grows), or None with < 3 valid windows."""
+    """Clock drift in ppm (positive when the delay grows), or None with < 3 valid windows.
+    The line is Theil-Sen (the median of the slopes between every two windows), so a few
+    windows locked on a wrong peak do not bend it."""
     length = min(len(reference), len(mic))
     size = int(window_s * rate)
     centers: list[float] = []
@@ -68,5 +71,5 @@ def estimate_drift_ppm(
             delays.append(float(delay.samples))
     if len(delays) < _MIN_DRIFT_WINDOWS:
         return None
-    slope = np.polyfit(centers, delays, 1)[0]
+    slope = theilslopes(delays, centers)[0]
     return float(slope * 1e6)
