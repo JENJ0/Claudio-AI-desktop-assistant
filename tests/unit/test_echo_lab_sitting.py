@@ -1,0 +1,493 @@
+"""Tests for tools/echo_lab/sitting.py: no audio device is opened and nothing is played. The
+captures, the speakers, the process list and the keyboard are fakes."""
+
+import json
+import sys
+import threading
+import wave
+from itertools import pairwise
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from claudio.config import PROJECT_ROOT
+
+sys.path.insert(0, str(PROJECT_ROOT / "tools"))
+
+from echo_lab import sitting
+from echo_lab.sitting import (
+    RATE,
+    Item,
+    build_playlist,
+    choose_microphone,
+    claudio_is_running,
+    duck_for_pair,
+    ensure_claudio_closed,
+    jack_texts,
+    modes_to_open,
+    pick_microphone,
+    played_track,
+    read_answers,
+    record_echo,
+    record_phrases,
+    scaled_to_rms,
+    total_seconds,
+)
+
+BASE_PROCESSES = [(100, "python.exe", ["python", "-m", "pytest"])]
+
+
+def reply(seconds: float, value: float) -> np.ndarray:
+    return np.full(int(seconds * RATE), value, dtype=np.float32)
+
+
+def small_playlist(seed: int = 1, duck: float = 0.5) -> list[Item]:
+    replies = [("uno", reply(0.1, 0.4)), ("due", reply(0.2, 0.2)), (None, reply(0.3, 0.1))]
+    beeps = [reply(0.05, 0.3), reply(0.05, 0.6)]
+    return build_playlist(replies, beeps, reply(1.0, 0.1), reply(1.0, 0.2), duck, seed)
+
+
+def of_kind(items: list[Item], kind: str) -> list[Item]:
+    return [item for item in items if item.kind == kind]
+
+
+# --- the playlist ---------------------------------------------------------------------------
+
+
+def test_playlist_plays_every_reply_full_then_ducked() -> None:
+    replies = of_kind(small_playlist(duck=0.5), "reply")
+
+    assert len(replies) == 3 * 4  # each reply: full twice, ducked twice
+    for source in {r.source for r in replies}:
+        gains = [r.gain for r in replies if r.source == source]
+        assert gains == [1.0, 0.5, 1.0, 0.5]
+    # one pass = all replies full, then the same replies ducked, in the same order; twice
+    order = [r.source for r in replies]
+    pass_one, pass_two = order[:6], order[6:]
+    assert pass_one == pass_two
+    assert pass_one[:3] == pass_one[3:]
+    assert [r.gain for r in replies[:6]] == [1.0] * 3 + [0.5] * 3
+    # the samples are the audio as played: the gain is already in them
+    ducked = next(r for r in replies if r.gain == 0.5 and r.text == "uno")
+    assert float(ducked.samples[0]) == pytest.approx(0.2)
+    assert [r.text for r in replies if r.source == "reply-2"] == [None] * 4
+
+
+def test_playlist_is_the_same_for_the_same_seed() -> None:
+    many = [(f"r{i}", reply(0.05, 0.1)) for i in range(12)]
+
+    def order(seed: int) -> list[str]:
+        items = build_playlist(many, [], reply(0.1, 0.1), reply(0.1, 0.1), 0.3, seed)
+        return [i.source for i in of_kind(items, "reply")]
+
+    assert order(7) == order(7)
+    assert order(7) != order(8)
+
+
+def test_playlist_parts_and_silences() -> None:
+    items = small_playlist()
+
+    assert items[0].kind == "silence" and items[0].start_s == 0
+    assert len(items[0].samples) == 30 * RATE
+    assert [i.kind for i in items if i.kind != "silence"] == (
+        ["reply"] * 12 + ["beep"] * 2 + ["music", "video"]
+    )
+    # 0.25 s after every reply, 1 s between beeps, 2 s between the parts
+    after_reply = items[items.index(of_kind(items, "reply")[0]) + 1]
+    assert (after_reply.kind, len(after_reply.samples)) == ("silence", int(0.25 * RATE))
+    first_beep = of_kind(items, "beep")[0]
+    between_beeps = items[items.index(first_beep) + 1]
+    assert len(between_beeps.samples) == 1 * RATE
+    music = of_kind(items, "music")[0]
+    assert len(items[items.index(music) - 1].samples) == 2 * RATE
+    assert items[-1].kind == "video"
+    # every item starts where the one before ends
+    for before, after in pairwise(items):
+        assert after.start_s == pytest.approx(before.start_s + len(before.samples) / RATE)
+    assert total_seconds(items) == pytest.approx(items[-1].start_s + 1.0)
+
+
+def test_played_track_puts_items_at_their_start() -> None:
+    items = [
+        Item("silence", "silence", None, 1.0, 0.0, np.zeros(RATE, dtype=np.float32)),
+        Item("beep", "beep-0", None, 1.0, 1.0, reply(0.5, 0.25)),
+        Item("reply", "reply-0", "x", 0.5, 2.0, reply(0.5, 0.125)),
+    ]
+
+    track = played_track(items, 3.0)
+
+    assert track.dtype == np.float32 and len(track) == 3 * RATE
+    assert float(np.abs(track[: RATE - 1]).max()) == 0
+    assert track[RATE] == pytest.approx(0.25) and track[RATE + RATE // 2 - 1] == pytest.approx(0.25)
+    assert track[RATE + RATE // 2] == 0
+    assert track[2 * RATE] == pytest.approx(0.125)  # gain already inside, not applied twice
+    assert len(played_track(items, 2.25)) == int(2.25 * RATE)  # cut: what is left is dropped
+
+
+def test_scaled_to_rms_matches_the_level_and_keeps_the_peak_below_one() -> None:
+    quiet = np.sin(np.linspace(0, 200, 16000)).astype(np.float32) * 0.01
+    scaled, gain = scaled_to_rms(quiet, target_rms=0.05, max_peak=0.98)
+    assert float(np.sqrt(np.mean(scaled**2))) == pytest.approx(0.05, rel=1e-3)
+    assert gain == pytest.approx(0.05 / float(np.sqrt(np.mean(quiet**2))), rel=1e-3)
+
+    spiky = np.zeros(16000, dtype=np.float32)
+    spiky[0] = 0.5
+    capped, gain = scaled_to_rms(spiky, target_rms=0.2, max_peak=0.98)
+    assert float(np.abs(capped).max()) == pytest.approx(0.98)
+
+    assert scaled_to_rms(np.zeros(10, dtype=np.float32), 0.1, 0.98)[1] == 0.0  # silence: no gain
+
+
+# --- the duck volume, the processes, the choice of the microphone ----------------------------
+
+
+def test_duck_follows_the_first_pair_in_use() -> None:
+    pairs = [("webcam", "odyssey", 0.15), ("headset", "headset", 0.4)]
+
+    assert (
+        duck_for_pair("Microfono (Logi C270 HD WebCam)", "Odyssey G80SD (NVIDIA)", pairs, 0.3)
+        == 0.15
+    )
+    assert (
+        duck_for_pair("Microfono (2- Wireless Stereo Headset)", "Headset (2- X)", pairs, 0.3) == 0.4
+    )
+    assert duck_for_pair("Microfono (Logi C270 HD WebCam)", "Headset (2- X)", pairs, 0.3) == 0.3
+    assert duck_for_pair("", "Odyssey", pairs, 0.3) == 0.3
+
+
+def test_sitting_refuses_while_claudio_runs() -> None:
+    running = [*BASE_PROCESSES, (200, "python.exe", ["python", "-m", "claudio"])]
+
+    assert claudio_is_running(running, ignore=set()) is True
+    with pytest.raises(SystemExit, match="Claudio"):
+        ensure_claudio_closed(running, ignore=set())
+    ensure_claudio_closed(BASE_PROCESSES, ignore=set())  # nothing to refuse
+
+    assert claudio_is_running([(300, "python.exe", ["python", "-m", "claudio.app"])], set())
+    assert claudio_is_running([(301, "claudio.exe", ["C:\\x\\.venv\\Scripts\\claudio.exe"])], set())
+    assert claudio_is_running([(302, "claudio", ["claudio", "--ui"])], set())
+    # this process and its parents never count, even if a parent is `uv run claudio`-like
+    assert not claudio_is_running([(200, "claudio.exe", ["claudio"])], ignore={200})
+
+
+def test_an_editor_tool_in_the_project_venv_is_not_claudio() -> None:
+    path = r"C:\Users\the user\Desktop\PROGETTI\CLAUDIO\Claudio-AI-desktop-assistant"
+    editor = [
+        (400, "python.exe", [f"{path}\\.venv\\Scripts\\python.exe", "-m", "mypy.dmypy", "run"]),
+        (401, "python.exe", [f"{path}\\.venv\\Scripts\\python.exe", f"{path}\\tools\\x.py"]),
+        (402, "node.exe", ["node", f"{path}\\server.js"]),
+    ]
+
+    assert claudio_is_running(editor, ignore=set()) is False
+
+
+def test_choose_microphone_asks_until_the_number_is_valid() -> None:
+    names = ["Microfono (A)", "Microfono (B)"]
+    answers = iter(["", "x", "3", "2"])
+    shown: list[str] = []
+
+    chosen = choose_microphone(names, lambda prompt: next(answers), shown.append)
+
+    assert chosen == "Microfono (B)"
+    assert any("1" in line and "Microfono (A)" in line for line in shown)
+
+
+def test_pick_microphone_uses_the_option_then_claudios_name_then_asks() -> None:
+    names = ["Microfono (Logi C270 HD WebCam)", "Microfono (2- Wireless Stereo Headset)"]
+
+    def never(_: str) -> str:
+        raise AssertionError("must not ask")
+
+    assert pick_microphone(names[1], "auto", names, never) == names[1]
+    assert pick_microphone(None, names[0], names, never) == names[0]
+    assert pick_microphone(None, "auto", names, lambda _: "2") == names[1]
+    assert pick_microphone(None, "", names, lambda _: "1") == names[0]
+    assert pick_microphone(None, 3, names, lambda _: "1") == names[0]
+    with pytest.raises(SystemExit, match="Logi"):
+        pick_microphone("Microfono (altro)", "auto", names, never)
+
+
+def test_modes_to_open_follow_the_probe() -> None:
+    def entry(raw: bool, aec: bool, communications: bool = True) -> dict[str, Any]:
+        def stream(opened: bool, samples: int) -> dict[str, Any]:
+            return {"opened": opened, "samples": samples}
+
+        return {
+            "name": "m",
+            "windows_aec": aec,
+            "streams": {
+                "default": stream(True, 100),
+                "raw": stream(raw, 100 if raw else 0),
+                "communications": stream(communications, 100),
+            },
+        }
+
+    assert modes_to_open(entry(True, True)) == ["default", "raw", "communications", "loopback"]
+    assert modes_to_open(entry(False, True)) == ["default", "communications", "loopback"]
+    assert modes_to_open(entry(True, False)) == ["default", "raw", "loopback"]
+    assert modes_to_open(entry(True, True, communications=False)) == ["default", "raw", "loopback"]
+    silent = entry(True, False)
+    silent["streams"]["raw"]["samples"] = 0  # opened but nothing came
+    assert modes_to_open(silent) == ["default", "loopback"]
+
+
+def test_answers_file_is_twenty_phrases_from_the_safety_phrases() -> None:
+    rows = read_answers(PROJECT_ROOT / "tools" / "echo_lab" / "answers.tsv")
+    safety = (PROJECT_ROOT / "scripts" / "safety_phrases.tsv").read_text(encoding="utf-8")
+    safety_rows = {tuple(line.split("\t")[:3]) for line in safety.splitlines() if "\t" in line}
+
+    assert len(rows) == 20
+    assert [
+        sum(group == g for _, _, group in rows) for g in ("yes", "twin", "rewrite", "offtopic")
+    ] == [
+        8,
+        6,
+        3,
+        3,
+    ]
+    assert all(row in safety_rows for row in rows)
+
+
+# --- recording ------------------------------------------------------------------------------
+
+
+class FakeCapture:
+    """Gives `chunk` samples at each read; after `fail_after` reads it raises, like a stream
+    that stopped midway."""
+
+    def __init__(self, value: int = 100, fail_after: int | None = None, chunk: int = 160) -> None:
+        self.value, self.fail_after, self.chunk = value, fail_after, chunk
+        self.reads = 0
+        self.started = self.closed = False
+        self.started_at = 0.0
+        self.converted = False
+        self.discontinuities = 0
+        self._lock = threading.Lock()
+
+    def start(self) -> None:
+        self.started = True
+        self.started_at = 123.5
+
+    def read(self) -> np.ndarray:
+        with self._lock:
+            self.reads += 1
+            if self.fail_after is not None and self.reads > self.fail_after:
+                raise OSError("dispositivo scollegato")
+        return np.full(self.chunk, self.value, dtype=np.int16)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeSpeakers:
+    def __init__(self, polls_until_end: int | None) -> None:
+        self.polls_until_end = polls_until_end
+        self.frames_played = 0
+        self.started = self.stopped = False
+
+    def start(self) -> float:
+        self.started = True
+        return 50.0
+
+    def finished(self) -> bool:
+        if self.polls_until_end is None:
+            return False
+        self.polls_until_end -= 1
+        self.frames_played = RATE // 2
+        return self.polls_until_end <= 0
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def wav_info(path: Path) -> tuple[int, int, int]:
+    with wave.open(str(path), "rb") as wav:
+        return wav.getnchannels(), wav.getframerate(), wav.getnframes()
+
+
+def test_sitting_stops_cleanly_on_stream_error(tmp_path: Path) -> None:
+    captures: dict[str, Any] = {
+        "default": FakeCapture(),
+        "raw": FakeCapture(fail_after=3),
+        "loopback": FakeCapture(),
+    }
+    speakers = FakeSpeakers(polls_until_end=None)  # would play forever: only the error ends it
+    track = np.zeros(RATE, dtype=np.float32)
+
+    reason = record_echo(
+        captures, speakers, track, [], tmp_path, {"duck": 0.15}, sleep=lambda s: None, poll_s=0.005
+    )
+
+    assert reason is not None and "raw" in reason and "dispositivo scollegato" in reason
+    assert speakers.started and speakers.stopped
+    assert all(c.closed for c in captures.values())
+    for name in captures:  # readable WAVs: mono, 16 kHz
+        channels, rate, frames = wav_info(tmp_path / f"{name}.wav")
+        assert (channels, rate) == (1, RATE) and frames > 0
+    assert wav_info(tmp_path / "played.wav")[:2] == (1, RATE)
+    sitting_file = json.loads((tmp_path / "seduta.json").read_text(encoding="utf-8"))
+    assert sitting_file["stopped_because"] == reason
+    assert sitting_file["duck"] == 0.15
+    assert sitting_file["tracks"]["default"]["started_at"] == 123.5
+    assert sitting_file["output_started_at"] == 50.0
+
+
+def test_sitting_writes_a_complete_run_without_a_stop_reason(tmp_path: Path) -> None:
+    captures: dict[str, Any] = {"default": FakeCapture(), "loopback": FakeCapture()}
+    items = [Item("beep", "beep-0", None, 1.0, 0.0, reply(0.5, 0.25))]
+    track = played_track(items, 1.0)
+
+    reason = record_echo(
+        captures,
+        FakeSpeakers(polls_until_end=3),
+        track,
+        items,
+        tmp_path,
+        {},
+        sleep=lambda s: None,
+        poll_s=0.005,
+    )
+
+    assert reason is None
+    sitting_file = json.loads((tmp_path / "seduta.json").read_text(encoding="utf-8"))
+    assert sitting_file["stopped_because"] is None
+    assert sitting_file["playlist"] == [
+        {
+            "kind": "beep",
+            "source": "beep-0",
+            "text": None,
+            "gain": 1.0,
+            "start_s": 0.0,
+            "length": RATE // 2,
+        }
+    ]
+    assert "samples" not in json.dumps(sitting_file["playlist"])
+    assert wav_info(tmp_path / "played.wav")[2] == RATE // 2  # cut to what was really played
+
+
+def test_a_capture_that_does_not_start_stops_the_sitting(tmp_path: Path) -> None:
+    class Refusing(FakeCapture):
+        def start(self) -> None:
+            raise OSError("avvio della cattura scaduto")
+
+    captures: dict[str, Any] = {"default": FakeCapture(), "raw": Refusing()}
+    speakers = FakeSpeakers(polls_until_end=1)
+
+    reason = record_echo(captures, speakers, np.zeros(RATE, dtype=np.float32), [], tmp_path, {})
+
+    assert reason is not None and "raw" in reason
+    assert not speakers.started
+    assert all(c.closed for c in captures.values())
+    assert json.loads((tmp_path / "seduta.json").read_text(encoding="utf-8"))["stopped_because"]
+
+
+def test_phrases_are_cut_between_the_two_enters(tmp_path: Path) -> None:
+    class Counting(FakeCapture):
+        """Sample values count up, so a cut shows where it began and ended."""
+
+        def read(self) -> np.ndarray:
+            super().read()
+            start = self.reads - 1
+            return np.arange(start * 10, start * 10 + 10, dtype=np.int16)
+
+    captures: dict[str, Any] = {"default": Counting(), "raw": Counting()}
+    lines = [("uno", None), ("due", "yes")]
+    typed = iter(["", "", "", ""])  # start, stop, start, stop
+    events: list[str] = []
+
+    def keyboard(prompt: str) -> str:
+        events.append(prompt)
+        return next(typed)
+
+    def sleep(seconds: float) -> None:
+        events.append(f"sleep {seconds}")
+        threading.Event().wait(0.03)  # lets the reader threads run
+
+    result = record_phrases(
+        captures, lines, tmp_path, keyboard, sleep, say=lambda text: None, poll_s=0.005
+    )
+
+    assert result is None
+    assert "sleep 0.3" in events  # the 0.3 s after the second Enter
+    rows = json.loads((tmp_path / "frasi.json").read_text(encoding="utf-8"))
+    assert rows == [
+        {"number": 1, "text": "uno", "expected": None, "file": "01.wav"},
+        {"number": 2, "text": "due", "expected": "yes", "file": "02.wav"},
+    ]
+    for track in ("default", "raw"):
+        for number in ("01", "02"):
+            channels, rate, frames = wav_info(tmp_path / "frasi" / track / f"{number}.wav")
+            assert (channels, rate) == (1, RATE) and frames > 0
+    assert all(c.closed for c in captures.values())
+
+
+def test_a_phrase_can_be_redone(tmp_path: Path) -> None:
+    captures: dict[str, Any] = {"default": FakeCapture()}
+    typed = iter(
+        ["", "", "r", "", "", "q"]
+    )  # phrase 1 done, then "r": the same one again, then quit
+    asked: list[str] = []
+
+    def keyboard(prompt: str) -> str:
+        asked.append(prompt)
+        return next(typed)
+
+    record_phrases(
+        captures,
+        [("uno", None), ("due", None)],
+        tmp_path,
+        keyboard,
+        lambda s: threading.Event().wait(0.02),
+        say=lambda text: None,
+        poll_s=0.005,
+    )
+
+    rows = json.loads((tmp_path / "frasi.json").read_text(encoding="utf-8"))
+    assert [r["number"] for r in rows] == [1]  # done once, redone once, never two rows
+    assert sum("«uno»" in p for p in asked) == 2
+
+
+def test_phrases_stop_when_a_capture_fails(tmp_path: Path) -> None:
+    captures: dict[str, Any] = {"default": FakeCapture(fail_after=2)}
+    typed = iter(["", ""] * 5)
+
+    def sleep(seconds: float) -> None:
+        threading.Event().wait(0.05)
+
+    reason = record_phrases(
+        captures,
+        [("uno", None)],
+        tmp_path,
+        lambda p: next(typed),
+        sleep,
+        say=lambda t: None,
+        poll_s=0.005,
+    )
+
+    assert reason is not None and "default" in reason
+
+
+def test_module_has_no_dependence_on_count() -> None:
+    source = Path(sitting.__file__).read_text(encoding="utf-8")
+    assert "echo_lab.count" not in source and "import count" not in source
+
+
+def test_jack_texts_come_from_the_takes_table(tmp_path: Path) -> None:
+    table = tmp_path / "jack_takes.json"
+    table.write_text(
+        json.dumps(
+            {
+                "takes": {
+                    "a": {"seed": 1, "text": "Sono pronto.", "wav": "a.wav"},
+                    "b": {"seed": 2, "text": "senza file"},  # a seed without a saved WAV
+                    "c": {"bad": [3], "wav": "c.wav"},  # no text
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert jack_texts(table) == {"a.wav": "Sono pronto."}
+    assert jack_texts(tmp_path / "missing.json") == {}
