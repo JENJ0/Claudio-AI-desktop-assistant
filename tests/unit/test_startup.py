@@ -9,6 +9,7 @@ import threading
 import time
 from typing import ClassVar
 
+import numpy as np
 import pytest
 
 from claudio.__main__ import jack_needed_now, jack_on_demand, load_all, startup_notices
@@ -472,3 +473,32 @@ def test_canceller_follows_the_speaker_output(monkeypatch) -> None:
     assert loop is FakeLoopback.created[0] and loop.started and canceller is not None  # type: ignore[union-attr]
     assert loop.endpoint() == "Speakers (Realtek)"  # type: ignore[union-attr]
     assert loop.endpoint() is None  # the player has opened nothing yet
+
+
+def test_tape_only_with_the_option(tmp_path) -> None:
+    from claudio import __main__ as entry
+    from claudio.config import load_settings
+
+    settings = load_settings()
+    assert entry.build_tape(settings, False, lambda: False, lambda: False, lambda: 0.0) is None
+    assert "nastro" not in " ".join(entry.startup_notices(settings, True, "cuda")).lower()
+    notices = entry.startup_notices(settings, True, "cuda", tape_on=True)
+    assert notices == [
+        "Il nastro è acceso: registro il microfono e l'audio del PC per un'ora al massimo."
+    ]
+
+
+def test_tape_option_opens_the_loopback_without_cancelling(monkeypatch) -> None:
+    from claudio import __main__ as entry
+    from claudio.audio import loopback
+    from claudio.config import load_settings
+
+    FakeLoopback.created.clear()
+    monkeypatch.setattr(loopback, "LoopbackReference", FakeLoopback)
+    settings = load_settings()
+    settings.echo.cancel = False
+    taps = []
+    loop, canceller = entry.build_echo(settings, lambda: "", tape=lambda m, r: taps.append(1))  # type: ignore[arg-type]
+    assert loop is FakeLoopback.created[0] and loop.started and canceller is not None  # type: ignore[union-attr]
+    assert canceller.process(np.zeros(settings.audio.block_size, dtype=np.int16)) is not None
+    assert taps == [1]  # the tape sees the block although nothing is cancelled

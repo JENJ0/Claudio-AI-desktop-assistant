@@ -123,3 +123,9 @@ def test_logging_without_a_console(tmp_path: Path, monkeypatch) -> None:
             handler.close()
         for handler in saved:
             root.addHandler(handler)
+
+
+def test_the_login_task_never_records() -> None:
+    from claudio.autostart import default_spec
+
+    assert "--nastro" not in task_xml(default_spec())

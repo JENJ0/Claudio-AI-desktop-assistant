@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import math
 import sys
 import threading
 import time
@@ -27,11 +28,14 @@ from claudio.logging_setup import enable_crash_log, setup_logging
 from claudio.session_log import drop_old_lines
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from claudio.app import Assistant, BargeIn
     from claudio.audio.echo_cancel import EchoCanceller
     from claudio.audio.level import AutoGain
     from claudio.audio.loopback import LoopbackReference
     from claudio.audio.recorder import UtteranceRecorder
+    from claudio.audio.tape import TapeRecorder
     from claudio.audio.vad import SileroVad
     from claudio.brain.claude import ClaudeBrain
     from claudio.chat.launcher import ChatLauncher
@@ -632,6 +636,7 @@ def startup_notices(
     gpu_busy: bool = False,
     online_ok: bool = True,
     credit_notice: str | None = None,
+    tape_on: bool = False,
 ) -> list[str]:
     """What Claudio says out loud at startup when it runs degraded: a warning in the console
     alone went unnoticed (on 23/10 Voice's worker failed and Kokoro answered all evening)."""
@@ -649,6 +654,10 @@ def startup_notices(
         notices.append(credit_notice)
     if failed:  # the credits notice alone is not a failure
         notices.append("Il motivo è nel log.")
+    if tape_on:
+        notices.append(
+            "Il nastro è acceso: registro il microfono e l'audio del PC per un'ora al massimo."
+        )
     return notices
 
 
@@ -875,13 +884,34 @@ def build_assistant(
 ECHO_STATS_EVERY_S = 600.0  # the line with the canceller's CPU time, in the main thread
 
 
+def build_tape(
+    settings: Settings,
+    enabled: bool,
+    speaking: Callable[[], bool],
+    off: Callable[[], bool],
+    gain_db: Callable[[], float],
+) -> TapeRecorder | None:
+    """The tape in a new folder under samples/nastro, only when `--nastro` asked for it."""
+    if not enabled:
+        return None
+    from claudio.audio.tape import TapeRecorder
+
+    folder = settings.resolve(Path("samples") / "nastro") / time.strftime("%Y-%m-%d_%H-%M-%S")
+    log.warning("Nastro acceso: registro il microfono e l'audio del PC in %s", folder)
+    return TapeRecorder(folder, settings.audio.sample_rate, speaking, off, gain_db=gain_db)
+
+
 def build_echo(
-    settings: Settings, output_name: Callable[[], str]
+    settings: Settings,
+    output_name: Callable[[], str],
+    tape: Callable[[np.ndarray, np.ndarray], None] | None = None,
 ) -> tuple[LoopbackReference | None, EchoCanceller | None]:
     """The loopback reference (started) and the echo canceller; (None, None) with the
-    cancellation off. `output_name` gives the output Claudio speaks on, empty until the player
-    has opened one: the loopback follows it by its exact Windows name."""
-    if not settings.echo.cancel:
+    cancellation off and no tape. `output_name` gives the output Claudio speaks on, empty until
+    the player has opened one: the loopback follows it by its exact Windows name. With a `tape`
+    the loopback opens anyway and the canceller, if `cancel` is off, only passes the blocks
+    through (the tape still sees them)."""
+    if not settings.echo.cancel and tape is None:
         return None, None
     from claudio.audio import loopback
     from claudio.audio.devices import device_name
@@ -901,6 +931,8 @@ def build_echo(
         settings.audio.sample_rate,
         settings.audio.block_size,
         settings.echo.reference_delay_ms,
+        enabled=settings.echo.cancel,
+        tap=tape,
     )
     return reference, canceller
 
@@ -923,8 +955,12 @@ async def echo_stats_every(canceller: EchoCanceller, seconds: float = ECHO_STATS
 
 
 async def run_assistant(
-    settings: Settings, session: Path, chat_window: ChatLauncher | None = None
+    settings: Settings,
+    session: Path,
+    chat_window: ChatLauncher | None = None,
+    tape_on: bool = False,
 ) -> None:
+    from claudio.app import State
     from claudio.audio.capture import AudioCapture
     from claudio.audio.devices import resolve_device
     from claudio.audio.level import AutoGain
@@ -995,7 +1031,17 @@ async def run_assistant(
         transcriber.device.upper(),
     )
     resolve_device(settings.audio.input_device, "input")  # fail fast on a wrong name
-    reference, canceller = build_echo(settings, lambda: speaker.player.output_name)
+    late: dict[str, Any] = {}  # the assistant and the capture exist only after the canceller
+    tape = build_tape(
+        settings,
+        tape_on,
+        lambda: late["assistant"].state == State.SPEAKING,
+        lambda: system.off,
+        lambda: 20 * math.log10(late["capture"].gain),
+    )
+    reference, canceller = build_echo(
+        settings, lambda: speaker.player.output_name, tape.write if tape else None
+    )
     capture = AudioCapture(
         settings.audio.sample_rate,
         settings.audio.block_size,
@@ -1004,6 +1050,7 @@ async def run_assistant(
         raw_names=settings.echo.raw_microphones if settings.echo.cancel else (),
         canceller=canceller,
     )
+    late["capture"] = capture
     level = (
         AutoGain(
             settings.audio.input_gain_db,
@@ -1060,6 +1107,7 @@ async def run_assistant(
         audio_sink=recorder,
         rejected_sink=rejected,
     )
+    late["assistant"] = assistant
     if tray is not None:
         tray.set_ready()
     log.info(
@@ -1085,6 +1133,7 @@ async def run_assistant(
             gpu_busy,
             online_ok=online_voice_ok(speaker.synth),
             credit_notice=startup_credit_notice(speaker.synth),
+            tape_on=tape is not None,
         )
     )
     if sys.platform == "win32":  # Windows' own effects on every microphone the capture opens
@@ -1117,6 +1166,8 @@ async def run_assistant(
         if stats_task is not None:
             stats_task.cancel()
         log_echo_stats(canceller)
+        if tape is not None:
+            tape.close()  # before the loopback: it is what feeds the tape
         if reference is not None:
             reference.close()
         speaker.player.close()
@@ -1148,6 +1199,7 @@ async def announce_ready(
     gpu_busy: bool = False,
     online_ok: bool = True,
     credit_notice: str | None = None,
+    tape_on: bool = False,
 ) -> None:
     """Once Voice's worker has loaded too (or failed), say so: the notices of a degraded start
     and a short "ready", in Voice's voice when it is there. Claudio already listens by then."""
@@ -1160,7 +1212,7 @@ async def announce_ready(
         )
     log.info("Avvio completo in %.1f s", time.perf_counter() - t0)
     notices = startup_notices(
-        settings, jack_running, stt_device, gpu_busy, online_ok, credit_notice
+        settings, jack_running, stt_device, gpu_busy, online_ok, credit_notice, tape_on
     )
     for notice in notices:
         log.warning("Avviso a voce: %s", notice)
@@ -1190,6 +1242,11 @@ def main(argv: list[str] | None = None) -> int:
         "--check", action="store_true", help="verifica configurazione, comandi e modelli, poi esci"
     )
     parser.add_argument("--ui", action="store_true", help="apri la finestra con le conversazioni")
+    parser.add_argument(
+        "--nastro",
+        action="store_true",
+        help="registra microfono e audio del PC per la prova (al massimo 60 minuti)",
+    )
     parser.add_argument("--version", action="version", version=f"CLAUDIO {__version__}")
     args = parser.parse_args(argv)
 
@@ -1248,7 +1305,7 @@ def main(argv: list[str] | None = None) -> int:
 
             assert session is not None
             chat_window = ChatLauncher(window_command(args.config))
-            asyncio.run(run_assistant(settings, session, chat_window))
+            asyncio.run(run_assistant(settings, session, chat_window, args.nastro))
     except KeyboardInterrupt:
         log.info("Chiusura richiesta: arrivederci")
     except (FileNotFoundError, ValueError) as exc:
