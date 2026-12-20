@@ -10,6 +10,7 @@ from claudio.config import (
     ClaudeSettings,
     ConfigError,
     ConversationSettings,
+    EchoSettings,
     PcSettings,
     Settings,
     load_settings,
@@ -118,6 +119,18 @@ def test_claude_defaults_match_committed_toml(field: str) -> None:
     """Sonnet 5.5 is the main model: the code's defaults are the shipped values, so a
     toml without a line (or a test with no arguments) gets the same request."""
     assert getattr(ClaudeSettings(), field) == getattr(load_settings(DEFAULT_CONFIG).claude, field)
+
+
+@pytest.mark.parametrize("field", ["cancel", "raw_microphones", "reference_delay_ms"])
+def test_echo_defaults_match_committed_toml(field: str) -> None:
+    assert getattr(EchoSettings(), field) == getattr(load_settings(DEFAULT_CONFIG).echo, field)
+
+
+def test_echo_section_refuses_unknown_keys(tmp_path: Path) -> None:
+    f = tmp_path / "c.toml"
+    f.write_text("[echo]\ncancle = true\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"echo\.cancle"):
+        load_settings(f)
 
 
 @pytest.mark.parametrize(

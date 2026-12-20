@@ -1,7 +1,6 @@
 """Echo cancellers to compare offline, behind one interface, with the time spent per block.
 
-The libraries (`livekit`, `pywebrtc_audio`) live in the `echo-lab` dependency group: they are
-imported only inside `make`, so this module imports without them.
+`livekit` (AEC3) is one of Claudio's dependencies; it is imported only inside `make`.
 """
 
 import time
@@ -10,7 +9,7 @@ from typing import Any, Literal, Protocol
 
 import numpy as np
 
-EngineName = Literal["none", "aec3_loopback", "aec3_played", "webrtc_loopback"]
+EngineName = Literal["none", "aec3_loopback", "aec3_played"]
 
 RATE = 16_000
 BLOCK = 160  # 10 ms at 16 kHz: the only size the cancellers accept
@@ -63,26 +62,12 @@ class _Aec3:
         return np.frombuffer(frame.data, dtype=np.int16).copy()
 
 
-class _WebrtcAudio:
-    """Fallback: AEC3 through pywebrtc-audio, 10 ms blocks as well."""
-
-    def __init__(self, delay_ms: int) -> None:
-        from pywebrtc_audio import EchoCanceller
-
-        self._canceller = EchoCanceller(sample_rate=RATE, num_channels=1, stream_delay_ms=delay_ms)
-
-    def process(self, mic: np.ndarray, reference: np.ndarray) -> np.ndarray:
-        return np.asarray(self._canceller.process(mic, reference), dtype=np.int16)
-
-
 def make(name: EngineName, delay_ms: int) -> Canceller:
     """Build a fresh canceller: no adaptation state carries over between tracks."""
     if name == "none":
         return _NoCanceller()
     if name in ("aec3_loopback", "aec3_played"):
         return _Aec3(delay_ms)
-    if name == "webrtc_loopback":
-        return _WebrtcAudio(delay_ms)
     raise ValueError(f"unknown engine: {name!r}")
 
 

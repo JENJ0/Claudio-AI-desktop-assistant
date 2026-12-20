@@ -184,6 +184,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "faster-whisper" },
     { name = "httpx2" },
+    { name = "livekit" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "onnxruntime" },
@@ -214,10 +215,6 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
 ]
-echo-lab = [
-    { name = "livekit" },
-    { name = "pywebrtc-audio" },
-]
 gpu = [
     { name = "nvidia-cublas-cu12" },
     { name = "nvidia-cudnn-cu12" },
@@ -230,6 +227,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "faster-whisper", specifier = ">=1.1.1" },
     { name = "httpx2", specifier = "==2.14.0" },
+    { name = "livekit", specifier = "==1.4.0" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "onnxruntime", specifier = ">=1.18,<2" },
     { name = "openwakeword", specifier = "==0.6.0" },
@@ -257,10 +255,6 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "pytest-cov", specifier = ">=5" },
     { name = "ruff", specifier = ">=0.6" },
-]
-echo-lab = [
-    { name = "livekit", specifier = "==1.4.0" },
-    { name = "pywebrtc-audio", specifier = "==0.2.0" },
 ]
 gpu = [
     { name = "nvidia-cublas-cu12", specifier = ">=12.8" },
@@ -988,21 +982,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ef/34/98f38d7ca1e9eb684d297d1d6a9420f3f3a32f411eae82a7f25a2b783539/pythonnet-3.2.1.tar.gz", hash = "sha256:c86e8dd31268f6e0c48fcc4d6030041316d49ed2764a1cb6ea8c37876e07c572", size = 257852, upload-time = "2026-10-08T12:23:35.866Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d8/dc/c96a542079a69d3d091e91808fc8aaf9a0d5e2f8e73a63560e4379134bb6/pythonnet-3.2.1-cp311.cp312.cp313.cp314.cp315-none-any.whl", hash = "sha256:dd5668b74b0c903d9a24e1ba86f728fc490f8e919d56b3c24bf06739b9ee2b7f", size = 222572, upload-time = "2026-10-08T12:23:34.129Z" },
-]
-
-[[package]]
-name = "pywebrtc-audio"
-version = "0.2.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d8/b0/8d9e93083ac412cc758003d5e216d44f69b50619cdd0cfc7897e576eb90c/pywebrtc_audio-0.2.0.tar.gz", hash = "sha256:cdc47c063439b033bdd6110d2e1119fd6e36c6e007ed824bc369c9a5e3cb307a", size = 1748548, upload-time = "2026-09-03T19:03:15.662Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/4c/a3/e9eee1a9cf0ccbba3c909047255a8dc93fdd01f4bc214fb738b27076d1b2/pywebrtc_audio-0.2.0-cp311-cp311-win_amd64.whl", hash = "sha256:1df9922c45b9707b7e5e76e3993bfbac133b4eadd72bcc05e1d444ca07fd8e61", size = 510741, upload-time = "2026-09-03T19:02:43.182Z" },
-    { url = "https://files.pythonhosted.org/packages/33/3e/1b9dee1fa750e744a128289c9d8fa991fffc8a2ff89b3285b238b275eb3c/pywebrtc_audio-0.2.0-cp312-cp312-win_amd64.whl", hash = "sha256:0dabbdadd5d7fd7dcb88323266e5e14d46aaa136c58fa0573c4b0323b683c80b", size = 513391, upload-time = "2026-09-03T19:02:54.085Z" },
-    { url = "https://files.pythonhosted.org/packages/89/1e/ff2d90d0450bb2c117f314c946b4a780ff80e65d98d7e760bb4a8d627b22/pywebrtc_audio-0.2.0-cp313-cp313-win_amd64.whl", hash = "sha256:346f57a3e06e164fa9e8298c7ecb91d19333618e29a0ff6d972ac4c46a970a9d", size = 513446, upload-time = "2026-09-03T19:03:04.437Z" },
 ]
 
 [[package]]

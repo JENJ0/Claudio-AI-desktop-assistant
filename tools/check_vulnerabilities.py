@@ -19,7 +19,7 @@ UV_EXPORT_COMMAND = [
     "uv",
     "export",
     "--frozen",  # never rewrite uv.lock from a hook
-    "--all-groups",  # the echo-lab group is outside the default groups
+    "--all-groups",  # also a group outside the default ones, if one is added
     "--no-hashes",
     "--no-header",
     "--no-annotate",

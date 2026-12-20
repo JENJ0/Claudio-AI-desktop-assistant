@@ -70,22 +70,8 @@ def test_cpu_stats_groups_eight_blocks() -> None:
 
 
 def test_aec3_removes_a_pure_echo() -> None:
-    pytest.importorskip("livekit")
     mic, reference = _echo_pair()
     out, stats = engines.run(engines.make("aec3_loopback", 40), mic, reference)
     db = _attenuation_db(out, mic)
     print(f"aec3 attenuation {db:.1f} dB, per 80 ms: {stats}")
     assert db >= 20
-
-
-def test_webrtc_cancels_a_pure_echo_when_wired_right() -> None:
-    # The fallback is wired right, not as good as AEC3 through livekit: on 12 s of this echo
-    # (20/12) it went from 26 dB down to 15 dB and ignored the delay hint after the first
-    # second, while livekit's rose to 46 dB. Near and far swapped gave -10 dB. 10 dB tells the
-    # two wirings apart; how it does on speech, the measurement says.
-    pytest.importorskip("pywebrtc_audio")
-    mic, reference = _echo_pair()
-    out, stats = engines.run(engines.make("webrtc_loopback", 40), mic, reference)
-    db = _attenuation_db(out, mic)
-    print(f"webrtc attenuation {db:.1f} dB, per 80 ms: {stats}")
-    assert db >= 10

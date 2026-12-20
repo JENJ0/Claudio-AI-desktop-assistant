@@ -621,6 +621,18 @@ class LoggingSettings(BaseModel):
     retention_days: int = Field(30, ge=1)
 
 
+class EchoSettings(BaseModel):
+    """Taking out of the microphone what the PC plays (AEC3 on the loopback)."""
+
+    model_config = ConfigDict(extra="forbid")  # a removed or misspelled key stops the start
+
+    cancel: bool = True
+    # Part of the Windows name of the microphones opened RAW (no Windows effects).
+    raw_microphones: list[str] = ["C270"]
+    # Delay hint for AEC3, in ms: the loopback runs ahead of what the microphone hears.
+    reference_delay_ms: int = Field(64, ge=0, le=500)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="CLAUDIO_",
@@ -649,6 +661,7 @@ class Settings(BaseSettings):
     guess: GuessSettings = GuessSettings()
     recovery: RecoverySettings = RecoverySettings()
     pc: PcSettings = PcSettings()
+    echo: EchoSettings = EchoSettings()
     # The Claude API key, only from .env or the environment (never in the TOML, never logged).
     anthropic_api_key: SecretStr | None = Field(None, validation_alias="ANTHROPIC_API_KEY")
     # The ElevenLabs key (the online voice), same rules as the Claude key.

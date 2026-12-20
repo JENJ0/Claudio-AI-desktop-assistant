@@ -74,6 +74,6 @@ def test_the_export_never_rewrites_the_lock_file() -> None:
 
 
 def test_the_export_includes_every_dependency_group() -> None:
-    # The echo-lab group (livekit, pywebrtc-audio) is outside the default groups: without
-    # --all-groups the pre-push check would never look at it.
+    # A group outside the default ones would never be checked by the pre-push hook
+    # without --all-groups.
     assert "--all-groups" in cv.UV_EXPORT_COMMAND

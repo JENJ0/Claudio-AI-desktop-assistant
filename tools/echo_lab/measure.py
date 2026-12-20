@@ -1,6 +1,6 @@
 """The measurement: how well Claudio hears with each echo canceller, on a recorded sitting.
 
-    uv run --group echo-lab python tools/echo_lab/measure.py samples/echo/<sitting folder>
+    uv run python tools/echo_lab/measure.py samples/echo/<sitting folder>
 
 For every variant of the microphone track (`default`, `raw`) and every engine, the mixtures of
 `mix.py` go through the canceller, then through Whisper and the wake word as Claudio does live.
@@ -67,7 +67,6 @@ ENGINES: tuple[tuple[EngineName, str], ...] = (
     ("none", "loopback"),
     ("aec3_loopback", "loopback"),
     ("aec3_played", "played"),
-    ("webrtc_loopback", "loopback"),
 )
 VOICES = ("reply", "music", "video")  # the kinds of PC audio with a voice in them
 WAKE_BEFORE_S, WAKE_AFTER_S = 2.0, 3.0  # what Whisper hears around a wake word

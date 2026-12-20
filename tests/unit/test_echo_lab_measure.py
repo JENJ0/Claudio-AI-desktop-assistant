@@ -494,7 +494,7 @@ def test_every_pair_is_written_before_the_end(tmp_path, matcher, fake_vad, vad_s
         progress=lambda text: None,
         checkpoint=seen.append,
     )
-    assert [len(m.rows) for m in seen] == list(range(1, 9))
+    assert [len(m.rows) for m in seen] == list(range(1, 7))  # 3 engines x 2 variants
     assert all(m.partial for m in seen) and not result.partial
     assert "RISULTATI PARZIALI" in measure.render_markdown(seen[0])
 
@@ -630,7 +630,7 @@ def test_report_has_a_row_per_engine_and_variant(tmp_path, matcher, fake_vad, va
     report = measure.render_markdown(result)
     for variant in ("default", "raw"):
         main_table = report.split(f"## Variante {variant}")[1].split("### Quarto numero")[0]
-        for engine in ("none", "aec3_loopback", "aec3_played", "webrtc_loopback"):
+        for engine in ("none", "aec3_loopback", "aec3_played"):
             assert main_table.count(f"| {engine} |") == 1
     assert "## Variante default" in report and "## Variante raw" in report
     default_table = report.split("## Variante default")[1].split("### Quarto numero")[0]
@@ -671,12 +671,7 @@ def test_json_and_markdown_land_in_the_sitting_folder(
     result = run_measure(tmp_path, matcher, fake_vad, vad_settings)
     measure.write_results(result, tmp_path)
     data = json.loads((tmp_path / "risultati.json").read_text(encoding="utf-8"))
-    assert {r["engine"] for r in data["rows"]} == {
-        "none",
-        "aec3_loopback",
-        "aec3_played",
-        "webrtc_loopback",
-    }
+    assert {r["engine"] for r in data["rows"]} == {"none", "aec3_loopback", "aec3_played"}
     assert (tmp_path / "risultati.md").read_text(encoding="utf-8").startswith("# ")
 
 

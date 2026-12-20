@@ -36,6 +36,8 @@ dependencies = [
     # The icon in the system tray (Phase 5). Pinned: 0.19.5 (09/2023) is the latest release,
     # no known advisories (OSV, 30/10/2026); it only adds `six`, already here via pywinauto.
     "pystray==0.19.5; sys_platform == 'win32'",
+    # WebRTC AEC3 (rtc.AudioProcessingModule) takes the PC's own sound out of the microphone.
+    "livekit==1.4.0",
 ]
 
 [project.scripts]
@@ -55,10 +57,6 @@ dev = [
     "pytest-cov>=5",
     "ruff>=0.6",
     "mypy>=1.11",
-]
-echo-lab = [
-    "livekit==1.4.0",
-    "pywebrtc-audio==0.2.0",
 ]
 
 [build-system]
