@@ -21,13 +21,18 @@ sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 from echo_lab.count import HeardPhrase, Phrase
 from echo_lab.tape_score import (
+    Tape,
     cancel_tape,
+    header_warnings,
+    label_list,
     label_phrases,
     load_list,
     load_tape,
+    music_start,
     phrases_from_the_pc,
     render_markdown,
     score_tape,
+    verdicts,
     write_report,
 )
 
@@ -88,8 +93,7 @@ def test_phrases_after_the_list_are_from_the_pc() -> None:
         heard(5000, ""),  # no text: not a phrase
         heard(6000, "ancora il video"),
     ]
-    labelled = label_phrases(sentences, LIST, [])
-    assert phrases_from_the_pc(sentences, labelled) == 2
+    assert phrases_from_the_pc(sentences, 3500) == 2
 
 
 MATCHER_FOR_TESTS: CommandMatcher
@@ -141,7 +145,7 @@ def test_report_has_the_thresholds_verdict(tmp_path: Path) -> None:
 
     text = (tmp_path / "risultati-nastro.md").read_text(encoding="utf-8")
     assert "aec3_loopback" in text
-    assert "passa" in text
+    assert "non giudicabile" in text  # a handful of phrases is not enough
     assert "Che tempo fa" not in text  # ids and numbers only, never the phrases
     assert json.loads((tmp_path / "risultati-nastro.json").read_text(encoding="utf-8"))
     assert render_markdown(report) == text
@@ -226,3 +230,191 @@ def test_load_list_reads_the_answers(tmp_path: Path) -> None:
     path.write_text("Sì.\tmaybe\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         load_list(path)
+
+
+# --- one condition per phrase, one boundary --------------------------------------------------
+
+
+def test_a_phrase_across_a_claudio_interval_has_one_condition_for_both_engines() -> None:
+    """Without AEC3 the detector starts on Claudio's echo (inside the interval); with AEC3 it
+    starts later (outside): the condition is decided once, from the pass without."""
+    without = [
+        heard(1000, "Che tempo fa domani a Torino"),
+        heard(5000, "Quanto fa due più due"),  # starts inside (4500, 6000)
+        heard(9000, "Raccontami una storia breve"),
+    ]
+    with_aec = [without[0], heard(6500, "Quanto fa due più due"), without[2]]
+    labels = label_list({"none": without, "aec3_loopback": with_aec}, LIST, [(4500, 6000)])
+    assert [c for _, c in labels] == ["alone", "claudio", "alone"]
+    for heard_list in (without, with_aec):
+        labelled = label_phrases(heard_list, LIST, [(4500, 6000)], [c for _, c in labels])
+        assert [c for _, _, c in labelled] == ["alone", "claudio", "alone"]
+
+
+def test_a_phrase_missing_without_aec3_takes_the_condition_from_aec3() -> None:
+    without = [heard(1000, "Che tempo fa domani a Torino"), heard(9000, "Raccontami una storia")]
+    with_aec = [without[0], heard(5000, "Quanto fa due più due"), without[1]]
+    labels = label_list({"none": without, "aec3_loopback": with_aec}, LIST, [(4500, 6000)])
+    assert labels[1][1] == "claudio"
+
+
+def test_the_pc_boundary_is_the_same_for_both_engines() -> None:
+    without = [
+        heard(1000, "Che tempo fa domani a Torino"),
+        heard(2000, "Quanto fa due più due"),
+        heard(3000, "Raccontami una storia breve", end=3500),
+        heard(4000, "una voce dal video"),
+    ]
+    with_aec = [*without[:2], heard(3000, "Raccontami una storia breve", end=3900), without[3]]
+    both = {"none": without, "aec3_loopback": with_aec}
+    boundary = music_start(both, LIST, None)
+    assert boundary == 3900  # the latest end of a matched list phrase, in either pass
+    assert phrases_from_the_pc(without, boundary) == 1
+    assert phrases_from_the_pc(with_aec, boundary) == 1  # 3900 < 4000
+    assert music_start(both, LIST, 2.0, sample_rate=1000) == 2000  # --musica-da, in seconds
+
+
+def test_the_sign_test_works_on_the_same_phrases() -> None:
+    from echo_lab.tape_score import _sign_test
+
+    labelled_a = [(Phrase("f1", "uno due", None), heard(0, "uno due"), "alone")]
+    labelled_b = [(Phrase("f2", "tre quattro", None), heard(0, "tre quattro"), "alone")]
+    a = score_tape(labelled_a, 0, MATCHER_FOR_TESTS)
+    b = score_tape(labelled_b, 0, MATCHER_FOR_TESTS)
+    assert _sign_test(a, b) == (0, 0, 1.0)  # no common phrase: no crash
+
+
+# --- verdicts that cannot be judged ----------------------------------------------------------
+
+
+def _numbers(over: int, alone: int, yes_wrong: int, pc: int = 0):  # type: ignore[no-untyped-def]
+    from echo_lab.tape_score import TapeNumbers
+
+    return TapeNumbers(
+        0, 0, 0, 0, 0, [], 0.0, alone, [], 0.0, over, [], pc,
+        alone_wers={f"a{i}": 0.0 for i in range(alone)},
+    )  # fmt: skip
+
+
+def test_verdicts_are_not_judgeable_below_the_minimums() -> None:
+    thin = verdicts(_numbers(5, 20, 0), _numbers(5, 20, 0), not_yes=20, pc_seconds=100.0)
+    assert thin["over_claudio"]["judgeable"] is False
+    thin = verdicts(_numbers(20, 5, 0), _numbers(20, 5, 0), not_yes=20, pc_seconds=100.0)
+    assert thin["alone"]["judgeable"] is False
+    thin = verdicts(_numbers(20, 20, 0), _numbers(20, 20, 0), not_yes=3, pc_seconds=100.0)
+    assert thin["false_yes"]["judgeable"] is False
+    thin = verdicts(_numbers(20, 20, 0), _numbers(20, 20, 0), not_yes=20, pc_seconds=30.0)
+    assert thin["from_the_pc"]["judgeable"] is False
+    full = verdicts(_numbers(20, 20, 0), _numbers(20, 20, 0), not_yes=20, pc_seconds=100.0)
+    assert all(v["judgeable"] for v in full.values())
+
+
+def test_the_report_never_says_passes_when_not_judgeable(tmp_path: Path) -> None:
+    results = {"none": _numbers(5, 5, 0), "aec3_loopback": _numbers(5, 5, 0)}
+    report = write_report(tmp_path, results, not_yes=0, pc_seconds=0.0, warnings=["niente Claudio"])
+    text = (tmp_path / "risultati-nastro.md").read_text(encoding="utf-8")
+    assert "non giudicabile" in text
+    assert "niente Claudio" in text
+    assert "passa" not in text.replace("non passa", "")
+    assert report["verdicts"]["alone"]["judgeable"] is False
+
+
+# --- what the sidecar says --------------------------------------------------------------------
+
+
+def _tape(**meta) -> Tape:  # type: ignore[no-untyped-def]
+    return Tape(
+        np.zeros(1), np.zeros(1), 16000, 6.0, [(0, 10)], meta=meta  # type: ignore[arg-type]
+    )  # fmt: skip
+
+
+GOOD_META = {
+    "cancel": True,
+    "raw_microphones": ["C270"],
+    "reference_delay_ms": 44,
+    "microphone": "Microfono (Logi C270 HD WebCam) (Windows WASAPI)",
+    "output": "Speakers",
+    "gain_changes": [],
+    "gaps": [],
+    "dropped": 0,
+}
+
+
+def test_a_clean_tape_has_no_warnings() -> None:
+    assert header_warnings(_tape(**GOOD_META)) == []
+
+
+def test_header_warns_about_what_changes_the_tape() -> None:
+    meta = {
+        **GOOD_META,
+        "cancel": False,
+        "microphone": "Cuffie (Windows WASAPI)",
+        "gain_changes": [[100, 9.0]],  # 6 -> 9 dB: more than 1 dB
+        "gaps": [[500, 2.0]],
+        "dropped": 3,
+    }
+    text = " ".join(header_warnings(_tape(**meta)))
+    for word in ("cancellazione", "RAW", "guadagno", "vuoti", "persi"):
+        assert word in text
+
+
+def test_header_warns_when_there_are_no_claudio_intervals() -> None:
+    tape = Tape(np.zeros(1), np.zeros(1), 16000, 6.0, [], meta=GOOD_META)
+    assert "Claudio parla" in " ".join(header_warnings(tape))
+
+
+def test_an_old_tape_reads_with_a_warning(tmp_path: Path) -> None:
+    sf.write(tmp_path / "nastro.wav", np.zeros((1600, 2), dtype=np.int16), 16000, subtype="PCM_16")
+    meta = {"sample_rate": 16000, "speaking": [[0, 10]], "off": [], "gain_db": 6.0}
+    (tmp_path / "nastro.json").write_text(json.dumps(meta), encoding="utf-8")
+    tape = load_tape(tmp_path)
+    assert "vecchio" in " ".join(header_warnings(tape))
+
+
+def test_the_tapes_delay_beats_the_settings(tmp_path: Path) -> None:
+    from echo_lab.tape_score import _make_factory
+
+    from claudio.config import load_settings
+
+    settings = load_settings()
+    seen: dict[str, int] = {}
+
+    class Spy:
+        def __init__(self, reference, rate, block, delay_ms, **kw) -> None:  # type: ignore[no-untyped-def]
+            seen["delay"] = delay_ms
+
+        def process(self, block):  # type: ignore[no-untyped-def]
+            return block
+
+    import echo_lab.tape_score as module
+
+    original = module.EchoCanceller
+    module.EchoCanceller = Spy  # type: ignore[misc]
+    try:
+        _make_factory(settings, 16000, delay_ms=77)(lambda n: None)
+    finally:
+        module.EchoCanceller = original  # type: ignore[misc]
+    assert seen["delay"] == 77
+
+
+def test_a_judgeable_report_says_passes_or_not() -> None:
+    from echo_lab.tape_score import render_markdown as render
+
+    good = _numbers(20, 20, 0)
+    worse = _numbers(20, 20, 0)
+    worse.wer_over_claudio = 0.5  # against 0.0 without
+    verdict = verdicts(good, worse, not_yes=20, pc_seconds=100.0)
+    report = {
+        "gain_db": 0.0,
+        "numbers": {"none": _numbers_dict_for_tests(good)},
+        "verdicts": verdict,
+    }
+    text = render(report)
+    assert "**Sopra Claudio**: NON passa" in text
+    assert "**Falsi sì**: passa" in text
+
+
+def _numbers_dict_for_tests(n):  # type: ignore[no-untyped-def]
+    from echo_lab.tape_score import _numbers_dict
+
+    return _numbers_dict(n)

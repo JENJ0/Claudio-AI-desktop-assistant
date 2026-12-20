@@ -538,7 +538,7 @@ def test_echo_stats_line_counts_the_reference_jumps(caplog) -> None:
 
     loop = FakeLoopback(lambda: "")
     loop.jumps = 4
-    with caplog.at_level(logging.INFO, logger=entry.__name__):
+    with caplog.at_level(logging.INFO, logger="claudio"):
         entry.log_echo_stats(Canceller(), loop)  # type: ignore[arg-type]
     assert "ogni 80 ms, salti del riferimento 4" in caplog.text
 
@@ -548,7 +548,7 @@ def test_tape_only_with_the_option(tmp_path) -> None:
     from claudio.config import load_settings
 
     settings = load_settings()
-    assert entry.build_tape(settings, False, lambda: False, lambda: False, lambda: 0.0) is None
+    assert entry.build_tape(settings, False, None) is None
     assert "nastro" not in " ".join(entry.startup_notices(settings, True, "cuda")).lower()
     notices = entry.startup_notices(settings, True, "cuda", tape_on=True)
     assert notices == [
@@ -630,3 +630,28 @@ async def test_the_tape_and_the_loopback_close_when_start_up_fails(monkeypatch, 
     with pytest.raises(Stop):
         await entry.run_assistant(settings, tmp_path, tape_on=True)
     assert events == ["tape", "loopback"]
+
+
+def test_tape_probes_read_the_live_objects() -> None:
+    import math
+    from types import SimpleNamespace
+
+    from claudio import __main__ as entry
+    from claudio.app import State
+
+    late: dict = {}
+    system = SimpleNamespace(off=False)
+    player = SimpleNamespace(output_name="Speakers (Windows WASAPI)")
+    probes = entry.tape_probes(late, system, player)
+    assert probes.speaking() is False  # the assistant does not exist yet
+    late["assistant"] = SimpleNamespace(state=State.SPEAKING)
+    late["capture"] = SimpleNamespace(gain=2.0, microphone="Mic (Windows WASAPI)")
+    assert probes.speaking() is True
+    late["assistant"].state = State.IDLE
+    assert probes.speaking() is False
+    assert probes.off() is False
+    system.off = True
+    assert probes.off() is True
+    assert probes.gain_db() == pytest.approx(20 * math.log10(2.0))
+    assert probes.microphone() == "Mic (Windows WASAPI)"
+    assert probes.output() == "Speakers (Windows WASAPI)"

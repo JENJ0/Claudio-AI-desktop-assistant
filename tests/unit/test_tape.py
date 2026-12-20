@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 import soundfile as sf
 
 from claudio.audio import tape as tape_module
@@ -146,3 +148,104 @@ def test_started_at_is_the_first_blocks_time(tmp_path: Path, monkeypatch) -> Non
     tape.close()
     _, side = read_back(tmp_path)
     assert side["started_at"] == "2026-12-20T21:30:07.250+01:00"
+
+
+def test_sidecar_tells_what_claudio_heard(tmp_path: Path) -> None:
+    gain = {"db": 6.0}
+    tape = TapeRecorder(
+        tmp_path,
+        RATE,
+        Flag(),
+        Flag(),
+        gain_db=lambda: gain["db"],
+        settings={"cancel": True, "raw_microphones": ["C270"], "reference_delay_ms": 44},
+        microphone=lambda: "Microfono (Logi C270) (Windows WASAPI)",
+        output=lambda: "Speakers (Windows WASAPI)",
+    )
+    tape.write(loud(), loud())
+    gain["db"] = 6.05  # under 0.1 dB: not a change
+    tape.write(loud(), loud())
+    gain["db"] = 9.0
+    tape.write(loud(), loud())
+    tape.close()
+    _, side = read_back(tmp_path)
+    assert side["cancel"] is True
+    assert side["raw_microphones"] == ["C270"]
+    assert side["reference_delay_ms"] == 44
+    assert side["microphone"] == "Microfono (Logi C270) (Windows WASAPI)"
+    assert side["output"] == "Speakers (Windows WASAPI)"
+    assert side["gain_db"] == 6.0
+    assert side["gain_changes"] == [[2 * BLOCK, 9.0]]
+    assert side["gaps"] == []
+
+
+def test_gaps_mark_the_time_missing_from_the_wav(tmp_path: Path) -> None:
+    clock = Clock()
+    tape = TapeRecorder(tmp_path, RATE, Flag(), Flag(), clock=clock, queue_blocks=50)
+    tape.write(loud(), loud())  # t = 0
+    clock.now = 0.08
+    tape.write(loud(), loud())  # on time
+    clock.now = 2.08  # the stream was reopened: 2 s with no block, 1.92 s of it missing
+    tape.write(loud(), loud())
+    tape.close()
+    _, side = read_back(tmp_path)
+    assert len(side["gaps"]) == 1
+    position, seconds = side["gaps"][0]
+    assert position == 2 * BLOCK
+    assert seconds == pytest.approx(1.92)
+
+
+def test_a_lost_block_is_a_gap(tmp_path: Path, monkeypatch) -> None:
+    release = threading.Event()
+
+    class StuckFile:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def write(self, data) -> None:
+            release.wait(5)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(tape_module.sf, "SoundFile", StuckFile)
+    tape = TapeRecorder(tmp_path, RATE, Flag(), Flag(), queue_blocks=1, clock=Clock())
+    for _ in range(6):
+        tape.write(loud(), loud())
+    release.set()
+    tape.close()
+    side = json.loads((tmp_path / "nastro.json").read_text(encoding="utf-8"))
+    assert side["dropped"] >= 3
+    assert len(side["gaps"]) == side["dropped"]
+    assert all(seconds == pytest.approx(BLOCK / RATE) for _, seconds in side["gaps"])
+
+
+def test_a_failing_state_is_logged_once(tmp_path: Path, caplog) -> None:
+    def broken() -> bool:
+        raise RuntimeError("no assistant yet")
+
+    with caplog.at_level(logging.WARNING, logger=tape_module.__name__):
+        tape = TapeRecorder(tmp_path, RATE, broken, Flag())
+        for _ in range(3):
+            tape.write(loud(), loud())
+        tape.close()
+    lines = [r for r in caplog.records if "no assistant yet" in r.getMessage()]
+    assert len(lines) == 1
+
+
+def test_a_crash_leaves_usable_files(tmp_path: Path) -> None:
+    """Every 125 blocks (10 s) the WAV is flushed and nastro.json is written, still open."""
+    tape = TapeRecorder(tmp_path, RATE, Flag(), Flag(), queue_blocks=200)
+    for _ in range(125):
+        tape.write(loud(), loud())
+    deadline = time.perf_counter() + 5
+    while not (tmp_path / "nastro.json").exists() and time.perf_counter() < deadline:
+        time.sleep(0.02)
+    side = json.loads((tmp_path / "nastro.json").read_text(encoding="utf-8"))
+    assert side["stopped_because"] is None  # the tape is still open
+    tape.close()
+    _, final = read_back(tmp_path)
+    assert final["stopped_because"] == "closed"

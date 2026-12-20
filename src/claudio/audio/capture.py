@@ -69,6 +69,7 @@ class AudioCapture:
         # Takes the PC's audio out of every frame, before the gain; None: frames pass untouched.
         self.canceller = canceller
         self._last_microphone: str | None = None  # the key of the microphone opened before
+        self.microphone = ""  # the description of the microphone opened last; "" before the first
         # Microphones whose RAW open PortAudio refused while a plain open worked: no RAW for them
         # for the rest of the run. Suspect: RAW failed, the plain open that tells is next.
         self._raw_refused: set[str] = set()
@@ -145,6 +146,7 @@ class AudioCapture:
     def _announce(self, index: int | None) -> str:
         """Tells who needs it which microphone opened; returns its describe_device() text."""
         description = describe_device(index, "input")
+        self.microphone = description
         if self.on_device is not None:
             self.on_device(microphone_key(description))  # may change the gain
         if self.on_device_name is not None:

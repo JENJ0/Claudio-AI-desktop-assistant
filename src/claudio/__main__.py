@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor, wait
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from claudio import __version__
 from claudio.config import (
@@ -885,21 +885,57 @@ WASAPI_SUFFIX = "(Windows WASAPI)"  # how describe_device() ends for a WASAPI ou
 ECHO_STATS_EVERY_S = 600.0  # the line with the canceller's CPU time, in the main thread
 
 
-def build_tape(
-    settings: Settings,
-    enabled: bool,
-    speaking: Callable[[], bool],
-    off: Callable[[], bool],
-    gain_db: Callable[[], float],
-) -> TapeRecorder | None:
+class TapeProbes(NamedTuple):
+    """What the tape asks the running assistant, each a plain function."""
+
+    speaking: Callable[[], bool]
+    off: Callable[[], bool]
+    gain_db: Callable[[], float]
+    microphone: Callable[[], str]
+    output: Callable[[], str]
+
+
+def tape_probes(late: dict[str, Any], system: Any, player: Any) -> TapeProbes:
+    """Wires the tape to objects that exist only later (`late`: assistant and capture)."""
+
+    def speaking() -> bool:
+        from claudio.app import State
+
+        assistant = late.get("assistant")
+        return assistant is not None and assistant.state == State.SPEAKING
+
+    return TapeProbes(
+        speaking,
+        lambda: system.off,
+        lambda: 20 * math.log10(late["capture"].gain),
+        lambda: late["capture"].microphone,
+        lambda: player.output_name,
+    )
+
+
+def build_tape(settings: Settings, enabled: bool, probes: TapeProbes | None) -> TapeRecorder | None:
     """The tape in a new folder under samples/nastro, only when `--nastro` asked for it."""
-    if not enabled:
+    if not enabled or probes is None:
         return None
     from claudio.audio.tape import TapeRecorder
 
     folder = settings.resolve(Path("samples") / "nastro") / time.strftime("%Y-%m-%d_%H-%M-%S")
     log.warning("Nastro acceso: registro il microfono e l'audio del PC in %s", folder)
-    return TapeRecorder(folder, settings.audio.sample_rate, speaking, off, gain_db=gain_db)
+    echo = settings.echo
+    return TapeRecorder(
+        folder,
+        settings.audio.sample_rate,
+        probes.speaking,
+        probes.off,
+        gain_db=probes.gain_db,
+        settings={
+            "cancel": echo.cancel,
+            "raw_microphones": list(echo.raw_microphones),
+            "reference_delay_ms": echo.reference_delay_ms,
+        },
+        microphone=probes.microphone,
+        output=probes.output,
+    )
 
 
 def build_echo(
@@ -993,7 +1029,6 @@ async def _run_assistant(
     tape_on: bool,
     cleanup: contextlib.ExitStack,
 ) -> None:
-    from claudio.app import State
     from claudio.audio.capture import AudioCapture
     from claudio.audio.devices import resolve_device
     from claudio.audio.level import AutoGain
@@ -1065,13 +1100,7 @@ async def _run_assistant(
     )
     resolve_device(settings.audio.input_device, "input")  # fail fast on a wrong name
     late: dict[str, Any] = {}  # the assistant and the capture exist only after the canceller
-    tape = build_tape(
-        settings,
-        tape_on,
-        lambda: late["assistant"].state == State.SPEAKING,
-        lambda: system.off,
-        lambda: 20 * math.log10(late["capture"].gain),
-    )
+    tape = build_tape(settings, tape_on, tape_probes(late, system, speaker.player))
     try:
         reference, canceller = build_echo(
             settings, lambda: speaker.player.output_name, tape.write if tape else None

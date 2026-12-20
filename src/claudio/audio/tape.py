@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import soundfile as sf
@@ -23,6 +24,9 @@ log = logging.getLogger(__name__)
 
 JOIN_TIMEOUT_S = 5.0
 POLL_S = 0.1  # how often the writer thread looks at the stop flag
+FLUSH_EVERY_BLOCKS = 125  # 10 s at 80 ms: the WAV and nastro.json survive a crash
+GAIN_CHANGE_DB = 0.1  # a smaller move of the gain is not written down
+GAP_FACTOR = 1.5  # a pause between two blocks this many times the block's length is a gap
 
 
 class _Intervals:
@@ -43,6 +47,11 @@ class _Intervals:
         self.update(False, position)
         return self.closed
 
+    def snapshot(self, position: int) -> list[list[int]]:
+        """The intervals so far, the open one cut at `position`; nothing changes."""
+        open_one = [] if self._start is None else [[self._start, position]]
+        return [*self.closed, *open_one]
+
 
 class TapeRecorder:
     def __init__(
@@ -55,6 +64,9 @@ class TapeRecorder:
         clock: Callable[[], float] = time.perf_counter,
         gain_db: Callable[[], float] = lambda: 0.0,
         queue_blocks: int = 50,
+        settings: dict[str, Any] | None = None,
+        microphone: Callable[[], str] = lambda: "",
+        output: Callable[[], str] = lambda: "",
     ) -> None:
         self._folder = folder
         self._sample_rate = sample_rate
@@ -63,6 +75,16 @@ class TapeRecorder:
         self._max_s = max_s
         self._clock = clock
         self._gain_db = gain_db
+        self._settings = dict(settings or {})  # cancel, raw_microphones, reference_delay_ms
+        self._read_microphone = microphone
+        self._read_output = output
+        self._microphone = ""
+        self._output = ""
+        self._gain_changes: list[list[float]] = []  # [sample, dB] at every move of the gain
+        self._gaps: list[list[float]] = []  # [sample, seconds] of time missing from the WAV
+        self._last_write: float | None = None
+        self._failed_states: set[str] = set()
+        self._written_blocks = 0
         self._queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=queue_blocks)
         self._lock = threading.Lock()  # short sections, no I/O
         self._stop = threading.Event()
@@ -83,16 +105,21 @@ class TapeRecorder:
             if self._stop.is_set():
                 return
             now = self._clock()
+            self._note_gap(now, len(mic))
             if self._started_clock is None:
                 self._started_clock = now
                 # The first block is sample 0: the time the logs line up with.
                 self._started_at = datetime.now().astimezone().isoformat(timespec="milliseconds")
                 self._gain = self._read_gain()
+                self._microphone = self._read_text("microfono", self._read_microphone)
+                self._output = self._read_text("uscita", self._read_output)
             elif now - self._started_clock >= self._max_s:
                 self._finish("max")
                 log.info("Nastro: raggiunto il massimo, registrazione chiusa")
                 return
-            off = self._read_flag(self._off, default=True)  # unsure: do not record
+            else:
+                self._note_gain()
+            off = self._read_flag("spento", self._off, default=True)  # unsure: do not record
             block = np.zeros((len(mic), 2), dtype=np.int16)
             if not off:
                 block[:, 0] = mic
@@ -101,8 +128,9 @@ class TapeRecorder:
                 self._queue.put_nowait(block)
             except queue.Full:
                 self.dropped += 1
+                self._gaps.append([self._position, len(mic) / self._sample_rate])
                 return
-            speaking = self._read_flag(self._speaking, default=False)
+            speaking = self._read_flag("Claudio parla", self._speaking, default=False)
             self._speaking_spans.update(speaking, self._position)
             self._off_spans.update(off, self._position)
             self._position += len(block)
@@ -117,6 +145,30 @@ class TapeRecorder:
             self._reason = reason
             self._stop.set()
 
+    def _note_gap(self, now: float, block_len: int) -> None:
+        """A pause between two blocks much longer than a block (e.g. the stream reopened) is
+        time the WAV does not have: written down, so the WAV lines up with the logs."""
+        block_s = block_len / self._sample_rate
+        if self._last_write is not None and now - self._last_write > GAP_FACTOR * block_s:
+            self._gaps.append([self._position, now - self._last_write - block_s])
+        self._last_write = now
+
+    def _note_gain(self) -> None:
+        try:
+            db = float(self._gain_db())
+        except Exception:
+            return  # the first read already told
+        last = self._gain_changes[-1][1] if self._gain_changes else self._gain
+        if last is not None and abs(db - last) >= GAIN_CHANGE_DB:
+            self._gain_changes.append([self._position, db])
+
+    def _read_text(self, name: str, read: Callable[[], str]) -> str:
+        try:
+            return str(read())
+        except Exception as error:
+            log.warning("Nastro: non leggo «%s» (%s)", name, error)
+            return ""
+
     def _read_gain(self) -> float | None:
         try:
             return float(self._gain_db())
@@ -124,11 +176,19 @@ class TapeRecorder:
             log.exception("Nastro: guadagno non letto")
             return None
 
-    @staticmethod
-    def _read_flag(read: Callable[[], bool], default: bool) -> bool:
+    def _read_flag(self, name: str, read: Callable[[], bool], default: bool) -> bool:
         try:
             return bool(read())
-        except Exception:
+        except Exception as error:
+            if name not in self._failed_states:  # the first failure of each state, then silence
+                self._failed_states.add(name)
+                log.warning(
+                    "Nastro: non leggo lo stato «%s» (%s: %s): uso il valore di riserva (%s)",
+                    name,
+                    type(error).__name__,
+                    error,
+                    default,
+                )
             return default
 
     def _run(self) -> None:
@@ -148,6 +208,10 @@ class TapeRecorder:
                 continue
             try:
                 wav.write(block)
+                self._written_blocks += 1
+                if self._written_blocks % FLUSH_EVERY_BLOCKS == 0:
+                    wav.flush()
+                    self._write_sidecar(final=False)
             except Exception:
                 log.exception("Nastro: scrittura fallita, il resto va perso")
                 wav = None
@@ -155,15 +219,28 @@ class TapeRecorder:
             wav.close()
         self._write_sidecar()
 
-    def _write_sidecar(self) -> None:
+    def _write_sidecar(self, final: bool = True) -> None:
+        """The final one closes the intervals; a partial one (tape still open, a crash would
+        leave it) cuts them where the tape is and says `stopped_because: null`."""
         with self._lock:
+            spans = (self._speaking_spans, self._off_spans)
+            cut = (
+                (lambda s: s.finish(self._position))
+                if final
+                else (lambda s: s.snapshot(self._position))
+            )
             sidecar = {
                 "started_at": self._started_at,
                 "sample_rate": self._sample_rate,
+                **self._settings,
+                "microphone": self._microphone,
+                "output": self._output,
                 "gain_db": self._gain,
-                "speaking": self._speaking_spans.finish(self._position),
-                "off": self._off_spans.finish(self._position),
-                "stopped_because": self._reason,
+                "gain_changes": [list(c) for c in self._gain_changes],
+                "gaps": [list(g) for g in self._gaps],
+                "speaking": cut(spans[0]),
+                "off": cut(spans[1]),
+                "stopped_because": self._reason if final else None,
                 "dropped": self.dropped,
             }
         try:

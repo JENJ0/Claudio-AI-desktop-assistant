@@ -1076,3 +1076,11 @@ def test_an_unplugged_microphone_does_not_lose_its_raw(fake_sd, monkeypatch) -> 
     assert len(asyncio.run(take(1, mic))) == 1
     assert asked == [True, False, True]
     assert sd.opened == 3
+
+
+def test_the_microphone_property_holds_the_last_description(fake_sd) -> None:
+    fake_sd(failures=0)
+    mic = capture.AudioCapture(16000, 4, device="C270")
+    assert mic.microphone == ""  # nothing opened yet
+    asyncio.run(take(1, mic))
+    assert mic.microphone == "Webcam C270"
