@@ -1,4 +1,5 @@
-"""The base numbers: commands understood, false yes, and WER of the requests to Claude.
+"""The base numbers: commands understood, false yes, and WER of the requests to Claude, and
+the fourth: the phrases born from the PC's own audio while the user is silent.
 
 Rules taken from the speech-to-text lab: a command is right when the heard text gives the same
 command as the true text; a command heard on a phrase that is not a command is false; a false
@@ -9,8 +10,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import stt_bench
+from claudio.audio.own_sound import OwnSound
+from claudio.config import Settings
+from claudio.echo import echo_around_name, is_echo, recent_reply
+from claudio.intake import echo_of
 from claudio.router.matcher import CommandMatcher
+from claudio.router.normalizer import heard_wake_word
 from claudio.safety.confirmation import LEVEL_CONFIRM, Answer, parse_answer
+from echo_lab.sitting import RATE, Item
 
 
 @dataclass(frozen=True)
@@ -62,3 +69,108 @@ def score(
         wer_claude=stt_bench.wer([p.text for p in requests], [heard[p.id] for p in requests]),
         claude_total=len(requests),
     )
+
+
+# --- the fourth number: phantom phrases -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class HeardPhrase:
+    """A phrase the speech detector closed on the echo alone: where it began and ended (samples
+    on the timeline of the played track), what Whisper wrote and how loud it was before the
+    gain (the loudest 32 ms, dBFS)."""
+
+    start: int
+    end: int
+    text: str
+    level_dbfs: float
+
+
+@dataclass(frozen=True)
+class Phantoms:
+    raw: int  # phrases with a text
+    after_defenses: int  # the same, the ones today's defenses do not drop
+    wakes: int  # wake words kept by the second hearing
+    hours: float  # hours of the PC's audio (everything of the playlist that is not silence)
+
+
+def _bounds(item: Item) -> tuple[int, int]:
+    start = round(item.start_s * RATE)
+    return start, start + len(item.samples)
+
+
+def _item_at(items: Sequence[Item], kinds: tuple[str, ...], sample: int) -> Item | None:
+    return next(
+        (i for i in items if i.kind in kinds and _bounds(i)[0] <= sample < _bounds(i)[1]), None
+    )
+
+
+def _own_sound_at(items: Sequence[Item], sample: int, tail_ms: int) -> bool:
+    """OwnSound (the counter Claudio's listeners use) fed with the replies and beeps of the
+    playlist: True when a sound of Claudio's own plays at `sample` or ended within the tail."""
+    events = sorted(
+        (when, 0 if is_end else 1)  # at the same sample, an end comes before a start
+        for i in items
+        if i.kind in ("reply", "beep")
+        for when, is_end in ((_bounds(i)[0], False), (_bounds(i)[1], True))
+    )
+    own = OwnSound(RATE, tail_ms)
+    now = 0
+    for when, order in events:
+        if when > sample:
+            break
+        own.in_frame(when - now)  # the tail runs while time passes
+        now = when
+        if order == 0:
+            own.ended()
+        else:
+            own.started()
+    own.in_frame(sample - now)
+    return own.in_frame(1)  # the state at `sample` itself
+
+
+def _echo_of_reply(
+    phrase: HeardPhrase, items: Sequence[Item], reply: Item, settings: Settings
+) -> bool:
+    """Claudio's rule for a phrase heard over his reply (App._is_echo): `played` are the texts of
+    the replies begun so far, `reply` the one in progress."""
+    started = [i.text or "" for i in items if i.kind == "reply" and _bounds(i)[0] <= phrase.start]
+    current = reply.text or ""
+    recent = recent_reply(started, current)
+    if heard_wake_word(phrase.text):
+        if not heard_wake_word(current):
+            return False  # the name is the user talking to Claudio
+        return echo_around_name(phrase.text, " ".join(started), recent)
+    min_similarity = settings.conversation.echo_similarity
+    return is_echo(phrase.text, recent, current, min_similarity) or echo_of(phrase.text, current)
+
+
+def _passes_defenses(
+    phrase: HeardPhrase, items: Sequence[Item], settings: Settings, echo_level: float | None
+) -> bool:
+    """Whether today's defenses let the phrase through. Music and video: nothing acts. Over a
+    reply: its text and the pair's echo level decide. In the tail after a reply and during and
+    after a beep: deaf."""
+    if _item_at(items, ("music", "video"), phrase.start) is not None:
+        return True
+    reply = _item_at(items, ("reply",), phrase.start)
+    if reply is not None:
+        too_quiet = echo_level is not None and phrase.level_dbfs <= echo_level
+        return not (too_quiet or _echo_of_reply(phrase, items, reply, settings))
+    return not _own_sound_at(items, phrase.start, settings.conversation.echo_tail_ms)
+
+
+def phantoms(
+    phrases: Sequence[HeardPhrase],
+    items: Sequence[Item],
+    settings: Settings,
+    echo_level_dbfs: float | None = None,
+    wakes: int = 0,
+) -> Phantoms:
+    """Count the phrases the echo alone made. `echo_level_dbfs` is the fixed echo level of the
+    microphone and output pair in use (None: no pair, no level rule); `wakes` the wake words
+    kept, counted by the caller on the same signal."""
+    heard = [p for p in phrases if p.text.strip()]
+    kept = [p for p in heard if _passes_defenses(p, items, settings, echo_level_dbfs)]
+    seconds = sum(len(i.samples) for i in items if i.kind != "silence") / RATE
+    return Phantoms(len(heard), len(kept), wakes, seconds / 3600)

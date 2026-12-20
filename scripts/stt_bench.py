@@ -389,14 +389,51 @@ class Scribe:
         return f"Scribe: {smoke.mask(detail, self.key)}"
 
 
+def unusable(audio: np.ndarray) -> str | None:
+    """Why Claudio would not transcribe `audio` (float32), None when it would."""
+    from claudio.stt.transcriber import MIN_RMS
+
+    if not audio.size:
+        return "Silero non ha sentito voce"
+    if float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) < MIN_RMS:
+        return "sotto -60 dBFS: non trascritta"  # Claudio does not transcribe it either
+    return None
+
+
+def prepare_clip(
+    recording: np.ndarray, gain: float, endpointer: Endpointer, vad: bool = True
+) -> tuple[np.ndarray, str | None, bool]:
+    """What Claudio hands the transcriber for one recording (int16): the gain, then Silero's
+    cut. Returns the audio (float32), why it is not to be transcribed (None: it is) and whether
+    Silero ended before the voice did. `gain` is linear."""
+    audio = apply_gain(recording, gain).astype(np.float32) / 32768.0
+    cut = False
+    if vad:
+        audio, cut = silero_cut(audio, endpointer)
+    return audio, unusable(audio), cut
+
+
+def hear(
+    recording: np.ndarray,
+    gain: float,
+    endpointer: Endpointer,
+    transcribe: Callable[[np.ndarray, Variant], str],
+    variant: Variant,
+) -> tuple[str, str | None]:
+    """One recording (int16) as Claudio hears it: the text and, when it is empty, why."""
+    audio, why, _ = prepare_clip(recording, gain, endpointer, variant.vad)
+    if why:
+        return "", why
+    text = transcribe(audio, variant)
+    return text, None if text else f"{variant.engine.capitalize()} non ha scritto niente"
+
+
 def run(
     variant: Variant,
     microphone: Microphone,
     transcribe: Callable[[np.ndarray, Variant], str],
     endpointer: Endpointer,
 ) -> Score:
-    from claudio.stt.transcriber import MIN_RMS
-
     score = Score(variant.name)
     gain = 10 ** ((microphone.gain_db if variant.gain else 0.0) / 20)
     engine = variant.engine.capitalize()
@@ -407,17 +444,11 @@ def run(
     warm = False
     try:
         for i, recording in enumerate(microphone.recordings):
-            audio = apply_gain(recording, gain).astype(np.float32) / 32768.0
-            if variant.vad:
-                audio, cut = silero_cut(audio, endpointer)
-                score.cuts += cut
-            if not audio.size:
+            audio, why, cut = prepare_clip(recording, gain, endpointer, variant.vad)
+            score.cuts += cut
+            if why:
                 score.texts.append("")
-                score.why[i] = "Silero non ha sentito voce"
-                continue
-            if float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) < MIN_RMS:
-                score.texts.append("")  # CLAUDIO does not transcribe it either
-                score.why[i] = "sotto -60 dBFS: non trascritta"
+                score.why[i] = why
                 continue
             if not warm and variant.engine != "scribe":  # every Scribe request is paid
                 transcribe(audio, variant)  # warm-up: the first pass on the GPU is slow
