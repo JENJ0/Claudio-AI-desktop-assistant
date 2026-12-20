@@ -30,7 +30,9 @@ HISS_DBFS = -70.0  # the room's noise in a headset take: never digital zeros
 TOO_LONG = "frase più lunga del tratto di eco"
 TESTSETS = (("stt_testset", "v1"), ("stt_testset_v2", "v2"))
 ONSET_WINDOW = 512  # 32 ms at 16 kHz
-ONSET_RANGE_DB = 25.0  # the voice starts at the first window this close to the loudest one
+ONSET_RANGE_DB = 25.0  # the voice starts at the first window this close to the loudest one...
+ONSET_ABOVE_NOISE_DB = 10.0  # ...and this far above the clip's noise (its 10th percentile)...
+ONSET_RUN = 3  # ...for this many windows in a row: a voice lasts, a key click does not
 MIC_TRACKS = ("default", "raw")
 
 
@@ -295,14 +297,24 @@ def _headset_mixture(clean: CleanPhrase, warm: int, tail: int, rng: np.random.Ge
 
 
 def voice_onset(audio: np.ndarray) -> int:
-    """Where the voice starts: the first 32 ms window whose RMS is within 25 dB of the loudest
-    window's. 0 for a mute clip."""
-    windows = [audio[i : i + ONSET_WINDOW] for i in range(0, len(audio), ONSET_WINDOW)]
-    rms = np.array([np.sqrt(np.mean(w.astype(np.float64) ** 2)) for w in windows])
+    """Where the voice starts: the first of ONSET_RUN windows in a row (32 ms each) whose RMS,
+    with the mean taken out, is within ONSET_RANGE_DB of the loudest window's and
+    ONSET_ABOVE_NOISE_DB above the clip's noise. The RAW track needs all three: no noise
+    suppression leaves the noise about 20 dB under the voice, a DC offset and the key clicks.
+    0 for a mute clip or one with no quiet part."""
+    centred = audio.astype(np.float64) - (float(np.mean(audio)) if len(audio) else 0.0)
+    windows = [centred[i : i + ONSET_WINDOW] for i in range(0, len(centred), ONSET_WINDOW)]
+    rms = np.array([np.sqrt(np.mean(w**2)) for w in windows])
     if len(rms) == 0 or rms.max() <= 0:
         return 0
-    loud = np.flatnonzero(rms >= rms.max() * 10 ** (-ONSET_RANGE_DB / 20))
-    return int(loud[0]) * ONSET_WINDOW
+    threshold = max(
+        rms.max() * 10 ** (-ONSET_RANGE_DB / 20),
+        float(np.percentile(rms, 10)) * 10 ** (ONSET_ABOVE_NOISE_DB / 20),
+    )
+    loud = (rms >= threshold).astype(int)
+    runs = np.flatnonzero(np.convolve(loud, np.ones(ONSET_RUN, dtype=int), "valid") == ONSET_RUN)
+    first = runs if len(runs) else np.flatnonzero(loud)  # a voice shorter than the run
+    return int(first[0]) * ONSET_WINDOW if len(first) else 0
 
 
 def _window(

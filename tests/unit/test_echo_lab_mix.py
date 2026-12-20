@@ -170,6 +170,25 @@ def test_voice_onset_is_the_first_loud_window() -> None:
     assert voice_onset(np.zeros(0, dtype=np.float32)) == 0
 
 
+def test_voice_onset_skips_the_raw_noise_its_offset_and_a_lone_click() -> None:
+    # As on the RAW track of the sitting: no noise suppression, so the room's noise sits only
+    # about 20 dB under the voice, with a DC offset, and a key click is left in.
+    rng = np.random.default_rng(3)
+    start = 40 * 512  # the voice starts at window 40
+
+    def take(noise_rms: float, offset: float = 0.0, click_at: int | None = None) -> np.ndarray:
+        audio = noise_rms * rng.standard_normal(start + 16000) + offset
+        audio[start:] += 0.1 * rng.standard_normal(16000)  # the voice, about -20 dBFS
+        if click_at is not None:
+            audio[click_at * 512 : (click_at + 1) * 512] += 0.03 * rng.standard_normal(512)
+        return audio.astype(np.float32)
+
+    assert voice_onset(take(0.01)) == start  # noise at -40 dBFS: 20 dB under the voice
+    assert voice_onset(take(1e-4, offset=0.05)) == start  # an offset louder than the noise
+    assert voice_onset(take(0.003, click_at=3)) == start  # one window of click at -30 dBFS
+    assert voice_onset(phrase_audio(1.0)) == 0  # voice from the first sample, no quiet part
+
+
 def test_splice_counts_from_the_start_of_the_voice(tmp_path: Path) -> None:
     sitting = make_sitting(tmp_path)
     lead = round(0.64 * RATE)  # the reaction time before the voice, as in a real clip
