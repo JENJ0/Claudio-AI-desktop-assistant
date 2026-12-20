@@ -26,7 +26,7 @@ Si avvia da solo all'accesso e resta nella system tray finché non lo chiudo. Te
 ## Architettura
 
 - **Wake word**: openWakeWord (locale, gratis), parole "Hey Claudio" e "Claudio" (due modelli, ognuno con la sua soglia).
-- **Audio**: cattura con sounddevice, nessuna riduzione rumore (scelta approvata: Silero VAD basta), rilevamento voce con Silero VAD per capire subito quando ho finito di parlare.
+- **Audio**: cattura con sounddevice, nessuna riduzione rumore (scelta approvata: Silero VAD basta), rilevamento voce con Silero VAD per capire subito quando ho finito di parlare. Cancellazione dell'eco (`[echo]`, lavoro 4, 20/12): AEC3 di WebRTC (`livekit`) toglie dal microfono quello che il PC suona, con riferimento il loopback dell'uscita dove parla Claudio, prima del guadagno, così tutta la catena sente l'audio pulito; la C270 si apre in modo RAW (senza gli effetti di Windows); il riferimento resta solo in RAM; a ogni guasto il blocco passa com'è. `claudio --nastro` registra microfono e riferimento per la prova finale (un'ora al massimo, mai all'avvio all'accesso).
 - **Speech-to-text**: faster-whisper in locale, usando la GPU se c'è.
 - **Router locale**: i comandi frequenti ("apri Chrome", "apri Download", "volume su") vengono riconosciuti senza LLM, a costo zero.
 - **LLM**: API Anthropic. Sonnet 5.5 è il modello principale (thinking adattivo, effort basso), confermato il 19/12 sui dati di spesa. Haiku solo per le ipotesi sui comandi (`[guess]`); la lettura delle frasi incerte prima di Sonnet (`[guess] precall`), l'escalation verso Sonnet e il retry forzato sono stati tolti. Usa il tool use e permetti più azioni in una sola risposta.

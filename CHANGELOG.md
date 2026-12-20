@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased] - echo of the PC's audio
+
+### Added: echo cancellation
+- CLAUDIO takes out of the microphone what the PC plays: WebRTC's AEC3 (`livekit` 1.4.0) on
+  the loopback of the output it speaks on, before the gain, so the wake word, the speech
+  detector, the barge-in and Whisper all hear the cleaned audio. On the 20/12 sitting it took the
+  phrases from the PC from 22 to 0 and the word errors over Claudio's voice (live cut) from 197%
+  to 38%. It costs about 0.3 ms every 80 ms.
+- The C270 webcam opens in RAW mode, without Windows' audio effects (`[echo] raw_microphones`):
+  the effects are not linear, and with them AEC3 helped much less (over Claudio's voice, 74% of
+  the words wrong with the effects against 48% in RAW, exact cut, 20/12).
+- The reference stays in RAM only (2 s). Without it, or on an AEC3 error, the microphone goes
+  through as it is, with one line in the log: CLAUDIO never goes deaf. A long silence on the
+  loopback never lands in RAM.
+- `claudio --nastro` records, for that start only and one hour at most, the microphone before
+  the cancellation and the reference under `samples/nastro/`, for the final echo test; CLAUDIO
+  says so aloud, and the start at login never records. `tools/echo_lab/tape_score.py` scores a
+  tape with and without cancellation.
+- The echo measurement (`tools/echo_lab/`: the sitting, the mixtures, the four base numbers)
+  chose AEC3 on the loopback; the fallback `pywebrtc-audio` and the `echo-lab` group are gone.
+
 ## [0.4.1] - 2026-11-05 - IT-2 step 0: fixes
 
 No API call was spent on this work: every test uses a fake client.

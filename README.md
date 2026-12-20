@@ -58,6 +58,7 @@ and `pip install -e . --no-deps`.
 ```powershell
 uv run claudio                         # the full assistant (Ctrl+C to quit)
 uv run claudio --text "che ore sono"   # try the router and the voice without a microphone
+uv run claudio --nastro                # also record microphone and PC audio (echo test, 1 h max)
 uv run python scripts/list_audio_devices.py
 ```
 
@@ -377,7 +378,23 @@ microfono ... Spegnila in Ottimizzazione audio."); then only the log. What it sa
 in `data/microphone_effects.json`: once the effects are off, Windows turning them back on is said
 again. An effect Windows does not let anyone switch off on its own (the C270 webcam's noise
 suppression) goes away with "Ottimizzazione audio: No" in the microphone's Windows settings
-(Settings, System, Sound): seen on the headset, still to be checked on the C270.
+(Settings, System, Sound): seen on the headset. With `[echo] cancel` on, the C270 opens in RAW
+mode instead and its effects do not reach CLAUDIO (20/12: a noise floor of -41 dBFS in RAW,
+-97 with the effects), though the check above still reads them in Windows' settings.
+
+Echo cancellation (`[echo]`): with `cancel = true` CLAUDIO takes out of the microphone what the
+PC plays, with WebRTC's AEC3 (through `livekit`). The reference is the loopback of the output
+CLAUDIO speaks on, followed when Windows changes it, kept in RAM only (2 s). The cleaned audio
+reaches everything after it: the wake word, the speech detector, the barge-in and Whisper.
+Microphones whose name contains an entry of `raw_microphones` (the C270) open in RAW mode;
+`reference_delay_ms` tells AEC3 how far the loopback runs ahead of the microphone. Without the
+loopback, or on an AEC3 error, the microphone goes through as it is and the log says so.
+The log has the canceller's CPU time every 10 minutes (about 0.3 ms every 80 ms).
+`uv run claudio --nastro` also records, for that start only and one hour at most, a two-channel
+WAV (the microphone before the cancellation, and the reference) under `samples/nastro/`, out
+of Git; CLAUDIO says so aloud, and the start at login never records. `uv run python
+tools/echo_lab/tape_score.py samples/nastro/<folder> --lista <list.tsv>` scores such a tape
+with and without cancellation.
 
 Spending (ready for Phase 2, when Claude answers): `[cost]` sets the daily budget (`daily_budget`,
 in dollars: 2.58 in the shipped config, 1.0 if the line is missing). Every Claude call will be written to `data/spend.db` (SQLite) with
