@@ -264,7 +264,7 @@ def test_the_live_cancellation_reaches_the_barge_in_listener(
     monkeypatch.setattr(vad_module, "SileroVad", lambda *args, **kwargs: FakeVad())
     listening = settings.conversation.model_copy(update={"barge_in": True})
     matcher = CommandMatcher(load_commands(settings.resolve(settings.router.commands_file)), 85)
-    working = {"on": False}
+    run: dict[str, int | None] = {"now": None}
     assistant = entry.build_assistant(
         settings.model_copy(update={"conversation": listening}),
         wake=CountingWake(),  # type: ignore[arg-type]
@@ -276,12 +276,13 @@ def test_the_live_cancellation_reaches_the_barge_in_listener(
         ),
         speaker=SimpleNamespace(),  # type: ignore[arg-type]
         system=SystemControl(),
-        echo_cancelled=lambda: working["on"],
+        cancel_run=lambda: run["now"],
     )
     assistant.level = SimpleNamespace(microphone="Microfono (Logi C270 HD WebCam)")  # type: ignore[assignment]
     monitor = "Odyssey G80SD (NVIDIA High Definition Audio) (Windows WASAPI)"
+    assistant._reply_cancel_run = 7  # as first_sound() reads it
     assert assistant._measured_pair(monitor) is False
-    working["on"] = True
+    run["now"] = 7
     assert assistant._measured_pair(monitor) is True
 
 

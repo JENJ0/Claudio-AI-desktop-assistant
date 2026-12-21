@@ -152,9 +152,10 @@ class BargeIn:
     # use and the output the question came out of. Their echo was measured; on any other
     # pair such a voice is left as before the answer over the question.
     answer_over_echo_pairs: tuple[tuple[str, str], ...] = ()
-    # More such pairs, measured with the echo cancelled: they count only while it is.
+    # More such pairs, measured with the echo cancelled: they count only while it is, without a
+    # break since the reply began to sound. cancel_run: EchoCanceller.run.
     cancelled_pairs: tuple[tuple[str, str], ...] = ()
-    echo_cancelled: Callable[[], bool] = lambda: False
+    cancel_run: Callable[[], int | None] = lambda: None
     duck_volume: float = 0.3
     # (microphone part, output part, volume): on the first pair in use the reply is lowered to
     # that volume instead of duck_volume (parts as in answer_over_echo_pairs).
@@ -399,6 +400,8 @@ class Assistant:
         self._heard_echo = False  # the last phrase over the reply was CLAUDIO's own voice
         # The loudest echo of CLAUDIO's voice in the reply now playing (None: none, headphones).
         self._echo_dbfs: float | None = None
+        # EchoCanceller.run when that reply began to sound (None: its echo was not cancelled).
+        self._reply_cancel_run: int | None = None
         # When the microphone may be hearing CLAUDIO itself (a beep, a reply, their tail):
         # the wake word and the windows that open after CLAUDIO spoke do not listen then.
         self.own_sound = OwnSound(endpointer.sample_rate, echo_tail_ms, answer_echo_tail_ms)
@@ -2104,14 +2107,16 @@ class Assistant:
     def _measured_pair(self, output: str) -> bool:
         """The microphone in use now and `output` (a name, "": unknown) are a pair
         whose question echo was measured: part of each name, any case, in
-        BargeIn.answer_over_echo_pairs (echo measured on 23/11) or, while the echo is being
-        cancelled, in cancelled_pairs. A microphone without a name is never measured. The pairs'
-        microphone part is short: the app knows only its first 31 characters (microphone_key)."""
+        BargeIn.answer_over_echo_pairs (echo measured on 23/11) or, when its echo has been
+        cancelled since the reply began, in cancelled_pairs: an AEC3 begun later lets the echo
+        pass until it adapts, over a floor measured without it. A microphone without a name is
+        never measured. The pairs' microphone part is short: the app knows only its first 31
+        characters (microphone_key)."""
         barge = self.barge_in
         if barge is None:
             return False
         pairs = barge.answer_over_echo_pairs
-        if barge.echo_cancelled():
+        if self._reply_cancel_run is not None and barge.cancel_run() == self._reply_cancel_run:
             pairs += barge.cancelled_pairs
         return any(self._pair_in_use(mic, out, output) for mic, out in pairs)
 
@@ -2429,6 +2434,7 @@ class Assistant:
             sounding = True
             self.own_sound.started()
             self._echo_dbfs = None  # the echo level is the reply's own, like ReplyEcho's
+            self._reply_cancel_run = self.barge_in.cancel_run() if self.barge_in else None
             if self.reply_echo is not None:
                 self.reply_echo.started()  # each reply's echo is its own
             on_first_audio()

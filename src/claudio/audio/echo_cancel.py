@@ -11,6 +11,7 @@ called from any thread."""
 
 from __future__ import annotations
 
+import itertools
 import logging
 import threading
 import time
@@ -97,7 +98,8 @@ class EchoCanceller:
         # The output is one no microphone hears (a headset): called at every block, never waits.
         self._no_echo = no_echo
         self._resting = False  # state for the log, as _no_reference
-        self._heard_pc = False  # AEC3 did the last block with the PC's audio
+        self._runs = itertools.count(1)
+        self._run: int | None = None
         self._apm: Any = None
         self._closed = False
         self._reset_requested = threading.Event()
@@ -110,10 +112,11 @@ class EchoCanceller:
         self._times_lock = threading.Lock()
 
     @property
-    def working(self) -> bool:
-        """The last block went through AEC3 with the PC's audio: what the PC plays is being taken
-        out. False when off, on an AEC3 error, without the loopback or on an output without echo."""
-        return self._heard_pc and not self._engine_failed
+    def run(self) -> int | None:
+        """The number of the unbroken run of blocks one AEC3 has done with the PC's audio: what the
+        PC plays is being taken out. None when the last block was not one: off, an error, no
+        loopback, an output without echo. The same number twice: never a break in between."""
+        return self._run
 
     def reset(self) -> None:
         """Ask for a new AEC3; it is built on the callback thread, at the next block."""
@@ -160,6 +163,7 @@ class EchoCanceller:
                     exc,
                 )
             self._unexpected_failed = True
+            self._run = None
             out = block
         with self._times_lock:
             self._times_ms.append((time.perf_counter() - began) * 1000)
@@ -175,9 +179,13 @@ class EchoCanceller:
             reference = None  # AEC3 would look for an echo that is not there, and cut the voice
         # No reference is a silent one: AEC3 still removes the RAW microphone's DC offset, and
         # the offline redo of a tape (which sees zeros there) matches the live run.
-        self._heard_pc = reference is not None
-        silent = np.zeros(len(block), dtype=np.int16)
-        return self._cancel(block, silent if reference is None else _fit(reference, len(block)))
+        if reference is None:
+            self._run = None
+            return self._cancel(block, np.zeros(len(block), dtype=np.int16))
+        out = self._cancel(block, _fit(reference, len(block)))
+        if self._run is None and not self._engine_failed:
+            self._run = next(self._runs)
+        return out
 
     def _note_reference(self, available: bool) -> None:
         if not available and not self._no_reference:
@@ -213,13 +221,13 @@ class EchoCanceller:
     def _cancel(self, block: np.ndarray, reference: np.ndarray) -> np.ndarray:
         if self._reset_requested.is_set() or self._reference_changed():
             self._reset_requested.clear()
-            self._apm = None
+            self._apm = self._run = None
         try:
             if self._apm is None:
                 self._apm = self._apm_factory()
             out = self._run_frames(self._apm, block, reference)
         except Exception as exc:
-            self._apm = None  # a new AEC3 at the next block
+            self._apm = self._run = None  # a new AEC3 at the next block
             if not self._engine_failed:
                 self._say(
                     logging.WARNING,

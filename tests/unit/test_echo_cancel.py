@@ -131,30 +131,89 @@ def test_the_block_passes_unchanged_only_on_an_engine_error() -> None:
     assert np.array_equal(canceller.process(mic), mic)
 
 
-def test_working_only_while_aec3_hears_the_pc() -> None:
+def test_a_run_lasts_while_aec3_hears_the_pc_and_a_break_starts_another() -> None:
     heard: dict[str, np.ndarray | None] = {"pc": None}
     mic = np.zeros(BLOCK, np.int16)
     canceller = EchoCanceller(lambda n: heard["pc"], RATE, BLOCK, 40)
-    assert not canceller.working  # no block yet
+    assert canceller.run is None  # no block yet
     canceller.process(mic)
-    assert not canceller.working  # the loopback is not open
+    assert canceller.run is None  # the loopback is not open
     heard["pc"] = np.zeros(BLOCK, np.int16)
     canceller.process(mic)
-    assert canceller.working
+    first = canceller.run
+    assert first is not None
+    canceller.process(mic)
+    assert canceller.run == first
     heard["pc"] = None
     canceller.process(mic)
-    assert not canceller.working  # lost: the echo is back in the microphone
+    assert canceller.run is None  # lost: the echo is back in the microphone
+    heard["pc"] = np.zeros(BLOCK, np.int16)
+    canceller.process(mic)
+    assert canceller.run not in (None, first)
 
 
-def test_never_working_when_off_or_broken() -> None:
-    def broken() -> Any:
-        raise RuntimeError("no engine")
-
+@pytest.mark.parametrize("broken", ["reference", "no_echo", "engine"])
+def test_no_run_while_the_block_passes_with_its_echo(broken: str) -> None:
+    """After a good block an error leaves the echo in: the old run must not survive it."""
+    failing = {"on": False}
     silence = np.zeros(BLOCK, np.int16)
-    for kwargs in ({"enabled": False}, {"apm_factory": broken}):
+
+    def fail_if(part: str) -> None:
+        if failing["on"] and part == broken:
+            raise RuntimeError("broken")
+
+    def reference(n: int) -> np.ndarray:
+        fail_if("reference")
+        return silence
+
+    def no_echo() -> bool:
+        fail_if("no_echo")
+        return False
+
+    canceller = EchoCanceller(reference, RATE, BLOCK, 40, no_echo=no_echo)
+    run_frames = canceller._run_frames
+
+    def engine(*args: Any) -> np.ndarray:
+        fail_if("engine")
+        return run_frames(*args)
+
+    canceller._run_frames = engine  # type: ignore[method-assign]
+    canceller.process(silence)
+    first = canceller.run
+    assert first is not None
+    failing["on"] = True
+    canceller.process(silence)
+    assert canceller.run is None
+    failing["on"] = False
+    canceller.process(silence)
+    assert canceller.run not in (None, first)
+
+
+@pytest.mark.parametrize("cause", ["reset", "another stream"])
+def test_a_new_aec3_is_another_run(cause: str) -> None:
+    """It starts from zero: the echo passes until it adapts, though the PC's audio is there."""
+    silence = np.zeros(BLOCK, np.int16)
+    opens = {"n": 1}
+    canceller = EchoCanceller(
+        lambda n: silence, RATE, BLOCK, 40, reference_generation=lambda: opens["n"]
+    )
+    canceller.process(silence)
+    first = canceller.run
+    assert first is not None
+    if cause == "reset":
+        canceller.reset()
+    else:
+        opens["n"] += 1
+    canceller.process(silence)
+    assert canceller.run not in (None, first)
+
+
+def test_no_run_when_off_or_without_echo() -> None:
+    silence = np.zeros(BLOCK, np.int16)
+    for kwargs in ({"enabled": False}, {"no_echo": lambda: True}):
         canceller = EchoCanceller(lambda n: silence, RATE, BLOCK, 40, **kwargs)
         canceller.process(silence)
-        assert not canceller.working
+        assert canceller.run is None
 
 
 def test_canceller_logs_the_return_of_the_reference(caplog: pytest.LogCaptureFixture) -> None:

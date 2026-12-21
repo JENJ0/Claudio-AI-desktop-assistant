@@ -1851,26 +1851,45 @@ async def test_the_deaf_voice_is_kept_only_on_a_pair_with_a_measured_echo(
     assert ("deaf_kept_ms" in assistant.history[1]) is kept
 
 
-@pytest.mark.parametrize("cancelled", [True, False])
+@pytest.mark.parametrize(
+    ("at_question", "at_window", "kept"),
+    [
+        pytest.param(1, 1, True, id="cancelled all along"),
+        pytest.param(None, None, False, id="never cancelled"),
+        pytest.param(1, 2, False, id="AEC3 started again after the question"),
+        pytest.param(1, None, False, id="lost after the question"),
+        pytest.param(None, 1, False, id="back only after the question"),
+    ],
+)
 async def test_the_webcam_keeps_an_early_answer_only_while_its_echo_is_cancelled(
-    fake_vad, vad_settings, matcher, cancelled: bool
+    fake_vad, vad_settings, matcher, at_question: int | None, at_window: int | None, kept: bool
 ) -> None:
     """21/12 10:57:34: the user's "sì" fell in the deaf start and the one said again was dropped.
     With AEC3 at work the webcam's echo is as low as the headset's; without it (off, or the
-    loopback lost) the pair is as before."""
+    loopback lost) the pair is as before. An AEC3 begun after the question lets the echo pass
+    until it adapts, over a floor measured with the echo taken out: not a measured pair."""
     stt = HeardStt(["chiudi la finestra", "sì"])
     deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
     assistant, speaker, rec = answering(
         fake_vad, vad_settings, matcher, stt, len(deaf), MONITOR, WEBCAM_MIC
     )
     assert assistant.barge_in is not None
+    run = {"now": at_question}
     assistant.barge_in.cancelled_pairs = (("C270", "Odyssey G80SD"),)
-    assistant.barge_in.echo_cancelled = lambda: cancelled
+    assistant.barge_in.cancel_run = lambda: run["now"]
 
-    await play(assistant, the_question_then(assistant, speaker, deaf, several(SILENCE, 50), []))
+    steps = the_question_then(
+        assistant,
+        speaker,
+        deaf,
+        several(SILENCE, 50),
+        [],
+        at_deaf={0: lambda: run.update(now=at_window)},
+    )
+    await play(assistant, steps)
 
-    assert rec.closed == ([7] if cancelled else [])
-    assert ("deaf_kept_ms" in assistant.history[1]) is cancelled
+    assert rec.closed == ([7] if kept else [])
+    assert ("deaf_kept_ms" in assistant.history[1]) is kept
 
 
 async def test_on_the_webcam_nothing_said_over_the_question_is_its_answer(

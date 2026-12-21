@@ -767,7 +767,7 @@ def build_recovery(
 
 
 def build_barge_in(
-    settings: Settings, transcriber: Any, echo_cancelled: Callable[[], bool] = lambda: False
+    settings: Settings, transcriber: Any, cancel_run: Callable[[], int | None] = lambda: None
 ) -> BargeIn:
     """The listener used while CLAUDIO speaks: a second Silero VAD (its own state) that
     closes a phrase after a short pause, or every barge_in_max_s of continuous speech."""
@@ -800,7 +800,7 @@ def build_barge_in(
         answer_over_echo_db=c.answer_over_echo_db,
         answer_over_echo_pairs=tuple(c.answer_over_echo_pairs),
         cancelled_pairs=tuple(settings.echo.measured_pairs),
-        echo_cancelled=echo_cancelled,
+        cancel_run=cancel_run,
         duck_volume=c.duck_volume,
         duck_volume_by_pair=tuple(c.duck_volume_by_pair),
         echo_level_by_pair=tuple(c.echo_level_by_pair),
@@ -837,7 +837,7 @@ def build_assistant(
     audio_sink: UtteranceRecorder | None = None,
     rejected_sink: UtteranceRecorder | None = None,
     clock: Callable[[], float] | None = None,
-    echo_cancelled: Callable[[], bool] = lambda: False,
+    cancel_run: Callable[[], int | None] = lambda: None,
 ) -> Assistant:
     """The Assistant exactly as production wires it from the settings (run_assistant) and as
     the replay gate does (scripts/replay_gate.py): only what the caller owns is passed in.
@@ -860,7 +860,7 @@ def build_assistant(
         second_chance=(transcriber.hear_name if settings.wakeword.second_chance else None),
         conversation_s=settings.conversation.window_s,
         barge_in=(
-            build_barge_in(settings, transcriber, echo_cancelled)
+            build_barge_in(settings, transcriber, cancel_run)
             if settings.conversation.barge_in
             else None
         ),
@@ -1195,7 +1195,7 @@ async def _run_assistant(
         ),
         audio_sink=recorder,
         rejected_sink=rejected,
-        echo_cancelled=lambda: canceller is not None and canceller.working,
+        cancel_run=lambda: None if canceller is None else canceller.run,
     )
     late["assistant"] = assistant
     if tray is not None:
