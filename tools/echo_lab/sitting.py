@@ -399,6 +399,16 @@ def read_answers(path: Path) -> list[tuple[str, str, str]]:
     return rows
 
 
+def phrases_to_read(listed: Path | None) -> list[Phrase]:
+    """The phrases of part two: a `text<TAB>expected answer` list (the answer may be missing),
+    or the usual 60."""
+    if listed is None:
+        phrases: list[Phrase] = [(text, None) for text in read_lines(PHRASES_FILE)]
+        return phrases + [(text, expected) for expected, text, _ in read_answers(ANSWERS_FILE)]
+    rows = (line.partition("\t") for line in read_lines(listed))
+    return [(text.strip(), answer.strip() or None) for text, _, answer in rows]
+
+
 def jack_texts(table: Path = JACK_TAKES) -> dict[str, str]:
     """WAV file name -> the text of the take, from data/jack_takes.json (each entry keeps its
     `wav` and `text`; the text is cut at 120 characters there). A missing or unreadable table
@@ -932,6 +942,7 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--musica", type=Path, help="file audio di musica (si usano i primi 120 s)")
     cli.add_argument("--video", type=Path, help="colonna sonora di un video parlato (primi 120 s)")
     cli.add_argument("--microfono", help="nome del microfono (come nella sonda)")
+    cli.add_argument("--lista", type=Path, help="frasi da leggere al posto delle solite 60 (TSV)")
     cli.add_argument("--seme", type=int, default=1, help="seme dell'ordine delle risposte")
     cli.add_argument(
         "--senza",
@@ -960,6 +971,7 @@ def main(argv: list[str] | None = None) -> None:
     ensure_claudio_closed(running_processes(), own_and_parent_pids())
 
     settings = load_settings()
+    phrases = phrases_to_read(args.lista) if do_phrases else []
     probe = latest_probe()
     names = [m["name"] for m in probe["microphones"]]
     microphone = pick_microphone(args.microfono, settings.audio.input_device, names, input)
@@ -986,7 +998,7 @@ def main(argv: list[str] | None = None) -> None:
     if do_echo:
         print(f"Scaletta: {duration_text(total_s)}")
     if do_phrases:
-        print(f"Frasi: {len(read_lines(PHRASES_FILE)) + len(read_answers(ANSWERS_FILE))}")
+        print(f"Frasi: {len(phrases)}")
     print(
         "\nPrivacy: la traccia loopback registra TUTTO l'audio del PC. Chiudi Discord e il "
         "browser e attiva «Non disturbare» (Win+N), così non entrano notifiche, chiamate o "
@@ -1027,9 +1039,7 @@ def main(argv: list[str] | None = None) -> None:
         input("Ora le frasi, a PC zitto. Invio per cominciare. ")
         phrase_modes: list[StreamMode] = [m for m in modes if m in ("default", "raw")]
         captures = {mode: open_capture(microphone, mode) for mode in phrase_modes}
-        lines: list[Phrase] = [(text, None) for text in read_lines(PHRASES_FILE)]
-        lines += [(text, expected) for expected, text, _ in read_answers(ANSWERS_FILE)]
-        reason = record_phrases(dict[str, Capture](captures), lines, folder, input)
+        reason = record_phrases(dict[str, Capture](captures), phrases, folder, input)
         if reason:
             print(f"\nLettura fermata: {reason}")
 

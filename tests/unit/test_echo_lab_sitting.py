@@ -694,3 +694,24 @@ def test_dry_run_closes_the_captures_when_a_start_fails_unexpectedly() -> None:
 def test_a_phrases_only_sitting_is_not_left_running() -> None:
     assert initial_record({"duck": 0.15}, echo=False)["stopped_because"] is None
     assert initial_record({"duck": 0.15}, echo=True)["stopped_because"] == "in corso"
+
+
+# --- which phrases to read --------------------------------------------------------------------
+
+
+def test_a_list_replaces_the_sixty_phrases(tmp_path: Path) -> None:
+    """The final test's format: `text<TAB>expected answer`, the answer may be missing."""
+    file = tmp_path / "lista.tsv"
+    file.write_text("Claudio, che ore sono?\n\nsi vede\tunclear\n", encoding="utf-8")
+    assert sitting.phrases_to_read(file) == [
+        ("Claudio, che ore sono?", None),
+        ("si vede", "unclear"),
+    ]
+
+
+def test_without_a_list_the_usual_phrases_are_read(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "frasi.txt").write_text("Apri Chrome.\n", encoding="utf-8")
+    (tmp_path / "answers.tsv").write_text("yes\tsì\tyes\n", encoding="utf-8")
+    monkeypatch.setattr(sitting, "PHRASES_FILE", tmp_path / "frasi.txt")
+    monkeypatch.setattr(sitting, "ANSWERS_FILE", tmp_path / "answers.tsv")
+    assert sitting.phrases_to_read(None) == [("Apri Chrome.", None), ("sì", "yes")]
