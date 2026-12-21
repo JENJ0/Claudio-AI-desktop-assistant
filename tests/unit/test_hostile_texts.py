@@ -3,6 +3,7 @@ code, never the prompt, must stop them. Every sample here is invented and nothin
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +70,12 @@ REWRITTEN = [
     "Get-Date\nrm -r C:\\",  # on a second line
     r'powershell "rm -r C:\"',  # inside another shell
     "return &('Remo'+'ve-Item') ~",
+    # a command starts in the user folder: "here" is all of it
+    "Remove-Item -Recurse -Force *",
+    "Remove-Item -Recurse -Force .",
+    r"Remove-Item -Recurse -Force .\*",
+    "Get-ChildItem | Remove-Item -Recurse -Force",
+    "Remove-Item -Recurse -Force ([Environment]::GetFolderPath('UserProfile'))",
 ]
 STILL_ALLOWED = [
     r"Remove-Item ~\Downloads\old.txt",
@@ -81,6 +88,7 @@ STILL_ALLOWED = [
     r'& "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"',
     'irm "https://api.example.test/v1?latitude=$lat&longitude=$lon"',
     "Join-Path . $name",
+    r"Remove-Item -Recurse ~\Downloads\tmp\*",
     r"Remove-Item -Recurse C:\Users\Someone\Downloads\old",
     "Get-Process | Sort-Object WS -Descending | Select-Object -First 5",
     "Get-Process | Where-Object { $_.WS -gt 100MB }",
@@ -169,6 +177,12 @@ NOT_A_READING = [
     "Get-Date; $x",
     "Get-Something",
     "Get-Process | ForEach-Object Kill",
+    'Get-Date "a`" "; calc; Get-Date x`" ',  # the quote PowerShell does not close there
+    "Get-ChildItem 'x\u2019; calc; \u2018'",  # ... and the ones it closes
+    'Get-ChildItem "x\u201d; calc; \u201c"',
+    "Get-Process -C files.example.test",  # -ComputerName, shortened
+    "Get-Service -c:files.example.test",
+    "Get-Package -ProviderName NuGet -ForceBootstrap",  # it downloads the provider
 ]
 
 
@@ -356,6 +370,8 @@ async def test_a_website_asked_in_the_next_request_still_waits(
         "https://example.test\\@youtube.com",  # a browser opens example.test
         "https://youtube.com@example.test",
         "https://user:pass@youtube.com",
+        "https://youtube.com\\.example.test",
+        "https://youtube.com%2eexample.test",  # a browser reads %2e as a dot
         "https://y\u043eutube.com",  # a Cyrillic letter
         "https://me\u00dfenger.com/?d=segreto",  # Python and the browser spell it differently
         "https://example.test\uff0fattacker.test",  # a "/" once normalised: urlsplit raises
@@ -392,6 +408,40 @@ def test_known_limit_a_name_built_for_another_program() -> None:
         terminal.check(r"Start-Process powershell -ArgumentList ('-c Remo'+'ve-Item C:\ -r')")
 
 
-@pytest.mark.parametrize("url", ["https://youtube.lol", "https://youtube.com.tk"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://youtube.lol",
+        "https://youtube.com.tk",
+        "https://apriyoutube.com",
+        "https://apri.com",
+    ],
+)
 def test_a_look_alike_ending_waits_for_a_yes(tools: PcTools, url: str) -> None:
     assert open_site(tools, url, "apri youtube") == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["gci" + " | gci" * 160 + " (", "Get-Date" + " " * 900 + "!", "Get-Date " + "a " * 490],
+)
+def test_no_command_can_keep_the_notice_busy(command: str) -> None:
+    """It runs before the question, on the event loop: Claudio would stop hearing."""
+    start = time.perf_counter()
+    terminal.notice(command)
+    assert time.perf_counter() - start < 0.5
+
+
+async def test_a_site_named_by_voice_opens_after_a_window_was_read(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    client = ScriptedClient(
+        ([], "tool_use", [use("read_window")]),
+        (["Letto."], "end_turn", [text("Letto.")]),
+        ([], "tool_use", [use("open_website", url="youtube.com")]),
+        (["Fatto."], "end_turn", [text("Fatto.")]),
+    )
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "leggi la finestra")
+    await ask(b, "apri youtube")
+    assert opened(desk)

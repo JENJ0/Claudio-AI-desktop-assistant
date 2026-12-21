@@ -55,6 +55,9 @@ _PROTECTED = (
     rf"|[\\/]users([\\/]+[^\\/\s;|),]+)?{_ALL}{_END}"  # C:\Users and each user's own folder
     rf"|(?<![\w\\/])~{_ALL}{_END}|\$home{_ALL}{_END}"  # the user folder itself
     rf"|(?<!\S)[\\/]+[.*?]*{_END}"  # the root of the current drive
+    # "Here" (*, ., .\*, a listing with no place): a command starts in the user folder.
+    rf"|(?<![^\s,])[.*?]+([\\/]+[.*?]*)?{_END}|\b(get-childitem|gci|dir|ls)\s*(?=\|)"
+    r"|getfolderpath"
     rf"|\\\\[^\\/\s]+[\\/]+[a-z]\$|/mnt/[a-z]{_ALL}{_END})"  # a drive, seen from outside
 )
 _DOWNLOAD = (
@@ -203,18 +206,22 @@ MAX_KINDS_SAID = 3
 _READS = (
     r"(?:get-(?:process|service|childitem|item|itemproperty|content|date|computerinfo|volume"
     r"|psdrive|disk|physicaldisk|partition|netadapter|netipaddress|ciminstance|wmiobject"
-    r"|winevent|eventlog|hotfix|package|appxpackage|startapps|location|filehash|scheduledtask"
+    r"|winevent|eventlog|hotfix|appxpackage|startapps|location|filehash|scheduledtask"
     r"|counter|command|module|timezone|culture)"
     r"|(?:select|sort|where|measure|group)(?:-object)?|format-(?:table|list|wide)|ft|fl"
     r"|test-path|out-string|convertto-(?:json|csv)|gci|dir|ls|gc|cat|gps|ps)"
 )
-_WORD = r"(?:'[^'$]*'|\"[^\"$]*\"|(?:\$(?:env:\w+|home)\b)?[\w~*.:\\/,-]*)"
+# PowerShell also closes a text with a typographic quote, and never with `". A word is never
+# empty: with one, forty spaces could be split in more ways than can be tried.
+_TEXT = "'[^'$\u2018-\u201b]*'|\"[^\"$`\u201c-\u201e]*\""
+_WORD = rf"(?:{_TEXT}|\$(?:env:\w+|home)\b[\w~*.:\\/,-]*|[\w~*.:\\/,-]+)"
 _TEST = rf"\$_(?:\.\w+)?\s+-(?:not)?(?:eq|ne|gt|ge|lt|le|like|match)\s+{_WORD}"
 _FILTER = rf"\{{\s*{_TEST}(?:\s+-(?:and|or)\s+{_TEST})*\s*\}}"
 _READ = rf"{_READS}(?:\s+(?:{_FILTER}|{_WORD}))*"
 _READ_ONLY = re.compile(rf"{_READ}(?:\s*[|;]\s*{_READ})*", re.IGNORECASE)
-# Another computer: a network path, or a parameter that names one (-ComputerName, -cn, -Online).
-_ELSEWHERE = re.compile(r"\\\\|//|(?<!\S)-(?:c[ino]|on)", re.IGNORECASE)
+# Another computer: a network path, or a parameter that names one (-ComputerName, also as -C or
+# -cn, -CimSession, -Online).
+_ELSEWHERE = re.compile(r"\\\\|//|(?<!\S)-(?:c(?:[ino]|\b)|on)", re.IGNORECASE)
 
 
 def notice(command: str) -> str:

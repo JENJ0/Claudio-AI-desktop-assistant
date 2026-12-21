@@ -504,6 +504,8 @@ def test_a_closing_thanks_is_not_a_yes(text: str, level: int) -> None:
     assert parse_answer(text, level) is Answer.UNCLEAR
 
 
-@pytest.mark.parametrize("text", ["ok", "sì, grazie", "va bene, grazie", "ok, procedi, grazie"])
+@pytest.mark.parametrize(
+    "text", ["ok", "sì, grazie", "va bene, grazie", "ok, procedi, grazie", "ok, vai, grazie"]
+)
 def test_a_yes_with_thanks_stays_a_yes(text: str) -> None:
     assert parse_answer(text) is Answer.YES

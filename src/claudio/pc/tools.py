@@ -394,6 +394,8 @@ HOST_SPOKEN_CHARS = 60
 # somebody else's.
 _PLAIN_HOST = re.compile(r"(?:www\.)?(?P<name>[a-z0-9-]+)\.(?:it|com|org|net|eu|dev|io)")
 SITE_WORDS = 4  # a site's name is said in this many words at most ("you tube")
+# Said to open a site, never its name: "apri youtube" does not name apriyoutube.com.
+_OPENING_WORDS = frozenset({"apri", "aprimi", "vai", "sito", "pagina", "web"})
 
 
 def web_address(raw: str) -> tuple[str, SplitResult]:
@@ -420,7 +422,7 @@ def web_address(raw: str) -> tuple[str, SplitResult]:
         # The browser reads "https://a.test\\@b.test" as a.test, urlsplit as b.test: the
         # question would name the wrong site.
         raise ToolFailed("a web address has no backslash and no user name")
-    if not host.isascii():
+    if not host.isascii() or "%" in host:
         # Browsers and Python spell such a name in different ways, and it can look like another.
         raise ToolFailed("a web address has plain letters only: use its xn-- form")
     return raw, parts
@@ -442,7 +444,7 @@ def plain_address(url: str, said: str) -> bool:
     if not found or _carries_data(parts):
         return False
     name = found.group("name")
-    words = normalize(said, drop_fillers=False).split()
+    words = [w for w in normalize(said, drop_fillers=False).split() if w not in _OPENING_WORDS]
     spans = (
         "".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, i + 1 + SITE_WORDS)
     )

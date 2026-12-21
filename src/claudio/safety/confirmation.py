@@ -76,6 +76,9 @@ EXPLICIT_PHRASES = ("si confermo",)
 # "Ok, grazie" is how the user closes the listening session (21/12): after "Confermi?" it is no
 # answer, however it is said ("ah, ok, grazie mille Claudio"). A yes needs one more word.
 CLOSING_WORDS = frozenset({"ok", "okay", "grazie", "mille"})
+# What may stand around it: not the words that say to go on ("ok, vai, grazie" is a yes).
+_AROUND_CLOSING = (YES_COURTESY_WORDS | YES_OPENERS) - CLOSING_WORDS
+_AROUND_CLOSING -= {"vai", "usalo", "pure", "subito", "adesso"}
 _PHRASES_LONGEST_FIRST = sorted((*YES_PHRASES, *YES_COURTESY_PHRASES), key=len, reverse=True)
 _ALLOWED_PHRASES = re.compile(rf"\b(?:{'|'.join(_PHRASES_LONGEST_FIRST)})\b")
 
@@ -127,8 +130,7 @@ def parse_answer(text: str, level: int = LEVEL_CONFIRM) -> Answer:
 
 def _closes(words: list[str]) -> bool:
     """Only "ok, grazie", with any opener, courtesy word or name around it."""
-    around = (YES_COURTESY_WORDS | YES_OPENERS) - CLOSING_WORDS
-    said = {w for w in words if w not in around and not is_wake_word(w)}
+    said = {w for w in words if w not in _AROUND_CLOSING and not is_wake_word(w)}
     return "grazie" in said and said <= CLOSING_WORDS
 
 
