@@ -473,8 +473,8 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   can be called back when hidden.
 - In front of a game or a video in full screen the bar is not there; "barra" calls it back over
   that window only.
-- The pictures of the screen Claude looks at never hold the bar. The brain stays in them, and
-  Claude knows it is CLAUDIO.
+- The bar steps out of the pictures of the screen Claude looks at (unless the graphics does not
+  answer within 0.3 s). The brain stays in them, and Claude knows it is CLAUDIO.
 - It is a process of its own (`python -m claudio.presence`), below normal priority: if it falls
   CLAUDIO goes on listening and starts it again, at most three times in ten minutes. It draws 15
   pictures a second at rest and 30 when active, and nothing at all when nothing of the desktop is

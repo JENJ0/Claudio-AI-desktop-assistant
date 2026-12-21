@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import ctypes as C
 import functools
+import logging
 from ctypes import wintypes as W
 
 from claudio.presence import win32 as w32
+
+log = logging.getLogger(__name__)
 
 FONT = "Segoe UI"
 PIXEL_FORMAT_PARGB = 0x000E200B  # 32 bits, colours already multiplied by alpha: Windows wants it
@@ -132,7 +135,8 @@ class Sheet:
 
     def leave_photo(self, out: bool) -> None:
         how = w32.WDA_EXCLUDEFROMCAPTURE if out else w32.WDA_NONE
-        w32.user32.SetWindowDisplayAffinity(self.hwnd, how)
+        if not w32.user32.SetWindowDisplayAffinity(self.hwnd, how):
+            log.warning("Barra: Windows non la toglie dalle foto (errore %d)", C.get_last_error())
 
     # ---------- the picture ----------
 

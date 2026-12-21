@@ -26,7 +26,7 @@ class Draw(NamedTuple):
 class Stage:
     def __init__(self, size: str, fps_rest: int, fps_active: int) -> None:
         self.mood = Mood()
-        self.state, self.size, self.text = "rest", size, ""
+        self.state, self.size, self.text = "off", size, ""
         self.view = View(False, 0)
         self.fps_rest, self.fps_active = fps_rest, fps_active
         self._called_over = 0  # the full-screen window over which the bar was asked for

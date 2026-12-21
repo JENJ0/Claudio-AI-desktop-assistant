@@ -47,7 +47,12 @@ def follow(
         # Off, he still listens for "accenditi": on the screen he stays asleep.
         presence.send(do="state", state="off" if system.off else STATES[assistant.state])
 
+    def say(text: str, in_s: float) -> None:
+        if not system.off and STATES[assistant.state] != "speak":  # announce(): "Sono pronto."
+            presence.send(do="state", state="speak")
+        presence.send(do="say", text=text, in_s=in_s)
+
     assistant.subscribe(show)
     system.subscribe(show)
-    speaker.on_sentence = lambda text, in_s: presence.send(do="say", text=text, in_s=in_s)
+    speaker.on_sentence = say
     show()

@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 
 LOOK_S = 0.25  # how often it looks at what covers the desktop: a game hides the bar within this
 CHECK_S = 1.0  # how often the windows themselves are checked
+AGAIN_S = 60.0  # how long after a graphics error the brain is tried again
 
 
 class Show:
@@ -40,7 +41,8 @@ class Show:
         self._size, self._bar_size = (0, 0), "normal"
         self._brain: Any = None
         self._bar: Any = None
-        self._attached = self._no_brain = False
+        self._attached = self._told_error = False
+        self._try_brain = float("-inf")
         self._looked = self._checked = self._next = float("-inf")
 
     def run(self) -> None:
@@ -115,7 +117,7 @@ class Show:
     def _check_windows(self, now: float) -> None:
         size = self._desktop.size()
         if size != self._size:  # at the start, and when resolution or scale change
-            self._size = size
+            self._size, self._try_brain = size, now
             self._drop_brain()
             if self._bar:
                 self._bar.close()
@@ -123,13 +125,15 @@ class Show:
         if self._brain and not self._brain.alive():
             log.info("Finestra del cervello chiusa da Windows (Esplora risorse): la rifaccio")
             self._drop_brain()
-        if not self._brain and not self._no_brain:
+        if not self._brain and now >= self._try_brain:
             try:
                 self._brain = self._new_brain(size)
                 self._brain.draw(self.stage.mood.step(now))  # never seen empty
+                self._told_error = False
             except (GraphicsError, OSError) as exc:
-                log.warning("Cervello non disegnabile su questo PC (%s): resta la barra", exc)
-                self._no_brain = True
+                if not self._told_error:  # it may pass: a sleeping screen, a game on the card
+                    log.warning("Cervello non disegnabile (%s): resta la barra, riprovo", exc)
+                self._told_error, self._try_brain = True, now + AGAIN_S
                 self._drop_brain()
         if self._brain and not self._attached:
             self._attached = self._desktop.attach(self._brain.hwnd)

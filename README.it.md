@@ -333,8 +333,8 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   da cui si richiama quando è nascosta.
 - Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
   quella finestra soltanto.
-- Le foto dello schermo che guarda Claude non contengono mai la barra. Il cervello ci resta, e
-  Claude sa che è CLAUDIO.
+- La barra esce dalle foto dello schermo che guarda Claude (se la grafica non risponde entro
+  0,3 s la foto si fa lo stesso). Il cervello ci resta, e Claude sa che è CLAUDIO.
 - È un processo a parte (`python -m claudio.presence`), con priorità sotto il normale: se cade,
   CLAUDIO continua ad ascoltare e lo riavvia, al massimo tre volte in dieci minuti. Disegna 15
   immagini al secondo a riposo e 30 quando è attivo, e nessuna quando del desktop non si vede

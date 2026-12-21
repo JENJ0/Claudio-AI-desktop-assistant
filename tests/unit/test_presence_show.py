@@ -201,13 +201,15 @@ class FakeBrain:
     def __init__(self, size: tuple[int, int]) -> None:
         self.size, self.hwnd = size, 5
         self.pictures, self.living, self.closed = 0, True, False
+        self.lights: list[float] = []
 
     def alive(self) -> bool:
         return self.living
 
-    def draw(self, _look: Any) -> None:
+    def draw(self, look: Any) -> None:
         assert self.living
         self.pictures += 1
+        self.lights.append(look.light)
 
     def close(self) -> None:
         self.closed = True
@@ -216,8 +218,9 @@ class FakeBrain:
 class FakeBar:
     hwnds = (8, 9)
 
-    def __init__(self, width: int) -> None:
+    def __init__(self, width: int, order: list[Any]) -> None:
         self.width, self.visible, self.closed = width, False, False
+        self.order = order
         self.drawn: list[dict[str, Any]] = []
         self.done: list[Any] = []
 
@@ -234,6 +237,7 @@ class FakeBar:
 
     def leave_photo(self, out: bool) -> None:
         self.done.append(("photo", out))
+        self.order.append(("photo", out))
 
     def close(self) -> None:
         self.closed = True
@@ -247,15 +251,16 @@ class Stand:
         self.brains: list[FakeBrain] = []
         self.bars: list[FakeBar] = []
         self.told: list[dict[str, Any]] = []
+        self.order: list[Any] = []
         self.now = 100.0
         self.waits: list[float] = []
         self.show = Show(
             Stage("normal", 15, 30),
             self.desktop,
             new_brain=lambda size: self._kept(self.brains, brain(size)),
-            new_bar=lambda width, _on_key: self._kept(self.bars, FakeBar(width)),
+            new_bar=lambda width, _on_key: self._kept(self.bars, FakeBar(width, self.order)),
             inbox=self.inbox,
-            tell=self.told.append,
+            tell=self._tell,
             clock=lambda: self.now,
             sleep=self._pass,
             idle=self._pass,
@@ -265,6 +270,10 @@ class Stand:
     def _kept(self, where: list[Any], one: Any) -> Any:
         where.append(one)
         return one
+
+    def _tell(self, answer: dict[str, Any]) -> None:
+        self.told.append(answer)
+        self.order.append("told")
 
     def _pass(self, seconds: float) -> None:
         self.waits.append(seconds)
@@ -295,6 +304,22 @@ def test_30_pictures_a_second_when_active_15_at_rest() -> None:
     before = stand.brain.pictures
     stand.play(2)
     assert stand.brain.pictures - before == pytest.approx(30, abs=2)
+
+
+def test_at_the_start_the_light_comes_up_from_nothing() -> None:
+    """The first picture is drawn before any message is read: it must not be a lit brain."""
+    stand = Stand("boot")
+    stand.play(4.3)
+    lights = stand.brain.lights
+    assert lights[0] == 0
+    assert lights[len(lights) // 2] == pytest.approx(0.5, abs=0.1)
+    assert lights[-1] == 1
+
+
+def test_started_again_while_off_it_stays_grey() -> None:
+    stand = Stand("off")
+    stand.play(1)
+    assert set(stand.brain.lights) == {0}
 
 
 def test_covered_at_rest_nothing_is_drawn() -> None:
@@ -377,13 +402,38 @@ def test_without_a_brain_the_bar_goes_on() -> None:
     assert len(stand.bar.drawn) > 60
 
 
+def test_a_passing_graphics_error_does_not_take_the_brain_away_for_good(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The screen asleep, a remote desktop, a game that fills the card: it passes."""
+    from claudio.presence.brain import GraphicsError
+
+    tries: list[int] = []
+
+    def shaky(size: tuple[int, int]) -> FakeBrain:
+        tries.append(1)
+        if len(tries) <= 3:
+            raise GraphicsError("not now")
+        return FakeBrain(size)
+
+    stand = Stand("speak", brain=shaky)
+    stand.play(30)
+    assert len(tries) == 1  # not at every second: making one is work
+    stand.desktop.screen = (2560, 1441)  # a new resolution: worth a try at once
+    stand.play(1.5)
+    assert len(tries) == 2
+    stand.play(130)
+    assert stand.brain.pictures > 10
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
 def test_photo_is_answered_when_the_bar_is_out() -> None:
     stand = Stand("speak")
     stand.play(0.2)
     stand.inbox.put(Photo(True))
     stand.play(0.05)
-    assert ("photo", True) in stand.bar.done
     assert stand.told == [{"done": "photo"}]
+    assert stand.order == [("photo", True), "told"]  # told before, the picture would hold it
     stand.inbox.put(Photo(False))  # nobody waits for this one: an answer could fool the next
     stand.play(0.05)
     assert stand.bar.done[-1] == ("photo", False)

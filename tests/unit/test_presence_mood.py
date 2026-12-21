@@ -204,4 +204,5 @@ def test_time_starts_again_after_an_hour() -> None:
     for i in range(36_100):
         mood.step(i / 10)
     mood.set("rest", 3610.0)
-    assert mood.step(3610.1).time < 1
+    look = mood.step(3610.1)
+    assert max(look.time, abs(look.flow), look.pulses) < 1  # all three go to the card

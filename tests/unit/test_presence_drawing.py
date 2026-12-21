@@ -211,6 +211,30 @@ def test_bar_leaves_at_once_when_asked(bar: Bar, shown: dict[int, bool]) -> None
     assert not any(shown[h] for h in bar.hwnds)
 
 
+@needs_card
+def test_both_windows_leave_the_photo_and_come_back(bar: Bar) -> None:
+    def left_out() -> list[int]:
+        how, get = C.c_uint(), C.WinDLL("user32").GetWindowDisplayAffinity
+        get.argtypes = (C.c_void_p, C.c_void_p)
+        return [get(h, C.byref(how)) and how.value for h in bar.hwnds]
+
+    draw(bar)
+    bar.leave_photo(True)
+    assert left_out() == [w32.WDA_EXCLUDEFROMCAPTURE] * 2
+    bar.leave_photo(False)
+    assert left_out() == [w32.WDA_NONE] * 2
+
+
+@needs_card
+def test_going_on_top_never_takes_the_focus(bar: Bar, monkeypatch: pytest.MonkeyPatch) -> None:
+    flags: list[int] = []
+    monkeypatch.setattr(w32.user32, "SetWindowPos", lambda *a: flags.append(a[-1]) or 1)
+    bar.to_top()
+    draw(bar, size="small")  # moves the keys
+    assert len(flags) >= 3
+    assert all(flag & w32.SWP_NOACTIVATE for flag in flags)
+
+
 def send(hwnd: int, message: int, x: int = 0) -> int:
     return int(w32.user32.SendMessageW(hwnd, message, 0, x | (10 << 16)))
 

@@ -65,7 +65,7 @@ class Look:
 
 class Mood:
     def __init__(self) -> None:
-        self._state = "rest"
+        self._state = "off"  # until told: grey, so that at the start the light can come up
         self._last: float | None = None
         self._time = self._listen = self._think = self._voice = self._light = self._turned = 0.0
         self._glow, self._size, self._spin = 0.1, 0.9, 0.03
@@ -81,7 +81,7 @@ class Mood:
         self._waves.appendleft((now, STATES[state].wave))
         self._state = state
         if self._time > TIME_LIMIT_S:  # nobody sees it: the wave of the change is passing
-            self._time = 0.0
+            self._time = self._flow = self._pulses = 0.0
         if state != "speak":
             self._words.clear()
 

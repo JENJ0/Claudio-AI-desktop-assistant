@@ -270,6 +270,23 @@ def test_words_go_to_the_screen(followed: Any) -> None:
     assert presence.sent[-1] == {"do": "say", "text": "È sereno.", "in_s": 0.1}
 
 
+def test_an_announcement_is_shown_as_spoken(followed: Any) -> None:
+    """ "Sono pronto." is said without ever being in the SPEAKING state."""
+    presence, assistant, _, speaker = followed
+    assistant.go(State.RESPONDING)
+    speaker.on_sentence("Sono pronto.", 0.1)
+    assert presence.state == "speak"
+    assistant.go(State.IDLE)
+    assert presence.state == "rest"
+
+
+def test_the_goodbye_of_off_leaves_it_off(followed: Any) -> None:
+    presence, _, system, speaker = followed
+    system.apply(OFF)
+    speaker.on_sentence("Mi spengo.", 0.1)
+    assert presence.state == "off"
+
+
 def test_settings_reach_the_graphics(monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[Any] = []
     monkeypatch.setattr(Presence, "start", lambda self: started.append(self))

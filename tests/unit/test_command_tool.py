@@ -69,6 +69,8 @@ def test_only_what_claude_cannot_do_otherwise(tool: CommandTool) -> None:
     offered = set(tool.definition["input_schema"]["properties"]["command"]["enum"])
     assert {"volume_up", "mute", "media_next", "open_chat", "off", "shutdown"} <= offered
     assert {"tell_spend"} <= offered
+    # "nascondi la barra" is no phrase of the router's: Claude has to be able to do it
+    assert {"show_bar", "hide_bar", "smaller_bar", "bigger_bar"} <= offered
     # Claude opens apps and folders itself, knows the time; "basta" and "ripeti" never reach it.
     assert not offered & {"open_chrome", "open_downloads", "tell_time", "stop"}
     assert not offered & {"repeat", "close_window"}
