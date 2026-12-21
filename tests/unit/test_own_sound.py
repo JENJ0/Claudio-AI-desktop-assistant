@@ -1754,6 +1754,23 @@ async def test_a_non_under_the_floor_is_lost_and_never_a_yes(
     assert speaker.spoken[1] == ASK_AGAIN.format(what="Chiudi la finestra")
 
 
+async def test_a_no_after_a_lost_voice_refuses_at_once(fake_vad, vad_settings, matcher) -> None:
+    """21/12 13:43:35, on the webcam: the first "no" was lost in the deaf start, and the one said
+    again, clear, was asked for once more."""
+    stt = HeardStt(["chiudi la finestra", "No."])
+    deaf = [*raw(ECHO_DBFS), *raw(-45.0, 4)]
+    assistant, speaker, rec = answering(fake_vad, vad_settings, matcher, stt, len(deaf))
+
+    heard = [*several(SILENCE, 10), *raw(VOICE_DBFS, 4), *several(SILENCE, 30)]
+    await play(assistant, the_question_then(assistant, speaker, deaf, heard, []))
+
+    assert rec.closed == []
+    answer = assistant.history[1]
+    assert answer["deaf_speech_ms"] >= 100  # voice was lost
+    assert (answer["route"], answer.get("asked_again")) == ("refused", None)
+    assert ASK_AGAIN.format(what="Chiudi la finestra") not in speaker.spoken
+
+
 @pytest.mark.parametrize(
     ("after", "closed", "intake"),
     [

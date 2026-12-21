@@ -28,6 +28,8 @@
 - The microphone goes with the output (`[audio] microphone_by_output`): the webcam with the
   speakers, the headset's in the headset. Before, it was always Windows' one: the headset on but
   away heard the voice at -53 dBFS, the webcam at -23 (21/12). `claudio --check` reports it.
+- A clear "no" after "Confermi?" refuses at once, also when voice was lost before it: it was asked
+  again (21/12). A "sì" there is still asked again.
 - "chiuditi" said over a long reply closes after "A presto.": the reply went on with "Dicevo: ..."
   first (21/12).
 - `claudio --nastro` records, for that start only and one hour at most, the microphone before

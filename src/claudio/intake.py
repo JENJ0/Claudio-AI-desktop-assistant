@@ -320,13 +320,16 @@ class RequestFilter:
     def _answer(self, text: str, heard: Heard) -> Decision:
         """The answer to "Confermi?": one said far from the microphone (the TV's "sì"), one whose
         head was lost while deaf ("no, aspetta" heard from "aspetta") or a yes Whisper is unsure
-        of is passed on as nothing, so the action is not run: Claudio asks once more."""
+        of is passed on as nothing, so the action is not run: Claudio asks once more. A no is a
+        no whatever was lost before it, but only the no: the rest may be half a request."""
         noise = self.noise
         if noise is None or not noise.enabled:
             return Decision(Kind.ANSWER, text)
         if not answer_close(heard, noise):
             return Decision(Kind.ANSWER, "", "quiet_answer")
         if heard.deaf_voice_ms >= noise.answer_deaf_voice_ms:
+            if parse_answer(text) is Answer.NO:
+                return Decision(Kind.ANSWER, "no")
             return Decision(Kind.ANSWER, "", "deaf_answer")
         weakest = min((s.avg_logprob for s in heard.segments), default=0.0)
         floor = noise.answer_min_logprob

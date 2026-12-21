@@ -361,7 +361,15 @@ def test_a_weak_yes_is_a_weak_yes_at_level_3_too() -> None:
     assert decision.text == "" and decision.reason == "unsure_yes"
 
 
-@pytest.mark.parametrize("text", ["va bene", "no", "no, aspetta", "sì"])
+@pytest.mark.parametrize("text", ["No.", "aspetta", "no, aspetta", "no, chiudi Chrome"])
+def test_a_no_after_voice_lost_while_deaf_is_a_no_and_nothing_more(text: str) -> None:
+    """21/12 13:43:35: a clear "No." was asked again. It runs nothing, whatever was lost; what
+    follows it in a phrase without its head is not taken as a new request."""
+    decision = answer_to_question(text, deaf_voice_ms=100)
+    assert decision.kind is Kind.ANSWER and decision.text == "no" and decision.reason == ""
+
+
+@pytest.mark.parametrize("text", ["va bene", "sì", "confermo", "che ore sono"])
 def test_voice_lost_while_deaf_is_no_answer_at_all(text: str) -> None:
     decision = answer_to_question(text, deaf_voice_ms=100)
     assert decision.kind is Kind.ANSWER and decision.text == ""
