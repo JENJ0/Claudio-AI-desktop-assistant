@@ -44,15 +44,16 @@ class Presence:
     def __init__(
         self,
         command: Sequence[str],
-        popen: Callable[[Sequence[str]], subprocess.Popen[bytes]] = _popen,
+        popen: Callable[[Sequence[str]], subprocess.Popen[bytes]] | None = None,
         *,
+        size: str = "",
         on_size: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.size = ""  # of the bar, as the graphics last said: "" = the one it started with
+        self.size = size  # of the bar: the one it starts with, then what the graphics says
+        self.on_size = on_size  # called on the thread that listens to the graphics
         self.given_up = False
-        self._command, self._popen = command, popen
-        self._on_size, self._clock = on_size, clock
+        self.command, self._popen, self._clock = command, popen or _popen, clock
         self._queue: deque[dict[str, Any]] = deque(maxlen=QUEUE)
         self._state: dict[str, Any] | None = None
         self._news = threading.Condition()
@@ -114,7 +115,7 @@ class Presence:
                 self._as_it_was()
             starts.append(now)
             try:
-                process = self._popen(self._command)
+                process = self._popen(self.command)
             except OSError as exc:
                 log.warning("Grafica non avviata (%s): resto senza", exc)
                 break
@@ -166,8 +167,8 @@ class Presence:
                 self._bar_is_out.set()
             elif "size" in answer:
                 self.size = answer["size"]
-                if self._on_size:
-                    self._on_size(self.size)
+                if self.on_size:
+                    self.on_size(self.size)
         with self._news:
             gone.set()
             self._news.notify()

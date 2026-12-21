@@ -124,6 +124,36 @@ async def test_the_scipy_loaders_preload_before_their_work(tmp_path, monkeypatch
     }
 
 
+async def test_the_screen_comes_alive_before_the_models_and_goes_with_claudio(
+    tmp_path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    from claudio import __main__ as entry
+
+    events: list[str] = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_load_all(given, parallel=True):
+        events.append("models")
+        raise Stop
+
+    def fake_start(settings):
+        events.append("screen")
+        return SimpleNamespace(close=lambda: events.append("closed"))
+
+    monkeypatch.setattr(entry, "load_all", fake_load_all)
+    monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
+    monkeypatch.setattr(entry, "start_presence", fake_start)
+    base = _with_engine("kokoro")
+    settings = base.model_copy(update={"startup": base.startup.model_copy(update={"tray": False})})
+    with pytest.raises(Stop):
+        await entry.run_assistant(settings, tmp_path)
+    assert events == ["screen", "models", "closed"]
+
+
 def test_preload_lets_one_thread_import_at_a_time(monkeypatch) -> None:
     from claudio import __main__ as entry
 

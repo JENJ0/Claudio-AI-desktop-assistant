@@ -37,6 +37,13 @@ def no_real_key_or_close(monkeypatch: pytest.MonkeyPatch) -> None:
         return
     import win32gui
 
+    from claudio.presence import link
+
+    def no_graphics(_command: object) -> None:
+        raise OSError("no window on the real screen during the tests")
+
+    monkeypatch.setattr(link, "_popen", no_graphics)
+
     def refuse(*args: object) -> None:
         raise AssertionError("a test pressed a real key")
 

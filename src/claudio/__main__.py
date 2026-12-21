@@ -25,6 +25,7 @@ from claudio.config import (
 )
 from claudio.gpu import GpuMemory, GpuSampler, has_room, read_gpu
 from claudio.logging_setup import enable_crash_log, setup_logging
+from claudio.presence.follow import follow, start_presence
 from claudio.session_log import drop_old_lines
 
 if TYPE_CHECKING:
@@ -1093,7 +1094,10 @@ async def _run_assistant(
     system = SystemControl()
     # Before the tray, which can close CLAUDIO while it loads: the supervisor must know.
     system.subscribe(close_marker(settings.resolve(settings.logs_dir)))
-    tray = start_tray(settings.startup.tray, system, chat_window)  # blue while loading
+    presence = start_presence(settings.presence)  # "Mi sto avviando…" on the screen
+    if presence is not None:
+        cleanup.callback(presence.close)
+    tray = start_tray(settings.startup.tray, system, chat_window, presence)  # blue while loading
     tracker = build_tracker(settings)  # SQLite: opened on the thread that uses it
     loaded = load_all(
         {
@@ -1206,6 +1210,8 @@ async def _run_assistant(
         cancel_run=lambda: None if canceller is None else canceller.run,
     )
     late["assistant"] = assistant
+    if presence is not None:
+        follow(presence, assistant, system, speaker)
     if tray is not None:
         tray.set_ready()
     log.info(

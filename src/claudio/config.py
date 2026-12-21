@@ -308,6 +308,19 @@ class StartupSettings(BaseModel):
     tray: bool = True
 
 
+class PresenceSettings(BaseModel):
+    """The brain on the desktop and the bar at the top (presence/), in a process of their own."""
+
+    enabled: bool = True
+    size: Literal["normal", "small", "hidden"] = "normal"  # of the bar, at startup
+    color: Literal["ghiaccio", "plasma", "neon", "smeraldo", "oro", "argento", "rubino"] = (
+        "ghiaccio"
+    )
+    # Pictures a second: waiting for his name, and while he listens, thinks or speaks.
+    fps_rest: int = Field(default=15, ge=1, le=60)
+    fps_active: int = Field(default=30, ge=1, le=60)
+
+
 class ConversationSettings(BaseModel):
     # After a reply CLAUDIO keeps listening this long without the wake word (0 = off).
     window_s: float = Field(default=6.0, ge=0, le=30)
@@ -727,6 +740,7 @@ class Settings(BaseSettings):
     router: RouterSettings = RouterSettings()
     conversation: ConversationSettings = ConversationSettings()
     startup: StartupSettings = StartupSettings()
+    presence: PresenceSettings = PresenceSettings()
     noise: NoiseSettings = NoiseSettings()
     cost: CostSettings = CostSettings()
     claude: ClaudeSettings = ClaudeSettings()

@@ -14,8 +14,15 @@ from typing import Any
 
 import pytest
 
+from claudio.app import State
+from claudio.config import PresenceSettings
 from claudio.presence.__main__ import options
+from claudio.presence.follow import follow, start_presence
 from claudio.presence.link import Presence, graphics_command
+from claudio.presence.link import _popen as real_popen  # conftest.py takes it away from the tests
+from claudio.presence.messages import SIZES, parse
+from claudio.presence.palette import PALETTES
+from claudio.system import OFF, ON, SystemControl
 
 DEAF = "import time; time.sleep(60)"
 DYING = "pass"
@@ -44,7 +51,7 @@ def link(tmp_path: Path) -> Iterator[Callable[..., Presence]]:
 
     def new(code: str, **more: Any) -> Presence:
         command = [sys.executable, "-S", "-c", code, str(tmp_path / "heard.txt")]
-        made.append(Presence(command, **more))
+        made.append(Presence(command, **{"popen": real_popen, **more}))
         made[-1].start()
         return made[-1]
 
@@ -190,3 +197,92 @@ def test_odd_words_do_not_deafen_the_listener(link: Any, caplog: pytest.LogCaptu
     odd = 'import time\nfor x in ("3", "[]", "\\xe8", "last"): print(x, flush=True)\ntime.sleep(60)'
     link(odd)
     until(lambda: any("last" in r.getMessage() for r in caplog.records))
+
+
+# ---------- following Claudio ----------
+
+
+class FakePresence:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    def send(self, **message: Any) -> None:
+        assert parse(json.dumps(message).encode()) is not None  # the graphics understands it
+        self.sent.append(message)
+
+    @property
+    def state(self) -> str:
+        return [m["state"] for m in self.sent if m["do"] == "state"][-1]
+
+
+class FakeAssistant:
+    state = State.IDLE
+
+    def __init__(self) -> None:
+        self.listeners: list[Callable[[State], None]] = []
+
+    def subscribe(self, listener: Callable[[State], None]) -> None:
+        self.listeners.append(listener)
+
+    def go(self, state: State) -> None:
+        self.state = state
+        for listener in self.listeners:
+            listener(state)
+
+
+@pytest.fixture
+def followed() -> tuple[FakePresence, FakeAssistant, SystemControl, Any]:
+    presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
+    speaker = type("Speaker", (), {"on_sentence": None})()
+    follow(presence, assistant, system, speaker)  # type: ignore[arg-type]
+    return presence, assistant, system, speaker
+
+
+def test_every_state_of_claudio_has_its_own_on_the_screen(followed: Any) -> None:
+    presence, assistant, _, _ = followed
+    assert presence.state == "rest"  # ready: the boot is over
+    seen = {}
+    for state in State:  # a new one without its place here fails
+        assistant.go(state)
+        seen[state.value] = presence.state
+    assert seen == {
+        "idle": "rest",
+        "listening": "listen",
+        "transcribing": "think",
+        "responding": "think",
+        "speaking": "speak",
+    }
+
+
+def test_off_stays_off_whatever_he_hears(followed: Any) -> None:
+    presence, assistant, system, _ = followed
+    system.apply(OFF)
+    assert presence.state == "off"
+    assistant.go(State.LISTENING)  # he waits for "accenditi"
+    assert presence.state == "off"
+    system.apply(ON)
+    assert presence.state == "listen"
+
+
+def test_words_go_to_the_screen(followed: Any) -> None:
+    presence, _, _, speaker = followed
+    speaker.on_sentence("È sereno.", 0.1)
+    assert presence.sent[-1] == {"do": "say", "text": "È sereno.", "in_s": 0.1}
+
+
+def test_settings_reach_the_graphics(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[Any] = []
+    monkeypatch.setattr(Presence, "start", lambda self: started.append(self))
+    chosen = PresenceSettings(size="small", color="oro", fps_rest=10, fps_active=20)
+    one = start_presence(chosen)
+    assert one is not None
+    assert started == [one]
+    assert one.size == "small"
+    assert options(one.command[3:]).color == "oro"
+    assert start_presence(PresenceSettings(enabled=False)) is None
+
+
+def test_settings_offer_what_the_graphics_has() -> None:
+    schema = PresenceSettings.model_json_schema()["properties"]
+    assert set(schema["color"]["enum"]) == set(PALETTES)
+    assert set(schema["size"]["enum"]) == set(SIZES)

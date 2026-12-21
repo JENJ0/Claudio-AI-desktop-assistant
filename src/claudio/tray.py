@@ -72,7 +72,8 @@ def icon_image(state: str, size: int = ICON_SIZE) -> Any:
 
 
 class Tray:
-    """The icon and its menu. `chat`: the chat window launcher (None: no "open the chat")."""
+    """The icon and its menu. `chat`: the chat window launcher (None: no "open the chat");
+    `presence`: the graphics on the screen (None: no "bar" menu)."""
 
     def __init__(
         self,
@@ -80,10 +81,14 @@ class Tray:
         loop: asyncio.AbstractEventLoop,
         chat: Any = None,
         backend: Any = None,
+        presence: Any = None,
     ) -> None:
         self.system = system
         self.loop = loop
         self.chat = chat
+        self.presence = presence  # the graphics: the bar's size is one more menu
+        if presence is not None:
+            presence.on_size = lambda _size: self._later(self._redraw_menu)
         self.ready = False  # set once the models have loaded
         self._backend = backend  # the pystray module; None: imported by start()
         self._icon: Any = None
@@ -140,6 +145,11 @@ class Tray:
         except Exception:  # the tray must never break a voice command
             log.exception("Icona nella system tray non aggiornata")
 
+    def _redraw_menu(self) -> None:
+        if self._icon is not None:
+            with contextlib.suppress(Exception):  # an old tick is no reason to stop
+                self._icon.update_menu()
+
     def stop(self) -> None:
         """Remove the icon (none is left behind next to the clock) and end its thread."""
         if self._icon is not None:
@@ -162,8 +172,17 @@ class Tray:
         ]
         if self.chat is not None:
             items.append(item("Apri la chat", self._open_chat, default=True))
+        if self.presence is not None:
+            sizes = (("Normale", "normal"), ("Piccola", "small"), ("Nascosta", "hidden"))
+            items.append(item("Barra", pystray.Menu(*(self._bar_item(item, *s) for s in sizes))))
         items += [separator, item("Chiudi CLAUDIO", self._close)]
         return pystray.Menu(*items)
+
+    def _bar_item(self, item: Any, label: str, size: str) -> Any:
+        def choose() -> None:
+            self.presence.send(do="size", size=size)
+
+        return item(label, choose, checked=lambda _: self.presence.size == size, radio=True)
 
     def _on_off(self) -> None:
         self._later(self.system.apply, ON if self.system.off else OFF)
@@ -182,10 +201,12 @@ class Tray:
             self.loop.call_soon_threadsafe(action, *args)
 
 
-def start_tray(enabled: bool, system: SystemControl, chat: Any = None) -> Tray | None:
+def start_tray(
+    enabled: bool, system: SystemControl, chat: Any = None, presence: Any = None
+) -> Tray | None:
     """The tray icon, shown at once (blue while the models load); None when it is switched
     off ([startup] tray) or cannot be shown. Called from the running event loop."""
     if not enabled:
         return None
-    tray = Tray(system, asyncio.get_running_loop(), chat)
+    tray = Tray(system, asyncio.get_running_loop(), chat, presence=presence)
     return tray if tray.start() else None
