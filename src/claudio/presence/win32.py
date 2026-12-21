@@ -39,6 +39,10 @@ IDC_ARROW = 32512
 WM_MOUSEACTIVATE, MA_NOACTIVATE = 0x0021, 3
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE = 0x0200, 0x0201, 0x02A3
 TME_LEAVE = 2
+WM_APP = 0x8000
+PM_REMOVE = 1
+QS_ALLINPUT, MWMO_INPUTAVAILABLE = 0x04FF, 0x0004
+DPI_PER_MONITOR_V2 = -4
 
 
 class WindowClass(C.Structure):
@@ -101,6 +105,7 @@ _USER32: _Table = {
     ),
     "DefWindowProcW": (LONG_PTR, (HWND, W.UINT, W.WPARAM, W.LPARAM)),
     "DestroyWindow": (W.BOOL, (HWND,)),
+    "DispatchMessageW": (LONG_PTR, (C.POINTER(W.MSG),)),
     "EnumWindows": (W.BOOL, (EnumProc, W.LPARAM)),
     "FindWindowExW": (HWND, (HWND, HWND, W.LPCWSTR, W.LPCWSTR)),
     "FindWindowW": (HWND, (W.LPCWSTR, W.LPCWSTR)),
@@ -114,6 +119,9 @@ _USER32: _Table = {
     "IsWindow": (W.BOOL, (HWND,)),
     "IsWindowVisible": (W.BOOL, (HWND,)),
     "LoadCursorW": (W.HANDLE, (_PTR, _PTR)),
+    "MsgWaitForMultipleObjectsEx": (W.DWORD, (W.DWORD, _PTR, W.DWORD, W.DWORD, W.DWORD)),
+    "PeekMessageW": (W.BOOL, (C.POINTER(W.MSG), HWND, W.UINT, W.UINT, W.UINT)),
+    "PostThreadMessageW": (W.BOOL, (W.DWORD, W.UINT, W.WPARAM, W.LPARAM)),
     "RegisterClassW": (W.ATOM, (C.POINTER(WindowClass),)),
     "ScreenToClient": (W.BOOL, (HWND, C.POINTER(W.POINT))),
     "SendMessageW": (LONG_PTR, (HWND, W.UINT, W.WPARAM, W.LPARAM)),
@@ -123,6 +131,7 @@ _USER32: _Table = {
     ),
     "SetLayeredWindowAttributes": (W.BOOL, (HWND, W.DWORD, W.BYTE, W.DWORD)),
     "SetParent": (HWND, (HWND, HWND)),
+    "SetProcessDpiAwarenessContext": (W.BOOL, (_PTR,)),
     "SetWindowDisplayAffinity": (W.BOOL, (HWND, W.DWORD)),
     "SetWindowLongPtrW": (LONG_PTR, (HWND, _INT, LONG_PTR)),
     "SetWindowPos": (W.BOOL, (HWND, HWND, _INT, _INT, _INT, _INT, W.UINT)),
@@ -169,7 +178,10 @@ def typed(name: str, table: _Table) -> C.WinDLL:
 
 user32 = typed("user32", _USER32)
 gdi32 = typed("gdi32", _GDI32)
-kernel32 = typed("kernel32", {"GetModuleHandleW": (W.HMODULE, (W.LPCWSTR,))})
+kernel32 = typed(
+    "kernel32",
+    {"GetCurrentThreadId": (W.DWORD, ()), "GetModuleHandleW": (W.HMODULE, (W.LPCWSTR,))},
+)
 dwmapi = typed("dwmapi", {"DwmGetWindowAttribute": (C.c_long, (HWND, W.DWORD, _PTR, W.DWORD))})
 
 OnMessage = Callable[[int, int], None]  # message, lparam
@@ -221,3 +233,24 @@ def watch_mouse_leave(hwnd: int) -> None:
     """Ask for one WM_MOUSELEAVE: Windows does not send it by itself."""
     ask = TrackMouse(size=C.sizeof(TrackMouse), flags=TME_LEAVE, hwnd=hwnd)
     user32.TrackMouseEvent(C.byref(ask))
+
+
+def pump() -> None:
+    """Hand Windows' messages to the windows: a program that does not is taken for frozen."""
+    message = W.MSG()
+    while user32.PeekMessageW(C.byref(message), None, 0, 0, PM_REMOVE):
+        user32.DispatchMessageW(C.byref(message))
+
+
+def idle(seconds: float) -> None:
+    """Sleep until a message comes, from Windows or from `waker`."""
+    user32.MsgWaitForMultipleObjectsEx(
+        0, None, int(seconds * 1000), QS_ALLINPUT, MWMO_INPUTAVAILABLE
+    )
+    pump()
+
+
+def waker() -> Callable[[], None]:
+    """What another thread calls to end the `idle` of this one."""
+    thread = kernel32.GetCurrentThreadId()
+    return lambda: user32.PostThreadMessageW(thread, WM_APP, 0, 0) and None
