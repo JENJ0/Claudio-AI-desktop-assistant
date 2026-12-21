@@ -921,6 +921,7 @@ class ClaudeBrain:
             and "tools" in params
             and params.get("tool_choice") != {"type": "none"}
         )
+        final: Any = None
         for attempt in (1, 2):
             # The voice dropped the broken sentence at CUT_SHORT: so does the history.
             if attempt > 1:
@@ -930,7 +931,7 @@ class ClaudeBrain:
             hold = _Hold() if offered else None  # a broken attempt's held words are dropped
             leg.held = ""
             stream: Any = None
-            final: Any = None
+            final = None
             sent = self.clock()
             # Per call: request -> first token (the API sends its HTTP headers with
             # it: measured equal on 30/10, so this counts tool-only calls too), -> first word

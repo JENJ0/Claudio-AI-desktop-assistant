@@ -21,14 +21,14 @@ class PricingError(Exception):
 class ModelPrice(BaseModel):
     input: float = Field(ge=0)
     output: float = Field(ge=0)
-    cache_read: float | None = Field(None, ge=0)  # None: input x cache_read_multiplier
+    cache_read: float | None = Field(default=None, ge=0)  # None: input x cache_read_multiplier
 
 
 class Pricing(BaseModel):
     currency: str = "USD"
-    cache_write_5m_multiplier: float = Field(1.25, ge=0)
-    cache_write_1h_multiplier: float = Field(2.0, ge=0)
-    cache_read_multiplier: float = Field(0.1, ge=0)
+    cache_write_5m_multiplier: float = Field(default=1.25, ge=0)
+    cache_write_1h_multiplier: float = Field(default=2.0, ge=0)
+    cache_read_multiplier: float = Field(default=0.1, ge=0)
     models: dict[str, ModelPrice] = Field(min_length=1)
 
     def price(self, model: str) -> ModelPrice:
