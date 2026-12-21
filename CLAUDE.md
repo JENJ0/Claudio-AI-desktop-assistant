@@ -45,7 +45,7 @@ Si avvia da solo all'accesso e resta nella system tray finché non lo chiudo. Te
 - "Claudio, accenditi": si riaccende.
 - "Claudio, chiuditi": chiude il programma in modo pulito.
 
-Deciso il 19/12: con il lavoro «sessione d'ascolto» la finestra di 6 s diventa una sessione di 60 s che riparte a ogni mia parola e si chiude con «stop» o «spegniti»; se lo spento resta lo decide la misura della VRAM.
+Deciso il 21/12: con il lavoro «sessione d'ascolto» la finestra di 6 s diventa una sessione di 60 s che riparte con le frasi per Claudio o con il suo nome. La chiudono «ok, grazie», «abbiamo finito», «fermati», «spegniti» o il silenzio; «stop» e «basta» interrompono la risposta e, detti quando è zitto, chiudono. Lo spento diventa leggero (Whisper fuori dalla GPU) se la misura dice che torna in meno di 2 s, altrimenti esce.
 
 ## Regole per i costi
 
