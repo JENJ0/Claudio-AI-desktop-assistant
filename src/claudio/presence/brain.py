@@ -22,6 +22,7 @@ SAMPLES = 2  # smooth edges: 4 samples would take twice the video memory
 WIRE_WIDTH, DOT_SIZE = 0.0013, 0.021
 
 PFD_DOUBLEBUFFER, PFD_DRAW_TO_WINDOW, PFD_SUPPORT_OPENGL, PFD_GENERIC = 0x1, 0x4, 0x20, 0x40
+PFD_DEPTH_DONTCARE = 0x20000000  # without it: a depth buffer nobody uses, 33 MB on a 4K screen
 GL_POINTS, GL_TRIANGLES, GL_ONE = 0, 4, 1
 GL_BLEND, GL_FLOAT, GL_COLOR_BUFFER_BIT, GL_NEAREST = 0x0BE2, 0x1406, 0x4000, 0x2600
 GL_VERTEX_PROGRAM_POINT_SIZE, GL_POINT_SPRITE = 0x8642, 0x8861
@@ -261,7 +262,7 @@ def _new_context(dc: int) -> int:
     wanted = w32.PixelFormat(
         size=C.sizeof(w32.PixelFormat),
         version=1,
-        flags=PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL,
+        flags=PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DEPTH_DONTCARE,
         color_bits=32,
     )
     number = w32.gdi32.ChoosePixelFormat(dc, C.byref(wanted))
