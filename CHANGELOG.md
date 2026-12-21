@@ -23,6 +23,11 @@
 - Words Whisper invents on a very short noise are dropped (`[stt] max_words_per_s`): five words
   or more said faster than 10 a second. "Ehi Claudio, che ore sono?" came out of 0.1-0.4 s of
   noise; the fastest of 109 real recordings that long was 8.7 words a second.
+- That yes or no is kept on the webcam only if one and the same cancellation has run since the
+  question began to sound: an AEC3 begun later lets the echo pass until it adapts.
+- The microphone goes with the output (`[audio] microphone_by_output`): the webcam with the
+  speakers, the headset's in the headset. Before, it was always Windows' one: the headset on but
+  away heard the voice at -53 dBFS, the webcam at -23 (21/12). `claudio --check` reports it.
 - `claudio --nastro` records, for that start only and one hour at most, the microphone before
   the cancellation and the reference under `samples/nastro/`, for the final echo test; CLAUDIO
   says so aloud, and the start at login never records. `tools/echo_lab/tape_score.py` scores a

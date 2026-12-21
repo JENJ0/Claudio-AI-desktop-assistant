@@ -31,7 +31,7 @@ from claudio.audio.watch import MicrophoneWatch
 log = logging.getLogger(__name__)
 
 RETRY_S = 1.0
-FOLLOW_S = 2.0  # how often the Windows default microphone is checked ("" or "auto")
+FOLLOW_S = 2.0  # how often the microphone to use is checked ("" or "auto")
 STILL_MISSING_EVERY = 30  # retries between two "still missing" warnings (~30 s)
 RESCAN_FAILURES_MAX = 30  # re-scans failed in a row (~30 s): only a new process can cure PortAudio
 
@@ -84,8 +84,9 @@ class AudioCapture:
         # Told the same, by the whole name (not cut like on_device's): EffectsGuard.check
         # finds the microphone's Windows endpoint by it. None: nobody needs it.
         self.on_device_name: Callable[[str], None] | None = None
-        # With no device configured, or "auto": the microphone Windows uses, followed while
-        # running (checked every FOLLOW_S; a change reopens the stream on the new one).
+        # With no device configured, or "auto": the microphone `windows_default` names (Windows'
+        # own, or the one of the output in use: MicrophoneForOutput), followed while running
+        # (checked every FOLLOW_S; a change reopens the stream on the new one).
         follows_windows = device in ("", AUTO)
         self.windows_default = (
             (windows_default or WindowsDefaultInput()) if follows_windows else None
@@ -195,7 +196,7 @@ class AudioCapture:
         rescan = not self._listed(now)
         reopen = not rescan or (self.may_switch() and self.may_rescan())
         if not told:
-            log.info("Microfono di Windows cambiato: %s", now)
+            log.info("Microfono da usare cambiato: %s", now)
             if not reopen:
                 log.info("Nuova scansione dei dispositivi rimandata: Claudio è occupato")
         return reopen, rescan

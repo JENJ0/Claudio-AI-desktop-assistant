@@ -122,7 +122,7 @@ def test_back_to_windows_microphone_once_it_hears_a_voice_again() -> None:
     chooser = MicrophoneChooser(heard(webcam, {HEADSET: alive}, on_webcam), Clock(100.0))
     assert chooser.choose(None, free=True) is None  # on Windows' one already: nowhere to go back
     assert chooser.choose(HEADSET, free=True) == Switch(
-        None, NAMES[HEADSET], f"Torno al microfono di Windows {NAMES[HEADSET]}: di nuovo vivo"
+        None, NAMES[HEADSET], f"Torno al microfono {NAMES[HEADSET]}: di nuovo vivo"
     )
 
 

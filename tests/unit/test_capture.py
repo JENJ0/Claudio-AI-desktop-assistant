@@ -259,7 +259,7 @@ class ScriptedChooser:
 
 
 TO_WEBCAM = Switch(15, WEBCAM_NAME, f"Passo al microfono {WEBCAM_NAME}: muto")
-BACK = Switch(None, HEADSET_NAME, f"Torno al microfono di Windows {HEADSET_NAME}: di nuovo vivo")
+BACK = Switch(None, HEADSET_NAME, f"Torno al microfono {HEADSET_NAME}: di nuovo vivo")
 
 
 def switching(

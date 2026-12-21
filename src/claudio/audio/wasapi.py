@@ -280,9 +280,18 @@ def active_endpoints(enumerator: Any, flow: int) -> dict[str, str]:
 
 def output_names() -> list[str]:
     """Windows names of the active outputs. Raises OSError with the reason, like Capture."""
+    return _names(E_RENDER)
+
+
+def input_names() -> list[str]:
+    """Windows names of the active microphones. Raises OSError with the reason, like Capture."""
+    return _names(E_CAPTURE)
+
+
+def _names(flow: int) -> list[str]:
     ours = _co_initialize()
     try:
-        return list(active_endpoints(AudioUtilities.GetDeviceEnumerator(), E_RENDER).values())
+        return list(active_endpoints(AudioUtilities.GetDeviceEnumerator(), flow).values())
     except Exception as exc:
         failure = _reason(exc)
     finally:

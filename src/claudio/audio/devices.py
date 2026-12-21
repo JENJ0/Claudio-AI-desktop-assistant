@@ -6,12 +6,12 @@ import contextlib
 import logging
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 log = logging.getLogger(__name__)
 
-AUTO = "auto"  # input_device: Windows' microphone, followed (another only when it is mute)
+AUTO = "auto"  # input_device: MicrophoneForOutput's, followed (another only when it is mute)
 PREFERRED_HOST_API = "WASAPI"  # lowest latency on Windows; same name also appears under MME/DS
 MME_NAME_LENGTH = 31  # MME cuts device names to this many characters
 
@@ -120,6 +120,47 @@ class WindowsDefaultInput(WindowsDefaultOutput):
     """Name of the microphone Windows uses right now (Settings > Sound > Input)."""
 
     FLOW = 1  # eCapture
+
+
+def connected_microphones() -> list[str]:
+    """Windows names of the microphones connected now, asked of Core Audio (about 1 ms):
+    PortAudio's list is the one of its start. Empty off Windows or if it cannot be read."""
+    if sys.platform != "win32":
+        return []
+    try:
+        from claudio.audio import wasapi
+
+        return wasapi.input_names()
+    except Exception as exc:
+        log.debug("Microfoni collegati non leggibili: %s", exc)
+        return []
+
+
+class MicrophoneForOutput:
+    """Name of the microphone that goes with the output Windows uses right now: `by_output`'s
+    ({part of the output's name: part of the microphone's}, any case; the first output found
+    wins) when it is connected, else the microphone Windows uses."""
+
+    def __init__(
+        self,
+        by_output: Mapping[str, str],
+        output: Callable[[], str | None] | None = None,
+        connected: Callable[[], list[str]] = connected_microphones,
+        windows_default: Callable[[], str | None] | None = None,
+    ) -> None:
+        self.by_output = by_output
+        self._output = output or WindowsDefaultOutput()
+        self._connected = connected
+        self._windows_default = windows_default or WindowsDefaultInput()
+
+    def __call__(self) -> str | None:
+        output = self._output() or ""
+        wanted = next((mic for out, mic in self.by_output.items() if has_name(output, [out])), None)
+        if wanted is not None:
+            for name in self._connected():
+                if has_name(name, [wanted]):
+                    return name
+        return self._windows_default()
 
 
 def resolve_device(

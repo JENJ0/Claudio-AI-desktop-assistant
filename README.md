@@ -332,21 +332,29 @@ them); when names tie, CLAUDIO uses WASAPI:
 CLAUDIO_AUDIO__INPUT_DEVICE=C270
 ```
 
-With `input_device = "auto"` CLAUDIO uses Windows' microphone and also keeps every other one open,
-in shared mode, only to read its level: Windows shows them as in use, and another app cannot open
-them in exclusive mode. Bluetooth "Hands-Free" microphones are never held open that way (it would
-switch the headphones to hands-free, mono and low quality); chosen in Windows, they work as usual.
+With `input_device = "auto"` (or `""`) the microphone goes with the output Windows is using:
+`microphone_by_output` in `[audio]` pairs a part of the output's Windows name with a part of the
+microphone's. The shipped file pairs the author's devices: the webcam with the monitor's speakers,
+the headset's microphone in the headset. An output with no pair, or a paired microphone that is not
+connected, means Windows' microphone. A change of output is followed within 2 s. Below, "its own
+microphone" is the one chosen this way.
+
+With `"auto"` CLAUDIO also keeps every other microphone open, in shared mode, only to read its
+level: Windows shows them as in use, and another app cannot open them in exclusive mode. Bluetooth
+"Hands-Free" microphones are never held open that way (it would switch the headphones to
+hands-free, mono and low quality); chosen in Windows, they work as usual.
 When the microphone in use stays silent (switched off or muted) for 2 s while another one hears
-someone speak, CLAUDIO moves to that one; it goes back to Windows' microphone once that one hears
+someone speak, CLAUDIO moves to that one; it goes back to its own microphone once that one hears
 a voice again, 0.8 s after the phrase ends (going back mid-phrase would lose it). Both wait until
 CLAUDIO is idle, and until Whisper has finished checking a wake word it may have heard (a weak
-one, the second chance). A microphone chosen in Windows is always followed.
+one, the second chance). On an output with no pair, a microphone chosen in Windows
+is always followed.
 Every move of its own is said ("Passo alla webcam.", "Passo alle cuffie."), also the way back to
-Windows' microphone when the one it moved to fails; a move made while off is only
+its own microphone when the one it moved to fails; a move made while off is only
 logged. `microphone_names` in `[audio]` says how a microphone is named (part of its Windows name =
 the words after "Passo"); any other is "Passo al microfono" and its name.
 
-Known limit: CLAUDIO does not go back to Windows' microphone when it cannot watch it: a Bluetooth
+Known limit: CLAUDIO does not go back to its own microphone when it cannot watch it: a Bluetooth
 "Hands-Free" one, one with no WASAPI entry, or one whose WASAPI stream keeps failing (CLAUDIO
 then uses it through MME). It stays on the microphone it moved to until Windows changes
 microphone or that one fails. A microphone plugged in after the streams opened is watched only

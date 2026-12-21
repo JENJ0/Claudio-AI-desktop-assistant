@@ -9,8 +9,8 @@ data_dir = "data"          # what Claudio keeps between runs (microphone level..
 [audio]
 # Device name (or part of it) or index; empty = Windows default.
 # List devices with: uv run python scripts/list_audio_devices.py
-input_device = "auto"      # "auto": Windows' microphone, followed; another only while that one is mute;
-                           # "": Windows' default, followed; or a name/index, e.g. "C270"
+input_device = "auto"      # "auto": the output's microphone (below) or Windows', followed; another only while it is mute;
+                           # "": the same, never another; or a name/index, e.g. "C270"
 output_device = ""         # empty = whatever Windows is using when Claudio speaks
 sample_rate = 16000        # required by openWakeWord, Silero and Whisper
 block_ms = 80              # openWakeWord works on 80 ms frames
@@ -22,6 +22,11 @@ auto_gain = true           # Claudio adjusts the boost itself after every reques
 # microphone's Windows name (any case; the first one found, in this order) = the words after
 # "Passo"; any other microphone: "Passo al microfono <its name>.".
 microphone_names = { "C270" = "alla webcam", "Wireless Stereo Headset" = "alle cuffie" }
+# The microphone goes with the output Windows is using (the user, 21/12): the webcam with the speakers,
+# the headset's in the headset. The headset on but away heard him at -53 dBFS, the webcam at -23.
+# Part of the output's Windows name = part of the microphone's (any case; the first output found
+# wins). Any other output, or a microphone not connected: Windows' microphone.
+microphone_by_output = { "Odyssey G80SD" = "C270", "Wireless Stereo Headset" = "Wireless Stereo Headset" }
 
 # Wake words: any of the models below wakes CLAUDIO, each with its own threshold.
 # "hey_claudio" is trained on the user's voice (scripts/wakeword/, models/wakeword/hey_claudio.onnx,

@@ -156,6 +156,7 @@ class Machine:
         self.whisper_gpus: list[int] = []  # the `gpus` check_whisper was given
         self.audio_errors: dict[str, Exception] = {}  # by kind: "input" / "output"
         self.output_calls: list[tuple[object, object]] = []  # what pick_output was given
+        self.input_calls: list[tuple[object, object]] = []  # what pick_device was given
 
 
 @pytest.fixture
@@ -204,6 +205,13 @@ def machine(monkeypatch: pytest.MonkeyPatch) -> Machine:
     monkeypatch.setattr("claudio.audio.devices.resolve_device", resolve)
     monkeypatch.setattr("claudio.audio.devices.pick_output", pick)
     monkeypatch.setattr("claudio.audio.devices.WindowsDefaultOutput", FakeWindowsDefault)
+    monkeypatch.setattr(
+        "claudio.audio.devices.MicrophoneForOutput", lambda by_output: lambda: "Webcam"
+    )
+    monkeypatch.setattr(
+        "claudio.audio.devices.pick_device",
+        lambda spec, kind, name: m.input_calls.append((spec, name)) or resolve(spec, kind),
+    )
     monkeypatch.setattr(
         "claudio.audio.devices.describe_device", lambda index, kind: f"{kind} device {index}"
     )
@@ -441,3 +449,18 @@ def test_an_output_by_name_is_resolved_without_asking_windows(
     machine.output_calls.clear()
     _, lines = run(base, caplog)
     assert machine.output_calls == [("", "Speakers")]
+
+
+def test_the_microphone_reported_is_the_one_the_output_asks_for(
+    tmp_path: Path, machine: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The one Claudio opens, not Windows' default; a configured one is reported as it is."""
+    install_everything(tmp_path)
+    base = settings_for(tmp_path)
+    run(base, caplog)
+    assert machine.input_calls == [("", "Webcam")]
+
+    machine.input_calls.clear()
+    audio = base.audio.model_copy(update={"input_device": "C270"})
+    run(base.model_copy(update={"audio": audio}), caplog)
+    assert machine.input_calls == [("C270", None)]

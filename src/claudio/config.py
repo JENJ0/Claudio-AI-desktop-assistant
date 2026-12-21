@@ -49,6 +49,20 @@ class AudioSettings(BaseModel):
         default_factory=lambda: {"C270": "alla webcam", "Wireless Stereo Headset": "alle cuffie"}
     )
 
+    # With input_device "" or "auto": the microphone that goes with the output Windows is using,
+    # {part of the output's name = part of the microphone's}, any case; the first output found
+    # wins. An output with none, or a microphone not connected: Windows' microphone.
+    microphone_by_output: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("microphone_by_output")
+    @classmethod
+    def _microphone_by_output(cls, value: dict[str, str]) -> dict[str, str]:
+        if any(not name.strip() for pair in value.items() for name in pair):
+            raise ValueError(
+                "microphone_by_output: un nome vuoto varrebbe per ogni uscita o microfono"
+            )
+        return value
+
     @field_validator("microphone_names")
     @classmethod
     def _microphone_names(cls, value: dict[str, str]) -> dict[str, str]:

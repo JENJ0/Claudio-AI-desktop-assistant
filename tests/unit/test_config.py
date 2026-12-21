@@ -102,6 +102,23 @@ def test_microphone_names_refuse_a_blank_name(key: str) -> None:
         AudioSettings(microphone_names={key: "alle cuffie"})
 
 
+def test_the_microphone_of_each_output_is_users_choice_and_none_by_default() -> None:
+    """21/12: the webcam with the speakers, the headset's in the headset. Another PC has other
+    names: the code follows Windows' microphone."""
+    assert AudioSettings().microphone_by_output == {}
+    assert load_settings(DEFAULT_CONFIG).audio.microphone_by_output == {
+        "Odyssey G80SD": "C270",
+        "Wireless Stereo Headset": "Wireless Stereo Headset",
+    }
+
+
+@pytest.mark.parametrize("pair", [{"": "C270"}, {"Odyssey": " "}])
+def test_the_microphone_of_an_output_refuses_a_blank_name(pair: dict[str, str]) -> None:
+    """A blank part is in every name: the first microphone found, or every output."""
+    with pytest.raises(ValidationError, match="microphone_by_output"):
+        AudioSettings(microphone_by_output=pair)
+
+
 @pytest.mark.parametrize("names", [[""], ["notepad", "  "]])
 def test_free_typing_refuses_a_blank_name(names: list[str]) -> None:
     """An empty name is contained in every program's name: everything would need no yes."""

@@ -613,6 +613,17 @@ def test_tape_option_opens_the_loopback_without_cancelling(monkeypatch) -> None:
     assert taps == [1]  # the tape sees the block although nothing is cancelled
 
 
+def test_the_capture_asks_for_the_microphone_of_the_output() -> None:
+    from claudio import __main__ as entry
+    from claudio.audio.devices import MicrophoneForOutput
+    from claudio.config import load_settings
+
+    settings = load_settings()
+    microphone = entry.build_capture(settings, None).windows_default
+    assert isinstance(microphone, MicrophoneForOutput)
+    assert microphone.by_output == settings.audio.microphone_by_output != {}
+
+
 async def test_the_tape_and_the_loopback_close_when_start_up_fails(monkeypatch, tmp_path) -> None:
     """They are born before the main try: a failure after them must still close them, the
     tape first (the loopback feeds it)."""

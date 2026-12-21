@@ -180,10 +180,12 @@ def check_gpu(settings: Settings, report: Callable[[bool, str], None]) -> int:
 
 def check_audio(settings: Settings, report: Callable[[bool, str], None]) -> None:
     from claudio.audio.devices import (
+        AUTO,
+        MicrophoneForOutput,
         WindowsDefaultOutput,
         describe_device,
+        pick_device,
         pick_output,
-        resolve_device,
     )
 
     for kind, spec, label in (
@@ -193,8 +195,11 @@ def check_audio(settings: Settings, report: Callable[[bool, str], None]) -> None
         try:
             if kind == "output":
                 index = pick_output(spec, WindowsDefaultOutput()() if spec == "" else None)
+            elif spec in ("", AUTO):
+                microphone = MicrophoneForOutput(settings.audio.microphone_by_output)
+                index = pick_device("", kind, microphone())
             else:
-                index = resolve_device(spec, kind)
+                index = pick_device(spec, kind, None)
             follows = (
                 " (segue l'uscita predefinita di Windows)"
                 if kind == "output" and spec == ""

@@ -79,7 +79,7 @@ class MicrophoneChooser:
         if self._voice(windows, since) is None:
             return None
         name = self.watch.names[windows]
-        return Switch(None, name, f"Torno al microfono di Windows {name}: di nuovo vivo")
+        return Switch(None, name, f"Torno al microfono {name}: di nuovo vivo")
 
     def _away(self, since: float) -> Switch | None:
         """R1: the one in use is mute and another heard a voice: the loudest."""

@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     import numpy as np
 
     from claudio.app import Assistant, BargeIn
+    from claudio.audio.capture import AudioCapture
     from claudio.audio.echo_cancel import EchoCanceller
     from claudio.audio.level import AutoGain
     from claudio.audio.loopback import LoopbackReference
@@ -954,6 +955,21 @@ def build_tape(settings: Settings, enabled: bool, probes: TapeProbes | None) -> 
     )
 
 
+def build_capture(settings: Settings, canceller: EchoCanceller | None) -> AudioCapture:
+    from claudio.audio.capture import AudioCapture
+    from claudio.audio.devices import MicrophoneForOutput
+
+    return AudioCapture(
+        settings.audio.sample_rate,
+        settings.audio.block_size,
+        settings.audio.input_device,
+        gain_db=settings.audio.input_gain_db,
+        windows_default=MicrophoneForOutput(settings.audio.microphone_by_output),
+        raw_names=settings.echo.raw_microphones if settings.echo.cancel else (),
+        canceller=canceller,
+    )
+
+
 def build_echo(
     settings: Settings,
     output_name: Callable[[], str],
@@ -1047,7 +1063,6 @@ async def _run_assistant(
     tape_on: bool,
     cleanup: contextlib.ExitStack,
 ) -> None:
-    from claudio.audio.capture import AudioCapture
     from claudio.audio.devices import resolve_device
     from claudio.audio.level import AutoGain
     from claudio.audio.recorder import UtteranceRecorder
@@ -1131,14 +1146,7 @@ async def _run_assistant(
         cleanup.callback(reference.close)
     if tape is not None:
         cleanup.callback(tape.close)  # last in, first out: the tape closes before the loopback
-    capture = AudioCapture(
-        settings.audio.sample_rate,
-        settings.audio.block_size,
-        settings.audio.input_device,
-        gain_db=settings.audio.input_gain_db,
-        raw_names=settings.echo.raw_microphones if settings.echo.cancel else (),
-        canceller=canceller,
-    )
+    capture = build_capture(settings, canceller)
     late["capture"] = capture
     level = (
         AutoGain(
