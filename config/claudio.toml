@@ -362,6 +362,10 @@ bridge = true                  # say "Ci guardo" before a slow action
 [echo]
 cancel = true                  # false: the microphone goes through as it is
 raw_microphones = ["C270"]     # part of the Windows name: opened RAW, without Windows' effects
+# Outputs that no microphone hears (part of the Windows name): AEC3 gets a silent reference. In the
+# headset there is no echo (21/12: video at -28 dBFS, microphone at -97) and AEC3 cut the user's voice
+# instead: 19.4% of the words wrong without it, 27.6% over a video, 38.6% over a reply (120 phrases).
+no_echo_outputs = ["Headset"]
 # AEC3's delay hint: how late the microphone hears the reference. Measured live on 20/12 on a
 # tape (C270 RAW, monitor): 60.7-62.8 ms over a 46 s reply. AEC3 took out the same 10 dB with
 # any hint from 0 to 100 ms: it finds the delay on its own, this is only a starting point.

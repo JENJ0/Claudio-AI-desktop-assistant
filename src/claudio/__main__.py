@@ -931,6 +931,7 @@ def build_tape(settings: Settings, enabled: bool, probes: TapeProbes | None) -> 
         settings={
             "cancel": echo.cancel,
             "raw_microphones": list(echo.raw_microphones),
+            "no_echo_outputs": list(echo.no_echo_outputs),
             "reference_delay_ms": echo.reference_delay_ms,
         },
         microphone=probes.microphone,
@@ -951,7 +952,7 @@ def build_echo(
     if not settings.echo.cancel and tape is None:
         return None, None
     from claudio.audio import loopback
-    from claudio.audio.devices import device_name
+    from claudio.audio.devices import device_name, has_name
     from claudio.audio.echo_cancel import EchoCanceller
 
     def endpoint() -> str | None:
@@ -976,6 +977,7 @@ def build_echo(
             enabled=settings.echo.cancel,
             tap=tape,
             reference_generation=lambda: reference.opens,
+            no_echo=lambda: has_name(output_name(), settings.echo.no_echo_outputs),
         )
     except BaseException:  # e.g. a block size AEC3 cannot take: the loopback thread must stop
         reference.close()

@@ -11,6 +11,9 @@
 - The C270 webcam opens in RAW mode, without Windows' audio effects (`[echo] raw_microphones`):
   the effects are not linear, and with them AEC3 helped much less (over Claudio's voice, 74% of
   the words wrong with the effects against 48% in RAW, exact cut, 20/12).
+- In the headset AEC3 rests (`[echo] no_echo_outputs`): there is no echo there, and it cut the
+  voice while the PC played (120 phrases, 19.4% of the words wrong without it, 27.6% over a video,
+  38.6% over a reply at full volume; 20.2% with a silent reference, 21/12).
 - The reference stays in RAM only (2 s). Without it, or on an AEC3 error, the microphone goes
   through as it is, with one line in the log: CLAUDIO never goes deaf. A long silence on the
   loopback never lands in RAM.

@@ -30,6 +30,7 @@ from echo_lab.tape_score import (
     load_tape,
     music_start,
     phrases_from_the_pc,
+    reference_given,
     render_markdown,
     score_tape,
     verdicts,
@@ -338,6 +339,19 @@ GOOD_META = {
     "gaps": [],
     "dropped": 0,
 }
+
+
+@pytest.mark.parametrize(
+    ("outputs", "silent"), [(["headset"], True), (["Odyssey"], False), (None, False)]
+)
+def test_the_redo_gives_aec3_the_reference_claudio_gave_it(
+    outputs: list[str] | None, silent: bool
+) -> None:
+    meta = {**GOOD_META, "output": "Altoparlanti (2- Wireless Stereo Headset) (Windows WASAPI)"}
+    if outputs is not None:  # a tape from before 21/12 does not have it: AEC3 heard the PC
+        meta["no_echo_outputs"] = outputs
+    tape = Tape(np.zeros(4), np.full(4, 9), 16000, 6.0, [], meta=meta)  # type: ignore[arg-type]
+    assert (not reference_given(tape).any()) is silent
 
 
 def test_a_clean_tape_has_no_warnings() -> None:

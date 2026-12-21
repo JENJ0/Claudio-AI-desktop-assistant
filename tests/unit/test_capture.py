@@ -863,11 +863,11 @@ def test_sounddevice_still_has_the_raw_field() -> None:
 
 def test_raw_only_for_listed_microphones() -> None:
     names = ["C270"]
-    assert devices.wants_raw("Microfono (Logi C270 HD WebCam) (Windows WASAPI)", names)
-    assert devices.wants_raw("microfono (logi c270 hd webcam)", names)
-    assert devices.wants_raw("Mic (Logi C270 HD WebCam)", ["c270"])
-    assert not devices.wants_raw("Cuffie (Wireless Stereo Headset)", names)
-    assert not devices.wants_raw("Microfono (Logi C270 HD WebCam)", ())
+    assert devices.has_name("Microfono (Logi C270 HD WebCam) (Windows WASAPI)", names)
+    assert devices.has_name("microfono (logi c270 hd webcam)", names)
+    assert devices.has_name("Mic (Logi C270 HD WebCam)", ["c270"])
+    assert not devices.has_name("Cuffie (Wireless Stereo Headset)", names)
+    assert not devices.has_name("Microfono (Logi C270 HD WebCam)", ())
 
 
 def test_capture_opens_raw_only_the_main_stream(fake_sd, monkeypatch) -> None:

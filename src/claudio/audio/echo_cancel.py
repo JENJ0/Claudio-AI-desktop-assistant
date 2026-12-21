@@ -76,6 +76,7 @@ class EchoCanceller:
         tap: Callable[[np.ndarray, np.ndarray], None] | None = None,
         apm_factory: Callable[[], Any] | None = None,
         reference_generation: Callable[[], int] | None = None,
+        no_echo: Callable[[], bool] = lambda: False,
     ) -> None:
         self._frame_size = sample_rate * FRAME_MS // 1000
         if block_size % self._frame_size:
@@ -93,6 +94,9 @@ class EchoCanceller:
         # Changes when the reference is another stream (a new output): AEC3 starts from zero.
         self._reference_generation = reference_generation
         self._seen_generation: int | None = None
+        # The output is one no microphone hears (a headset): called at every block, never waits.
+        self._no_echo = no_echo
+        self._resting = False  # state for the log, as _no_reference
         self._apm: Any = None
         self._closed = False
         self._reset_requested = threading.Event()
@@ -160,6 +164,8 @@ class EchoCanceller:
         self._call_tap(block, reference)
         if not self._enabled:
             return block
+        if self._note_no_echo(self._no_echo()):
+            reference = None  # AEC3 would look for an echo that is not there, and cut the voice
         # No reference is a silent one: AEC3 still removes the RAW microphone's DC offset, and
         # the offline redo of a tape (which sees zeros there) matches the live run.
         silent = np.zeros(len(block), dtype=np.int16)
@@ -171,6 +177,17 @@ class EchoCanceller:
         elif available and self._no_reference:
             self._say(logging.INFO, "Cancellazione dell'eco ripresa")
         self._no_reference = not available
+
+    def _note_no_echo(self, resting: bool) -> bool:
+        if resting != self._resting:
+            self._say(
+                logging.INFO,
+                "Cancellazione dell'eco a riposo: uscita senza eco"
+                if resting
+                else "Cancellazione dell'eco al lavoro: uscita con eco",
+            )
+        self._resting = resting
+        return resting
 
     def _call_tap(self, block: np.ndarray, reference: np.ndarray | None) -> None:
         if self._tap is None:

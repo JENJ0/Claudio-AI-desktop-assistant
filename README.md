@@ -387,7 +387,9 @@ Echo cancellation (`[echo]`): with `cancel = true` CLAUDIO takes out of the micr
 PC plays, with WebRTC's AEC3 (through `livekit`). The reference is the loopback of the output
 CLAUDIO speaks on, followed when Windows changes it, kept in RAM only (2 s). The cleaned audio
 reaches everything after it: the wake word, the speech detector, the barge-in and Whisper.
-Microphones whose name contains an entry of `raw_microphones` (the C270) open in RAW mode;
+Microphones whose name contains an entry of `raw_microphones` (the C270) open in RAW mode; on
+outputs whose name contains an entry of `no_echo_outputs` (the headset, which no microphone hears)
+AEC3 gets a silent reference, because without an echo to remove it cuts the voice instead;
 `reference_delay_ms` tells AEC3 how far the reference runs ahead of the microphone. Without the
 loopback AEC3 still runs, on a silent reference; on an AEC3 error the microphone goes through as
 it is, and the log says so.

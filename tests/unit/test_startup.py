@@ -480,6 +480,46 @@ def test_canceller_follows_the_speaker_output(monkeypatch) -> None:
     assert loop.endpoint() is None  # the player has opened nothing yet
 
 
+@pytest.mark.parametrize(
+    ("output", "heard"),
+    [
+        ("Altoparlanti (2- Wireless Stereo Headset) (Windows WASAPI)", False),
+        ("Odyssey G80SD (NVIDIA High Definition Audio) (Windows WASAPI)", True),
+        ("", True),  # nothing opened yet
+    ],
+)
+def test_aec3_hears_the_pc_only_on_outputs_with_echo(monkeypatch, output: str, heard: bool) -> None:
+    from claudio import __main__ as entry
+    from claudio.audio import echo_cancel, loopback
+    from claudio.config import load_settings
+
+    class Loud(FakeLoopback):
+        def take(self, samples: int):
+            return np.full(samples, 1000, dtype=np.int16)
+
+    given: list[bool] = []
+
+    class Apm:
+        def process_reverse_stream(self, frame) -> None:
+            given.append(any(frame.data))
+
+        def set_stream_delay_ms(self, ms: int) -> None:
+            pass
+
+        def process_stream(self, frame) -> None:
+            pass
+
+    monkeypatch.setattr(loopback, "LoopbackReference", Loud)
+    monkeypatch.setattr(echo_cancel, "_default_apm", Apm)
+    settings = load_settings()
+    settings.echo.cancel = True
+    settings.echo.no_echo_outputs = ["headset"]  # any case, as raw_microphones
+    _, canceller = entry.build_echo(settings, lambda: output)
+    assert canceller is not None
+    canceller.process(np.zeros(settings.audio.block_size, dtype=np.int16))
+    assert set(given) == {heard}
+
+
 def test_a_non_wasapi_output_follows_the_windows_default(monkeypatch) -> None:
     """The player fell back on PortAudio's default (MME): its name is no WASAPI endpoint's."""
     from claudio import __main__ as entry

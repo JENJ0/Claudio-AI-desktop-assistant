@@ -629,6 +629,8 @@ class EchoSettings(BaseModel):
     cancel: bool = True
     # Part of the Windows name of the microphones opened RAW (no Windows effects).
     raw_microphones: list[str] = ["C270"]
+    # Part of the Windows name of the outputs no microphone hears: AEC3 gets silence there.
+    no_echo_outputs: list[str] = ["Headset"]
     # Delay hint for AEC3, in ms: the loopback runs ahead of what the microphone hears.
     reference_delay_ms: int = Field(63, ge=0, le=500)
 

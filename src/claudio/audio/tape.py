@@ -75,7 +75,7 @@ class TapeRecorder:
         self._max_s = max_s
         self._clock = clock
         self._gain_db = gain_db
-        self._settings = dict(settings or {})  # cancel, raw_microphones, reference_delay_ms
+        self._settings = dict(settings or {})  # the [echo] ones Claudio ran with
         self._read_microphone = microphone
         self._read_output = output
         self._microphone = ""

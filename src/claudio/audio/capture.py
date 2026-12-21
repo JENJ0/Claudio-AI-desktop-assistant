@@ -16,12 +16,12 @@ from claudio.audio.devices import (
     WindowsDefaultInput,
     describe_device,
     device_name,
+    has_name,
     match_endpoint,
     microphone_key,
     pick_device,
     raw_applied,
     stream_settings,
-    wants_raw,
 )
 from claudio.audio.echo_cancel import EchoCanceller
 from claudio.audio.level import soft_limit
@@ -225,7 +225,7 @@ class AudioCapture:
                 description = describe_device(index, "input")
                 key = microphone_key(description)
                 skip_raw = key in self._raw_refused or key in self._raw_suspect
-                raw = wants_raw(description, self.raw_names) and not skip_raw
+                raw = has_name(description, self.raw_names) and not skip_raw
                 extra = stream_settings(index, raw=raw)
                 if raw and extra is not None:
                     raw_trying = key

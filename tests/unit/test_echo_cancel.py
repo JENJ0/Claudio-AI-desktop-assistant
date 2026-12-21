@@ -88,6 +88,40 @@ def test_canceller_runs_aec3_on_zeros_without_reference(
     assert not taps[0][1].any() and len(taps[0][1]) == BLOCK
 
 
+def test_an_output_without_echo_gives_aec3_silence_and_the_tape_the_real_audio(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """In the headset the PC plays but no echo comes back: AEC3 would cut the voice instead."""
+    mic, reference = _echo_pair(seconds=2)
+    taps: list[np.ndarray] = []
+    no_echo = EchoCanceller(
+        _reference_player(reference, BLOCK),
+        RATE,
+        BLOCK,
+        40,
+        tap=lambda m, r: taps.append(r),
+        no_echo=lambda: True,
+    )
+    with caplog.at_level(logging.INFO):
+        out = _run(no_echo, mic, BLOCK)
+    silent = EchoCanceller(lambda n: np.zeros(n, np.int16), RATE, BLOCK, 40)
+    assert np.array_equal(out, _run(silent, mic, BLOCK))
+    assert np.array_equal(np.concatenate(taps), reference[: len(out)])
+    assert len([r for r in caplog.records if "senza eco" in r.getMessage()]) == 1
+
+
+def test_aec3_hears_the_reference_again_when_the_output_changes() -> None:
+    mic, reference = _echo_pair()
+    headset = {"on": True}
+    canceller = EchoCanceller(
+        _reference_player(reference, BLOCK), RATE, BLOCK, 40, no_echo=lambda: headset["on"]
+    )
+    canceller.process(mic[:BLOCK])
+    headset["on"] = False
+    out = _run(canceller, mic[BLOCK:], BLOCK)
+    assert _attenuation_db(out, mic[BLOCK : BLOCK + len(out)]) >= 20
+
+
 def test_the_block_passes_unchanged_only_on_an_engine_error() -> None:
     def broken() -> Any:
         raise RuntimeError("no engine")

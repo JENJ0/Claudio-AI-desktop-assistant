@@ -208,8 +208,8 @@ def raw_applied(settings: Any) -> bool:
     return getattr(info, "streamOption", None) == RAW_STREAM_OPTION
 
 
-def wants_raw(description: str, names: Sequence[str]) -> bool:
-    """Whether the microphone's description contains one of `names` (case ignored)."""
+def has_name(description: str, names: Sequence[str]) -> bool:
+    """Whether a device's description contains one of `names` (case ignored)."""
     lowered = description.lower()
     return any(name.lower() in lowered for name in names)
 

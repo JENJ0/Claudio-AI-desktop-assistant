@@ -29,6 +29,7 @@ if __package__ in (None, ""):  # started as a file: put tools/ on the path befor
     import echo_lab  # noqa: F401  (its __init__ puts scripts/ on the path, for stt_bench)
 
 import stt_bench
+from claudio.audio.devices import has_name
 from claudio.audio.echo_cancel import EchoCanceller
 from claudio.config import Settings, load_settings
 from claudio.router.matcher import CommandMatcher
@@ -481,6 +482,12 @@ def write_report(
 # --- running the tape -----------------------------------------------------------------------
 
 
+def reference_given(tape: Tape) -> np.ndarray:
+    """What AEC3 heard live: silence on an output of `no_echo_outputs`, else channel 1."""
+    resting = has_name(tape.meta.get("output", ""), tape.meta.get("no_echo_outputs", []))
+    return np.zeros_like(tape.reference) if resting else tape.reference
+
+
 def cancel_tape(
     mic: np.ndarray, reference: np.ndarray, block_size: int, factory: CancellerFactory
 ) -> np.ndarray:
@@ -524,7 +531,7 @@ def run_tape(
     signals = {
         "none": tape.mic[:whole],
         "aec3_loopback": cancel_tape(
-            tape.mic, tape.reference, size, _make_factory(settings, tape.sample_rate, delay)
+            tape.mic, reference_given(tape), size, _make_factory(settings, tape.sample_rate, delay)
         ),
     }
     heard_by_engine = {}

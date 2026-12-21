@@ -121,7 +121,9 @@ def test_claude_defaults_match_committed_toml(field: str) -> None:
     assert getattr(ClaudeSettings(), field) == getattr(load_settings(DEFAULT_CONFIG).claude, field)
 
 
-@pytest.mark.parametrize("field", ["cancel", "raw_microphones", "reference_delay_ms"])
+@pytest.mark.parametrize(
+    "field", ["cancel", "raw_microphones", "no_echo_outputs", "reference_delay_ms"]
+)
 def test_echo_defaults_match_committed_toml(field: str) -> None:
     assert getattr(EchoSettings(), field) == getattr(load_settings(DEFAULT_CONFIG).echo, field)
 
