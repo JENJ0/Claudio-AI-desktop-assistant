@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import SplitResult, quote_plus, urlsplit
 
 from rapidfuzz import fuzz, process
 
@@ -32,6 +32,7 @@ from claudio.pc import files, keys, privacy, screen, terminal
 from claudio.pc.files import Found, PathPolicy, PathRefused
 from claudio.pc.terminal import CommandRefused, CommandResult
 from claudio.router import command_tool
+from claudio.router.normalizer import is_wake_word, normalize
 from claudio.safety.confirmation import (
     ASK_LEVEL_2,
     ASK_LEVEL_3,
@@ -346,7 +347,9 @@ _SAY = {
     "press_keys_into": 'premo {keys} in "{window}"',
     "close_window": 'chiudo la finestra "{window}"',
     "move_file": 'sposto "{source}" in "{destination}"',
-    "run_command": "per {purpose}: il comando è nella chat",
+    "run_command": "{notice}. Per {purpose}: il comando è nella chat",
+    "open_website": "apro {host}",
+    "open_website_data": "apro {host}, con altri dati nell'indirizzo",
     "claudio_command": "{phrase}",
     "then": ", poi ",
     "active": "attiva",
@@ -386,6 +389,73 @@ def _merge(first: Sequence[Found], then: Sequence[Found]) -> list[Found]:
     return [*first, *(f for f in then if f.path not in seen)]
 
 
+HOST_SPOKEN_CHARS = 60
+# `name.tld`, with an optional `www.`; the tld may be a two-part country one (co.uk, com.br).
+_PLAIN_HOST = re.compile(
+    r"(?:www\.)?(?P<name>[a-z0-9-]+)\.(?:(?:co|com|org|net|gov|ac|edu)\.[a-z]{2}|[a-z]{2,})"
+)
+
+
+def web_address(raw: str) -> tuple[str, SplitResult]:
+    """The address `open_website` would open (https only) and its parts; ToolFailed when it
+    would refuse it, so that nothing happens."""
+    raw = raw.strip()
+    if not raw:
+        raise ToolFailed("no address")
+    if "://" not in raw:
+        raw = "https://" + raw  # "youtube.com"
+    parts = urlsplit(raw)
+    if parts.scheme.lower() == "http":
+        raw, parts = "https" + raw[4:], urlsplit("https" + raw[4:])
+    try:
+        parts.port  # noqa: B018 - "ms-settings:privacy" has a port that is not a number
+    except ValueError:
+        raise ToolFailed(f"not a web address: {raw[:80]}") from None
+    host = parts.hostname or ""
+    if parts.scheme.lower() != "https" or "." not in host or len(raw) > URL_CHARS:
+        raise ToolFailed(f"not a web address: {raw[:80]}")
+    if any(c.isspace() for c in raw):
+        raise ToolFailed("a web address has no spaces: use web_search for words")
+    if "\\" in raw or "@" in parts.netloc:
+        # The browser reads "https://a.test\\@b.test" as a.test, urlsplit as b.test: the
+        # question would name the wrong site.
+        raise ToolFailed("a web address has no backslash and no user name")
+    return raw, parts
+
+
+def _carries_data(parts: SplitResult) -> bool:
+    """Anything beyond the site itself: a path, a query, a fragment or a port."""
+    return bool(parts.path.strip("/") or parts.query or parts.fragment or ":" in parts.netloc)
+
+
+def plain_address(url: str, said: str) -> bool:
+    """True when `url` is only a site the user named: `name.tld` (or www.), nothing after it, an
+    ASCII host whose name is one word of `said`, or consecutive words joined ("you tube")."""
+    try:
+        _, parts = web_address(url)
+    except ToolFailed:
+        return False
+    host = parts.hostname or ""
+    found = host.isascii() and _PLAIN_HOST.fullmatch(host)
+    if not found or _carries_data(parts):
+        return False
+    name = found.group("name")
+    words = normalize(said, drop_fillers=False).split()
+    spans = ("".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, len(words) + 1))
+    return any(span == name and not is_wake_word(span) for span in spans)
+
+
+def _spoken_host(parts: SplitResult) -> str:
+    """The host as it really is (IDNA, so a look-alike letter shows). A long one keeps its end:
+    the site it belongs to is there ("youtube.com.[...].example.test")."""
+    host = parts.hostname or ""
+    try:
+        host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        host = host.encode("ascii", "backslashreplace").decode("ascii")
+    return host if len(host) <= HOST_SPOKEN_CHARS else "..." + host[-HOST_SPOKEN_CHARS:]
+
+
 class PcTools:
     """Definitions for Claude, the level of each call, the confirmation question, the run."""
 
@@ -419,6 +489,7 @@ class PcTools:
         self._ran_into: set[int] = set()
         self._reply: list[ToolCall] = []  # the calls of the reply being asked about, in order
         self._outside_text = False  # this request read a window, the screen, files...
+        self._said = ""  # the user's words in this request: they may name a site
         self._apps: list[App] | None = None
         self._apps_at = -float("inf")
         self.folders = files.FolderNames(
@@ -447,11 +518,12 @@ class PcTools:
     def definitions(self) -> list[dict[str, Any]]:
         return self._definitions
 
-    def begin_request(self, outside_text: bool = False) -> None:
+    def begin_request(self, outside_text: bool = False, said: str = "") -> None:
         """A new request from the user (not the answer to "Confermi?"). `outside_text`: the
         conversation it continues already read a window, the screen, files or a command
-        (Claude's earlier words may repeat that text)."""
+        (Claude's earlier words may repeat that text). `said`: the user's words."""
         self._outside_text = outside_text
+        self._said = said
         self._launched = None  # the answer to "Confermi?" is not a new request: it keeps it
         self._launch_failed = False
         self._named.clear()
@@ -487,9 +559,15 @@ class PcTools:
         return None
 
     def shown(self, calls: Sequence[ToolCall]) -> str:
-        """What the chat window shows besides the spoken question: the exact command."""
-        commands = [str(c.args.get("command", "")) for c in calls if c.name == "run_command"]
-        return "\n".join(f"PS> {c}" for c in commands)
+        """What the chat window shows besides the spoken question: the exact command or address."""
+        lines = [
+            f"PS> {c.args.get('command', '')}"
+            if c.name == "run_command"
+            else f"URL> {c.args.get('url', '')}"
+            for c in calls
+            if c.name in ("run_command", "open_website")
+        ]
+        return "\n".join(lines)
 
     def close(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
@@ -500,6 +578,8 @@ class PcTools:
             return self.commands.level(call.args)
         if call.name in memory_tools.NAMES and self.memory is not None:
             return self.memory.level(call.name, call.args, self._outside_text)
+        if call.name == "open_website":
+            return self._site_level(str(call.args.get("url", "")))
         base = LEVELS.get(call.name, LEVEL_SAFE)  # unknown tools fail without doing anything
         if call.name == "type_text" and call.id in self._free:
             return LEVEL_SAFE
@@ -510,6 +590,17 @@ class PcTools:
         except (keys.BadKey, TypeError):
             return LEVEL_SAFE  # nothing will be pressed: the run reports the error
         return LEVEL_SAFE if all(c in self.safe_keys for c in combos) else LEVEL_CONFIRM
+
+    def _site_level(self, url: str) -> int:
+        """After outside text an address that is not just a site the user named needs a yes; one
+        the run would refuse stays free (it fails without doing anything)."""
+        if not self._outside_text or plain_address(url, self._said):
+            return LEVEL_SAFE
+        try:
+            web_address(url)
+        except ToolFailed:
+            return LEVEL_SAFE
+        return LEVEL_CONFIRM
 
     def repeats(self, calls: Sequence[ToolCall], text: str) -> bool:
         """`text` says again the one claudio_command waiting for its yes: never with other
@@ -579,13 +670,21 @@ class PcTools:
     async def question(self, calls: Sequence[ToolCall], read_out: bool = False) -> str:
         """What Claudio says before running `calls` (those of level 2-3): what will happen,
         then "Confermi?" (or, at level 3, how to confirm). Brief: level 2 asks only "Confermi?",
-        except for a memory, which is always read out (the user must hear what is kept or lost).
+        except for a memory or a website, which are always read out (the user must hear what is
+        kept or lost, or where the browser goes).
         `read_out`: nothing was said before, so the action is read out for this call too. Keys
         with no window of their own always are: the user must hear where they go."""
         top = max((self.level(c) for c in calls), default=LEVEL_CONFIRM)
         memory = any(c.name in memory_tools.NAMES for c in calls)
+        site = any(c.name == "open_website" for c in calls)  # the user must hear the address
         read_out = read_out or any(keys_for_the_front(c) for c in calls)
-        if top <= LEVEL_CONFIRM and self.settings.confirm_brief and not memory and not read_out:
+        if (
+            top <= LEVEL_CONFIRM
+            and self.settings.confirm_brief
+            and not memory
+            and not site
+            and not read_out
+        ):
             return ASK_LEVEL_2
         what = await self.describe_calls(calls)
         ask = ASK_LEVEL_3 if top > LEVEL_CONFIRM else ASK_LEVEL_2
@@ -631,7 +730,16 @@ class PcTools:
             if len(purpose) > SPOKEN_PURPOSE_CHARS:
                 purpose = purpose[:SPOKEN_PURPOSE_CHARS].rsplit(" ", 1)[0] + "..."
             purpose = purpose[:1].lower() + purpose[1:]
-            return _SAY["run_command"].format(purpose=purpose)
+            return _SAY["run_command"].format(
+                notice=terminal.notice(str(a.get("command", ""))), purpose=purpose
+            )
+        if call.name == "open_website":
+            try:
+                _, parts = web_address(str(a.get("url", "")))
+            except ToolFailed:
+                return ""
+            key = "open_website_data" if _carries_data(parts) else "open_website"
+            return _SAY[key].format(host=_spoken_host(parts))
         if call.name == command_tool.NAME and self.commands is not None:
             return _SAY["claudio_command"].format(phrase=self.commands.phrase(a))
         if call.name in memory_tools.NAMES and self.memory is not None:
@@ -998,25 +1106,10 @@ class PcTools:
         return f'Searched "{query}" in {where}: results are open.'
 
     def _open_website(self, raw: str, browser: str) -> str:
-        """Any web address the user asks for (opening is level 1): only https, so the model can
-        neither start a program (file:, ms-settings:...) nor hide a download behind it."""
-        raw = raw.strip()
-        if not raw:
-            raise ToolFailed("no address")
-        if "://" not in raw:
-            raw = "https://" + raw  # "youtube.com"
-        parts = urlsplit(raw)
-        if parts.scheme.lower() == "http":
-            raw, parts = "https" + raw[4:], urlsplit("https" + raw[4:])
-        try:
-            parts.port  # noqa: B018 - "ms-settings:privacy" has a port that is not a number
-        except ValueError:
-            raise ToolFailed(f"not a web address: {raw[:80]}") from None
-        host = parts.hostname or ""
-        if parts.scheme.lower() != "https" or "." not in host or len(raw) > URL_CHARS:
-            raise ToolFailed(f"not a web address: {raw[:80]}")
-        if any(c.isspace() for c in raw):
-            raise ToolFailed("a web address has no spaces: use web_search for words")
+        """Any web address the user asks for (opening is level 1, or 2 for a suspicious one after
+        outside text): only https, so the model can neither start a program (file:,
+        ms-settings:...) nor hide a download behind it."""
+        raw, parts = web_address(raw)
         return f"Opened {parts.hostname} in {self._browse(raw, browser)}."
 
     def _browse(self, url: str, browser: str) -> str:

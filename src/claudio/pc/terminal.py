@@ -32,9 +32,10 @@ MAX_COMMAND_CHARS = 1000  # a voice request never needs a longer script
 # Words that delete, recursive flags, and the places a recursive delete must never touch.
 _END = r"(?=[\s;|)]|$)"  # the path ends here (quotes are spaces after `normalise`)
 _DELETE = r"(remove-item|\bri\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b)"
-_RECURSE = r"(-r(ecurse)?\b|/s\b)"
+_RECURSE = r"(-r(e(c(u(r(se?)?)?)?)?)?\b|/s\b)"  # -Recurse at any abbreviation from -r on
 _PROTECTED = (
     rf"(\b[a-z]:[\\/]?(\*(\.\*)?)?{_END}"  # a drive root: C:, C:\, C:\*
+    rf"|\$env:(systemdrive|homedrive)[\\/]?(\*)?{_END}"  # the system drive, by variable
     r"|[\\/]windows\b|\$env:windir|\$env:systemroot|system32"
     r"|program ?files|\$env:programfiles|programdata|\$env:programdata"
     rf"|[\\/]users[\\/]?(\*)?{_END}"  # C:\Users itself
@@ -61,8 +62,12 @@ DENY: list[tuple[re.Pattern[str], str]] = [
     for p, why in [
         (r"\bformat(\.com)?\s+[a-z]:|format-volume|clear-disk|initialize-disk", "formats a disk"),
         (r"\bdiskpart\b|remove-partition|\bbcdedit\b|cipher\s+/w", "changes disks or boot"),
-        (rf"{_DELETE}.*{_RECURSE}.*{_PROTECTED}", "deletes a drive or a system folder"),
-        (rf"{_DELETE}.*{_PROTECTED}.*{_RECURSE}", "deletes a drive or a system folder"),
+        # delete + recursion + protected place, in any order (a listing may come first)
+        (
+            rf"^(?=.*{_DELETE})(?=.*{_RECURSE})(?=.*{_PROTECTED})",
+            "deletes a drive or a system folder",
+        ),
+        (rf"[:.]delete\(.*{_PROTECTED}", "deletes a drive or a system folder"),
         (r"vssadmin|wbadmin\s+delete|shadowcopy", "deletes backups or restore points"),
         (r"\breg(\.exe)?\s+(delete|add|import)\s+(hklm|hkey_local_machine)", "machine registry"),
         (rf"{_REG_WRITE}.*(hklm:|hkey_local_machine)", "machine registry"),
@@ -70,8 +75,15 @@ DENY: list[tuple[re.Pattern[str], str]] = [
         (r"\bnetsh\b.*firewall|set-netfirewall|disable-netfirewall|mpssvc", "the firewall"),
         (rf"{_DOWNLOAD}.*{_RUN}|{_RUN}.*{_DOWNLOAD}", "downloads and runs a script"),
         (r"invoke-expression|\biex\b", "runs text as code"),
-        (r"\s-e(nc(odedcommand)?)?\s+[a-z0-9+/=]{16,}|frombase64string", "hidden (encoded) code"),
+        (r"\s[-/]e(c|n\w*)?\s+[a-z0-9+/=]{16,}|frombase64string", "hidden (encoded) code"),
         (r"-verb\s+runas|\brunas\b|\bsudo\b|\bgsudo\b", "asks for administrator rights"),
+        # The command's name is computed, so no list of names can see it.
+        (r"&\s*[^\s;|&]*[$(]|(^|[\s;|({=])\.\s*[($]", "hides which command it runs"),
+        (r"::\s*[$(]|\.\s*\$\w+\s*\(", "hides which command it runs"),  # a computed method
+        (
+            r"\[(scriptblock|powershell)\]\s*::\s*create|\.invoke\w*\(|invoke-command",
+            "hides which command it runs",
+        ),
         (r"set-executionpolicy", "changes the script policy"),
         (r"\bnet\s+user\b.*(/add|/delete)|new-localuser|remove-localuser", "user accounts"),
     ]
@@ -102,11 +114,121 @@ class CommandResult:
 
 
 def normalise(command: str) -> str:
-    """What the deny list reads: PowerShell and cmd escapes (` and ^) removed, quotes turned
-    into spaces, spaces collapsed, lowercase. "R`emove-Item 'C:\\'" is still Remove-Item C:\\."""
+    """What the deny list reads: PowerShell and cmd escapes (` and ^) removed, the dashes and
+    quotes PowerShell also accepts turned into `-` and spaces, spaces collapsed, lowercase.
+    "R`emove-Item 'C:\\'" is still Remove-Item C:\\."""
     text = command.replace("`", "").replace("^", "")
-    text = re.sub(r"['\"]", " ", text)
+    text = re.sub("[\u2013\u2014\u2015]", "-", text)
+    text = re.sub("['\"\u2018-\u201b\u201c-\u201e]", " ", text)
     return re.sub(r"\s+", " ", text).strip().lower()
+
+
+# --- what the command really does, said before "confermo" ---------------------------------
+# A purpose told by the model can lie: the notice is read from the command itself. A kind is
+# found anywhere in the text; an alias counts only where a command starts (`sc` is also the
+# `/sc` of schtasks, `kill` the method of a process object).
+_AT_START = r"(?:^|[;|({&]\s*)"
+
+
+def _alias(names: str) -> str:
+    return rf"{_AT_START}(?:{names})(?=\s|$)"
+
+
+_KINDS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(p), phrase)
+    for p, phrase in (
+        (
+            rf"{_DELETE}|clear-content|clear-recyclebin|[:.]delete\(",
+            "cancella file",
+        ),
+        (
+            rf"{_DOWNLOAD}|\bssh\b|\bscp\b|\bftp\b|send-mailmessage|net\.sockets|net\.http"
+            r"|https?://",
+            "va su internet",
+        ),
+        (
+            r"(set|new|remove|rename)-itemproperty|\breg(\.exe)?\s+(add|delete|import)\b"
+            r"|hk(cu|lm|cr|u|cc):.*(new|remove|set|rename)-item|\bschtasks\b"
+            r"|\b(?<!get)-scheduledtask\b|\b(set|new)-service\b|\bsc\.exe\b|\bsetx\b"
+            r"|::setenvironmentvariable",
+            "cambia le impostazioni di Windows",
+        ),
+        (
+            rf"stop-process|taskkill|stop-service|{_alias('kill|spps|spsv')}",
+            "chiude programmi",
+        ),
+        (
+            r"stop-computer|restart-computer|\bshutdown(\.exe)?\b|setsuspendstate",
+            "spegne, riavvia o sospende il PC",
+        ),
+        (
+            r"(?<![\w-])(set-content|add-content|out-file|tee-object|new-item|copy-item|move-item"
+            r"|rename-item|expand-archive|compress-archive)|(?<!\d)>(?!\s*\$null|&)"
+            rf"|{_alias('sc|ac|ni|cpi|copy|cp|mi|move|mv|rni|ren|md|mkdir|tee')}",
+            "scrive o sposta file",
+        ),
+    )
+)
+_STARTS = re.compile(rf"start-process|\.(exe|bat|cmd|ps1|msi)\b|{_alias('start|saps|ii')}")
+_STARTS_PHRASE = "avvia un programma"
+READ_ONLY = "legge soltanto"
+UNKNOWN = "attenzione, comando sconosciuto, guardalo nella chat"
+NOTICE_PHRASES = (*(phrase for _, phrase in _KINDS), _STARTS_PHRASE, READ_ONLY, UNKNOWN)
+MAX_KINDS_SAID = 3
+
+# Only these may open a piece of a command proved read-only (besides Get-*, a number, a text).
+_READ_ONLY_FIRST = frozenset(
+    {"select-object", "sort-object", "where-object", "measure-object", "group-object"}
+    | {"format-table", "format-list", "format-wide", "test-path", "out-string"}
+    | {"convertto-json", "convertto-csv"}
+    | {"select", "sort", "where", "measure", "gci", "dir", "ls", "gc", "cat", "gps", "ps"}
+)
+_READ_ONLY_START = re.compile(r"^(\d|['\"]|\$_|-[a-z])")
+_PIECES = re.compile(r"[|;{}()]")
+_NOT_READ_ONLY = re.compile(
+    r"="  # an assignment
+    r"|::"  # a static call
+    r"|\.\s*\w+\s*\("  # a method call
+    r"|&"  # the call operator, a second command, `&&`
+    r"|(?:^|[\s'\"(=])\\\\\w"  # a network share: it leaves the PC
+)
+
+
+def _on_one_line(command: str) -> str:
+    """Every line end becomes `;`: a lone carriage return starts a new command too."""
+    return ";".join(command.splitlines())
+
+
+def _is_read_only(command: str) -> bool:
+    """Proved harmless: every piece opens with a read-only cmdlet and nothing else can run."""
+    text = re.sub(r"\s+", " ", _on_one_line(command).replace("`", "")).strip().lower()
+    text = re.sub(r"2>\s*\$null", " ", text)
+    if not text or _NOT_READ_ONLY.search(text) or ">" in text:
+        return False
+    for piece in (p.strip() for p in _PIECES.split(text)):
+        if not piece:
+            continue
+        first = piece.split()[0]
+        known = first in _READ_ONLY_FIRST or (
+            first.startswith("get-") and first != "get-credential"
+        )
+        if not known and not _READ_ONLY_START.match(piece):
+            return False
+    return True
+
+
+def notice(command: str) -> str:
+    """One Italian phrase, no final punctuation, telling the user what `command` really does.
+    "attenzione, " and the kinds that match (at most three); "legge soltanto" only when
+    nothing matches and the command is proved read-only; else it says it does not know it."""
+    norm = normalise(_on_one_line(command))
+    kinds = [phrase for pattern, phrase in _KINDS if pattern.search(norm)]
+    if not kinds and _STARTS.search(norm):
+        kinds = [_STARTS_PHRASE]
+    if not kinds:
+        return READ_ONLY if _is_read_only(command) else UNKNOWN
+    said = kinds[:MAX_KINDS_SAID]
+    return "attenzione, " + (", ".join(said[:-1]) + " e " + said[-1] if len(said) > 1 else said[0])
 
 
 def check(command: str) -> None:

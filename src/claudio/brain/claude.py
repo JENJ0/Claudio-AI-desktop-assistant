@@ -383,7 +383,7 @@ class ClaudeBrain:
         if self.tools is not None:
             # Text read from a window or a file earlier in this conversation may still be in
             # Claude's own words: a memory it saves then needs the user's yes too.
-            self.tools.begin_request(self._read_outside())
+            self.tools.begin_request(self._read_outside(), text)
         turn = _Turn(messages[-1]["content"])
         return self._loop(messages, start, turn, 0)
 
