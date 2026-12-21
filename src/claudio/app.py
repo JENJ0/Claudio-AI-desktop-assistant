@@ -2590,8 +2590,9 @@ class Assistant:
         self, cut: CutReply, request: str, inter: Interaction, max_age_s: float
     ) -> None:
         """ "Dicevo: ..." and the rest of a reply, if it was cut no longer than `max_age_s` ago."""
-        if self.system.off or ends_the_reply(request) or self.clock() - cut.at > max_age_s:
-            return  # off ("spegniti" cut it): nothing more is said
+        leaving = self.system.off or self.system.stopping
+        if leaving or ends_the_reply(request) or self.clock() - cut.at > max_age_s:
+            return  # "spegniti" or "chiuditi" cut it: nothing more is said
         # A resumed reply cut in its first sentence starts with "Dicevo:" already (13/11).
         rest = cut.rest.removeprefix(RESUME_PREFIX).lstrip()
         log.info("Riprendo la risposta interrotta: %r", rest[:60])

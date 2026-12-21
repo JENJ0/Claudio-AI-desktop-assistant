@@ -928,17 +928,23 @@ def claude_says(r: LocalResponder, reply: str) -> None:
 
 
 async def cut_by_a_request(
-    fake_vad, vad_settings, make_frames, matcher, reply: str, unsure: bool = False
+    fake_vad,
+    vad_settings,
+    make_frames,
+    matcher,
+    reply: str,
+    unsure: bool = False,
+    request: str = "che giorno è oggi",
 ) -> tuple[list[dict], LongSpeaker]:
-    """A request Claude answers with `reply`, cut by "che giorno è oggi" said over it."""
+    """A request Claude answers with `reply`, cut by `request` said over it."""
     speaker = LongSpeaker()
     assistant, _, _, r = build(
         fake_vad,
         vad_settings,
         matcher,
-        ["chi ce l'ha fatta", "che giorno è oggi"],
+        ["chi ce l'ha fatta", request],
         speaker=speaker,
-        barge_in=barge(vad_settings, ["che giorno è oggi"]),
+        barge_in=barge(vad_settings, [request]),
     )
     claude_says(r, reply)
     if unsure:  # Whisper doubted the first request (stt_unsure in metrics.jsonl)
@@ -955,6 +961,17 @@ async def test_a_story_cut_by_a_request_goes_on(
 ) -> None:
     rows, speaker = await cut_by_a_request(fake_vad, vad_settings, make_frames, matcher, STORY)
     assert speaker.spoken[-1] == f"Dicevo: {STORY}" and rows[1]["resumed"] is True
+
+
+async def test_a_story_cut_by_chiuditi_does_not_go_on(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """21/12 13:44:31: "A presto.", then "Dicevo: Il Colosseo..." until the user said "stop"."""
+    rows, speaker = await cut_by_a_request(
+        fake_vad, vad_settings, make_frames, matcher, STORY, request="Claudio, chiuditi"
+    )
+    assert rows[1]["command"] == "shutdown" and "resumed" not in rows[1]
+    assert not any(t.startswith("Dicevo") for t in speaker.spoken)
 
 
 async def test_a_long_story_asking_for_more_still_goes_on(
