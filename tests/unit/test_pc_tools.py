@@ -4248,3 +4248,13 @@ async def test_only_a_round_with_tools_gets_the_long_read_timeout(
         assert timeout == anthropic.Timeout(10.0, read=60.0)
     else:
         assert timeout is None
+
+
+async def test_a_closing_thanks_does_not_run_a_level_2_action(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="chrome")]))
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi chrome")
+    assert (await ask(b, "ok, grazie")).startswith('Chiudo la finestra "YouTube - Google Chrome"')
+    assert not [d for d in desk.done if d[0] == "close"] and b.awaiting

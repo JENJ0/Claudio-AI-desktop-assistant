@@ -73,6 +73,9 @@ YES_COURTESY_WORDS = frozenset(
 # Words that may open a yes ("ma sì", "allora sì"); after it they start something else ("sì ma").
 YES_OPENERS = frozenset({"ma", "allora"})
 EXPLICIT_PHRASES = ("si confermo",)
+# How the user closes the listening session (21/12): after "Confermi?" they are no answer, so they
+# are asked again, then cancelled. The whole answer, without the name, must be one of these.
+CLOSING_PHRASES = frozenset({"ok grazie", "okay grazie", "ok grazie mille", "okay grazie mille"})
 _PHRASES_LONGEST_FIRST = sorted((*YES_PHRASES, *YES_COURTESY_PHRASES), key=len, reverse=True)
 _ALLOWED_PHRASES = re.compile(rf"\b(?:{'|'.join(_PHRASES_LONGEST_FIRST)})\b")
 
@@ -113,6 +116,8 @@ def parse_answer(text: str, level: int = LEVEL_CONFIRM) -> Answer:
     if not words:
         return Answer.UNCLEAR
     joined = " ".join(words)
+    if joined in CLOSING_PHRASES:
+        return Answer.UNCLEAR
     if level >= LEVEL_EXPLICIT:
         explicit = EXPLICIT_WORDS.intersection(words) or any(p in joined for p in EXPLICIT_PHRASES)
         return Answer.YES if explicit and _only_yes(words) else Answer.UNCLEAR

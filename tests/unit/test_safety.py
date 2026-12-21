@@ -107,7 +107,6 @@ def test_yes(text: str) -> None:
         "certo",
         "certo, grazie",
         "ok",
-        "ok grazie",
         "sì fallo",
         "ma sì",
         "ma certo",
@@ -481,3 +480,18 @@ def test_the_second_question_is_no_local_command(matcher: CommandMatcher) -> Non
     question asked for a repeat."""
     assert matcher.match(ASK_AGAIN.format(what="Xyz")) is None
     assert matcher.match(ASK_AGAIN_EXPLICIT.format(what="Xyz")) is None
+
+
+CLOSING_WORDS = ["ok, grazie", "Ok. Grazie.", "okay grazie", "ok grazie mille", "ok grazie Claudio"]
+
+
+@pytest.mark.parametrize("text", [*CLOSING_WORDS, "Claudio, ok grazie"])
+@pytest.mark.parametrize("level", [2, 3])
+def test_a_closing_thanks_is_not_a_yes(text: str, level: int) -> None:
+    """the user ends the listening session with these words: they must not run an action."""
+    assert parse_answer(text, level) is Answer.UNCLEAR
+
+
+@pytest.mark.parametrize("text", ["ok", "sì, grazie", "va bene, grazie", "ok, procedi, grazie"])
+def test_a_yes_with_thanks_stays_a_yes(text: str) -> None:
+    assert parse_answer(text) is Answer.YES
