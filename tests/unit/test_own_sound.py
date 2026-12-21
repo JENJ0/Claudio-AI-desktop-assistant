@@ -1851,6 +1851,28 @@ async def test_the_deaf_voice_is_kept_only_on_a_pair_with_a_measured_echo(
     assert ("deaf_kept_ms" in assistant.history[1]) is kept
 
 
+@pytest.mark.parametrize("cancelled", [True, False])
+async def test_the_webcam_keeps_an_early_answer_only_while_its_echo_is_cancelled(
+    fake_vad, vad_settings, matcher, cancelled: bool
+) -> None:
+    """21/12 10:57:34: the user's "sì" fell in the deaf start and the one said again was dropped.
+    With AEC3 at work the webcam's echo is as low as the headset's; without it (off, or the
+    loopback lost) the pair is as before."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), MONITOR, WEBCAM_MIC
+    )
+    assert assistant.barge_in is not None
+    assistant.barge_in.cancelled_pairs = (("C270", "Odyssey G80SD"),)
+    assistant.barge_in.echo_cancelled = lambda: cancelled
+
+    await play(assistant, the_question_then(assistant, speaker, deaf, several(SILENCE, 50), []))
+
+    assert rec.closed == ([7] if cancelled else [])
+    assert ("deaf_kept_ms" in assistant.history[1]) is cancelled
+
+
 async def test_on_the_webcam_nothing_said_over_the_question_is_its_answer(
     fake_vad, vad_settings, matcher
 ) -> None:

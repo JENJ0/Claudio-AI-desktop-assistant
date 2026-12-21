@@ -314,7 +314,7 @@ class ConversationSettings(BaseModel):
     # Only on these [microphone, output] pairs (part of each name, any case: the microphone in
     # use, the output the question came out of) the rule above holds: the question's echo was
     # measured with the headset's microphone, on the monitor and on the headset. On any other
-    # pair (the webcam with the monitor: measured on 23/11) a voice over the question, or in
+    # pair (the webcam with the monitor: [echo] measured_pairs) a voice over the question, or in
     # that deaf start, is left as before the answer over the question (an echo never measured
     # may be louder).
     # The microphone part is short: the app knows only its first 31 characters (microphone_key).
@@ -633,8 +633,18 @@ class EchoSettings(BaseModel):
     raw_microphones: list[str] = ["C270"]
     # Part of the Windows name of the outputs no microphone hears: AEC3 gets silence there.
     no_echo_outputs: list[str] = ["Headset"]
+    # [microphone, output] pairs added to answer_over_echo_pairs only while AEC3 is at work: their
+    # echo is low enough only then.
+    measured_pairs: list[tuple[str, str]] = [("C270", "Odyssey G80SD")]
     # Delay hint for AEC3, in ms: the loopback runs ahead of what the microphone hears.
     reference_delay_ms: int = Field(63, ge=0, le=500)
+
+    @field_validator("measured_pairs")
+    @classmethod
+    def _both_names(cls, value: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        if any(not name.strip() for pair in value for name in pair):
+            raise ValueError("measured_pairs: un nome vuoto varrebbe per ogni microfono o uscita")
+        return value
 
 
 class Settings(BaseSettings):

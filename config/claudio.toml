@@ -221,8 +221,8 @@ answer_over_echo_db = 10.0
 # microphone with the monitor and with the headset (part of each name, any case: the microphone
 # in use, the output the question came out of). On any other pair a voice over the question, or
 # in that deaf start, is left as before: an echo never measured may be louder than
-# the floor. The webcam with the monitor is not measured (measured on 23/11: its echo -28/-32 dBFS
-# against -56 on M). The microphone part is short: the app knows only a microphone's first 31
+# the floor. The webcam with the monitor is in [echo] measured_pairs (its echo without AEC3 is
+# -28/-32 dBFS against -56 on M). The microphone part is short: the app knows only a microphone's first 31
 # characters ("Microfono (2- Wireless Stereo H", microphone_key).
 answer_over_echo_pairs = [
     ["Wireless Stereo", "Odyssey G80SD"],
@@ -370,6 +370,12 @@ raw_microphones = ["C270"]     # part of the Windows name: opened RAW, without W
 # headset there is no echo (21/12: video at -28 dBFS, microphone at -97) and AEC3 cut the user's voice
 # instead: 19.4% of the words wrong without it, 27.6% over a video, 38.6% over a reply (120 phrases).
 no_echo_outputs = ["Headset"]
+# [microphone, output] pairs that join [conversation] answer_over_echo_pairs only while AEC3 is at
+# work: a "sì" or a "no" said right after "Confermi?" is kept, as in the headset. Without the
+# cancellation the webcam hears the question's echo at -28/-32 dBFS and once took it for a "no"
+# (21/11). With it, on the 43 answer windows of the 21/12 tape: the echo about -47, the 4 answers
+# begun while deaf (-24 to -29) all kept, nothing kept in the other 39 (-41 at most).
+measured_pairs = [["C270", "Odyssey G80SD"]]
 # AEC3's delay hint: how late the microphone hears the reference. Measured live on 20/12 on a
 # tape (C270 RAW, monitor): 60.7-62.8 ms over a 46 s reply. AEC3 took out the same 10 dB with
 # any hint from 0 to 100 ms: it finds the delay on its own, this is only a starting point.

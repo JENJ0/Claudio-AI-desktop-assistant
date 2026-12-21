@@ -17,6 +17,12 @@
 - The reference stays in RAM only (2 s). Without it, or on an AEC3 error, the microphone goes
   through as it is, with one line in the log: CLAUDIO never goes deaf. A long silence on the
   loopback never lands in RAM.
+- A "sì" or a "no" said right after the question is kept on the webcam with the monitor too, as in
+  the headset, while the echo is being cancelled (`[echo] measured_pairs`): on 21/12 four answers
+  begun in the first half second were lost, and two repeated yeses were asked again.
+- Words Whisper invents on a very short noise are dropped (`[stt] max_words_per_s`): five words
+  or more said faster than 10 a second. "Ehi Claudio, che ore sono?" came out of 0.1-0.4 s of
+  noise; the fastest of 109 real recordings that long was 8.7 words a second.
 - `claudio --nastro` records, for that start only and one hour at most, the microphone before
   the cancellation and the reference under `samples/nastro/`, for the final echo test; CLAUDIO
   says so aloud, and the start at login never records. `tools/echo_lab/tape_score.py` scores a

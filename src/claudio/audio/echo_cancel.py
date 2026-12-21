@@ -97,6 +97,7 @@ class EchoCanceller:
         # The output is one no microphone hears (a headset): called at every block, never waits.
         self._no_echo = no_echo
         self._resting = False  # state for the log, as _no_reference
+        self._heard_pc = False  # AEC3 did the last block with the PC's audio
         self._apm: Any = None
         self._closed = False
         self._reset_requested = threading.Event()
@@ -107,6 +108,12 @@ class EchoCanceller:
         block_seconds = block_size / sample_rate
         self._times_ms: deque[float] = deque(maxlen=max(1, int(KEEP_STATS_SECONDS / block_seconds)))
         self._times_lock = threading.Lock()
+
+    @property
+    def working(self) -> bool:
+        """The last block went through AEC3 with the PC's audio: what the PC plays is being taken
+        out. False when off, on an AEC3 error, without the loopback or on an output without echo."""
+        return self._heard_pc and not self._engine_failed
 
     def reset(self) -> None:
         """Ask for a new AEC3; it is built on the callback thread, at the next block."""
@@ -168,6 +175,7 @@ class EchoCanceller:
             reference = None  # AEC3 would look for an echo that is not there, and cut the voice
         # No reference is a silent one: AEC3 still removes the RAW microphone's DC offset, and
         # the offline redo of a tape (which sees zeros there) matches the live run.
+        self._heard_pc = reference is not None
         silent = np.zeros(len(block), dtype=np.int16)
         return self._cancel(block, silent if reference is None else _fit(reference, len(block)))
 

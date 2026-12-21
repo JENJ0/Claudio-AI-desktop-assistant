@@ -766,7 +766,9 @@ def build_recovery(
     return CommandRecovery(whisper, matcher, commands, settings.recovery)
 
 
-def build_barge_in(settings: Settings, transcriber: Any) -> BargeIn:
+def build_barge_in(
+    settings: Settings, transcriber: Any, echo_cancelled: Callable[[], bool] = lambda: False
+) -> BargeIn:
     """The listener used while CLAUDIO speaks: a second Silero VAD (its own state) that
     closes a phrase after a short pause, or every barge_in_max_s of continuous speech."""
     from claudio.app import BargeIn
@@ -797,6 +799,8 @@ def build_barge_in(settings: Settings, transcriber: Any) -> BargeIn:
         min_dbfs=c.barge_in_min_dbfs,
         answer_over_echo_db=c.answer_over_echo_db,
         answer_over_echo_pairs=tuple(c.answer_over_echo_pairs),
+        cancelled_pairs=tuple(settings.echo.measured_pairs),
+        echo_cancelled=echo_cancelled,
         duck_volume=c.duck_volume,
         duck_volume_by_pair=tuple(c.duck_volume_by_pair),
         echo_level_by_pair=tuple(c.echo_level_by_pair),
@@ -809,10 +813,6 @@ def build_barge_in(settings: Settings, transcriber: Any) -> BargeIn:
     )
 
 
-def build_assistant(
-    settings: Settings,
-    *,
-    wake: OpenWakeWordDetector,
 def build_voice_meter(settings: Settings, vad: SileroVad) -> VoiceMeter:
     """At the endpointer's "not silence" level: a name clipped by the headset's gate stays
     above [vad] threshold for 64 ms only (30/10: 128 ms or more here, clicks and the gate 0)."""
@@ -822,6 +822,10 @@ def build_voice_meter(settings: Settings, vad: SileroVad) -> VoiceMeter:
     return VoiceMeter(vad, threshold, settings.audio.sample_rate)
 
 
+def build_assistant(
+    settings: Settings,
+    *,
+    wake: OpenWakeWordDetector,
     vad: SileroVad,
     wake_vad: SileroVad,
     transcriber: WhisperTranscriber,
@@ -833,6 +837,7 @@ def build_voice_meter(settings: Settings, vad: SileroVad) -> VoiceMeter:
     audio_sink: UtteranceRecorder | None = None,
     rejected_sink: UtteranceRecorder | None = None,
     clock: Callable[[], float] | None = None,
+    echo_cancelled: Callable[[], bool] = lambda: False,
 ) -> Assistant:
     """The Assistant exactly as production wires it from the settings (run_assistant) and as
     the replay gate does (scripts/replay_gate.py): only what the caller owns is passed in.
@@ -840,13 +845,13 @@ def build_voice_meter(settings: Settings, vad: SileroVad) -> VoiceMeter:
     from claudio.app import Assistant
     from claudio.audio.vad import Endpointer
 
+    voice_meter = build_voice_meter(settings, wake_vad)
+    transcriber.voice_meter = voice_meter
     return Assistant(
         wake=wake,
         endpointer=Endpointer(vad, settings.vad, settings.audio.sample_rate),
         transcriber=transcriber,
         responder=responder,
-    voice_meter = build_voice_meter(settings, wake_vad)
-    transcriber.voice_meter = voice_meter
         speaker=speaker,
         metrics=metrics,
         audio_sink=audio_sink,
@@ -854,7 +859,11 @@ def build_voice_meter(settings: Settings, vad: SileroVad) -> VoiceMeter:
         system=system,
         second_chance=(transcriber.hear_name if settings.wakeword.second_chance else None),
         conversation_s=settings.conversation.window_s,
-        barge_in=build_barge_in(settings, transcriber) if settings.conversation.barge_in else None,
+        barge_in=(
+            build_barge_in(settings, transcriber, echo_cancelled)
+            if settings.conversation.barge_in
+            else None
+        ),
         verify_wake=settings.wakeword.verify,
         closed_list=(
             (lambda audio: transcriber.candidates(audio)) if settings.stt.closed_list else None
@@ -1186,6 +1195,7 @@ async def _run_assistant(
         ),
         audio_sink=recorder,
         rejected_sink=rejected,
+        echo_cancelled=lambda: canceller is not None and canceller.working,
     )
     late["assistant"] = assistant
     if tray is not None:

@@ -252,6 +252,39 @@ def test_build_assistant_passes_the_settings(settings: Settings) -> None:
     assert assistant.clock is clock
 
 
+def test_the_live_cancellation_reaches_the_barge_in_listener(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The webcam's pair holds only while AEC3 is at work: the listener must be able to ask."""
+    import claudio.__main__ as entry
+    import claudio.audio.vad as vad_module
+    from claudio.router.matcher import CommandMatcher, load_commands
+    from claudio.system import SystemControl
+
+    monkeypatch.setattr(vad_module, "SileroVad", lambda *args, **kwargs: FakeVad())
+    listening = settings.conversation.model_copy(update={"barge_in": True})
+    matcher = CommandMatcher(load_commands(settings.resolve(settings.router.commands_file)), 85)
+    working = {"on": False}
+    assistant = entry.build_assistant(
+        settings.model_copy(update={"conversation": listening}),
+        wake=CountingWake(),  # type: ignore[arg-type]
+        vad=FakeVad(),  # type: ignore[arg-type]
+        wake_vad=FakeVad(),  # type: ignore[arg-type]
+        transcriber=FakeStt(),  # type: ignore[arg-type]
+        responder=SimpleNamespace(  # type: ignore[arg-type]
+            fallback=None, fallback_guess=None, matcher=matcher, heard=None
+        ),
+        speaker=SimpleNamespace(),  # type: ignore[arg-type]
+        system=SystemControl(),
+        echo_cancelled=lambda: working["on"],
+    )
+    assistant.level = SimpleNamespace(microphone="Microfono (Logi C270 HD WebCam)")  # type: ignore[assignment]
+    monitor = "Odyssey G80SD (NVIDIA High Definition Audio) (Windows WASAPI)"
+    assert assistant._measured_pair(monitor) is False
+    working["on"] = True
+    assert assistant._measured_pair(monitor) is True
+
+
 def test_build_barge_in_passes_the_barge_in_settings(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

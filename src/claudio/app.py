@@ -152,6 +152,9 @@ class BargeIn:
     # use and the output the question came out of. Their echo was measured; on any other
     # pair such a voice is left as before the answer over the question.
     answer_over_echo_pairs: tuple[tuple[str, str], ...] = ()
+    # More such pairs, measured with the echo cancelled: they count only while it is.
+    cancelled_pairs: tuple[tuple[str, str], ...] = ()
+    echo_cancelled: Callable[[], bool] = lambda: False
     duck_volume: float = 0.3
     # (microphone part, output part, volume): on the first pair in use the reply is lowered to
     # that volume instead of duck_volume (parts as in answer_over_echo_pairs).
@@ -2100,11 +2103,16 @@ class Assistant:
 
     def _measured_pair(self, output: str) -> bool:
         """The microphone in use now and `output` (a name, "": unknown) are a pair
-        whose question echo was measured: part of each name in BargeIn.answer_over_echo_pairs,
-        any case (echo measured on 23/11). A microphone without a name is never
-        measured. The pairs'
+        whose question echo was measured: part of each name, any case, in
+        BargeIn.answer_over_echo_pairs (echo measured on 23/11) or, while the echo is being
+        cancelled, in cancelled_pairs. A microphone without a name is never measured. The pairs'
         microphone part is short: the app knows only its first 31 characters (microphone_key)."""
-        pairs = self.barge_in.answer_over_echo_pairs if self.barge_in is not None else ()
+        barge = self.barge_in
+        if barge is None:
+            return False
+        pairs = barge.answer_over_echo_pairs
+        if barge.echo_cancelled():
+            pairs += barge.cancelled_pairs
         return any(self._pair_in_use(mic, out, output) for mic, out in pairs)
 
     def _pair_in_use(self, microphone_part: str, output_part: str, output: str) -> bool:

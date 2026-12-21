@@ -65,6 +65,14 @@ def test_answers_over_the_echo_refuse_a_pair_without_both_names(pairs: list) -> 
         ConversationSettings(answer_over_echo_pairs=pairs)
 
 
+def test_the_webcam_is_measured_only_under_the_cancellation() -> None:
+    """21/11: on the webcam the question's own echo was taken for a "no". It is a measured pair
+    only while AEC3 takes that echo out: never in the pairs that always hold."""
+    assert load_settings(DEFAULT_CONFIG).echo.measured_pairs == [("C270", "Odyssey G80SD")]
+    with pytest.raises(ValidationError, match="measured_pairs"):
+        EchoSettings(measured_pairs=[("C270", " ")])
+
+
 def test_microphone_names_say_the_headset_and_the_webcam() -> None:
     names = {"C270": "alla webcam", "Wireless Stereo Headset": "alle cuffie"}
     assert AudioSettings().microphone_names == names
@@ -122,7 +130,8 @@ def test_claude_defaults_match_committed_toml(field: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "field", ["cancel", "raw_microphones", "no_echo_outputs", "reference_delay_ms"]
+    "field",
+    ["cancel", "raw_microphones", "no_echo_outputs", "measured_pairs", "reference_delay_ms"],
 )
 def test_echo_defaults_match_committed_toml(field: str) -> None:
     assert getattr(EchoSettings(), field) == getattr(load_settings(DEFAULT_CONFIG).echo, field)

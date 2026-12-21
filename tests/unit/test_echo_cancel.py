@@ -131,6 +131,32 @@ def test_the_block_passes_unchanged_only_on_an_engine_error() -> None:
     assert np.array_equal(canceller.process(mic), mic)
 
 
+def test_working_only_while_aec3_hears_the_pc() -> None:
+    heard: dict[str, np.ndarray | None] = {"pc": None}
+    mic = np.zeros(BLOCK, np.int16)
+    canceller = EchoCanceller(lambda n: heard["pc"], RATE, BLOCK, 40)
+    assert not canceller.working  # no block yet
+    canceller.process(mic)
+    assert not canceller.working  # the loopback is not open
+    heard["pc"] = np.zeros(BLOCK, np.int16)
+    canceller.process(mic)
+    assert canceller.working
+    heard["pc"] = None
+    canceller.process(mic)
+    assert not canceller.working  # lost: the echo is back in the microphone
+
+
+def test_never_working_when_off_or_broken() -> None:
+    def broken() -> Any:
+        raise RuntimeError("no engine")
+
+    silence = np.zeros(BLOCK, np.int16)
+    for kwargs in ({"enabled": False}, {"apm_factory": broken}):
+        canceller = EchoCanceller(lambda n: silence, RATE, BLOCK, 40, **kwargs)
+        canceller.process(silence)
+        assert not canceller.working
+
+
 def test_canceller_logs_the_return_of_the_reference(caplog: pytest.LogCaptureFixture) -> None:
     available = {"on": False}
 
