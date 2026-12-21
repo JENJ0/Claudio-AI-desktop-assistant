@@ -1,6 +1,18 @@
 # Changelog
 
-## [Unreleased] - echo of the PC's audio
+## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
+
+### Added: brain and bar on the screen
+- A brain behind the desktop icons and a bar at the top follow CLAUDIO's states and the words he
+  says (`[presence]`), in a process of their own that never holds the voice: messages wait in a
+  queue, and if the graphics falls it starts again as it was, at most three times in ten minutes.
+- By voice, "barra", "togli la barra", "rimpicciolisci la barra" and "ingrandisci la barra"
+  (exact phrases, no confirmation); the tray menu has them too.
+- No bar over a game or a video in full screen until "barra" asks for it, nothing drawn when
+  nothing of the desktop is in sight, no bar in the pictures of the screen Claude looks at.
+- It is drawn without ever swapping the window's buffers: doing it opened NVIDIA's game overlay
+  over the desktop.
+- A new sound when CLAUDIO hears his name, as long as the old beep and never louder.
 
 ### Added: echo cancellation
 - CLAUDIO takes out of the microphone what the PC plays: WebRTC's AEC3 (`livekit` 1.4.0) on

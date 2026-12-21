@@ -321,6 +321,27 @@ acceso, arancione in pausa, grigio spento ("spegniti"), e segue anche i comandi 
 sinistro apre la chat; il menu del tasto destro lo spegne o riaccende, lo mette in pausa, apre la
 chat e chiude CLAUDIO. Senza `pystray` CLAUDIO funziona come prima, con un avviso nel log.
 
+## Sullo schermo
+
+Un cervello dietro le icone del desktop e una barra sottile in alto mostrano cosa sta facendo
+CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascolta, pensa, parla
+(ogni parola muove il suo punto del cervello), ed è grigio quando CLAUDIO è spento.
+
+- La barra compare quando sente il suo nome e sparisce quando ha finito. I clic la attraversano,
+  tranne sui due tasti piccoli, "−" e "+". A voce: "barra" (o "mostra la barra"), "togli la
+  barra", "rimpicciolisci la barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
+  da cui si richiama quando è nascosta.
+- Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
+  quella finestra soltanto.
+- Le foto dello schermo che guarda Claude non contengono mai la barra. Il cervello ci resta, e
+  Claude sa che è CLAUDIO.
+- È un processo a parte (`python -m claudio.presence`), con priorità sotto il normale: se cade,
+  CLAUDIO continua ad ascoltare e lo riavvia, al massimo tre volte in dieci minuti. Disegna 15
+  immagini al secondo a riposo e 30 quando è attivo, e nessuna quando del desktop non si vede
+  niente. Su uno schermo OLED nulla resta fermo: anche da spento si muove piano.
+- Per il cervello servono Windows 11 24H2 o successivo (usa gli strati del suo desktop) e una
+  scheda video con OpenGL; senza, resta solo la barra.
+
 ## Latenza
 
 Ogni richiesta finisce in `logs/metrics.jsonl` con:

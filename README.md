@@ -461,6 +461,27 @@ A left click opens the chat window; the right-click menu turns CLAUDIO off or on
 opens the chat and closes CLAUDIO. Without `pystray` CLAUDIO runs as before, with a warning in
 the log.
 
+## On the screen
+
+A brain behind the desktop icons and a thin bar at the top show what CLAUDIO is doing
+(`[presence]`; `enabled = false` turns both off): it starts, listens, thinks, speaks (each word
+moves its own place on the brain), and it is grey while CLAUDIO is off.
+
+- The bar comes when he hears his name and goes when he is done. Clicks go through it, except on
+  its two small keys, "−" and "+". By voice: "barra" (also "mostra la barra"), "togli la barra",
+  "rimpicciolisci la barra", "ingrandisci la barra"; also from the tray menu ("Barra"), where it
+  can be called back when hidden.
+- In front of a game or a video in full screen the bar is not there; "barra" calls it back over
+  that window only.
+- The pictures of the screen Claude looks at never hold the bar. The brain stays in them, and
+  Claude knows it is CLAUDIO.
+- It is a process of its own (`python -m claudio.presence`), below normal priority: if it falls
+  CLAUDIO goes on listening and starts it again, at most three times in ten minutes. It draws 15
+  pictures a second at rest and 30 when active, and nothing at all when nothing of the desktop is
+  in sight. On an OLED screen nothing stays still: even off, it moves slowly.
+- Windows 11 24H2 or later for the brain (it uses the layers of its desktop) and a graphics card
+  with OpenGL; without them only the bar shows.
+
 ## Startup time
 
 Whisper, the wake word, the voice and Claude load at the same time (`[startup] parallel`;
