@@ -36,6 +36,9 @@
   the cancellation and the reference under `samples/nastro/`, for the final echo test; CLAUDIO
   says so aloud, and the start at login never records. `tools/echo_lab/tape_score.py` scores a
   tape with and without cancellation.
+- The recording sitting can record two microphones over the same reading
+  (`tools/echo_lab/sitting.py --secondo-microfono`), and reading alone no longer asks to
+  close the browser: it never records the PC's audio.
 - The echo measurement (`tools/echo_lab/`: the sitting, the mixtures, the four base numbers)
   chose AEC3 on the loopback; the fallback `pywebrtc-audio` and the `echo-lab` group are gone.
 

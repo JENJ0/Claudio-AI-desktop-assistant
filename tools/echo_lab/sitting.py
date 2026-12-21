@@ -2,17 +2,20 @@
 
 Run with Claudio closed:
   uv run python tools/echo_lab/sitting.py --musica PATH --video PATH [--solo-eco | --solo-frasi]
+  uv run python tools/echo_lab/sitting.py --solo-frasi --microfono A --secondo-microfono B
   uv run python tools/echo_lab/sitting.py --prova      (5 s with every track open, no sound)
 
 Part one (echo): the PC plays a fixed playlist from its speakers (Claudio's cached replies, the
 beeps, music, the soundtrack of a video) while the microphone is recorded in several ways and
 the output is recorded in loopback. Part two (phrases): the PC is silent and the user reads 60
-phrases. Everything goes in samples/echo/<date>_<time with seconds>/, outside Git:
+phrases, on one microphone or on two at once. Everything goes in
+samples/echo/<date>_<time with seconds>/, outside Git:
 
   default.wav raw.wav communications.wav loopback.wav   the tracks of part one (mono, 16 kHz)
   played.wav       the signal the speakers played, at 16 kHz, each item at its start
   seduta.json      devices, tracks opened, start times, the playlist (no audio), duck, volume
-  frasi/<track>/NN.wav and frasi.json   part two
+  frasi/<track>/NN.wav and frasi.json   part two: default, raw, and second-default and
+                   second-raw with a second microphone
 """
 
 from __future__ import annotations
@@ -70,6 +73,7 @@ PYTHON_NAMES = ("python", "pythonw")
 
 Process = tuple[int, str, Sequence[str]]  # (pid, executable name, command line arguments)
 Phrase = tuple[str, str | None]  # (text, expected answer or None)
+Tracks = dict[str, tuple[str, StreamMode]]  # track name -> (microphone, how it is opened)
 
 
 @dataclass(eq=False)
@@ -333,6 +337,11 @@ def modes_to_open(microphone: Mapping[str, Any], without: Collection[str] = ()) 
         modes.append("communications")
     modes.append("loopback")
     return modes
+
+
+def reading_tracks(microphone: str, modes: Sequence[StreamMode], prefix: str = "") -> Tracks:
+    """What the phrases record of one microphone: never Communications nor the loopback."""
+    return {f"{prefix}{mode}": (microphone, mode) for mode in modes if mode in ("default", "raw")}
 
 
 def read_ducking_preference(registry: Any = None) -> int | None:
@@ -942,6 +951,9 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--musica", type=Path, help="file audio di musica (si usano i primi 120 s)")
     cli.add_argument("--video", type=Path, help="colonna sonora di un video parlato (primi 120 s)")
     cli.add_argument("--microfono", help="nome del microfono (come nella sonda)")
+    cli.add_argument(
+        "--secondo-microfono", help="registra insieme anche questo, solo mentre leggi le frasi"
+    )
     cli.add_argument("--lista", type=Path, help="frasi da leggere al posto delle solite 60 (TSV)")
     cli.add_argument("--seme", type=int, default=1, help="seme dell'ordine delle risposte")
     cli.add_argument(
@@ -968,19 +980,30 @@ def main(argv: list[str] | None = None) -> None:
     do_echo, do_phrases = not args.solo_frasi, not args.solo_eco
     if do_echo and not args.prova and not (args.musica and args.video):
         raise SystemExit("Servono --musica e --video (due file audio), salvo con --solo-frasi.")
+    if args.secondo_microfono and args.solo_eco:
+        raise SystemExit("--secondo-microfono serve solo alla lettura delle frasi.")
     ensure_claudio_closed(running_processes(), own_and_parent_pids())
 
     settings = load_settings()
     phrases = phrases_to_read(args.lista) if do_phrases else []
     probe = latest_probe()
-    names = [m["name"] for m in probe["microphones"]]
+    probed = {m["name"]: m for m in probe["microphones"]}
+    names = list(probed)
     microphone = pick_microphone(args.microfono, settings.audio.input_device, names, input)
-    entry = next(m for m in probe["microphones"] if m["name"] == microphone)
-    modes = modes_to_open(entry, args.senza)
+    modes = modes_to_open(probed[microphone], args.senza)
+    echo_tracks: Tracks = {m: ("" if m == "loopback" else microphone, m) for m in modes}
+    phrase_tracks = reading_tracks(microphone, modes)
+    second: str | None = None
+    if args.secondo_microfono:
+        second = pick_microphone(args.secondo_microfono, "", names, input)
+        if second == microphone:
+            raise SystemExit(f"--secondo-microfono è lo stesso microfono del primo: «{second}».")
+        second_modes = modes_to_open(probed[second], args.senza)
+        phrase_tracks |= reading_tracks(second, second_modes, "second-")
     # Only the echo part and the dry run open Communications; the phrases never do.
     ensure_no_ducking(modes if do_echo or args.prova else [])
     if args.prova:
-        _dry_run_command(microphone, modes)
+        _dry_run_command(echo_tracks | phrase_tracks)
         return
     output = default_output_name()
     barge = settings.conversation
@@ -992,19 +1015,21 @@ def main(argv: list[str] | None = None) -> None:
         items, meta = _prepare_echo(settings, args, duck)
     total_s = total_seconds(items)
     communications_output = communications_output_name()
-    print(f"\nMicrofono: {microphone}\nUscita predefinita: {output or '(non letta)'}")
+    print(f"\nMicrofono: {microphone}\nSecondo microfono: {second or '(nessuno)'}")
+    print(f"Uscita predefinita: {output or '(non letta)'}")
     print(f"Uscita predefinita per le comunicazioni: {communications_output or '(non letta)'}")
-    print(f"Tracce che apro: {', '.join(modes)}\nAbbassamento (duck): {duck}")
     if do_echo:
+        print(f"Tracce dell'eco: {', '.join(echo_tracks)}\nAbbassamento (duck): {duck}")
         print(f"Scaletta: {duration_text(total_s)}")
     if do_phrases:
-        print(f"Frasi: {len(phrases)}")
-    print(
-        "\nPrivacy: la traccia loopback registra TUTTO l'audio del PC. Chiudi Discord e il "
-        "browser e attiva «Non disturbare» (Win+N), così non entrano notifiche, chiamate o "
-        "video nella registrazione."
-    )
-    input("\nIl PC suonerà dalle casse. Invio per partire, Ctrl+C per annullare. ")
+        print(f"Tracce delle frasi: {', '.join(phrase_tracks)}\nFrasi: {len(phrases)}")
+    if do_echo:
+        print(
+            "\nPrivacy: la traccia loopback registra TUTTO l'audio del PC. Chiudi Discord e il "
+            "browser e attiva «Non disturbare» (Win+N), così non entrano notifiche, chiamate o "
+            "video nella registrazione."
+        )
+        input("\nIl PC suonerà dalle casse. Invio per partire, Ctrl+C per annullare. ")
 
     folder = ECHO_FOLDER / sitting_folder_name(datetime.now())
     folder.mkdir(parents=True, exist_ok=True)
@@ -1012,12 +1037,14 @@ def main(argv: list[str] | None = None) -> None:
         {
             "date": datetime.now().isoformat(timespec="seconds"),
             "microphone": microphone,
+            "second_microphone": second,
             "output": output,
             "communications_output": communications_output,
             "modes": modes,
             "duck": duck,
             "output_volume": output_volume(),
             "input_volume": microphone_volume(microphone),
+            "second_input_volume": microphone_volume(second) if second else None,
             "seed": args.seme,
             "probe_date": probe.get("date"),
         }
@@ -1026,9 +1053,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Cartella: {folder}")
 
     if do_echo:
-        captures: dict[str, Capture] = {
-            mode: open_capture("" if mode == "loopback" else microphone, mode) for mode in modes
-        }
+        captures = _open_tracks(echo_tracks)
         track = played_track(items, total_s)
         reason = record_echo(captures, Speakers(track), track, items, folder, meta)
         if reason:
@@ -1037,22 +1062,23 @@ def main(argv: list[str] | None = None) -> None:
         print("\nParte dell'eco finita.")
     if do_phrases:
         input("Ora le frasi, a PC zitto. Invio per cominciare. ")
-        phrase_modes: list[StreamMode] = [m for m in modes if m in ("default", "raw")]
-        captures = {mode: open_capture(microphone, mode) for mode in phrase_modes}
-        reason = record_phrases(dict[str, Capture](captures), phrases, folder, input)
+        reason = record_phrases(_open_tracks(phrase_tracks), phrases, folder, input)
         if reason:
             print(f"\nLettura fermata: {reason}")
 
 
-def _dry_run_command(microphone: str, modes: Sequence[StreamMode]) -> None:
+def _open_tracks(tracks: Tracks) -> dict[str, Capture]:
+    return {name: open_capture(microphone, mode) for name, (microphone, mode) in tracks.items()}
+
+
+def _dry_run_command(tracks: Tracks) -> None:
     """--prova: every chosen track open together for a few seconds, nothing played or saved."""
-    print(f"\nMicrofono: {microphone}\nProva di {DRY_RUN_S:g} s, tracce: {', '.join(modes)}")
+    print(f"\nProva di {DRY_RUN_S:g} s, tracce:")
+    for name, (microphone, _) in tracks.items():
+        print(f"  {name}: {microphone or 'audio del PC'}")
     print("Suono solo silenzio digitale (non si sente) e non salvo audio.")
-    captures: dict[str, Capture] = {
-        mode: open_capture("" if mode == "loopback" else microphone, mode) for mode in modes
-    }
     silence = np.zeros(round(DRY_RUN_S * RATE), dtype=np.float32)  # inaudible
-    reason = dry_run(captures, Speakers(silence))
+    reason = dry_run(_open_tracks(tracks), Speakers(silence))
     print(f"\nProva fallita: {reason}" if reason else "\nProva riuscita: tutte le tracce partono.")
 
 

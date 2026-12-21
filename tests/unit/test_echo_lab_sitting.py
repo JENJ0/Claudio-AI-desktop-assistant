@@ -715,3 +715,137 @@ def test_without_a_list_the_usual_phrases_are_read(tmp_path: Path, monkeypatch) 
     monkeypatch.setattr(sitting, "PHRASES_FILE", tmp_path / "frasi.txt")
     monkeypatch.setattr(sitting, "ANSWERS_FILE", tmp_path / "answers.tsv")
     assert sitting.phrases_to_read(None) == [("Apri Chrome.", None), ("sì", "yes")]
+
+
+# --- a second microphone, recorded together with the first ------------------------------------
+
+WEBCAM = "Microfono (Logi C270 HD WebCam)"
+HEADSET = "Microfono (2- Wireless Stereo Headset)"
+
+
+def probed(name: str) -> dict[str, Any]:
+    stream = {"opened": True, "samples": 100}
+    return {
+        "name": name,
+        "windows_aec": True,
+        "streams": {"default": stream, "raw": stream, "communications": stream},
+    }
+
+
+@pytest.fixture
+def desk(tmp_path: Path, monkeypatch) -> dict[str, Any]:
+    """`main` with two probed microphones, fake captures and a keyboard that presses Enter.
+    Gives what was opened, what was asked and the sittings folder."""
+    opened: list[tuple[str, str]] = []
+    asked: list[str] = []
+
+    def open_fake(microphone: str, mode: str) -> FakeCapture:
+        opened.append((microphone, mode))
+        return FakeCapture()
+
+    def enter(prompt: str = "") -> str:
+        asked.append(prompt)
+        return ""
+
+    probe = {"date": "2026-12-20 12:25", "microphones": [probed(WEBCAM), probed(HEADSET)]}
+    monkeypatch.setattr(sitting, "running_processes", list)
+    monkeypatch.setattr(sitting, "latest_probe", lambda: probe)
+    monkeypatch.setattr(sitting, "open_capture", open_fake)
+    monkeypatch.setattr(sitting, "default_output_name", lambda: "Altoparlanti (Headset)")
+    monkeypatch.setattr(sitting, "communications_output_name", lambda: None)
+    monkeypatch.setattr(sitting, "output_volume", lambda: 0.5)
+    monkeypatch.setattr(sitting, "microphone_volume", {WEBCAM: 0.94, HEADSET: 1.0}.get)
+    monkeypatch.setattr(sitting, "ECHO_FOLDER", tmp_path / "echo")
+    monkeypatch.setattr(sitting, "POST_ROLL_S", 0.05)
+    monkeypatch.setattr("builtins.input", enter)
+    phrases = tmp_path / "lista.tsv"
+    phrases.write_text("Apri la posta, Claudio.\n", encoding="utf-8")
+    return {"opened": opened, "asked": asked, "folder": tmp_path / "echo", "list": str(phrases)}
+
+
+def test_two_microphones_record_the_same_reading(desk: dict[str, Any]) -> None:
+    phrases = ["--solo-frasi", "--lista", desk["list"]]
+    sitting.main([*phrases, "--microfono", HEADSET, "--secondo-microfono", WEBCAM])
+
+    assert desk["opened"] == [
+        (HEADSET, "default"),
+        (HEADSET, "raw"),
+        (WEBCAM, "default"),
+        (WEBCAM, "raw"),
+    ]
+    (folder,) = desk["folder"].iterdir()
+    for track in ("default", "raw", "second-default", "second-raw"):
+        assert wav_info(folder / "frasi" / track / "01.wav")[2] > 0
+    record = json.loads((folder / "seduta.json").read_text(encoding="utf-8"))
+    assert (record["microphone"], record["input_volume"]) == (HEADSET, 1.0)
+    assert (record["second_microphone"], record["second_input_volume"]) == (WEBCAM, 0.94)
+
+
+def test_one_microphone_records_as_before(desk: dict[str, Any]) -> None:
+    sitting.main(["--solo-frasi", "--lista", desk["list"], "--microfono", WEBCAM])
+
+    assert desk["opened"] == [(WEBCAM, "default"), (WEBCAM, "raw")]
+    (folder,) = desk["folder"].iterdir()
+    record = json.loads((folder / "seduta.json").read_text(encoding="utf-8"))
+    assert record["second_microphone"] is None
+
+
+def test_the_second_microphone_must_be_another_one(desk: dict[str, Any]) -> None:
+    phrases = ["--solo-frasi", "--lista", desk["list"]]
+    with pytest.raises(SystemExit, match="stesso microfono"):
+        sitting.main([*phrases, "--microfono", WEBCAM, "--secondo-microfono", WEBCAM])
+    assert desk["opened"] == []
+
+
+def test_the_echo_part_alone_refuses_a_second_microphone(desk: dict[str, Any]) -> None:
+    echo = ["--solo-eco", "--musica", "a.wav", "--video", "b.wav"]
+    with pytest.raises(SystemExit, match="solo alla lettura"):
+        sitting.main([*echo, "--microfono", HEADSET, "--secondo-microfono", WEBCAM])
+    assert desk["opened"] == []
+
+
+def test_the_dry_run_opens_the_second_microphone_too(desk: dict[str, Any], monkeypatch) -> None:
+    tried: list[str] = []
+    monkeypatch.setattr(sitting, "ensure_no_ducking", lambda modes: None)
+    monkeypatch.setattr(sitting, "Speakers", lambda track: None)
+    monkeypatch.setattr(sitting, "dry_run", lambda captures, speakers: tried.extend(captures))
+
+    phrases = ["--prova", "--lista", desk["list"]]
+    sitting.main([*phrases, "--microfono", HEADSET, "--secondo-microfono", WEBCAM])
+
+    assert tried == [
+        "default",
+        "raw",
+        "communications",
+        "loopback",
+        "second-default",
+        "second-raw",
+    ]
+    assert not desk["folder"].exists()
+
+
+def test_reading_alone_does_not_speak_of_speakers_or_loopback(
+    desk: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The phrases open no loopback and play nothing: the last line of the headset list wants a
+    video on, so the warning to close the browser would be wrong."""
+    sitting.main(["--solo-frasi", "--lista", desk["list"], "--microfono", WEBCAM])
+
+    shown = capsys.readouterr().out + " ".join(desk["asked"])
+    assert "loopback" not in shown
+    assert "casse" not in shown
+
+
+def test_the_name_list_has_ten_in_the_middle_ten_at_the_end_and_a_silence() -> None:
+    phrases = sitting.phrases_to_read(PROJECT_ROOT / "tools" / "echo_lab" / "nome_in_mezzo.tsv")
+    texts = [text for text, _ in phrases]
+    middle, end, last = texts[:10], texts[10:20], texts[20:]
+
+    assert len(last) == 1 and "zitto" in last[0]
+    assert len(set(texts)) == 21
+    assert all(text.count("Claudio") == 1 for text in middle + end)
+    assert all(text.rstrip(".?!").endswith("Claudio") for text in end)
+    # at least two words before the name and two after: the wake word hears it inside the speech
+    for text in middle:
+        before, after = text.split("Claudio")
+        assert len(before.split()) >= 2 and len(after.strip(" ,.?!").split()) >= 2
