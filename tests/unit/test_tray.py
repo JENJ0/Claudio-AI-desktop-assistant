@@ -172,6 +172,43 @@ async def test_chat_and_close_from_the_menu(shown: Any) -> None:
     assert icon.title.endswith("si chiude...")
 
 
+class FakePresence:
+    size = "normal"
+    on_size: Callable[[str], None] | None = None
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    def send(self, **message: Any) -> None:
+        self.sent.append(message)
+
+
+async def test_size_of_the_bar_from_the_menu() -> None:
+    presence = FakePresence()
+    loop = asyncio.get_running_loop()
+    icon_tray = Tray(SystemControl(), loop, None, backend=FakePystray, presence=presence)
+    assert icon_tray.start()
+    icon = icon_tray._icon
+    assert [i.text for i in icon.menu.items] == ["Spegni", "Barra", "- - - -", "Chiudi CLAUDIO"]
+    sizes = {i.text: i for i in item(icon, "Barra").action.items}  # type: ignore[union-attr]
+    assert {name: i.checked for name, i in sizes.items()} == {
+        "Normale": True,
+        "Piccola": False,
+        "Nascosta": False,
+    }
+    await click(sizes["Nascosta"])
+    assert presence.sent == [{"do": "size", "size": "hidden"}]
+
+    updates = icon.menu_updates
+    presence.size = "hidden"  # the graphics says so, on its own thread
+    assert presence.on_size is not None
+    await asyncio.to_thread(presence.on_size, "hidden")
+    await asyncio.sleep(0)
+    assert icon.menu_updates == updates + 1  # Windows builds the ticks in advance
+    assert sizes["Nascosta"].checked
+    icon_tray.stop()
+
+
 async def test_a_voice_command_changes_the_icon(shown: Any) -> None:
     """ "Claudio, spegniti" goes through system.apply on the loop, as the router does."""
     _, system, _, icon = shown

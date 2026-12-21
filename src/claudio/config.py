@@ -308,6 +308,19 @@ class StartupSettings(BaseModel):
     tray: bool = True
 
 
+class PresenceSettings(BaseModel):
+    """The brain on the desktop and the bar at the top (presence/), in a process of their own."""
+
+    enabled: bool = True
+    size: Literal["normal", "small", "hidden"] = "normal"  # of the bar, at startup
+    color: Literal["ghiaccio", "plasma", "neon", "smeraldo", "oro", "argento", "rubino"] = (
+        "ghiaccio"
+    )
+    # Pictures a second: waiting for his name, and while he listens, thinks or speaks.
+    fps_rest: int = Field(default=15, ge=1, le=60)
+    fps_active: int = Field(default=30, ge=1, le=60)
+
+
 class ConversationSettings(BaseModel):
     # After a reply CLAUDIO keeps listening this long without the wake word (0 = off).
     window_s: float = Field(default=6.0, ge=0, le=30)
@@ -514,14 +527,17 @@ class ClaudeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a removed or misspelled key stops the start
 
     enabled: bool = True  # false: Claudio stays local-only ("Questo non lo so ancora fare")
-    model: str = "claude-sonnet-5-5"  # must be in the prices file
+    model: str = "claude-sonnet-5-6"  # must be in the prices file
     max_tokens: int = Field(default=300, ge=16, le=4096)  # a spoken reply: a few sentences
     effort: Literal["low", "medium", "high"] = "low"  # low: fastest first word
-    # False: Sonnet 5.5 gets "between_tools" (no extended thinking; "disabled" is a 400 there),
-    # any other model "disabled". True: adaptive thinking, capped by thinking_max_tokens.
+    # True: adaptive thinking, capped by thinking_max_tokens. False: off, only for the models in
+    # thinking_off; any other always thinks (Sonnet 5.6 answers 400 to every off switch).
     thinking: bool = True
-    # Models that take {"type": "between_tools"} (only at effort high or below: `effort` is capped).
-    between_tools_models: list[str] = Field(default_factory=lambda: ["claude-sonnet-5-5"])
+    # The `thinking` type that turns it off (only at effort high or below: `effort` is capped).
+    thinking_off: dict[str, Literal["between_tools", "disabled"]] = {
+        "claude-sonnet-5-5": "between_tools",
+        "claude-haiku-5-5": "disabled",
+    }
     thinking_max_tokens: int = Field(default=850, ge=64, le=8192)  # max_tokens with thinking on
     timeout_s: float = Field(default=10.0, gt=0, le=120)
     history_turns: int = Field(default=6, ge=0, le=50)  # question/answer pairs sent back as context
@@ -540,6 +556,11 @@ class ClaudeSettings(BaseModel):
     # cached. Missing: copied from config/CLAUDIO.md. Longer than the limit: cut (it costs).
     personality_file: Path = Path("data/CLAUDIO.md")
     personality_max_chars: int = Field(default=3000, ge=0, le=20000)  # 0 = no personality
+
+    @property
+    def thinks(self) -> bool:
+        """The model thinks: asked to, or not able to stop."""
+        return self.thinking or self.model not in self.thinking_off
 
 
 class PcSettings(BaseModel):
@@ -727,6 +748,7 @@ class Settings(BaseSettings):
     router: RouterSettings = RouterSettings()
     conversation: ConversationSettings = ConversationSettings()
     startup: StartupSettings = StartupSettings()
+    presence: PresenceSettings = PresenceSettings()
     noise: NoiseSettings = NoiseSettings()
     cost: CostSettings = CostSettings()
     claude: ClaudeSettings = ClaudeSettings()

@@ -12,10 +12,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from claudio.chat.launcher import ChatLauncher
 from claudio.cost.tracker import CostTracker
+from claudio.presence.link import Presence
 from claudio.router.matcher import Match
 from claudio.system import SystemControl
 
@@ -208,6 +209,14 @@ def say_spend(spent: float, budget: float, calls: int) -> str:
 
 
 Handler = Callable[[Match], "str | None"]
+# What the graphics is told, and the size at which there is nothing left to do. "show" always
+# has something to do: over a game the bar is away whatever its size.
+BAR_CHANGES: dict[str, tuple[dict[str, Any], str | None]] = {
+    "show": ({"size": "normal"}, None),
+    "hide": ({"size": "hidden"}, "hidden"),
+    "smaller": ({"step": -1}, "hidden"),
+    "bigger": ({"step": 1}, "normal"),
+}
 
 
 class ActionRunner:
@@ -218,12 +227,14 @@ class ActionRunner:
         tracker: CostTracker | None = None,
         chat: ChatLauncher | None = None,
         memory: MemoryVoice | None = None,
+        presence: Presence | None = None,
     ) -> None:
         self.ctx = ctx or ActionContext()
         self.system = system or SystemControl()
         self.tracker = tracker  # the spending counter ("quanto ho speso oggi")
         self.chat = chat  # the chat window ("apri la chat")
         self.memory = memory  # long-term memory ("cosa ricordi?", "dimentica tutto")
+        self.presence = presence  # brain and bar on the screen ("togli la barra")
         self._handlers: dict[str, Handler] = {
             "open_app": self._open_app,
             "open_folder": self._open_folder,
@@ -233,6 +244,7 @@ class ActionRunner:
             "system": self._system,
             "tell_spend": self._tell_spend,
             "chat": self._chat,
+            "bar": self._bar,
             "memory": self._memory,
         }
 
@@ -314,6 +326,17 @@ class ActionRunner:
             raise ValueError(f"Comando chat sconosciuto '{what}'")
         changed = self.chat.open() if what == "open" else self.chat.close()
         return None if changed else str(match.command.params.get("already") or "")
+
+    def _bar(self, match: Match) -> str | None:
+        """params["do"]: show, hide, smaller or bigger; params["already"] at the last size."""
+        params = match.command.params
+        if self.presence is None or self.presence.given_up:
+            return str(params.get("unavailable") or "")
+        change, last = BAR_CHANGES[params["do"]]
+        if self.presence.size == last:
+            return str(params.get("already") or "")
+        self.presence.send(do="size", **change)
+        return None
 
     def _memory(self, match: Match) -> str:
         """params["do"]: list, forget_last or wipe (level 3: "confermo" was heard)."""

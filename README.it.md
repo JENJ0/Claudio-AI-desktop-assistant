@@ -3,8 +3,8 @@
 [English](README.md) | **Italiano**
 
 Assistente vocale per Windows: wake word, trascrizione, comandi e voce girano **sul PC**, gratis.
-A quello che nessun comando locale capisce risponde Claude (API Anthropic: Sonnet 5.5 come modello
-principale, in prova; Haiku 5.5 per indovinare i comandi capiti male), con un budget giornaliero.
+A quello che nessun comando locale capisce risponde Claude (API Anthropic: Sonnet 5.6 come modello
+principale; Haiku 5.5 per indovinare i comandi capiti male), con un budget giornaliero.
 Capisce e parla italiano.
 
 ```
@@ -131,17 +131,14 @@ conversazione (senza wake word) una frase va a Claude solo se sembra rivolta a l
 lo stream; "ripeti" la ripete. Impostazioni: `[claude]` in `config/claudio.toml`
 (`enabled = false` per solo comandi locali).
 
-Il modello principale è **Sonnet 5.5** (thinking adattivo, effort basso), in prova: se nell'uso
-reale costa troppo, si torna a Haiku 5.5 come modello principale, come in tutte le versioni
-pubblicate finora. A cache fredda una risposta di Sonnet è costata 0,017 USD nell'unica chiamata
+Il modello principale è **Sonnet 5.6** (thinking adattivo, effort basso): ha preso il posto di
+Sonnet 5.5 il 21/12/2026, agli stessi prezzi; Haiku 5.5 indovina solo i comandi capiti male
+(`[guess]`). Sonnet 5.6 ragiona sempre: `thinking = false` vale solo per i modelli in
+`thinking_off`. A cache fredda una risposta di Sonnet 5.5 è costata 0,017 USD nell'unica chiamata
 misurata finora, quasi tutta per scrivere in cache il prompt di circa 6.500 token (2,50 USD per
 milione di token). Entro 5 minuti dalla chiamata precedente il prompt si legge invece dalla cache,
 a 0,10 USD per milione (il 5 % del prezzo d'ingresso): circa 0,002 USD a risposta, da calcolo.
 "pensaci bene" non richiede un secondo modello: Sonnet lo legge come parte della richiesta.
-
-Con Haiku come modello principale (`model = "claude-haiku-5-5"`, `thinking = false`), Sonnet è un
-secondo modello, mai usato senza il tuo sì: Haiku lo propone e Claudio chiede "Lo uso?", oppure
-cominci la richiesta con "pensaci bene".
 
 **Comandi capiti male.** Una frase breve che nessun comando capisce (fino a 6 parole, anche una
 domanda: "Scaniti.", "Chi ce l'ha fatta?" detto per "chiudi la chat") riceve prima la seconda
@@ -320,6 +317,27 @@ serve `pystray`, installato da `uv sync`). Il colore è lo stato: blu mentre car
 acceso, arancione in pausa, grigio spento ("spegniti"), e segue anche i comandi a voce. Il clic
 sinistro apre la chat; il menu del tasto destro lo spegne o riaccende, lo mette in pausa, apre la
 chat e chiude CLAUDIO. Senza `pystray` CLAUDIO funziona come prima, con un avviso nel log.
+
+## Sullo schermo
+
+Un cervello dietro le icone del desktop e una barra sottile in alto mostrano cosa sta facendo
+CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascolta, pensa, parla
+(ogni parola muove il suo punto del cervello), ed è grigio quando CLAUDIO è spento.
+
+- La barra compare quando sente il suo nome e sparisce quando ha finito. I clic la attraversano,
+  tranne sui due tasti piccoli, "−" e "+". A voce: "barra" (o "mostra la barra"), "togli la
+  barra", "rimpicciolisci la barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
+  da cui si richiama quando è nascosta.
+- Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
+  quella finestra soltanto.
+- La barra esce dalle foto dello schermo che guarda Claude (se la grafica non risponde entro
+  0,3 s la foto si fa lo stesso). Il cervello ci resta, e Claude sa che è CLAUDIO.
+- È un processo a parte (`python -m claudio.presence`), con priorità sotto il normale: se cade,
+  CLAUDIO continua ad ascoltare e lo riavvia, al massimo tre volte in dieci minuti. Disegna 15
+  immagini al secondo a riposo e 30 quando è attivo, e nessuna quando del desktop non si vede
+  niente. Su uno schermo OLED nulla resta fermo: anche da spento si muove piano.
+- Per il cervello servono Windows 11 24H2 o successivo (usa gli strati del suo desktop) e una
+  scheda video con OpenGL; senza, resta solo la barra.
 
 ## Latenza
 

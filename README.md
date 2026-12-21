@@ -3,8 +3,8 @@
 **English** | [Italiano](README.it.md)
 
 A voice assistant for Windows: wake word, transcription, commands and voice run **on the PC**
-for free. What no local command understands is answered by Claude (Anthropic API: Sonnet 5.5 as
-the main model, on trial; Haiku 5.5 to guess misheard commands), with a daily budget. It
+for free. What no local command understands is answered by Claude (Anthropic API: Sonnet 5.6 as
+the main model; Haiku 5.5 to guess misheard commands), with a daily budget. It
 understands and speaks Italian.
 
 ```
@@ -158,8 +158,9 @@ conversation window (no wake word) a phrase goes to Claude only when it sounds a
 reply and closes the API stream; "ripeti" repeats it. Settings: `[claude]` in
 `config/claudio.toml` (`enabled = false` for local only).
 
-The main model is **Sonnet 5.5** (adaptive thinking, low effort), confirmed on 19/12/2026 on
-the spending data; Haiku 5.5 only guesses misheard commands (`[guess]`). A Sonnet
+The main model is **Sonnet 5.6** (adaptive thinking, low effort): it took the place of Sonnet 5.5
+on 21/12/2026, at the same prices; Haiku 5.5 only guesses misheard commands (`[guess]`). Sonnet 5.6
+always thinks: `thinking = false` works only for the models in `thinking_off`. A Sonnet 5.5
 reply with a cold cache cost 0.017 USD in the one call measured so far, almost all of it for
 writing the ~6,500-token prompt to the cache (2.50 USD per million tokens). Within 5 minutes of
 the previous call the prompt is read from the cache instead, at 0.10 USD per million (5 % of the
@@ -460,6 +461,27 @@ when on, gray when off ("spegniti"), and it follows the voice commands too.
 A left click opens the chat window; the right-click menu turns CLAUDIO off or on,
 opens the chat and closes CLAUDIO. Without `pystray` CLAUDIO runs as before, with a warning in
 the log.
+
+## On the screen
+
+A brain behind the desktop icons and a thin bar at the top show what CLAUDIO is doing
+(`[presence]`; `enabled = false` turns both off): it starts, listens, thinks, speaks (each word
+moves its own place on the brain), and it is grey while CLAUDIO is off.
+
+- The bar comes when he hears his name and goes when he is done. Clicks go through it, except on
+  its two small keys, "−" and "+". By voice: "barra" (also "mostra la barra"), "togli la barra",
+  "rimpicciolisci la barra", "ingrandisci la barra"; also from the tray menu ("Barra"), where it
+  can be called back when hidden.
+- In front of a game or a video in full screen the bar is not there; "barra" calls it back over
+  that window only.
+- The bar steps out of the pictures of the screen Claude looks at (unless the graphics does not
+  answer within 0.3 s). The brain stays in them, and Claude knows it is CLAUDIO.
+- It is a process of its own (`python -m claudio.presence`), below normal priority: if it falls
+  CLAUDIO goes on listening and starts it again, at most three times in ten minutes. It draws 15
+  pictures a second at rest and 30 when active, and nothing at all when nothing of the desktop is
+  in sight. On an OLED screen nothing stays still: even off, it moves slowly.
+- Windows 11 24H2 or later for the brain (it uses the layers of its desktop) and a graphics card
+  with OpenGL; without them only the bar shows.
 
 ## Startup time
 

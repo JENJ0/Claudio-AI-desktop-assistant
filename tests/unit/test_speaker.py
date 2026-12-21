@@ -432,3 +432,47 @@ def test_warm_up_says_hello_with_the_last_voice_of_the_chain() -> None:
     del last.fallback  # the end of the chain has none
     StreamingSpeaker(first, FakePlayer()).warm_up()
     assert (first.said, middle.said, last.said) == ([], [], ["Ciao."])
+
+
+# ---------- what the on-screen brain follows ----------
+
+
+async def test_each_sentence_is_announced_with_the_delay_of_the_loudspeaker() -> None:
+    class SlowPlayer(FakePlayer):
+        def starts_in_s(self) -> float:
+            return 0.2 + len(self.played)  # the sentences before it are still in the queue
+
+    speaker = StreamingSpeaker(StreamingSynth(), SlowPlayer())
+    heard: list[tuple[str, float]] = []
+    speaker.on_sentence = lambda text, in_s: heard.append((text, round(in_s, 1)))
+    await speaker.speak(stream("Prima frase. Seconda frase."))
+    assert heard == [("Prima frase.", 0.2), ("Seconda frase.", 3.2)]  # once, not once a piece
+
+
+async def test_no_sentence_is_announced_after_basta() -> None:
+    player = FakePlayer()
+    speaker = StreamingSpeaker(FakeSynth(), player)
+    heard: list[str] = []
+    speaker.on_sentence = lambda text, _in_s: heard.append(text)
+    original = player.write
+
+    def write(audio, sample_rate=None, cancel=None):
+        original(audio, sample_rate, cancel)
+        speaker.interrupt()
+
+    player.write = write
+    await speaker.speak(stream("Uno. Due. Tre."))
+    assert heard == ["Uno."]
+
+
+async def test_whoever_watches_the_sentences_never_stops_the_voice(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def broken(_text: str, _in_s: float) -> None:
+        raise RuntimeError("the graphics is gone")
+
+    speaker = StreamingSpeaker(FakeSynth(), FakePlayer())
+    speaker.on_sentence = broken
+    await speaker.speak(stream("Uno. Due."))
+    assert speaker.played == ["Uno.", "Due."]
+    assert "the graphics is gone" in caplog.text

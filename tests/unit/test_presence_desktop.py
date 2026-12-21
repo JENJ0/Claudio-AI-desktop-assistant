@@ -1,0 +1,262 @@
+"""The brain's place on the screen, on a pretend `user32`: no window is touched."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+
+from claudio.presence.desktop import Desktop, cut
+from claudio.presence.win32 import (
+    WS_CAPTION,
+    WS_CHILD,
+    WS_EX_LAYERED,
+    WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TRANSPARENT,
+    WS_POPUP,
+)
+
+GWL_STYLE, GWL_EXSTYLE = -16, -20
+PROGMAN, ICONS, WALLPAPER, BRAIN, OTHER = 1, 2, 3, 10, 20
+TASKBAR_H = 72
+
+
+@dataclass
+class Win:
+    cls: str
+    rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+    style: int = WS_CAPTION
+    ex: int = 0
+    parent: int = 0
+    cloaked: bool = False
+    visible: bool = True
+    iconic: bool = False
+    place: tuple[int, ...] = field(default=())
+
+
+def _raised() -> Win:
+    return Win("Progman", (0, 0, 3840, 2160), WS_POPUP, WS_EX_NOREDIRECTIONBITMAP)
+
+
+class FakeWindows:
+    """`user32` and `dwmapi` in one, with the traps found on the real ones on 21/12."""
+
+    def __init__(self) -> None:
+        self.screen = (3840, 2160)
+        self.origin = (0, 0)  # where the primary screen starts inside Progman
+        self.front = PROGMAN
+        self.wins: dict[int, Win] = {
+            PROGMAN: _raised(),
+            ICONS: Win("SHELLDLL_DefView", parent=PROGMAN),
+            WALLPAPER: Win("WorkerW", parent=PROGMAN),
+            BRAIN: Win("ClaudioPresence", style=WS_POPUP),
+        }
+        self.unseen: set[int] = set()  # layered before SetParent: never shown, and no error
+
+    def GetSystemMetrics(self, what: int) -> int:
+        return self.screen[what]
+
+    def FindWindowW(self, cls: str, _title: None) -> int:
+        return next((h for h, w in self.wins.items() if w.cls == cls), 0)
+
+    def FindWindowExW(self, parent: int, _after: None, cls: str, _title: None) -> int:
+        found = (h for h, w in self.wins.items() if w.cls == cls and w.parent == parent)
+        return next(found, 0)
+
+    def SendMessageTimeoutW(self, *_: Any) -> int:
+        return 1
+
+    def GetWindowLongPtrW(self, hwnd: int, what: int) -> int:
+        return self.wins[hwnd].style if what == GWL_STYLE else self.wins[hwnd].ex
+
+    def SetWindowLongPtrW(self, hwnd: int, what: int, value: int) -> int:
+        if what == GWL_STYLE:
+            self.wins[hwnd].style = value
+        else:
+            assert what == GWL_EXSTYLE
+            self.wins[hwnd].ex = value
+        return 1
+
+    def SetParent(self, hwnd: int, parent: int) -> int:
+        self.wins[hwnd].parent = parent
+        if self.wins[hwnd].ex & WS_EX_LAYERED:
+            self.unseen.add(hwnd)
+        return 1
+
+    def SetLayeredWindowAttributes(self, hwnd: int, _key: int, alpha: int, _flags: int) -> int:
+        assert self.wins[hwnd].ex & WS_EX_LAYERED
+        assert alpha == 255
+        return 1
+
+    def ScreenToClient(self, _hwnd: int, point: Any) -> int:
+        point._obj.x, point._obj.y = self.origin
+        return 1
+
+    def SetWindowPos(self, hwnd: int, after: int, *place: int) -> int:
+        self.wins[hwnd].place = (after, *place[:4])
+        return 1
+
+    def GetForegroundWindow(self) -> int:
+        return self.front
+
+    def GetClassNameW(self, hwnd: int, buffer: Any, _size: int) -> int:
+        buffer.value = self.wins[hwnd].cls
+        return len(buffer.value)
+
+    def GetWindowRect(self, hwnd: int, rect: Any) -> int:
+        r = rect._obj
+        r.left, r.top, r.right, r.bottom = self.wins[hwnd].rect
+        return 1
+
+    def IsWindowVisible(self, hwnd: int) -> bool:
+        return self.wins[hwnd].visible
+
+    def IsIconic(self, hwnd: int) -> bool:
+        return self.wins[hwnd].iconic
+
+    def SystemParametersInfoW(self, _what: int, _n: int, rect: Any, _save: int) -> int:
+        r = rect._obj
+        r.left, r.top, r.right, r.bottom = 0, 0, self.screen[0], self.screen[1] - TASKBAR_H
+        return 1
+
+    def EnumWindows(self, visit: Any, _param: int) -> int:
+        for hwnd, win in list(self.wins.items()):
+            if not win.parent and not visit(hwnd, 0):
+                return 0
+        return 1
+
+    def DwmGetWindowAttribute(self, hwnd: int, what: int, out: Any, _size: int) -> int:
+        if what == 14:
+            out._obj.value = int(self.wins[hwnd].cloaked)
+            return 0
+        return -1  # no frame of its own: the plain rectangle is used
+
+
+@pytest.fixture
+def win() -> FakeWindows:
+    return FakeWindows()
+
+
+@pytest.fixture
+def desktop(win: FakeWindows) -> Desktop:
+    return Desktop(win, win)
+
+
+def add(win: FakeWindows, rect: tuple[int, int, int, int], **more: Any) -> None:
+    win.wins[OTHER] = Win("Notepad", rect, **more)
+
+
+# ---------- the place behind the icons ----------
+
+
+def test_layered_only_after_set_parent(desktop: Desktop, win: FakeWindows) -> None:
+    win.wins[BRAIN].ex = WS_EX_LAYERED  # even if it was born layered
+
+    assert desktop.attach(BRAIN)
+
+    assert BRAIN not in win.unseen
+    assert win.wins[BRAIN].ex & WS_EX_LAYERED
+    assert win.wins[BRAIN].ex & WS_EX_TRANSPARENT  # clicks reach the icons
+    assert win.wins[BRAIN].parent == PROGMAN
+    assert win.wins[BRAIN].style & WS_CHILD
+    assert not win.wins[BRAIN].style & WS_POPUP
+
+
+def test_window_one_pixel_taller(desktop: Desktop, win: FakeWindows) -> None:
+    assert desktop.size() == (3840, 2161)
+    desktop.attach(BRAIN)
+    assert win.wins[BRAIN].place == (ICONS, 0, 0, 3840, 2161)  # right under the icons
+
+
+def test_primary_screen_that_does_not_start_at_zero(desktop: Desktop, win: FakeWindows) -> None:
+    win.origin = (1920, 0)  # a second screen on the left
+    desktop.attach(BRAIN)
+    assert win.wins[BRAIN].place == (ICONS, 1920, 0, 3840, 2161)
+
+
+def test_attach_false_without_progman(desktop: Desktop, win: FakeWindows) -> None:
+    del win.wins[PROGMAN]  # Explorer is restarting
+    assert not desktop.attach(BRAIN)
+
+    win.wins[PROGMAN] = _raised()
+    assert desktop.attach(BRAIN)  # and it works again when Explorer is back
+
+
+def test_attach_false_while_icons_and_wallpaper_are_not_split(
+    desktop: Desktop, win: FakeWindows
+) -> None:
+    del win.wins[WALLPAPER]
+    assert not desktop.attach(BRAIN)
+
+
+def test_size_change_is_reported(desktop: Desktop, win: FakeWindows) -> None:
+    desktop.size()
+    win.screen = (2560, 1440)
+    assert desktop.size() == (2560, 1441)
+
+
+# ---------- what covers it ----------
+
+
+def test_empty_desktop_is_in_sight(desktop: Desktop) -> None:
+    assert desktop.look() == (True, 0)
+
+
+def test_maximised_window_covers(desktop: Desktop, win: FakeWindows) -> None:
+    add(win, (-8, -8, 3848, 2096))
+    win.front = OTHER
+    assert desktop.look() == (False, 0)  # covered, but it has a title bar: not full screen
+
+
+def test_two_halves_cover(desktop: Desktop, win: FakeWindows) -> None:
+    add(win, (0, 0, 1920, 2088))
+    assert desktop.look().visible
+    win.wins[OTHER + 1] = Win("Notepad", (1920, 0, 3840, 2088))
+    assert not desktop.look().visible
+
+
+@pytest.mark.parametrize(
+    "not_there", [{"visible": False}, {"iconic": True}, {"cloaked": True}], ids=str
+)
+def test_window_not_on_screen_does_not_cover(
+    desktop: Desktop, win: FakeWindows, not_there: dict[str, bool]
+) -> None:
+    add(win, (0, 0, 3840, 2160), **not_there)
+    assert desktop.look().visible
+
+
+def test_see_through_window_does_not_cover(desktop: Desktop, win: FakeWindows) -> None:
+    add(win, (0, 0, 3840, 2160), ex=WS_EX_LAYERED | WS_EX_TRANSPARENT)
+    assert desktop.look().visible
+
+
+def test_own_windows_do_not_cover(desktop: Desktop, win: FakeWindows) -> None:
+    add(win, (0, 0, 3840, 2160))
+    assert desktop.look(own={OTHER}).visible
+
+
+def test_borderless_front_window_is_fullscreen(desktop: Desktop, win: FakeWindows) -> None:
+    add(win, (0, 0, 3840, 2160), style=WS_POPUP)
+    win.front = OTHER
+    assert desktop.look() == (False, OTHER)  # which window, not only "yes"
+
+
+def test_borderless_window_behind_is_not_fullscreen(desktop: Desktop, win: FakeWindows) -> None:
+    add(win, (0, 0, 3840, 2160), style=WS_POPUP)
+    win.wins[OTHER + 1] = Win("Notepad", (100, 100, 900, 900))
+    win.front = OTHER + 1
+    assert desktop.look() == (False, 0)
+
+
+def test_desktop_in_front_is_not_fullscreen(desktop: Desktop, win: FakeWindows) -> None:
+    win.wins[PROGMAN].style = WS_POPUP
+    win.front = PROGMAN
+    assert desktop.look() == (True, 0)
+
+
+def test_cut_leaves_the_four_sides_around_a_hole() -> None:
+    left = cut([(0, 0, 10, 10)], (3, 3, 6, 6))
+    assert sorted(left) == [(0, 0, 10, 3), (0, 3, 3, 6), (0, 6, 10, 10), (6, 3, 10, 6)]
+    assert cut([(0, 0, 10, 10)], (20, 20, 30, 30)) == [(0, 0, 10, 10)]
+    assert cut([(0, 0, 10, 10)], (-1, -1, 11, 11)) == []

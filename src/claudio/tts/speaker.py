@@ -93,6 +93,9 @@ class StreamingSpeaker:
         # Seconds from "first audio" to the first audible sample (queue, device, the piece's
         # silence): set just before on_first_audio fires.
         self.first_sound_delay_s = 0.0
+        # Called when a sentence starts to play, with the seconds until it is heard. On the event
+        # loop thread: it must return at once (the brain on the screen follows the words).
+        self.on_sentence: Callable[[str, float], None] | None = None
 
     def interrupt(self) -> None:
         """Stop the reply being spoken ("basta" heard while speaking)."""
@@ -231,18 +234,29 @@ class StreamingSpeaker:
         while (item := await queue.get()) is not None and not self._cancel.is_set():
             audio, rate, sentence = item
             if first and on_first_audio is not None:
-                self.first_sound_delay_s = self.player.starts_in_s() + leading_silence_s(
-                    audio, rate
-                )
+                self.first_sound_delay_s = self._heard_in_s(audio, rate)
                 on_first_audio()
             first = False
             if sentence is not None:
                 self.played.append(sentence)
+                self._announce(sentence, audio, rate)
             done = await asyncio.to_thread(self.player.write, audio, rate, self._cancel)
             if done is False or self._cancel.is_set():
                 break
         if self._cancel.is_set():
             log.info("Risposta interrotta")
+
+    def _heard_in_s(self, audio: np.ndarray, rate: int) -> float:
+        """Seconds until the first audible sample of a piece about to be played."""
+        return self.player.starts_in_s() + leading_silence_s(audio, rate)
+
+    def _announce(self, sentence: str, audio: np.ndarray, rate: int) -> None:
+        if self.on_sentence is None:
+            return
+        try:
+            self.on_sentence(sentence, self._heard_in_s(audio, rate))
+        except Exception:  # whoever watches never stops the voice
+            log.exception("Avviso della frase non riuscito")
 
 
 def _end_now(queue: asyncio.Queue[Any]) -> None:

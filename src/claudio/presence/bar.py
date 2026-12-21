@@ -1,0 +1,182 @@
+"""The bar at the top of the screen: what Claudio is doing and the sentence he is saying. Clicks
+go through it, except on the two small keys, «−» and «+», that change its size."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+
+from claudio.presence import win32 as w32
+from claudio.presence.mood import MAX_STEP_S, Look
+from claudio.presence.palette import AMBER
+from claudio.presence.sheet import Sheet
+
+WIDE = {"normal": 0.25, "small": 0.085}  # of the screen's width
+HIGH, TOP = 0.019, 0.01
+FADE_S = 0.22
+PEEK_S = 1.5  # when the bar comes, the keys flash for a moment: one learns where they are
+IDLE, OFF = 0.34, 0.14  # how much a key shows: not under the mouse; not usable
+INK, DARK = 0xFFE9F1F7, 0xFF03121A
+WAVE_BARS = 22
+
+
+class Bar:
+    def __init__(self, screen_width: int, accent: int, on_key: Callable[[int], None]) -> None:
+        self._screen, self._accent, self._on_key = screen_width, accent, on_key
+        width, high = int(screen_width * WIDE["normal"]), int(screen_width * HIGH)
+        self.sheet = Sheet(width, high, clicks=False)
+        self.keys = Sheet(2 * int(high * 0.55), high * 3 // 5, clicks=True, on_message=self._mouse)
+        self.sheet.move((screen_width - width) // 2, int(screen_width * TOP))
+        self._size, self._under_mouse = "", 0
+        self._alpha, self._last, self._shown_at = 0.0, 0.0, 0.0
+        self._keys_drawn: tuple[object, ...] = ()
+
+    @property
+    def hwnds(self) -> tuple[int, int]:
+        return self.sheet.hwnd, self.keys.hwnd
+
+    @property
+    def visible(self) -> bool:
+        return self._alpha > 0
+
+    def close(self) -> None:
+        self.sheet.close()
+        self.keys.close()
+
+    def hide(self) -> None:
+        self._alpha = 0.0
+        self._show(False)
+
+    def to_top(self) -> None:
+        self.sheet.to_top()
+        self.keys.to_top()
+
+    def leave_photo(self, out: bool) -> None:
+        self.sheet.leave_photo(out)
+        self.keys.leave_photo(out)
+
+    def draw(
+        self, look: Look, now: float, *, on: bool, size: str, text: str, ask: bool, left: float
+    ) -> None:
+        """One picture. `on` False fades it away; `left` is the part of the session to go."""
+        passed, self._last = min(MAX_STEP_S, max(0.0, now - self._last)), now
+        if on and not self._alpha:
+            self._shown_at = now
+        change = passed / FADE_S if on else -passed / FADE_S
+        self._alpha = min(1.0, max(0.0, self._alpha + change))
+        if not self._alpha:
+            self.hide()
+            return
+        accent = AMBER if ask else self._accent
+        width = int(self._screen * WIDE[size])
+        x = (self.sheet.width - width) // 2
+        if size != self._size:
+            self._size = size
+            self._place_keys(x)
+        self.sheet.clear()
+        self.sheet.pill(x, width, 0xF20B121B, _solid(AMBER if ask else _mix(accent, 0x0C1520)))
+        self._ring(look, x, accent)
+        self._words(look, x, width, "" if size == "small" else text, accent)
+        if left:
+            high = self.sheet.height
+            self.sheet.box(x + high / 2, high - 5, (width - high) * left, 3, _solid(accent))
+        self.sheet.push(self._alpha)
+        self._draw_keys(now, accent)
+        self._show(True)
+
+    def _show(self, on: bool) -> None:
+        self.sheet.show(on)
+        self.keys.show(on)
+
+    def _ring(self, look: Look, x: float, accent: int) -> None:
+        high = self.sheet.height
+        radius = high * 0.41
+        cx, cy = x + 10 + radius, high / 2
+        for i in range(3):
+            start = math.degrees(look.orbit) % 360 + i * 120
+            self.sheet.arc(cx, cy, radius * 0.78, start, 77.3, high * 0.05, _solid(accent))
+        breath = 0.12 * look.listen * math.sin(look.time * 5) + 0.18 * look.voice
+        self.sheet.disc(cx, cy, radius * (0.44 + breath), 0x59000000 | accent)
+        self.sheet.disc(cx, cy, radius * 0.24, _solid(accent))
+
+    def _words(self, look: Look, x: float, width: float, text: str, accent: int) -> None:
+        high = self.sheet.height
+        if self._size == "small":
+            self._wave(look, x + high * 2.4, width - high * 2.75, accent)
+            return
+        pixels = int(high * 0.40)
+        self.sheet.text("CLAUDIO", x + high * 1.15, high * 2.6, pixels, True, INK)
+        self.sheet.text(text, x + high * 4.7, width - high * 6.5, pixels, False, 0xFFCFDBE6)
+        self._wave(look, x + width - high * 1.7, high * 1.45, accent)
+
+    def _wave(self, look: Look, x: float, width: float, accent: int) -> None:
+        high, step, time = self.sheet.height, width / WAVE_BARS, look.time
+        for i in range(WAVE_BARS):
+            shape = math.sin((i + 0.5) / WAVE_BARS * math.pi)
+            voice = 0.5 + 0.5 * math.sin(time * 9 + i * 1.7) * math.sin(time * 5.3 + i * 0.9)
+            thinking = 0.18 + 0.3 * max(0.0, math.sin(time * 5 - i * 0.5))
+            level = look.listen * voice * 0.85 + look.voice * voice * 1.3 + look.think * thinking
+            tall = min(1.0, max(0.08, shape * level)) * high * 0.64
+            left = x + i * step + step * 0.22
+            self.sheet.box(left, (high - tall) / 2, step * 0.56, tall, _solid(accent))
+
+    # ---------- the keys ----------
+
+    def _place_keys(self, x: int) -> None:
+        high = self.sheet.height
+        along = 1.2 if self._size == "small" else 3.5
+        left = (self._screen - self.sheet.width) // 2 + x + int(high * along)
+        self.keys.move(left, int(self._screen * TOP) + (high - self.keys.height) // 2)
+
+    def _usable(self, key: int) -> bool:
+        return key < 0 or self._size == "small"  # the bigger bar is not there yet
+
+    def _draw_keys(self, now: float, accent: int) -> None:
+        age = now - self._shown_at
+        idle = IDLE
+        if age < PEEK_S:
+            idle = age / 0.45 * 0.95 if age < 0.45 else 0.95 - (age - 0.45) / 1.05 * (0.95 - IDLE)
+        drawn = (round(idle, 2), self._under_mouse, self._size, accent, self._alpha)
+        if drawn == self._keys_drawn:
+            return
+        self._keys_drawn = drawn
+        sheet, half = self.keys, self.keys.width / 2
+        sheet.clear()
+        sheet.box(0, 0, sheet.width, sheet.height, 0x02000000)  # clicks pass where nothing is drawn
+        for key, middle in ((-1, half / 2), (1, half * 1.5)):
+            ink = _faded(accent, idle if self._usable(key) else OFF)
+            if key == self._under_mouse and self._usable(key):
+                sheet.box(middle - half / 2 + 1, 2, half - 2, sheet.height - 4, _solid(accent))
+                ink = DARK
+            long, thick = half * 0.4, max(2.0, half * 0.08)
+            sheet.box(middle - long / 2, (sheet.height - thick) / 2, long, thick, ink)
+            if key > 0:
+                sheet.box(middle - thick / 2, (sheet.height - long) / 2, thick, long, ink)
+        sheet.push(self._alpha)
+
+    def _mouse(self, message: int, lparam: int) -> None:
+        key = -1 if (lparam & 0xFFFF) < self.keys.width / 2 else 1
+        if message == w32.WM_MOUSEMOVE:
+            self._under_mouse = key
+            w32.watch_mouse_leave(self.keys.hwnd)
+        elif message == w32.WM_MOUSELEAVE:
+            self._under_mouse = 0
+        elif message == w32.WM_LBUTTONDOWN and self._usable(key):
+            self._on_key(key)
+
+
+def _solid(color: int) -> int:
+    return 0xFF000000 | color
+
+
+def _faded(color: int, alpha: float) -> int:
+    return round(255 * min(1.0, alpha)) << 24 | color
+
+
+def _mix(color: int, other: int, part: float = 0.45) -> int:
+    """`part` of the first colour and the rest of the other."""
+    out = 0
+    for shift in (16, 8, 0):
+        a, b = color >> shift & 0xFF, other >> shift & 0xFF
+        out |= round(a * part + b * (1 - part)) << shift
+    return out

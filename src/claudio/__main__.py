@@ -25,6 +25,7 @@ from claudio.config import (
 )
 from claudio.gpu import GpuMemory, GpuSampler, has_room, read_gpu
 from claudio.logging_setup import enable_crash_log, setup_logging
+from claudio.presence.follow import follow, start_presence
 from claudio.session_log import drop_old_lines
 
 if TYPE_CHECKING:
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from claudio.memory.tools import MemoryTools
     from claudio.metrics import MetricsWriter
     from claudio.pc.tools import Desktop, PcTools
+    from claudio.presence.link import Presence
     from claudio.protocols import Speaker
     from claudio.router.actions import ActionContext
     from claudio.router.command_tool import CommandTool
@@ -119,6 +121,7 @@ def build_responder(
     home: Path | None = None,
     memory_clock: Callable[[], float] | None = None,
     clock: Callable[[], float] | None = None,
+    presence: Presence | None = None,
 ) -> LocalResponder:
     """`tracker`: open it on the thread that runs the requests (its SQLite connection only
     works there) when this runs in a loader thread. `client`, `desktop`, `home` and
@@ -137,7 +140,9 @@ def build_responder(
         tracker = build_tracker(settings)
     store = build_memory(settings, memory_clock)
     memory = MemoryVoice(store) if store is not None else None
-    actions = ActionRunner(ctx, system=system, tracker=tracker, chat=chat, memory=memory)
+    actions = ActionRunner(
+        ctx, system=system, tracker=tracker, chat=chat, memory=memory, presence=presence
+    )
     # Claude runs the commands it recognises in garbled words through the same actions.
     own_commands = CommandTool(commands, actions, matcher.threshold)
     brain = build_brain(
@@ -150,6 +155,7 @@ def build_responder(
         desktop=desktop,
         home=home,
         clock=clock,
+        presence=presence,
     )
     if brain is not None:  # off, Claude asks no question
         brain.silenced = lambda: actions.system.off
@@ -196,11 +202,13 @@ def build_pc_tools(
     memory: MemoryTools | None = None,
     desktop: Desktop | None = None,
     home: Path | None = None,
+    presence: Presence | None = None,
 ) -> PcTools | None:
     """The tools Claude acts on the PC with: Windows only, and only with [pc] enabled.
     `commands`: Claudio's own commands (volume, chat, off...) as one more tool; `memory`:
     "remember" and "forget". `desktop` and `home`: a fake desktop and home (the replay gate);
-    None: Windows and the user's folder."""
+    None: Windows and the user's folder. `presence`: the bar on the screen, that leaves the
+    pictures Claude looks at."""
     if not settings.pc.enabled:
         log.info("Azioni sul PC spente ([pc] enabled = false)")
         return None
@@ -212,7 +220,7 @@ def build_pc_tools(
     if desktop is None:
         from claudio.pc.windows import WindowsDesktop
 
-        desktop = WindowsDesktop()
+        desktop = WindowsDesktop(photo=presence.photo) if presence else WindowsDesktop()
     tools = PcTools(desktop, settings.pc, home=home, commands=commands, memory=memory)
     log.info(
         "Azioni sul PC: %d strumenti, cartelle %s, %d tasti senza conferma",
@@ -233,6 +241,7 @@ def build_brain(
     desktop: Desktop | None = None,
     home: Path | None = None,
     clock: Callable[[], float] | None = None,
+    presence: Presence | None = None,
 ) -> ClaudeBrain | None:
     """Claude for what no command understands; None when it is switched off. A missing key
     still builds it: Claudio then says where the key goes instead of "I can't do that".
@@ -272,6 +281,7 @@ def build_brain(
             MemoryTools(memory, remember.learn) if memory is not None and remember.tools else None,
             desktop=desktop,
             home=home,
+            presence=presence,
         ),
         pc=settings.pc,
         clock=clock if clock is not None else time.monotonic,
@@ -289,7 +299,7 @@ def build_brain(
         claude.model,
         reply_cap(claude, settings.pc, with_tools=False),
         reply_cap(claude, settings.pc, with_tools=True),
-        "on" if claude.thinking else "off",
+        "on" if claude.thinks else "off",
         "on" if claude.cache else "off",
         tracker.daily_budget,
         len(personality),
@@ -1093,7 +1103,10 @@ async def _run_assistant(
     system = SystemControl()
     # Before the tray, which can close CLAUDIO while it loads: the supervisor must know.
     system.subscribe(close_marker(settings.resolve(settings.logs_dir)))
-    tray = start_tray(settings.startup.tray, system, chat_window)  # blue while loading
+    presence = start_presence(settings.presence)  # "Mi sto avviando…" on the screen
+    if presence is not None:
+        cleanup.callback(presence.close)
+    tray = start_tray(settings.startup.tray, system, chat_window, presence)  # blue while loading
     tracker = build_tracker(settings)  # SQLite: opened on the thread that uses it
     loaded = load_all(
         {
@@ -1108,7 +1121,7 @@ async def _run_assistant(
             ),
             "voce": after_preload(lambda: build_speaker(settings, jack, start_player=False)),
             "claude": lambda: build_responder(
-                settings, ActionContext.real(), system, chat_window, tracker
+                settings, ActionContext.real(), system, chat_window, tracker, presence=presence
             ),
         },
         parallel=settings.startup.parallel,
@@ -1206,6 +1219,8 @@ async def _run_assistant(
         cancel_run=lambda: None if canceller is None else canceller.run,
     )
     late["assistant"] = assistant
+    if presence is not None:
+        follow(presence, assistant, system, speaker)
     if tray is not None:
         tray.set_ready()
     log.info(

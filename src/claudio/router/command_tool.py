@@ -26,7 +26,7 @@ from claudio.router.normalizer import normalize
 from claudio.safety.confirmation import LEVEL_CONFIRM, YES_WORDS
 
 NAME = "claudio_command"
-ACTIONS = frozenset({"media_key", "chat", "system", "tell_spend"})
+ACTIONS = frozenset({"media_key", "chat", "bar", "system", "tell_spend"})
 # How Claudio reads a system command in its question (params "do"): in the first person, so
 # the echo of the question is not the command itself ("Spegniti?" heard back switches it off).
 # Each reading must stay under the said_again threshold against its command's phrases (the
@@ -57,11 +57,11 @@ class CommandTool:
             "name": NAME,
             "description": (
                 "Run one of Claudio's own commands: the volume, the music and video keys, "
-                "Claudio's chat window, today's AI spending or switching Claudio "
-                "off. Use it whenever the user asks for one of these, also when the words came "
-                f"out misheard. Commands: {listed}. number: only when the user said how many "
-                "(volume steps of 2 percent, songs to skip). last: true only when this "
-                "command is all the user asked for: Claudio then confirms it aloud himself and "
+                "Claudio's chat window, Claudio's bar on the screen, today's AI spending or "
+                "switching Claudio off. Use it whenever the user asks for one of these, also when "
+                f"the words came out misheard. Commands: {listed}. number: only when the user "
+                "said how many (volume steps of 2 percent, songs to skip). last: true only when "
+                "this command is all the user asked for: Claudio then confirms it aloud himself and "
                 "you get no result back, so write nothing before or after it."
             ),
             "input_schema": {

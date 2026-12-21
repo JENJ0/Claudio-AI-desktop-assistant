@@ -124,6 +124,88 @@ async def test_the_scipy_loaders_preload_before_their_work(tmp_path, monkeypatch
     }
 
 
+async def test_the_screen_comes_alive_before_the_models_and_goes_with_claudio(
+    tmp_path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    from claudio import __main__ as entry
+
+    events: list[str] = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_load_all(given, parallel=True):
+        events.append("models")
+        raise Stop
+
+    def fake_start(settings):
+        events.append("screen")
+        return SimpleNamespace(close=lambda: events.append("closed"))
+
+    monkeypatch.setattr(entry, "load_all", fake_load_all)
+    monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
+    monkeypatch.setattr(entry, "start_presence", fake_start)
+    base = _with_engine("kokoro")
+    settings = base.model_copy(update={"startup": base.startup.model_copy(update={"tray": False})})
+    with pytest.raises(Stop):
+        await entry.run_assistant(settings, tmp_path)
+    assert events == ["screen", "models", "closed"]
+
+
+async def test_the_screen_is_wired_to_everything_that_needs_it(tmp_path, monkeypatch) -> None:
+    """Each wire is one argument that nothing else would miss: voice commands and pictures,
+    the tray's menu, the states."""
+    from types import SimpleNamespace
+
+    from claudio import __main__ as entry
+    from claudio import tray
+    from claudio.audio import devices, vad
+
+    class Stop(Exception):
+        pass
+
+    presence = SimpleNamespace(close=lambda: None)
+    got: dict[str, object] = {}
+    speaker = SimpleNamespace(
+        synth=object(), player=SimpleNamespace(start=lambda: None, close=lambda: None)
+    )
+
+    def fake_load_all(given, parallel=True):
+        given["claude"]()
+        whisper = SimpleNamespace(model_name="tiny", device="cpu", vocabulary=None)
+        return {"whisper": whisper, "wake word": (None, None), "voce": speaker, "claude": None}
+
+    def fake_follow(*args):
+        got["follow"] = args
+        raise Stop
+
+    monkeypatch.setattr(entry, "start_presence", lambda settings: presence)
+    monkeypatch.setattr(entry, "load_all", fake_load_all)
+    monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
+    monkeypatch.setattr(entry, "build_vocabulary", lambda settings: SimpleNamespace(text=""))
+    monkeypatch.setattr(entry, "build_responder", lambda *a, **kw: got.update(responder=kw))
+    monkeypatch.setattr(tray, "start_tray", lambda *args: got.update(tray=args))
+    monkeypatch.setattr(entry, "build_echo", lambda *args: (None, None))
+    monkeypatch.setattr(
+        entry, "build_capture", lambda *args: SimpleNamespace(set_gain_db=lambda db: None)
+    )
+    monkeypatch.setattr(entry, "build_assistant", lambda *a, **kw: "assistant")
+    monkeypatch.setattr(devices, "resolve_device", lambda spec, kind: 0)
+    monkeypatch.setattr(vad, "SileroVad", lambda *args: None)
+    monkeypatch.setattr(entry, "follow", fake_follow)
+    settings = _with_engine("kokoro").model_copy(
+        update={"data_dir": tmp_path / "data", "logs_dir": tmp_path / "logs"}
+    )
+    with pytest.raises(Stop):
+        await entry.run_assistant(settings, tmp_path)
+    assert got["responder"]["presence"] is presence  # type: ignore[index]
+    assert got["tray"][-1] is presence  # type: ignore[index]
+    assert got["follow"][:2] == (presence, "assistant")  # type: ignore[index]
+    assert got["follow"][-1] is speaker  # type: ignore[index]
+
+
 def test_preload_lets_one_thread_import_at_a_time(monkeypatch) -> None:
     from claudio import __main__ as entry
 

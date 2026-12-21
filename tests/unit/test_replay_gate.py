@@ -1316,12 +1316,12 @@ def test_the_estimate_prices_every_round_at_the_cap_the_brain_sends(
     from claudio.cost.pricing import Usage
 
     pricing = gate_harness(settings, tmp_path / "p").tracker.pricing
-    claude = settings.claude.model_copy(update={"model": "claude-sonnet-5-5", "thinking": True})
+    claude = settings.claude.model_copy(update={"model": "claude-sonnet-5-6", "thinking": True})
     pc = settings.pc.model_copy(update={"max_rounds": 1})
     shipped = settings.model_copy(update={"claude": claude, "pc": pc})
     tokens = math.ceil(10_000 / rg.TOKEN_CHARS_FLOOR)
     expected = pricing.cost(
-        "claude-sonnet-5-5", Usage(cache_write_1h_tokens=tokens, output_tokens=2898)
+        "claude-sonnet-5-6", Usage(cache_write_1h_tokens=tokens, output_tokens=2898)
     )
     assert rg.upper_bound_usd(1, 10_000, shipped, pricing) == pytest.approx(expected)
 

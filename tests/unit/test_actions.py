@@ -208,6 +208,66 @@ def test_chat_opens_once_and_closes(matcher, rec) -> None:
     assert chat.calls == ["open", "open", "close", "close"]
 
 
+class FakePresence:
+    def __init__(self, size: str = "normal") -> None:
+        self.size, self.given_up = size, False
+        self.sent: list[dict[str, object]] = []
+
+    def send(self, **message: object) -> None:
+        self.sent.append(message)
+
+
+@pytest.mark.parametrize(
+    ("phrase", "message"),
+    [
+        ("barra", {"do": "size", "size": "normal"}),
+        ("togli la barra", {"do": "size", "size": "hidden"}),
+        ("rimpicciolisci la barra", {"do": "size", "step": -1}),
+        ("ingrandisci la barra", {"do": "size", "step": 1}),
+    ],
+)
+def test_bar_by_voice(matcher, rec, phrase: str, message: dict[str, object]) -> None:
+    presence = FakePresence("small")
+    match = matcher.match(phrase)
+    assert match is not None
+    said = ActionRunner(rec.ctx(), presence=presence).execute(match)  # type: ignore[arg-type]
+    assert said == match.command.reply != ""
+    assert presence.sent == [message]
+
+
+@pytest.mark.parametrize(
+    ("phrase", "size"),
+    [
+        ("togli la barra", "hidden"),
+        ("rimpicciolisci la barra", "hidden"),
+        ("ingrandisci la barra", "normal"),
+    ],
+)
+def test_bar_that_cannot_change_says_so(matcher, rec, phrase: str, size: str) -> None:
+    presence = FakePresence(size)
+    match = matcher.match(phrase)
+    said = ActionRunner(rec.ctx(), presence=presence).execute(match)  # type: ignore[arg-type]
+    assert said == match.command.params["already"] != ""
+    assert presence.sent == []
+
+
+def test_bar_asked_for_again_is_sent_again(matcher, rec) -> None:
+    """Over a game it is not there even if its size is "normal": "barra" calls it back."""
+    presence = FakePresence("normal")
+    match = matcher.match("barra")
+    ActionRunner(rec.ctx(), presence=presence).execute(match)  # type: ignore[arg-type]
+    assert presence.sent == [{"do": "size", "size": "normal"}]
+
+
+def test_bar_without_the_graphics_says_so(matcher, rec) -> None:
+    match = matcher.match("barra")
+    fallen = FakePresence()
+    fallen.given_up = True
+    for presence in (None, fallen):
+        said = ActionRunner(rec.ctx(), presence=presence).execute(match)  # type: ignore[arg-type]
+        assert said == "Qui la barra non c'è."
+
+
 def test_chat_without_launcher_says_so(matcher, rec) -> None:
     match = matcher.match("apri la chat")
     assert match is not None

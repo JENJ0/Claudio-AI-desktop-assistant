@@ -1,0 +1,490 @@
+"""The graphics process without its windows: what it understands, what it decides to draw and
+when. Desktop, brain and bar are pretend ones; the clock is turned by hand."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import queue
+import threading
+import time
+from typing import Any
+
+import pytest
+
+from claudio.presence.desktop import View
+from claudio.presence.messages import Message, Photo, Say, Size, StateIs, Stop, parse, read
+from claudio.presence.show import Show
+from claudio.presence.stage import Draw, Stage
+
+OPEN, COVERED, GAME, OTHER_GAME = View(True, 0), View(False, 0), View(False, 77), View(False, 88)
+
+
+# ---------- messages ----------
+
+
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        ('{"do": "state", "state": "listen"}', StateIs("listen")),
+        (
+            '{"do": "state", "state": "think", "text": "Che ore sono?", "left_s": 60}',
+            StateIs("think", "Che ore sono?", 60),
+        ),
+        ('{"do": "say", "text": "È qui.", "in_s": 0.12}', Say("È qui.", 0.12)),
+        ('{"do": "size", "size": "small"}', Size("small")),
+        ('{"do": "size", "step": -1}', Size(step=-1)),
+        ('{"do": "photo", "on": true}', Photo(True)),
+        ('{"do": "stop"}', Stop()),
+    ],
+)
+def test_every_message(line: str, message: Message) -> None:
+    assert parse(line.encode()) == message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "not json",
+        "[]",
+        "3",
+        "{}",
+        '{"do": "dance"}',
+        '{"do": ["state"]}',
+        '{"do": "state"}',
+        '{"do": "state", "state": "dance"}',
+        '{"do": "state", "state": ["rest"]}',
+        '{"do": "state", "state": "think", "text": 3}',
+        '{"do": "say", "text": "ciao"}',
+        '{"do": "say", "text": "ciao", "in_s": "now"}',
+        '{"do": "say", "text": "ciao", "in_s": NaN}',
+        '{"do": "say", "text": "ciao", "in_s": -1}',
+        '{"do": "say", "text": "ciao", "in_s": true}',
+        '{"do": "size"}',
+        '{"do": "size", "size": "huge"}',
+        '{"do": "size", "step": 2}',
+        '{"do": "photo", "on": 1}',
+    ],
+)
+def test_broken_line_is_ignored(line: str, caplog: pytest.LogCaptureFixture) -> None:
+    assert parse(line.encode()) is None
+    assert caplog.records  # and the log says so
+
+
+def test_line_that_is_not_text_is_ignored() -> None:
+    assert parse(b'{"do": "say", "text": "\xff\xfe", "in_s": 0}') is None
+
+
+def test_reading_goes_on_after_a_broken_line_and_ends_with_stop() -> None:
+    inbox: queue.SimpleQueue[Message] = queue.SimpleQueue()
+    woken: list[bool] = []
+    lines = b'{"do": "size", "step": 1}\nrubbish\n{"do": "photo", "on": false}\n'
+    read(io.BytesIO(lines), inbox, lambda: woken.append(True))
+    assert [inbox.get_nowait() for _ in range(3)] == [Size(step=1), Photo(False), Stop()]
+    assert len(woken) == 3
+
+
+# ---------- what to draw ----------
+
+
+def stage(state: str = "rest", view: View = OPEN, size: str = "normal") -> Stage:
+    one = Stage(size=size, fps_rest=15, fps_active=30)
+    one.take(StateIs(state), 0.0)
+    one.see(view)
+    return one
+
+
+@pytest.mark.parametrize(
+    ("state", "view", "size", "expected"),
+    [
+        ("rest", OPEN, "normal", Draw(brain=True, bar=False, fps=15)),
+        ("off", OPEN, "normal", Draw(brain=True, bar=False, fps=15)),
+        ("boot", OPEN, "normal", Draw(brain=True, bar=True, fps=30)),
+        ("listen", OPEN, "normal", Draw(brain=True, bar=True, fps=30)),
+        ("speak", OPEN, "small", Draw(brain=True, bar=True, fps=30)),
+        ("ask", COVERED, "normal", Draw(brain=False, bar=True, fps=30)),
+        ("speak", OPEN, "hidden", Draw(brain=True, bar=False, fps=30)),
+        ("speak", GAME, "normal", Draw(brain=False, bar=False, fps=30)),
+        ("rest", COVERED, "normal", Draw(brain=False, bar=False, fps=15)),
+    ],
+)
+def test_plan(state: str, view: View, size: str, expected: Draw) -> None:
+    assert stage(state, view, size).plan() == expected
+
+
+def test_bar_called_over_a_game_stays_until_that_window_leaves() -> None:
+    one = stage("listen", GAME)
+    assert not one.plan().bar
+    one.take(Size("normal"), 1.0)  # "barra"
+    assert one.plan().bar
+    one.see(GAME)
+    assert one.plan().bar
+    one.see(OTHER_GAME)
+    assert not one.plan().bar
+    one.see(GAME)  # back to the first one: it has to be asked again
+    assert not one.plan().bar
+
+
+def test_bar_called_over_a_game_leaves_when_told() -> None:
+    one = stage("listen", GAME)
+    one.take(Size("normal"), 1.0)
+    one.take(Size("hidden"), 2.0)
+    assert not one.plan().bar
+
+
+def test_restart_during_a_game_does_not_call_the_bar() -> None:
+    one = stage("speak", GAME)
+    one.take(Size("normal", again=True), 1.0)
+    assert not one.plan().bar
+
+
+def test_size_moves_one_step_at_a_time() -> None:
+    one, seen = stage(), []
+    for step in (-1, -1, -1, 1, 1, 1):
+        one.take(Size(step=step), 0.0)
+        seen.append(one.size)
+    assert seen == ["small", "hidden", "hidden", "small", "normal", "normal"]
+
+
+def test_words_in_the_bar() -> None:
+    one = stage("listen")
+    assert one.text == "Ti ascolto"
+    one.take(StateIs("think"), 1.0)
+    assert one.text == "Ci penso…"
+    one.take(StateIs("speak"), 2.0)
+    one.take(Say("Domani\n  sole.", 0.1), 2.0)
+    assert one.text == "Domani sole."
+    one.take(StateIs("rest"), 3.0)
+    assert one.text == "Domani sole."  # still there while the bar fades away
+    one.take(StateIs("think", "Che ore sono?"), 4.0)
+    assert one.text == "Che ore sono?"
+
+
+def test_sentence_that_comes_before_its_state_is_kept() -> None:
+    one = stage("think")
+    one.take(Say("Ecco.", 0.1), 1.0)
+    one.take(StateIs("speak"), 1.05)
+    assert one.text == "Ecco."
+
+
+def test_line_of_the_time_left_runs_out() -> None:
+    one = stage("listen")
+    assert one.left(0.5) == 0
+    one.take(StateIs("listen", left_s=60), 10.0)
+    assert one.left(10.0) == 1
+    assert one.left(40.0) == pytest.approx(0.5)
+    assert one.left(100.0) == 0
+
+
+# ---------- the loop ----------
+
+
+class FakeDesktop:
+    def __init__(self) -> None:
+        self.view, self.screen, self.ready = OPEN, (3840, 2161), True
+        self.own: Any = None
+
+    def size(self) -> tuple[int, int]:
+        return self.screen
+
+    def look(self, own: Any) -> View:
+        self.own = own
+        return self.view
+
+    def attach(self, _hwnd: int) -> bool:
+        return self.ready
+
+
+class FakeBrain:
+    def __init__(self, size: tuple[int, int]) -> None:
+        self.size, self.hwnd = size, 5
+        self.pictures, self.living, self.closed = 0, True, False
+        self.lights: list[float] = []
+
+    def alive(self) -> bool:
+        return self.living
+
+    def draw(self, look: Any) -> None:
+        assert self.living
+        self.pictures += 1
+        self.lights.append(look.light)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeBar:
+    hwnds = (8, 9)
+
+    def __init__(self, width: int, order: list[Any]) -> None:
+        self.width, self.visible, self.closed = width, False, False
+        self.order = order
+        self.drawn: list[dict[str, Any]] = []
+        self.done: list[Any] = []
+
+    def draw(self, _look: Any, _now: float, **what: Any) -> None:
+        self.visible = what["on"]
+        self.drawn.append(what)
+
+    def hide(self) -> None:
+        self.visible = False
+        self.done.append("hide")
+
+    def to_top(self) -> None:
+        self.done.append("top")
+
+    def leave_photo(self, out: bool) -> None:
+        self.done.append(("photo", out))
+        self.order.append(("photo", out))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class Stand:
+    """A `Show` with pretend parts; `play` turns the clock by hand."""
+
+    def __init__(self, state: str = "speak", brain: Any = FakeBrain) -> None:
+        self.desktop, self.inbox = FakeDesktop(), queue.SimpleQueue[Message]()
+        self.brains: list[FakeBrain] = []
+        self.bars: list[FakeBar] = []
+        self.told: list[dict[str, Any]] = []
+        self.order: list[Any] = []
+        self.now = 100.0
+        self.waits: list[float] = []
+        self.show = Show(
+            Stage("normal", 15, 30),
+            self.desktop,
+            new_brain=lambda size: self._kept(self.brains, brain(size)),
+            new_bar=lambda width, _on_key: self._kept(self.bars, FakeBar(width, self.order)),
+            inbox=self.inbox,
+            tell=self._tell,
+            clock=lambda: self.now,
+            sleep=self._pass,
+            idle=self._pass,
+        )
+        self.inbox.put(StateIs(state))
+
+    def _kept(self, where: list[Any], one: Any) -> Any:
+        where.append(one)
+        return one
+
+    def _tell(self, answer: dict[str, Any]) -> None:
+        self.told.append(answer)
+        self.order.append("told")
+
+    def _pass(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        self.now += max(seconds, 0.001)
+
+    def play(self, seconds: float) -> None:
+        end = self.now + seconds
+        while self.now < end:
+            assert self.show.turn()
+
+    @property
+    def brain(self) -> FakeBrain:
+        return self.brains[-1]
+
+    @property
+    def bar(self) -> FakeBar:
+        return self.bars[-1]
+
+
+def test_30_pictures_a_second_when_active_15_at_rest() -> None:
+    stand = Stand("speak")
+    stand.play(1)
+    before = stand.brain.pictures
+    stand.play(2)
+    assert stand.brain.pictures - before == pytest.approx(60, abs=2)
+    stand.inbox.put(StateIs("rest"))
+    stand.play(1)
+    before = stand.brain.pictures
+    stand.play(2)
+    assert stand.brain.pictures - before == pytest.approx(30, abs=2)
+
+
+def test_at_the_start_the_light_comes_up_from_nothing() -> None:
+    """The first picture is drawn before any message is read: it must not be a lit brain."""
+    stand = Stand("boot")
+    stand.play(4.3)
+    lights = stand.brain.lights
+    assert lights[0] == 0
+    assert lights[len(lights) // 2] == pytest.approx(0.5, abs=0.1)
+    assert lights[-1] == 1
+
+
+def test_started_again_while_off_it_stays_grey() -> None:
+    stand = Stand("off")
+    stand.play(1)
+    assert set(stand.brain.lights) == {0}
+
+
+def test_covered_at_rest_nothing_is_drawn() -> None:
+    stand = Stand("rest")
+    stand.desktop.view = COVERED
+    stand.play(1)
+    drawn, stand.waits = stand.brain.pictures, []
+    stand.play(5)
+    assert stand.brain.pictures == drawn
+    assert len(stand.waits) <= 21  # and the processor sleeps: four looks a second
+
+
+def test_no_burst_after_the_pc_wakes_up() -> None:
+    stand = Stand("speak")
+    stand.play(1)
+    before = stand.brain.pictures
+    stand.now += 3600
+    stand.play(0.5)
+    assert stand.brain.pictures - before <= 17
+
+
+def test_game_hides_the_bar_at_once_and_window_fades_it() -> None:
+    stand = Stand("speak")
+    stand.play(1)
+    stand.desktop.view = GAME
+    stand.play(0.3)
+    assert stand.bar.done[-1] == "hide"
+    assert not stand.bar.visible
+
+
+def test_bar_on_top_again_every_second() -> None:
+    stand = Stand("speak")
+    stand.play(5.05)
+    assert 4 <= stand.bar.done.count("top") <= 6
+    stand.inbox.put(StateIs("rest"))
+    stand.play(1)
+    before = stand.bar.done.count("top")
+    stand.play(3)
+    assert stand.bar.done.count("top") == before
+
+
+def test_own_windows_are_not_what_covers_the_desktop() -> None:
+    stand = Stand()
+    stand.play(0.5)
+    assert set(stand.desktop.own) == {5, 8, 9}
+
+
+def test_explorer_restarted_a_new_brain_is_attached() -> None:
+    stand = Stand("speak")
+    stand.play(1)
+    stand.desktop.ready = False
+    stand.brain.living = False  # Explorer destroys its children
+    stand.play(3)
+    assert len(stand.brains) == 2  # one is enough: it waits for Explorer
+    assert stand.brains[0].closed
+    assert stand.brain.pictures <= 1
+    stand.desktop.ready = True
+    stand.play(1.5)
+    assert stand.brain.pictures > 5
+
+
+def test_resolution_changed_everything_is_made_again() -> None:
+    stand = Stand("speak")
+    stand.play(1)
+    stand.desktop.screen = (2560, 1441)
+    stand.play(1.5)
+    assert (stand.brain.size, stand.bar.width) == ((2560, 1441), 2560)
+    assert stand.brains[0].closed
+    assert stand.bars[0].closed
+
+
+def test_without_a_brain_the_bar_goes_on() -> None:
+    def broken(_size: tuple[int, int]) -> Any:
+        from claudio.presence.brain import GraphicsError
+
+        raise GraphicsError("no card")
+
+    stand = Stand("speak", brain=broken)
+    stand.play(3)
+    assert len(stand.bar.drawn) > 60
+
+
+def test_a_passing_graphics_error_does_not_take_the_brain_away_for_good(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The screen asleep, a remote desktop, a game that fills the card: it passes."""
+    from claudio.presence.brain import GraphicsError
+
+    tries: list[int] = []
+
+    def shaky(size: tuple[int, int]) -> FakeBrain:
+        tries.append(1)
+        if len(tries) <= 3:
+            raise GraphicsError("not now")
+        return FakeBrain(size)
+
+    stand = Stand("speak", brain=shaky)
+    stand.play(30)
+    assert len(tries) == 1  # not at every second: making one is work
+    stand.desktop.screen = (2560, 1441)  # a new resolution: worth a try at once
+    stand.play(1.5)
+    assert len(tries) == 2
+    stand.play(130)
+    assert stand.brain.pictures > 10
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+def test_photo_is_answered_when_the_bar_is_out() -> None:
+    stand = Stand("speak")
+    stand.play(0.2)
+    stand.inbox.put(Photo(True))
+    stand.play(0.05)
+    assert stand.told == [{"done": "photo"}]
+    assert stand.order == [("photo", True), "told"]  # told before, the picture would hold it
+    stand.inbox.put(Photo(False))  # nobody waits for this one: an answer could fool the next
+    stand.play(0.05)
+    assert stand.bar.done[-1] == ("photo", False)
+    assert len(stand.told) == 1
+
+
+def test_new_size_is_told_to_claudio() -> None:
+    """Asked by voice in steps, or clicked: only here the result is known."""
+    stand = Stand("speak")
+    stand.play(0.2)
+    stand.inbox.put(Size(step=-1))
+    stand.play(0.05)
+    assert stand.told == [{"size": "small"}]
+    assert stand.bar.drawn[-1]["size"] == "small"
+    stand.inbox.put(Size("small"))
+    stand.play(0.05)
+    assert len(stand.told) == 1  # nothing changed
+
+
+def test_bar_told_to_leave_fades_at_the_size_it_had() -> None:
+    stand = Stand("speak")
+    stand.play(0.2)
+    stand.inbox.put(Size("hidden"))
+    stand.play(0.05)
+    assert (stand.bar.drawn[-1]["on"], stand.bar.drawn[-1]["size"]) == (False, "normal")
+
+
+def test_stop_closes_the_windows() -> None:
+    stand = Stand()
+    stand.play(0.1)
+    stand.inbox.put(Stop())
+    stand.show.run()
+    assert stand.brain.closed
+    assert stand.bar.closed
+
+
+def test_claudio_dies_and_the_graphics_leaves_within_a_second() -> None:
+    """His end of the pipe closes, whatever happened to him."""
+    out, into = os.pipe()
+    stand = Stand("rest")
+    with os.fdopen(out, "rb") as pipe:
+        reader = threading.Thread(target=read, args=(pipe, stand.inbox, lambda: None))
+        reader.start()
+        stand.show.sleep = stand.show.idle = lambda s: time.sleep(s)
+        stand.show.clock = time.perf_counter
+        done = threading.Thread(target=stand.show.run)
+        done.start()
+        os.write(into, json.dumps({"do": "state", "state": "speak"}).encode() + b"\n")
+        time.sleep(0.2)
+        assert done.is_alive()
+        os.close(into)
+        done.join(timeout=1)
+        assert not done.is_alive()
+        reader.join(timeout=1)

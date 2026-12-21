@@ -894,9 +894,8 @@ class ClaudeBrain:
         if self.tools:
             # A long tool input can arrive in one block: it gets the time it needs.
             params["timeout"] = _tools_timeout(s, self.pc)
-        if not s.thinking:  # thinking on is the default: no `thinking` key
-            off = "between_tools" if s.model in s.between_tools_models else "disabled"
-            params["thinking"] = {"type": off}  # Sonnet 5.5 answers 400 to "disabled"
+        if not s.thinks:  # thinking on is the default: no `thinking` key
+            params["thinking"] = {"type": s.thinking_off[s.model]}
         if self.tools is not None:
             params["tools"] = self.tools.definitions()
             if last_round:
@@ -1354,12 +1353,12 @@ def _quoted(text: str) -> str:
 def reply_cap(settings: ClaudeSettings, pc: PcSettings, with_tools: bool) -> int:
     """The max_tokens of a main-model request (thinking counts in it). With tools, the room of
     `[pc] tools_max_tokens` (a call cut at the limit does not run), plus the thinking room when
-    thinking is on."""
+    the model thinks."""
     if with_tools:
         cap = pc.tools_max_tokens
-        return cap + settings.thinking_max_tokens if settings.thinking else cap
+        return cap + settings.thinking_max_tokens if settings.thinks else cap
     cap = settings.max_tokens
-    return max(settings.thinking_max_tokens, cap) if settings.thinking else cap
+    return max(settings.thinking_max_tokens, cap) if settings.thinks else cap
 
 
 def _tools_timeout(settings: ClaudeSettings, pc: PcSettings) -> Any:

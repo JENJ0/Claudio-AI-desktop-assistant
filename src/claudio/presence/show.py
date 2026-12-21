@@ -1,0 +1,146 @@
+"""The loop of the graphics process: reads the messages, looks at the screen, draws, sleeps."""
+
+from __future__ import annotations
+
+import logging
+import queue
+from collections.abc import Callable
+from typing import Any
+
+from claudio.presence.brain import GraphicsError
+from claudio.presence.messages import Message, Photo, Size, Stop
+from claudio.presence.stage import Stage
+
+log = logging.getLogger(__name__)
+
+LOOK_S = 0.25  # how often it looks at what covers the desktop: a game hides the bar within this
+CHECK_S = 1.0  # how often the windows themselves are checked
+AGAIN_S = 60.0  # how long after a graphics error the brain is tried again
+
+
+class Show:
+    """`desktop`, brain and bar are those of this package, or pretend ones in the tests.
+    `sleep` waits for the next picture, `idle` for the next message."""
+
+    def __init__(
+        self,
+        stage: Stage,
+        desktop: Any,
+        *,
+        new_brain: Callable[[tuple[int, int]], Any],
+        new_bar: Callable[[int, Callable[[int], None]], Any],
+        inbox: queue.SimpleQueue[Message],
+        tell: Callable[[dict[str, Any]], None],
+        clock: Callable[[], float],
+        sleep: Callable[[float], None],
+        idle: Callable[[float], None],
+    ) -> None:
+        self.stage, self._desktop, self._inbox, self._tell = stage, desktop, inbox, tell
+        self._new_brain, self._new_bar = new_brain, new_bar
+        self.clock, self.sleep, self.idle = clock, sleep, idle
+        self._size, self._bar_size = (0, 0), "normal"
+        self._brain: Any = None
+        self._bar: Any = None
+        self._attached = self._told_error = False
+        self._try_brain = float("-inf")
+        self._looked = self._checked = self._next = float("-inf")
+
+    def run(self) -> None:
+        try:
+            while self.turn():
+                pass
+        finally:
+            for window in (self._brain, self._bar):
+                if window:
+                    window.close()
+
+    def turn(self) -> bool:
+        """One round: at most one picture. False when it is time to leave."""
+        now = self.clock()
+        if now - self._checked >= CHECK_S:
+            self._checked = now
+            self._check_windows(now)
+        if not self._read(now):
+            return False
+        if now - self._looked >= LOOK_S:
+            self._looked = now
+            own = {*self._bar.hwnds, *((self._brain.hwnd,) if self._brain else ())}
+            self.stage.see(self._desktop.look(own))
+        plan = self.stage.plan()
+        if self.stage.view.fullscreen and not plan.bar and self._bar.visible:
+            self._bar.hide()  # over a game it does not fade: it goes
+        brain, bar = plan.brain and self._attached, plan.bar or self._bar.visible
+        if not brain and not bar:
+            self.idle(LOOK_S)
+            return True
+        look = self.stage.mood.step(now)
+        if brain:
+            self._brain.draw(look)
+        if bar:
+            if self.stage.size != "hidden":  # told to leave, it fades at the size it had
+                self._bar_size = self.stage.size
+            self._bar.draw(
+                look,
+                now,
+                on=plan.bar,
+                size=self._bar_size,
+                text=self.stage.text,
+                ask=self.stage.state == "ask",
+                left=self.stage.left(now),
+            )
+        fps = self.stage.fps_active if bar else plan.fps
+        self._next = max(self._next + 1 / fps, now)  # after a pause: no burst to catch up
+        self.sleep(max(0.0, self._next - self.clock()))
+        return True
+
+    def _read(self, now: float) -> bool:
+        while True:
+            try:
+                message = self._inbox.get_nowait()
+            except queue.Empty:
+                return True
+            if isinstance(message, Stop):
+                return False
+            if isinstance(message, Photo):
+                self._bar.leave_photo(message.on)
+                if message.on:
+                    self._tell({"done": "photo"})
+            else:
+                self._take(message, now)
+
+    def _take(self, message: Message, now: float) -> None:
+        before = self.stage.size
+        self.stage.take(message, now)
+        if self.stage.size != before:  # Claudio does not know where a step, or a click, leads
+            self._tell({"size": self.stage.size})
+
+    def _check_windows(self, now: float) -> None:
+        size = self._desktop.size()
+        if size != self._size:  # at the start, and when resolution or scale change
+            self._size, self._try_brain = size, now
+            self._drop_brain()
+            if self._bar:
+                self._bar.close()
+            self._bar = self._new_bar(size[0], lambda key: self._take(Size(step=key), self.clock()))
+        if self._brain and not self._brain.alive():
+            log.info("Finestra del cervello chiusa da Windows (Esplora risorse): la rifaccio")
+            self._drop_brain()
+        if not self._brain and now >= self._try_brain:
+            try:
+                self._brain = self._new_brain(size)
+                self._brain.draw(self.stage.mood.step(now))  # never seen empty
+                self._told_error = False
+            except (GraphicsError, OSError) as exc:
+                if not self._told_error:  # it may pass: a sleeping screen, a game on the card
+                    log.warning("Cervello non disegnabile (%s): resta la barra, riprovo", exc)
+                self._told_error, self._try_brain = True, now + AGAIN_S
+                self._drop_brain()
+        if self._brain and not self._attached:
+            self._attached = self._desktop.attach(self._brain.hwnd)
+        if self.stage.plan().bar:
+            self._bar.to_top()
+
+    def _drop_brain(self) -> None:
+        if self._brain:
+            self._brain.close()
+        self._brain, self._attached = None, False

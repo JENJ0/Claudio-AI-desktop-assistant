@@ -1,6 +1,25 @@
 # Changelog
 
-## [Unreleased] - echo of the PC's audio
+## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
+
+### Changed: Sonnet 5.6 is the main model
+- `claude-sonnet-5-6` takes the place of `claude-sonnet-5-5`, at the same prices, still with
+  adaptive thinking at low effort. The 5.5 prices stay for what was already spent.
+- Sonnet 5.6 cannot stop thinking and answers 400 to every off switch: `[claude] thinking_off`
+  (it was `between_tools_models`) names the switch of each model that has one. Any other model gets
+  none, and the room for its thinking in the reply cap even with `thinking = false`.
+
+### Added: brain and bar on the screen
+- A brain behind the desktop icons and a bar at the top follow CLAUDIO's states and the words he
+  says (`[presence]`), in a process of their own that never holds the voice: messages wait in a
+  queue, and if the graphics falls it starts again as it was, at most three times in ten minutes.
+- By voice, "barra", "togli la barra", "rimpicciolisci la barra" and "ingrandisci la barra"
+  (exact phrases, no confirmation); the tray menu has them too.
+- No bar over a game or a video in full screen until "barra" asks for it, nothing drawn when
+  nothing of the desktop is in sight, no bar in the pictures of the screen Claude looks at.
+- It is drawn without ever swapping the window's buffers: doing it opened NVIDIA's game overlay
+  over the desktop.
+- A new sound when CLAUDIO hears his name, as long as the old beep and never louder.
 
 ### Added: echo cancellation
 - CLAUDIO takes out of the microphone what the PC plays: WebRTC's AEC3 (`livekit` 1.4.0) on
