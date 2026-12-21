@@ -60,6 +60,7 @@ MIN_RMS = 1e-3  # about -60 dBFS: below this there is nothing to transcribe
 MAX_NEW_TOKENS = 80  # an 8 s request is about 50 tokens; a repetition loop stops here
 QUICK_NEW_TOKENS = 24  # the second chance listens to 2.5 s: "hey claudio che ore sono" is ~12
 CANDIDATES = 5  # the closed list: how many transcriptions Whisper proposes
+FAST_MIN_WORDS = 5  # shorter real answers go over the limit (11 of 81 takes of 3 words, 21/12)
 LOOP_RATIO = 2.4  # gzip ratio above which a text is a loop ("Ciao, ciao, ciao..."), as in Whisper
 FORCED_MAX_TOKENS = 64  # a short command is ~10 word pieces: longer texts are not scored
 
@@ -149,6 +150,8 @@ class WhisperTranscriber:
     # While it says so (CLAUDIO is off) what is dropped here is logged hidden. This is never the
     # turn-on: that one is what gets through. None: always logged.
     hides_text: Callable[[], bool] | None = None
+    # How many ms of voice an audio holds, for max_words_per_s; None: no text is too fast.
+    voice_meter: Callable[[np.ndarray], int] | None = None
 
     def __init__(self, settings: SttSettings, download_root: Path) -> None:
         self.settings = settings
@@ -272,7 +275,17 @@ class WhisperTranscriber:
         if text and is_hallucination(text):
             log.info("Trascrizione scartata (allucinazione nota): %r", self._logged(text))
             text = ""
+        if text and self._too_fast(text, audio):
+            log.info("Trascrizione scartata (troppo veloce): %r", self._logged(text))
+            text = ""
         return text, kept, prompt
+
+    def _too_fast(self, text: str, audio: np.ndarray) -> bool:
+        """More words than anyone can say in the voice `audio` holds: Whisper made them up."""
+        limit, count = self.settings.max_words_per_s, len(text.split())
+        if not limit or self.voice_meter is None or count < FAST_MIN_WORDS:
+            return False
+        return count * 1000 > limit * self.voice_meter(audio)
 
     def _decode(self, audio: np.ndarray, prompt: str, quick: bool) -> tuple[str, list[Segment]]:
         """One Whisper pass: the text of the segments that are not silence or a loop, and

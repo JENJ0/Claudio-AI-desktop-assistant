@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from claudio.audio.loopback import LoopbackReference
     from claudio.audio.recorder import UtteranceRecorder
     from claudio.audio.tape import TapeRecorder
-    from claudio.audio.vad import SileroVad
+    from claudio.audio.vad import SileroVad, VoiceMeter
     from claudio.brain.claude import ClaudeBrain
     from claudio.chat.launcher import ChatLauncher
     from claudio.cost.tracker import CostTracker
@@ -813,6 +813,15 @@ def build_assistant(
     settings: Settings,
     *,
     wake: OpenWakeWordDetector,
+def build_voice_meter(settings: Settings, vad: SileroVad) -> VoiceMeter:
+    """At the endpointer's "not silence" level: a name clipped by the headset's gate stays
+    above [vad] threshold for 64 ms only (30/10: 128 ms or more here, clicks and the gate 0)."""
+    from claudio.audio.vad import VoiceMeter
+
+    threshold = max(settings.vad.threshold - 0.15, 0.01)
+    return VoiceMeter(vad, threshold, settings.audio.sample_rate)
+
+
     vad: SileroVad,
     wake_vad: SileroVad,
     transcriber: WhisperTranscriber,
@@ -829,13 +838,15 @@ def build_assistant(
     the replay gate does (scripts/replay_gate.py): only what the caller owns is passed in.
     `clock=None` leaves the Assistant its own."""
     from claudio.app import Assistant
-    from claudio.audio.vad import Endpointer, VoiceMeter
+    from claudio.audio.vad import Endpointer
 
     return Assistant(
         wake=wake,
         endpointer=Endpointer(vad, settings.vad, settings.audio.sample_rate),
         transcriber=transcriber,
         responder=responder,
+    voice_meter = build_voice_meter(settings, wake_vad)
+    transcriber.voice_meter = voice_meter
         speaker=speaker,
         metrics=metrics,
         audio_sink=audio_sink,
@@ -867,12 +878,7 @@ def build_assistant(
         answer_echo_tail_by_output=settings.conversation.answer_echo_tail_by_output,
         guess=responder.guess if responder.fallback_guess else None,
         command_recovery=build_recovery(settings, transcriber, responder.matcher),
-        # At the endpointer's "not silence" level: a name clipped by the headset's gate
-        # stays above [vad] threshold for 64 ms only (30/10: 128 ms or more at this level,
-        # clicks and the gate 0).
-        voice_meter=VoiceMeter(
-            wake_vad, max(settings.vad.threshold - 0.15, 0.01), settings.audio.sample_rate
-        ),
+        voice_meter=voice_meter,
         wake_min_voice_ms=settings.wakeword.min_voice_ms,
         free_min_voice_ms=settings.wakeword.free_min_voice_ms,
         rejected_sink=rejected_sink,

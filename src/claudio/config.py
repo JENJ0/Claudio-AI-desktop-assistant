@@ -153,6 +153,8 @@ class SttSettings(BaseModel):
     vocabulary_programs: int = Field(12, ge=0, le=40)
     vocabulary_windows: int = Field(8, ge=0, le=20)
     no_speech_threshold: float = Field(0.6, ge=0, le=1)
+    # A text of 5 words or more said faster than this was invented by Whisper (0 = off).
+    max_words_per_s: float = Field(10.0, ge=0)
     cpu_threads: int = Field(4, ge=1)
 
 

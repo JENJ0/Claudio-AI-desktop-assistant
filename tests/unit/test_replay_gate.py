@@ -239,12 +239,13 @@ def test_build_assistant_passes_the_settings(settings: Settings) -> None:
         wake=CountingWake(),  # type: ignore[arg-type]
         vad=FakeVad(),  # type: ignore[arg-type]
         wake_vad=FakeVad(),  # type: ignore[arg-type]
-        transcriber=FakeStt(),  # type: ignore[arg-type]
+        transcriber=(stt := FakeStt()),  # type: ignore[arg-type]
         responder=responder,  # type: ignore[arg-type]
         speaker=SimpleNamespace(),  # type: ignore[arg-type]
         system=SystemControl(),
         clock=clock,
     )
+    assert stt.voice_meter is assistant.voice_meter is not None  # type: ignore[attr-defined]
     assert assistant.conversation_s == 7.5
     assert assistant.continue_s == 0.75
     assert assistant.free_min_voice_ms == custom.wakeword.free_min_voice_ms == 300

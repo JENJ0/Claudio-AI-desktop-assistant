@@ -254,6 +254,39 @@ def test_repetition_loops_are_dropped() -> None:
     assert stt.transcribe(speech) == "No, no, no, apri Chrome."
 
 
+def _heard_with_voice(text: str, voice_ms: int | None, limit: float = 10.0) -> str:
+    """What transcribe() gives for `text` when the audio holds `voice_ms` of voice."""
+    import numpy as np
+
+    stt = make_stt()
+    stt.settings = stt.settings.model_copy(update={"max_words_per_s": limit})
+    stt._model.text = text
+    if voice_ms is not None:
+        stt.voice_meter = lambda audio: voice_ms
+    return stt.transcribe((np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32))
+
+
+def test_words_faster_than_anyone_speaks_are_invented() -> None:
+    """21/12: a noise of 0.1-0.4 s became "Ehi Claudio, che ore sono?", the prompt's first words,
+    and a local command is never judged by the noise filter."""
+    invented = "Ehi Claudio, che ore sono?"
+    assert _heard_with_voice(invented, 320) == ""  # 15.6 words a second
+    assert _heard_with_voice(invented, 0) == ""  # no voice at all
+    assert _heard_with_voice(invented, 704) == invented  # 7.1, as the fastest real phrase
+
+
+@pytest.mark.parametrize("text", ["Apri Chrome.", "Certo che sì.", "Va bene ma no."])
+def test_short_texts_are_never_too_fast(text: str) -> None:
+    """Said fast, a real answer of 3 or 4 words can hold 96-384 ms of measured voice: the 145
+    safety takes lost a "certo che sì" at 3 words or more (21/12)."""
+    assert _heard_with_voice(text, 96) == text
+
+
+def test_the_speed_rule_can_be_off() -> None:
+    assert _heard_with_voice("Ehi Claudio, che ore sono?", 32, limit=0) != ""
+    assert _heard_with_voice("Ehi Claudio, che ore sono?", None) != ""  # nothing measures it
+
+
 def test_whisper_starts_offline_when_downloaded(monkeypatch, tmp_path) -> None:
     import faster_whisper
 

@@ -246,11 +246,14 @@ def whisper_engine(
     stt = cache["stt"]
     assert isinstance(stt, WhisperTranscriber)
     if "names" not in cache:
-        from claudio.__main__ import build_vocabulary
+        from claudio.__main__ import build_vocabulary, build_voice_meter
+        from claudio.audio.vad import SileroVad
 
         vocabulary = build_vocabulary(settings)
         vocabulary.read_now()
         cache["names"] = vocabulary.text
+        vad = SileroVad(settings.resolve(settings.models_dir) / "vad" / "silero_vad.onnx")
+        stt.voice_meter = build_voice_meter(settings, vad)
     base = settings.stt
     matcher = CommandMatcher(
         load_commands(settings.resolve(settings.router.commands_file)),

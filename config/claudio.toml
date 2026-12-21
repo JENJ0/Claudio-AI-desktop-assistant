@@ -107,6 +107,10 @@ vocabulary_folders = 25
 vocabulary_programs = 12
 vocabulary_windows = 8         # names of the open windows ("Blocco note"), read every 3 s
 no_speech_threshold = 0.6
+# Whisper writes whole sentences on a noise of 0.1-0.4 s ("Ehi Claudio, che ore sono?", the prompt's
+# first words): 5 words or more said faster than this are dropped. 0 = off. Measured on 21/12: the
+# fastest of 109 real recordings that long is 8.7 words a second, that sentence invented over 11.
+max_words_per_s = 10.0
 cpu_threads = 4
 
 [tts]
