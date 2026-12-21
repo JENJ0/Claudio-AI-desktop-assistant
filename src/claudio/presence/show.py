@@ -101,7 +101,8 @@ class Show:
                 return False
             if isinstance(message, Photo):
                 self._bar.leave_photo(message.on)
-                self._tell({"done": "photo"})
+                if message.on:
+                    self._tell({"done": "photo"})
             else:
                 self._take(message, now)
 

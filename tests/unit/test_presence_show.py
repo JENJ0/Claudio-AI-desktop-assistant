@@ -384,6 +384,10 @@ def test_photo_is_answered_when_the_bar_is_out() -> None:
     stand.play(0.05)
     assert ("photo", True) in stand.bar.done
     assert stand.told == [{"done": "photo"}]
+    stand.inbox.put(Photo(False))  # nobody waits for this one: an answer could fool the next
+    stand.play(0.05)
+    assert stand.bar.done[-1] == ("photo", False)
+    assert len(stand.told) == 1
 
 
 def test_new_size_is_told_to_claudio() -> None:
