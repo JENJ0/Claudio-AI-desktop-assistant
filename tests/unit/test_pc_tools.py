@@ -4073,9 +4073,10 @@ async def test_a_failed_named_call_stops_a_later_safe_key_by_itself(
     assert not typed(desk)
 
 
-# --- Sonnet 5.5 as the main model, two rounds of tools ---------------------------
+# --- Sonnet 5.6 as the main model, two rounds of tools ---------------------------
 
-SONNET = "claude-sonnet-5-5"
+SONNET = "claude-sonnet-5-6"
+SONNET_5_5 = "claude-sonnet-5-5"  # the last Sonnet that can stop thinking
 
 
 def sonnet_brain(pricing: Pricing, client: Any, tools: PcTools) -> ClaudeBrain:
@@ -4107,7 +4108,9 @@ def sonnet_with(pricing: Pricing, client: Any, tools: PcTools, thinking: bool) -
     return ClaudeBrain(
         client,
         tracker(pricing, 1.0),
-        ClaudeSettings(tell_time=False, model=SONNET, thinking=thinking),
+        ClaudeSettings(
+            tell_time=False, model=SONNET if thinking else SONNET_5_5, thinking=thinking
+        ),
         clock=Monotonic(),
         tools=tools,
         pc=PcSettings(),
@@ -4160,7 +4163,7 @@ async def test_sonnet_never_calls_without_tools_inside_a_turn(
     await ask(sonnet_with(pricing, client, tools, thinking), "fai tante cose")
     assert len(client.calls) == 4
     assert all("tools" in c for c in client.calls)
-    assert all(c["model"] == SONNET for c in client.calls)
+    assert len({c["model"] for c in client.calls}) == 1
     assert_one_turn_prefix(client.calls)
     assert client.calls[-1]["tool_choice"] == {"type": "none"}
     assistant = [m for m in client.calls[-1]["messages"] if m["role"] == "assistant"]
@@ -4201,11 +4204,12 @@ async def test_a_thinking_note_that_promises_is_not_a_promise(
 @pytest.mark.parametrize(
     ("settings", "with_tools", "expected"),
     [
-        ({"model": SONNET, "thinking": False}, True, 2048),  # the tools room: a long input fits
+        ({"model": SONNET_5_5, "thinking": False}, True, 2048),  # the tools room: a long input fits
+        ({"model": SONNET, "thinking": False}, True, 2898),  # it thinks anyway: room for it
         ({"model": SONNET, "thinking": True}, True, 2898),  # tools room + thinking room
         ({"model": SONNET, "thinking": True, "thinking_max_tokens": 4096}, True, 6144),
         ({"model": SONNET, "thinking": True}, False, 850),  # no tools: unchanged
-        ({"model": SONNET, "thinking": False}, False, 300),  # no tools: settings.max_tokens
+        ({"model": SONNET_5_5, "thinking": False}, False, 300),  # no tools: settings.max_tokens
     ],
 )
 async def test_a_request_with_tools_gets_the_tools_room_at_once(

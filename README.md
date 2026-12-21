@@ -3,8 +3,8 @@
 **English** | [Italiano](README.it.md)
 
 A voice assistant for Windows: wake word, transcription, commands and voice run **on the PC**
-for free. What no local command understands is answered by Claude (Anthropic API: Sonnet 5.5 as
-the main model, on trial; Haiku 5.5 to guess misheard commands), with a daily budget. It
+for free. What no local command understands is answered by Claude (Anthropic API: Sonnet 5.6 as
+the main model; Haiku 5.5 to guess misheard commands), with a daily budget. It
 understands and speaks Italian.
 
 ```
@@ -158,8 +158,9 @@ conversation window (no wake word) a phrase goes to Claude only when it sounds a
 reply and closes the API stream; "ripeti" repeats it. Settings: `[claude]` in
 `config/claudio.toml` (`enabled = false` for local only).
 
-The main model is **Sonnet 5.5** (adaptive thinking, low effort), confirmed on 19/12/2026 on
-the spending data; Haiku 5.5 only guesses misheard commands (`[guess]`). A Sonnet
+The main model is **Sonnet 5.6** (adaptive thinking, low effort): it took the place of Sonnet 5.5
+on 21/12/2026, at the same prices; Haiku 5.5 only guesses misheard commands (`[guess]`). Sonnet 5.6
+always thinks: `thinking = false` works only for the models in `thinking_off`. A Sonnet 5.5
 reply with a cold cache cost 0.017 USD in the one call measured so far, almost all of it for
 writing the ~6,500-token prompt to the cache (2.50 USD per million tokens). Within 5 minutes of
 the previous call the prompt is read from the cache instead, at 0.10 USD per million (5 % of the

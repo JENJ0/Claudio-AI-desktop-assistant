@@ -2,6 +2,13 @@
 
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
+### Changed: Sonnet 5.6 is the main model
+- `claude-sonnet-5-6` takes the place of `claude-sonnet-5-5`, at the same prices, still with
+  adaptive thinking at low effort. The 5.5 prices stay for what was already spent.
+- Sonnet 5.6 cannot stop thinking and answers 400 to every off switch: `[claude] thinking_off`
+  (it was `between_tools_models`) names the switch of each model that has one. Any other model gets
+  none, and the room for its thinking in the reply cap even with `thinking = false`.
+
 ### Added: brain and bar on the screen
 - A brain behind the desktop icons and a bar at the top follow CLAUDIO's states and the words he
   says (`[presence]`), in a process of their own that never holds the voice: messages wait in a

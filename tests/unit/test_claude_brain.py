@@ -134,8 +134,8 @@ async def test_streams_the_reply_and_records_the_cost(pricing: Pricing) -> None:
     b = brain(pricing, client)
     assert await ask(b, "qual è la capitale d'Italia") == "Roma è la capitale d'Italia."
     params = client.calls[0]
-    # Sonnet 5.5 with adaptive thinking: the room is thinking_max_tokens, and no `thinking` key
-    assert params["model"] == "claude-sonnet-5-5" and params["max_tokens"] == 850
+    # Sonnet 5.6 with adaptive thinking: the room is thinking_max_tokens, and no `thinking` key
+    assert params["model"] == "claude-sonnet-5-6" and params["max_tokens"] == 850
     assert params["system"] == cached(SYSTEM_PROMPT)  # tools + system: always read back
     assert "thinking" not in params
     assert params["output_config"] == {"effort": "low"}
@@ -143,7 +143,7 @@ async def test_streams_the_reply_and_records_the_cost(pricing: Pricing) -> None:
     assert b.tracker.calls_today() == 1
     # 400 x 2.00 + 30 x 10.00 per million
     assert b.tracker.spent_today() == pytest.approx(0.0011)
-    assert b.last_call["model"] == "claude-sonnet-5-5" and b.last_call["output_tokens"] == 30
+    assert b.last_call["model"] == "claude-sonnet-5-6" and b.last_call["output_tokens"] == 30
 
 
 class TimedStream(FakeStream):
@@ -190,7 +190,7 @@ async def test_each_call_logs_headers_first_word_and_end(
     with caplog.at_level("INFO", logger="claudio.brain.claude"):
         assert await ask(b, "capitale d'Italia") == "Roma. Capitale."
     assert b.last_call["claude_calls"] == [
-        {"model": "claude-sonnet-5-5", "ttft_ms": 500, "word_ms": 570, "total_ms": 770}
+        {"model": "claude-sonnet-5-6", "ttft_ms": 500, "word_ms": 570, "total_ms": 770}
     ]
     assert b.last_call["api_rtt_ms"] == 220 and b.last_call["claude_first_ms"] == 570
     assert b.last_call["api_rtt_new_connection"]  # the first one opens the connection
@@ -280,7 +280,7 @@ async def test_without_clock_or_doubt_the_message_has_no_tag(pricing: Pricing) -
 async def test_budget_blocked_sends_nothing(pricing: Pricing) -> None:
     client = FakeClient()
     b = brain(pricing, client, budget=0.0001)
-    b.tracker.record("claude-sonnet-5-5", Usage(1000, 0))
+    b.tracker.record("claude-sonnet-5-6", Usage(1000, 0))
     assert "budget di oggi" in await ask(b, "chi era Dante")
     assert client.calls == []
     assert b.last_call == {"claude_error": "budget"}
@@ -289,7 +289,7 @@ async def test_budget_blocked_sends_nothing(pricing: Pricing) -> None:
 async def test_budget_warning_is_said_once_before_the_reply(pricing: Pricing) -> None:
     client = FakeClient(["Ok."])
     b = brain(pricing, client, budget=0.1)
-    b.tracker.record("claude-sonnet-5-5", Usage(42500, 0))  # 85 % of the budget (2.00 per million)
+    b.tracker.record("claude-sonnet-5-6", Usage(42500, 0))  # 85 % of the budget (2.00 per million)
     first = await ask(b, "domanda uno")
     assert first.startswith("Attenzione, hai usato il 85 per cento") and first.endswith("Ok.")
     assert await ask(b, "domanda due") == "Ok."
@@ -411,7 +411,7 @@ async def test_unknown_goes_to_claude_and_can_be_repeated(
     r = hybrid(matcher, brain(pricing, client))
     assert await say(r, "chi ha scritto la Divina Commedia") == "Dante Alighieri."
     route = r.last_route
-    assert route["route"] == "claude" and route["model"] == "claude-sonnet-5-5"
+    assert route["route"] == "claude" and route["model"] == "claude-sonnet-5-6"
     assert route["cost"] > 0
     assert await say(r, "ripeti") == "Dante Alighieri."
     assert len(client.calls) == 1
@@ -1111,7 +1111,7 @@ async def test_warm_up_opens_the_connection_once(pricing: Pricing) -> None:
     b.warm_up()
     b.warm_up()  # right after: the connection is fresh
     await asyncio.gather(*b._warming)
-    assert client.retrieved == ["claude-sonnet-5-5"]
+    assert client.retrieved == ["claude-sonnet-5-6"]
     b.clock.t += 16  # type: ignore[attr-defined]
     b.warm_up()
     await asyncio.gather(*b._warming)
@@ -1176,7 +1176,7 @@ def test_the_start_up_log_shows_the_real_caps_and_the_thinking_mode(
     with caplog.at_level(logging.INFO):
         build_brain(settings, build_tracker(settings), client=ScriptedClient())
     line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("Claude:"))
-    assert "Claude: claude-sonnet-5-5, max 850 token" in line
+    assert "Claude: claude-sonnet-5-6, max 850 token" in line
     assert "max 850 token (con strumenti 2898), thinking on" in line
 
 
@@ -1617,9 +1617,9 @@ async def test_a_cut_guess_question_leaves_claudes_history_alone(
     assert list(b._history) == whole
 
 
-# --- Sonnet 5.5 as the main model, thinking as a measured switch ---------------
+# --- Sonnet 5.6 as the main model, thinking as a measured switch ---------------
 
-SONNET = "claude-sonnet-5-5"
+SONNET = "claude-sonnet-5-6"
 NOTE = SimpleNamespace(
     type="thinking", thinking="Cerco la cartella, poi la apro.", signature="sig1"
 )
@@ -1628,27 +1628,33 @@ EMPTY_NOTE = SimpleNamespace(type="thinking", thinking="", signature="sig0")
 
 @pytest.mark.parametrize(
     ("model", "thinking"),
-    [(SONNET, {"type": "between_tools"}), ("claude-haiku-5-5", {"type": "disabled"})],
+    [
+        (SONNET, None),  # it always thinks: any off switch is a 400
+        ("claude-sonnet-5-5", {"type": "between_tools"}),
+        ("claude-haiku-5-5", {"type": "disabled"}),
+    ],
 )
-async def test_thinking_off_is_between_tools_only_where_the_model_takes_it(
-    pricing: Pricing, model: str, thinking: dict[str, str]
+async def test_thinking_off_sends_only_the_switch_the_model_takes(
+    pricing: Pricing, model: str, thinking: dict[str, str] | None
 ) -> None:
     client = ScriptedClient((["Ciao."], "end_turn", []))
     await ask(brain(pricing, client, model=model, thinking=False), "ciao come va")
-    assert client.calls[0]["thinking"] == thinking
+    assert client.calls[0].get("thinking") == thinking
 
 
-async def test_thinking_on_leaves_room_for_the_thinking(pricing: Pricing) -> None:
+@pytest.mark.parametrize("thinking", [True, False])
+async def test_a_model_that_thinks_gets_room_for_it(pricing: Pricing, thinking: bool) -> None:
+    """Also with `thinking = false` when the model cannot stop: its thinking counts in the cap."""
     client = ScriptedClient((["Ciao."], "end_turn", []))
-    await ask(brain(pricing, client, model=SONNET, thinking=True), "ciao come va")
+    await ask(brain(pricing, client, model=SONNET, thinking=thinking), "ciao come va")
     assert "thinking" not in client.calls[0]
     assert client.calls[0]["max_tokens"] == 850
 
 
-def test_between_tools_never_goes_with_a_higher_effort() -> None:
+def test_an_off_switch_never_goes_with_a_higher_effort() -> None:
     with pytest.raises(ValueError):
         ClaudeSettings(model=SONNET, effort="xhigh")  # type: ignore[arg-type]
-    assert ClaudeSettings().between_tools_models == [SONNET]
+    assert SONNET not in ClaudeSettings().thinking_off
     assert ClaudeSettings().thinking_max_tokens == 850
 
 

@@ -154,10 +154,10 @@ def test_type_max_chars_fits_the_tools_tokens() -> None:
 
 
 @pytest.mark.parametrize(
-    "field", ["model", "thinking", "effort", "thinking_max_tokens", "max_tokens"]
+    "field", ["model", "thinking", "thinking_off", "effort", "thinking_max_tokens", "max_tokens"]
 )
 def test_claude_defaults_match_committed_toml(field: str) -> None:
-    """Sonnet 5.5 is the main model: the code's defaults are the shipped values, so a
+    """Sonnet 5.6 is the main model: the code's defaults are the shipped values, so a
     toml without a line (or a test with no arguments) gets the same request."""
     assert getattr(ClaudeSettings(), field) == getattr(load_settings(DEFAULT_CONFIG).claude, field)
 
@@ -308,7 +308,7 @@ def test_plain_replies_in_env_load(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     "line",
     [
         '[router]\nunknown_reply = { it = "Non lo so." }\n',
-        '[claude]\nbetween_tools_models = { it = ["claude-sonnet-5-5"] }\n',
+        '[claude]\nthinking_off = { it = ["claude-sonnet-5-5"] }\n',
     ],
 )
 def test_the_old_per_language_forms_are_rejected(tmp_path: Path, line: str) -> None:

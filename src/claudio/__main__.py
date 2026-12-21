@@ -299,7 +299,7 @@ def build_brain(
         claude.model,
         reply_cap(claude, settings.pc, with_tools=False),
         reply_cap(claude, settings.pc, with_tools=True),
-        "on" if claude.thinking else "off",
+        "on" if claude.thinks else "off",
         "on" if claude.cache else "off",
         tracker.daily_budget,
         len(personality),
