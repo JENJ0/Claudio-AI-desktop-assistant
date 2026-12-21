@@ -7,7 +7,7 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
-from claudio.config import PROJECT_ROOT, Settings, VadSettings
+from claudio.config import DEFAULT_CONFIG, PROJECT_ROOT, Settings, VadSettings
 from claudio.router.matcher import CommandMatcher, load_commands
 
 COMMANDS_FILE = PROJECT_ROOT / "config" / "commands.toml"
@@ -52,6 +52,8 @@ def ignore_the_developers_env_file(monkeypatch: pytest.MonkeyPatch) -> None:
     """The .env on a developer's PC (their voice, their microphone) must not change what a
     test expects of the shipped settings. Tests that need a value set it in the environment."""
     monkeypatch.setitem(Settings.model_config, "env_file", None)
+    # load_settings() leaves its path on the class: a test's bad file must not reach the next.
+    monkeypatch.setattr(Settings, "_toml_path", DEFAULT_CONFIG)
 
 
 @pytest.fixture
