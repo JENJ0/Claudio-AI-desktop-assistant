@@ -68,9 +68,25 @@ def test_answers_over_the_echo_refuse_a_pair_without_both_names(pairs: list) -> 
 def test_the_webcam_is_measured_only_under_the_cancellation() -> None:
     """21/11: on the webcam the question's own echo was taken for a "no". It is a measured pair
     only while AEC3 takes that echo out: never in the pairs that always hold."""
-    assert load_settings(DEFAULT_CONFIG).echo.measured_pairs == [("C270", "Odyssey G80SD")]
+    webcam = microphone_key("Microfono (Logi C270 HD WebCam) (Windows WASAPI)").casefold()
+    shipped = load_settings(DEFAULT_CONFIG)
+    for echo, conversation in (
+        (EchoSettings(), ConversationSettings()),
+        (shipped.echo, shipped.conversation),
+    ):
+        assert echo.measured_pairs == [("C270", "Odyssey G80SD")]
+        always = conversation.answer_over_echo_pairs
+        assert not any(microphone.casefold() in webcam for microphone, _ in always)
     with pytest.raises(ValidationError, match="measured_pairs"):
         EchoSettings(measured_pairs=[("C270", " ")])
+
+
+@pytest.mark.parametrize("key", ["raw_microphones", "no_echo_outputs"])
+@pytest.mark.parametrize("name", ["", " "])
+def test_the_echo_settings_refuse_a_blank_device_name(key: str, name: str) -> None:
+    """A blank part is in every name: the cancellation would rest on every output, unsaid."""
+    with pytest.raises(ValidationError, match=key):
+        EchoSettings(**{key: ["Headset", name]})
 
 
 def test_microphone_names_say_the_headset_and_the_webcam() -> None:

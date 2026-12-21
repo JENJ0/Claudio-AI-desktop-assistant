@@ -13,6 +13,7 @@ from pydantic import (
     Field,
     SecretStr,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -638,6 +639,13 @@ class EchoSettings(BaseModel):
     measured_pairs: list[tuple[str, str]] = [("C270", "Odyssey G80SD")]
     # Delay hint for AEC3, in ms: the loopback runs ahead of what the microphone hears.
     reference_delay_ms: int = Field(63, ge=0, le=500)
+
+    @field_validator("raw_microphones", "no_echo_outputs")
+    @classmethod
+    def _no_blank(cls, value: list[str], info: ValidationInfo) -> list[str]:
+        if any(not name.strip() for name in value):
+            raise ValueError(f"{info.field_name}: un nome vuoto varrebbe per ogni dispositivo")
+        return value
 
     @field_validator("measured_pairs")
     @classmethod
