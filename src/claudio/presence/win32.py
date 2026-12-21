@@ -4,6 +4,7 @@ handle to 32 bits. `WinDLL` gives this process its own copies, so these types re
 from __future__ import annotations
 
 import ctypes as C
+import functools
 from collections.abc import Callable
 from ctypes import wintypes as W
 from typing import Any
@@ -11,48 +12,154 @@ from typing import Any
 HWND = W.HWND
 LONG_PTR = C.c_ssize_t
 EnumProc = C.WINFUNCTYPE(W.BOOL, HWND, W.LPARAM)
+WindowProc = C.WINFUNCTYPE(LONG_PTR, HWND, W.UINT, W.WPARAM, W.LPARAM)
 
 GWL_STYLE, GWL_EXSTYLE = -16, -20
 WS_CAPTION = 0x00C00000
 WS_CHILD = 0x40000000
 WS_POPUP = 0x80000000
+WS_EX_TOPMOST = 0x00000008
 WS_EX_TRANSPARENT = 0x00000020
+WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_LAYERED = 0x00080000
 WS_EX_NOREDIRECTIONBITMAP = 0x00200000
 WS_EX_NOACTIVATE = 0x08000000
+HWND_TOPMOST = -1
+SWP_NOSIZE, SWP_NOMOVE = 0x0001, 0x0002
 SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
 LWA_ALPHA = 2
 SPI_GETWORKAREA = 0x0030
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 DWMWA_CLOAKED = 14
+SW_HIDE, SW_SHOWNA = 0, 8
+ULW_ALPHA = 2
+WDA_NONE, WDA_EXCLUDEFROMCAPTURE = 0x00, 0x11
+IDC_ARROW = 32512
+WM_MOUSEACTIVATE, MA_NOACTIVATE = 0x0021, 3
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE = 0x0200, 0x0201, 0x02A3
+TME_LEAVE = 2
+
+
+class WindowClass(C.Structure):
+    _fields_ = (
+        ("style", W.UINT),
+        ("proc", WindowProc),
+        ("class_extra", C.c_int),
+        ("window_extra", C.c_int),
+        ("instance", W.HINSTANCE),
+        ("icon", W.HICON),
+        ("cursor", W.HANDLE),
+        ("background", W.HBRUSH),
+        ("menu", W.LPCWSTR),
+        ("name", W.LPCWSTR),
+    )
+
+
+class PixelFormat(C.Structure):
+    _fields_ = (
+        ("size", W.WORD),
+        ("version", W.WORD),
+        ("flags", W.DWORD),
+        ("type", W.BYTE),
+        ("color_bits", W.BYTE),
+        ("rest", W.BYTE * 30),
+    )
+
+
+class BitmapInfo(C.Structure):
+    _fields_ = (
+        ("size", W.DWORD),
+        ("width", W.LONG),
+        ("height", W.LONG),
+        ("planes", W.WORD),
+        ("bits", W.WORD),
+        ("rest", W.DWORD * 6),
+    )
+
+
+class Blend(C.Structure):
+    _fields_ = (
+        ("operation", W.BYTE),
+        ("flags", W.BYTE),
+        ("alpha", W.BYTE),
+        ("format", W.BYTE),
+    )
+
+
+class TrackMouse(C.Structure):
+    _fields_ = (("size", W.DWORD), ("flags", W.DWORD), ("hwnd", HWND), ("hover", W.DWORD))
+
 
 _INT = C.c_int
-_USER32: dict[str, tuple[Any, tuple[Any, ...]]] = {
+_PTR = C.c_void_p
+_Table = dict[str, tuple[Any, tuple[Any, ...]]]
+_USER32: _Table = {
+    "CreateWindowExW": (
+        HWND,
+        (W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, _INT, _INT, _INT, _INT, HWND, _PTR, _PTR, _PTR),
+    ),
+    "DefWindowProcW": (LONG_PTR, (HWND, W.UINT, W.WPARAM, W.LPARAM)),
+    "DestroyWindow": (W.BOOL, (HWND,)),
     "EnumWindows": (W.BOOL, (EnumProc, W.LPARAM)),
     "FindWindowExW": (HWND, (HWND, HWND, W.LPCWSTR, W.LPCWSTR)),
     "FindWindowW": (HWND, (W.LPCWSTR, W.LPCWSTR)),
     "GetClassNameW": (_INT, (HWND, W.LPWSTR, _INT)),
+    "GetDC": (W.HDC, (HWND,)),
     "GetForegroundWindow": (HWND, ()),
     "GetSystemMetrics": (_INT, (_INT,)),
     "GetWindowLongPtrW": (LONG_PTR, (HWND, _INT)),
     "GetWindowRect": (W.BOOL, (HWND, C.POINTER(W.RECT))),
     "IsIconic": (W.BOOL, (HWND,)),
+    "IsWindow": (W.BOOL, (HWND,)),
     "IsWindowVisible": (W.BOOL, (HWND,)),
+    "LoadCursorW": (W.HANDLE, (_PTR, _PTR)),
+    "RegisterClassW": (W.ATOM, (C.POINTER(WindowClass),)),
     "ScreenToClient": (W.BOOL, (HWND, C.POINTER(W.POINT))),
+    "SendMessageW": (LONG_PTR, (HWND, W.UINT, W.WPARAM, W.LPARAM)),
     "SendMessageTimeoutW": (
         LONG_PTR,
         (HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT, C.POINTER(C.c_size_t)),
     ),
     "SetLayeredWindowAttributes": (W.BOOL, (HWND, W.DWORD, W.BYTE, W.DWORD)),
     "SetParent": (HWND, (HWND, HWND)),
+    "SetWindowDisplayAffinity": (W.BOOL, (HWND, W.DWORD)),
     "SetWindowLongPtrW": (LONG_PTR, (HWND, _INT, LONG_PTR)),
     "SetWindowPos": (W.BOOL, (HWND, HWND, _INT, _INT, _INT, _INT, W.UINT)),
-    "SystemParametersInfoW": (W.BOOL, (W.UINT, W.UINT, C.c_void_p, W.UINT)),
+    "ShowWindow": (W.BOOL, (HWND, _INT)),
+    "SystemParametersInfoW": (W.BOOL, (W.UINT, W.UINT, _PTR, W.UINT)),
+    "TrackMouseEvent": (W.BOOL, (C.POINTER(TrackMouse),)),
+    "UpdateLayeredWindow": (
+        W.BOOL,
+        (
+            HWND,
+            W.HDC,
+            _PTR,
+            C.POINTER(W.SIZE),
+            W.HDC,
+            C.POINTER(W.POINT),
+            W.DWORD,
+            C.POINTER(Blend),
+            W.DWORD,
+        ),
+    ),
+}
+_GDI32: _Table = {
+    "ChoosePixelFormat": (_INT, (W.HDC, C.POINTER(PixelFormat))),
+    "CreateCompatibleDC": (W.HDC, (W.HDC,)),
+    "CreateDIBSection": (
+        _PTR,
+        (W.HDC, C.POINTER(BitmapInfo), W.UINT, C.POINTER(_PTR), W.HANDLE, W.DWORD),
+    ),
+    "DeleteDC": (W.BOOL, (W.HDC,)),
+    "DeleteObject": (W.BOOL, (_PTR,)),
+    "DescribePixelFormat": (_INT, (W.HDC, _INT, W.UINT, C.POINTER(PixelFormat))),
+    "SelectObject": (_PTR, (W.HDC, _PTR)),
+    "SetPixelFormat": (W.BOOL, (W.HDC, _INT, C.POINTER(PixelFormat))),
 }
 
 
-def _typed(name: str, table: dict[str, tuple[Any, tuple[Any, ...]]]) -> C.WinDLL:
+def typed(name: str, table: _Table) -> C.WinDLL:
     dll = C.WinDLL(name, use_last_error=True)
     for function, (result, arguments) in table.items():
         found: Callable[..., Any] = getattr(dll, function)
@@ -60,7 +167,57 @@ def _typed(name: str, table: dict[str, tuple[Any, tuple[Any, ...]]]) -> C.WinDLL
     return dll
 
 
-user32 = _typed("user32", _USER32)
-dwmapi = _typed(
-    "dwmapi", {"DwmGetWindowAttribute": (C.c_long, (HWND, W.DWORD, C.c_void_p, W.DWORD))}
-)
+user32 = typed("user32", _USER32)
+gdi32 = typed("gdi32", _GDI32)
+kernel32 = typed("kernel32", {"GetModuleHandleW": (W.HMODULE, (W.LPCWSTR,))})
+dwmapi = typed("dwmapi", {"DwmGetWindowAttribute": (C.c_long, (HWND, W.DWORD, _PTR, W.DWORD))})
+
+OnMessage = Callable[[int, int], None]  # message, lparam
+_CLASS = "ClaudioPresence"
+_listeners: dict[int, OnMessage] = {}
+
+
+@WindowProc
+def _window_proc(hwnd: int, message: int, wparam: int, lparam: int) -> int:
+    if message == WM_MOUSEACTIVATE:  # a click never takes the keyboard away from the user
+        return MA_NOACTIVATE
+    if hwnd in _listeners:
+        _listeners[hwnd](message, lparam)
+    return int(user32.DefWindowProcW(hwnd, message, wparam, lparam))
+
+
+@functools.cache
+def _register_class() -> None:
+    cursor = user32.LoadCursorW(None, IDC_ARROW)
+    kind = WindowClass(proc=_window_proc, instance=_instance(), cursor=cursor, name=_CLASS)
+    if not user32.RegisterClassW(C.byref(kind)):
+        raise C.WinError(C.get_last_error())
+
+
+def _instance() -> int | None:
+    return kernel32.GetModuleHandleW(None)
+
+
+def create_window(extra: int, size: tuple[int, int], on_message: OnMessage | None = None) -> int:
+    """A window without a frame, hidden and at 0,0, that never takes the focus."""
+    _register_class()
+    extra |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+    hwnd = user32.CreateWindowExW(
+        extra, _CLASS, "Claudio", WS_POPUP, 0, 0, *size, None, None, _instance(), None
+    )
+    if not hwnd:
+        raise C.WinError(C.get_last_error())
+    if on_message:
+        _listeners[hwnd] = on_message
+    return int(hwnd)
+
+
+def destroy_window(hwnd: int) -> None:
+    _listeners.pop(hwnd, None)
+    user32.DestroyWindow(hwnd)
+
+
+def watch_mouse_leave(hwnd: int) -> None:
+    """Ask for one WM_MOUSELEAVE: Windows does not send it by itself."""
+    ask = TrackMouse(size=C.sizeof(TrackMouse), flags=TME_LEAVE, hwnd=hwnd)
+    user32.TrackMouseEvent(C.byref(ask))
