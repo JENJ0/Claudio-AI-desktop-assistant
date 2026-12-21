@@ -454,6 +454,7 @@ class Assistant:
         self._held: deque[np.ndarray] = deque(maxlen=HELD_FRAMES)
         self._warned_quiet = False
         self.state = State.IDLE
+        self._state_listeners: list[Callable[[State], None]] = []
         self._interaction: Interaction | None = None
         # The microphone the request is heard on: the capture may move to another one before
         # the reply ends, and the phrase's level must not be credited to that one.
@@ -466,10 +467,20 @@ class Assistant:
         # Finished interactions (for tests/benchmarks). Bounded: always-on runs last for weeks.
         self.history: deque[dict[str, Any]] = deque(maxlen=HISTORY_MAX)
 
+    def subscribe(self, listener: Callable[[State], None]) -> None:
+        """Call `listener(state)` after every change of state, on the event loop thread: it must
+        return at once (the on-screen presence hands the state to its own process)."""
+        self._state_listeners.append(listener)
+
     def _set_state(self, state: State) -> None:
         if state != self.state:
             log.debug("Stato: %s -> %s", self.state, state)
             self.state = state
+            for listener in self._state_listeners:
+                try:
+                    listener(state)
+                except Exception:  # whoever watches never stops the listening
+                    log.exception("Avviso del cambio di stato non riuscito")
 
     @property
     def checking_wake(self) -> bool:

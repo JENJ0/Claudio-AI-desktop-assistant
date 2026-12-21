@@ -269,6 +269,30 @@ async def test_normal_path(fake_vad, vad_settings, make_frames, tmp_path) -> Non
     assert (tmp_path / "metrics.jsonl").read_text(encoding="utf-8").count("\n") == 1
 
 
+async def test_state_listeners_hear_every_change(fake_vad, vad_settings, make_frames) -> None:
+    """The on-screen presence follows these. A listener that fails is only logged: the next
+    ones still hear the change and the request is answered as usual."""
+    assistant, _wake, speaker, _ = build(fake_vad, vad_settings, FakeStt(), {3})
+    heard: list[State] = []
+
+    def broken(state: State) -> None:
+        raise RuntimeError("the window is gone")
+
+    assistant.subscribe(broken)
+    assistant.subscribe(heard.append)
+    frames = make_frames("silence", 640) + make_frames("speech", 1000) + make_frames("silence", 800)
+    await run_frames(assistant, frames)
+
+    assert heard == [
+        State.LISTENING,
+        State.TRANSCRIBING,
+        State.RESPONDING,
+        State.SPEAKING,
+        State.IDLE,
+    ]
+    assert speaker.spoken == ["Apro Chrome."]
+
+
 async def test_audible_ms_adds_the_delay_to_m1(fake_vad, vad_settings, make_frames) -> None:
     assistant, _wake, speaker, _ = build(fake_vad, vad_settings, FakeStt(), {3})
     speaker.first_sound_delay_s = 0.125
