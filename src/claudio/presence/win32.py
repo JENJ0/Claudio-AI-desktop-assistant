@@ -9,6 +9,8 @@ from collections.abc import Callable
 from ctypes import wintypes as W
 from typing import Any
 
+from claudio.presence import WINDOW_CLASS
+
 HWND = W.HWND
 LONG_PTR = C.c_ssize_t
 EnumProc = C.WINFUNCTYPE(W.BOOL, HWND, W.LPARAM)
@@ -185,7 +187,6 @@ kernel32 = typed(
 dwmapi = typed("dwmapi", {"DwmGetWindowAttribute": (C.c_long, (HWND, W.DWORD, _PTR, W.DWORD))})
 
 OnMessage = Callable[[int, int], None]  # message, lparam
-_CLASS = "ClaudioPresence"
 _listeners: dict[int, OnMessage] = {}
 
 
@@ -201,7 +202,7 @@ def _window_proc(hwnd: int, message: int, wparam: int, lparam: int) -> int:
 @functools.cache
 def _register_class() -> None:
     cursor = user32.LoadCursorW(None, IDC_ARROW)
-    kind = WindowClass(proc=_window_proc, instance=_instance(), cursor=cursor, name=_CLASS)
+    kind = WindowClass(proc=_window_proc, instance=_instance(), cursor=cursor, name=WINDOW_CLASS)
     if not user32.RegisterClassW(C.byref(kind)):
         raise C.WinError(C.get_last_error())
 
@@ -215,7 +216,7 @@ def create_window(extra: int, size: tuple[int, int], on_message: OnMessage | Non
     _register_class()
     extra |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
     hwnd = user32.CreateWindowExW(
-        extra, _CLASS, "Claudio", WS_POPUP, 0, 0, *size, None, None, _instance(), None
+        extra, WINDOW_CLASS, "Claudio", WS_POPUP, 0, 0, *size, None, None, _instance(), None
     )
     if not hwnd:
         raise C.WinError(C.get_last_error())

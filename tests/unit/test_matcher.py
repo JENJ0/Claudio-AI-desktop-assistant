@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from claudio.router.matcher import Command, CommandMatcher, load_commands
+from tests.conftest import COMMANDS_FILE
 
 POSITIVE = [
     # open_chrome
@@ -106,6 +107,27 @@ POSITIVE = [
     ("Ora chiuditi", "shutdown"),
     ("Puoi chiuderti?", "shutdown"),
     ("Claudio, esci dal programma.", "shutdown"),
+    # the bar on the screen (exact phrases only)
+    ("Barra", "show_bar"),
+    ("Claudio, barra.", "show_bar"),
+    ("Mostra la barra", "show_bar"),
+    ("Claudio, mostra la barra.", "show_bar"),
+    ("Mostra la barra per favore", "show_bar"),
+    ("Togli la barra", "hide_bar"),
+    ("Claudio, togli la barra.", "hide_bar"),
+    ("Rimuovi la barra", "hide_bar"),
+    ("Leva la barra", "hide_bar"),
+    ("Togli la barra per favore", "hide_bar"),
+    ("Rimpicciolisci la barra", "smaller_bar"),
+    ("Claudio, rimpicciolisci la barra.", "smaller_bar"),
+    ("Diminuisci la barra", "smaller_bar"),
+    ("Claudio, diminuisci la barra.", "smaller_bar"),
+    ("Rimpicciolisci la barra per favore", "smaller_bar"),
+    ("Ingrandisci la barra", "bigger_bar"),
+    ("Claudio, ingrandisci la barra.", "bigger_bar"),
+    ("Aumenta la barra", "bigger_bar"),
+    ("Claudio, aumenta la barra.", "bigger_bar"),
+    ("Ingrandisci la barra per favore", "bigger_bar"),
     # system: on ("accenditi", exact phrases only)
     ("Claudio, accenditi.", "on"),
     ("Riaccenditi", "on"),
@@ -141,6 +163,14 @@ NEGATIVE = [
     "Claudio KD, Blocco note.",
     "Claudio Chiedi, Blocco note.",
     "Claudio, chiudi la cartella Download.",
+    # the bar of another program, or no bar at all
+    "Chiudi la barra laterale",
+    "Togli la barra laterale",
+    "Mostra la barra degli strumenti",
+    "Barra spaziatrice",
+    "Mostra la barca",
+    "Ingrandisci",
+    "Rimpicciolisci la finestra",
     "Claudio, dimmi la finestra della chat",  # not close_chat, nor the next one (open_chat)
 ]
 
@@ -155,6 +185,15 @@ def test_positive(matcher: CommandMatcher, text: str, command_id: str) -> None:
 @pytest.mark.parametrize("text", NEGATIVE)
 def test_negative(matcher: CommandMatcher, text: str) -> None:
     assert matcher.match(text) is None
+
+
+def test_only_the_word_bar_moves_the_bar() -> None:
+    bars = [c for c in load_commands(COMMANDS_FILE) if c.action == "bar"]
+    assert len(bars) == 4
+    for command in bars:
+        assert command.exact
+        assert command.level == 1
+        assert all("barra" in phrase.split() for phrase in command.phrases)
 
 
 def test_every_command_has_five_variants() -> None:

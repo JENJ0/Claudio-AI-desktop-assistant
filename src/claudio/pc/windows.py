@@ -11,6 +11,7 @@ single worker thread (COM is initialised there once, single-threaded apartment).
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import logging
 import os
@@ -27,6 +28,7 @@ from claudio.pc.files import INDEX_KINDS, SHORTCUTS, Found, index_path, shortcut
 from claudio.pc.privacy import Layer
 from claudio.pc.terminal import CommandResult
 from claudio.pc.tools import READ_CUT, App, Window
+from claudio.presence import WINDOW_CLASS
 
 log = logging.getLogger(__name__)
 
@@ -92,8 +94,13 @@ def _click_through(style: int) -> bool:
 
 
 class WindowsDesktop:
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._clock = clock
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        photo: Callable[[], contextlib.AbstractContextManager[None]] = contextlib.nullcontext,
+    ) -> None:
+        """`photo`: around every picture of the screen, it takes Claudio's own bar out."""
+        self._clock, self._photo = clock, photo
         # (handle, process id) of windows found not incognito after a complete read: kept for
         # good. A "yes" can be a slow, failed or hung read: it is kept INCOGNITO_YES_TTL_S only,
         # as the time it was answered.
@@ -232,6 +239,8 @@ class WindowsDesktop:
         def visit(hwnd: int, _: Any) -> bool:
             if not win32gui.IsWindowVisible(hwnd) or _cloaked(hwnd):
                 return True
+            if win32gui.GetClassName(hwnd) == WINDOW_CLASS:  # the bar: not in the pictures
+                return True
             box = _window_box(hwnd)
             if box is None:
                 return True
@@ -354,12 +363,13 @@ class WindowsDesktop:
     def screenshot(self, window: Window | None) -> Any | None:
         from PIL import ImageGrab
 
-        if window is None:
-            return ImageGrab.grab()  # the primary screen
-        box = _window_box(window.handle)
-        if box is None:  # minimised or off screen: never the whole screen in its place
-            return None
-        return ImageGrab.grab(bbox=box, all_screens=True)
+        with self._photo():
+            if window is None:
+                return ImageGrab.grab()  # the primary screen
+            box = _window_box(window.handle)
+            if box is None:  # minimised or off screen: never the whole screen in its place
+                return None
+            return ImageGrab.grab(bbox=box, all_screens=True)
 
     def is_admin(self) -> bool:
         try:

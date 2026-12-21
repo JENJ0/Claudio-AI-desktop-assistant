@@ -4,7 +4,7 @@
 # spoken reply, all in Italian. keywords: words a fuzzy match must contain.
 # Adding a command here needs no Python change if the action already exists.
 # Actions: open_app, open_folder, media_key, tell_time, tell_date, tell_spend, close_window, system,
-# chat, memory, repeat, resume, stop.
+# chat, bar, memory, repeat, resume, stop.
 
 [[command]]
 id = "open_chrome"
@@ -142,6 +142,40 @@ keywords = ["chat"]
 action = "chat"
 params = { do = "close", already = "La chat non è aperta.", unavailable = "Qui la chat non si può aprire." }
 reply = "Chiudo la chat."
+
+# The bar at the top of the screen (src/claudio/presence/). exact = true: "togli la barra
+# laterale" is about another program. "show" also calls it back over a game or a video.
+[[command]]
+id = "show_bar"
+phrases = ["barra", "mostra la barra"]
+exact = true
+action = "bar"
+params = { do = "show", unavailable = "Qui la barra non c'è." }
+reply = "Ecco la barra."
+
+[[command]]
+id = "hide_bar"
+phrases = ["togli la barra", "rimuovi la barra", "leva la barra"]
+exact = true
+action = "bar"
+params = { do = "hide", already = "La barra è già nascosta.", unavailable = "Qui la barra non c'è." }
+reply = "Barra tolta."
+
+[[command]]
+id = "smaller_bar"
+phrases = ["rimpicciolisci la barra", "diminuisci la barra"]
+exact = true
+action = "bar"
+params = { do = "smaller", already = "La barra è già nascosta.", unavailable = "Qui la barra non c'è." }
+reply = "Barra più piccola."
+
+[[command]]
+id = "bigger_bar"
+phrases = ["ingrandisci la barra", "aumenta la barra"]
+exact = true
+action = "bar"
+params = { do = "bigger", already = "La barra è già alla grandezza massima.", unavailable = "Qui la barra non c'è." }
+reply = "Barra più grande."
 
 # Memory (src/claudio/memory/): the fixed phrases. "ricordati che...", "dimentica X",
 # "dimenticalo" and "cosa ricordi di X" depend on the text or on what was just said and are
