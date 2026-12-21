@@ -482,7 +482,19 @@ def test_the_second_question_is_no_local_command(matcher: CommandMatcher) -> Non
     assert matcher.match(ASK_AGAIN_EXPLICIT.format(what="Xyz")) is None
 
 
-CLOSING_WORDS = ["ok, grazie", "Ok. Grazie.", "okay grazie", "ok grazie mille", "ok grazie Claudio"]
+CLOSING_WORDS = [
+    "ok, grazie",
+    "Ok. Grazie.",
+    "okay grazie",
+    "ok grazie mille",
+    "ok grazie Claudio",
+    "Ok, grazie mille, Claudio.",
+    "Ah, ok, grazie.",
+    "Ok dai, grazie.",
+    "Ok ok grazie",
+    "Allora ok, grazie.",
+    "Ok, grazie davvero.",
+]
 
 
 @pytest.mark.parametrize("text", [*CLOSING_WORDS, "Claudio, ok grazie"])

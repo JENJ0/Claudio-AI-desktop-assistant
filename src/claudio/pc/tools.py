@@ -390,10 +390,10 @@ def _merge(first: Sequence[Found], then: Sequence[Found]) -> list[Found]:
 
 
 HOST_SPOKEN_CHARS = 60
-# `name.tld`, with an optional `www.`; the tld may be a two-part country one (co.uk, com.br).
-_PLAIN_HOST = re.compile(
-    r"(?:www\.)?(?P<name>[a-z0-9-]+)\.(?:(?:co|com|org|net|gov|ac|edu)\.[a-z]{2}|[a-z]{2,})"
-)
+# `name.tld`, with an optional `www.`. Only the endings the user's sites have: "youtube.lol" is
+# somebody else's.
+_PLAIN_HOST = re.compile(r"(?:www\.)?(?P<name>[a-z0-9-]+)\.(?:it|com|org|net|eu|dev|io)")
+SITE_WORDS = 4  # a site's name is said in this many words at most ("you tube")
 
 
 def web_address(raw: str) -> tuple[str, SplitResult]:
@@ -404,12 +404,12 @@ def web_address(raw: str) -> tuple[str, SplitResult]:
         raise ToolFailed("no address")
     if "://" not in raw:
         raw = "https://" + raw  # "youtube.com"
-    parts = urlsplit(raw)
-    if parts.scheme.lower() == "http":
-        raw, parts = "https" + raw[4:], urlsplit("https" + raw[4:])
     try:
+        parts = urlsplit(raw)
+        if parts.scheme.lower() == "http":
+            raw, parts = "https" + raw[4:], urlsplit("https" + raw[4:])
         parts.port  # noqa: B018 - "ms-settings:privacy" has a port that is not a number
-    except ValueError:
+    except ValueError:  # also a letter that turns into "/" once normalised
         raise ToolFailed(f"not a web address: {raw[:80]}") from None
     host = parts.hostname or ""
     if parts.scheme.lower() != "https" or "." not in host or len(raw) > URL_CHARS:
@@ -420,6 +420,9 @@ def web_address(raw: str) -> tuple[str, SplitResult]:
         # The browser reads "https://a.test\\@b.test" as a.test, urlsplit as b.test: the
         # question would name the wrong site.
         raise ToolFailed("a web address has no backslash and no user name")
+    if not host.isascii():
+        # Browsers and Python spell such a name in different ways, and it can look like another.
+        raise ToolFailed("a web address has plain letters only: use its xn-- form")
     return raw, parts
 
 
@@ -429,30 +432,27 @@ def _carries_data(parts: SplitResult) -> bool:
 
 
 def plain_address(url: str, said: str) -> bool:
-    """True when `url` is only a site the user named: `name.tld` (or www.), nothing after it, an
-    ASCII host whose name is one word of `said`, or consecutive words joined ("you tube")."""
+    """True when `url` is only a site the user named: `name.tld` (or www.), nothing after it,
+    the name being one word of `said`, or consecutive words joined ("you tube")."""
     try:
         _, parts = web_address(url)
     except ToolFailed:
         return False
-    host = parts.hostname or ""
-    found = host.isascii() and _PLAIN_HOST.fullmatch(host)
+    found = _PLAIN_HOST.fullmatch(parts.hostname or "")
     if not found or _carries_data(parts):
         return False
     name = found.group("name")
     words = normalize(said, drop_fillers=False).split()
-    spans = ("".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, len(words) + 1))
+    spans = (
+        "".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, i + 1 + SITE_WORDS)
+    )
     return any(span == name and not is_wake_word(span) for span in spans)
 
 
 def _spoken_host(parts: SplitResult) -> str:
-    """The host as it really is (IDNA, so a look-alike letter shows). A long one keeps its end:
-    the site it belongs to is there ("youtube.com.[...].example.test")."""
+    """The host, a long one from its end: the site it belongs to is there
+    ("youtube.com.[...].example.test")."""
     host = parts.hostname or ""
-    try:
-        host = host.encode("idna").decode("ascii")
-    except UnicodeError:
-        host = host.encode("ascii", "backslashreplace").decode("ascii")
     return host if len(host) <= HOST_SPOKEN_CHARS else "..." + host[-HOST_SPOKEN_CHARS:]
 
 
