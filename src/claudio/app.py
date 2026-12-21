@@ -4,17 +4,53 @@ IDLE -> LISTENING -> TRANSCRIBING -> RESPONDING -> SPEAKING -> IDLE."""
 from __future__ import annotations
 
 import asyncio
-import enum
 import logging
 import math
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
-from typing import Any, NamedTuple
+from dataclasses import replace
+from typing import Any
 
 import numpy as np
 
+# Everything moved to kinds.py stays importable from here (tests, scripts).
+from claudio.assistant.kinds import (  # noqa: F401
+    BARGE_PHRASE_MAX_S,
+    BARGE_RESTART_S,
+    CONTINUE_COMMAND,
+    CUT_FINISH_S,
+    DEAF_FRAMES,
+    DEAF_JOIN_S,
+    ECHO_GRACE_MS,
+    ECHO_MARGIN_DB,
+    ECHO_VOICE_MS,
+    GOING_FRAMES,
+    HELD_FRAMES,
+    HISTORY_MAX,
+    LEAD_IN_S,
+    LEVEL_OUTCOMES,
+    OTHER_HEARINGS,
+    PREWAKE_S,
+    QUIET_SPEECH_DBFS,
+    TYPED_CANCELS_QUESTION,
+    TYPED_NEEDS_VOICE,
+    WAKE_CHECK_DELAY_S,
+    WAKE_CHECK_S,
+    WHILE_SPEAKING_S,
+    BargeIn,
+    CutReply,
+    Going,
+    State,
+    _distinct,
+    _fixed_reply,
+    _no_reply,
+    _second_opinion,
+    before_question,
+    ends_question,
+    question_sentences,
+)
+from claudio.assistant.records import Records
 from claudio.audio.own_sound import OwnSound
 from claudio.audio.reply_echo import BRIDGE_FRAMES, ReplyEcho, recent_stretch
 from claudio.audio.ring_buffer import RingBuffer
@@ -72,163 +108,13 @@ from claudio.router.normalizer import (
 from claudio.safety.confirmation import Answer, parse_answer
 from claudio.stt.recovery import NO_FIT, CommandRecovery, SecondHearing
 from claudio.system import HIDDEN, OFF, ON, SystemControl
-from claudio.tts.sentence_splitter import SentenceSplitter, joined_reply
+from claudio.tts.sentence_splitter import joined_reply
 from claudio.wakeword.verifier import clipped_name, unclear
 
 log = logging.getLogger(__name__)
 
-PREWAKE_S = 1.5  # audio kept before the wake word: one-breath phrases and the saved WAV
-ECHO_MARGIN_DB = 3.0  # a voice must be this much louder than the echo to lower the reply
-HELD_FRAMES = 100  # frames kept while transcribing (~8 s), replayed if we listen again
-LEAD_IN_S = PREWAKE_S  # one breath: how much of the audio before the detection Whisper gets
-# What Whisper hears to check the name. The "claudio" model fires late, on the next word when
-# the user speaks in one breath: in 1.5 s the "C" was cut off and Whisper wrote "l'audio" (25/10).
-WAKE_CHECK_S = 2.5
-WAKE_CHECK_DELAY_S = 0.2  # the check's clip ends this long after the block that started it
-QUIET_SPEECH_DBFS = -30.0  # loudest 32 ms of a phrase below this: the microphone is too quiet
-HISTORY_MAX = 200  # finished interactions kept in memory
-WHILE_SPEAKING_S = 3600.0  # the barge-in listener never times out while CLAUDIO speaks
-CONTINUE_COMMAND = "continue_reply"  # config/commands.toml: "continua", action "resume"
-CUT_FINISH_S = 5.0  # a cut reply still arriving from Claude: wait this long for the rest
-# The outcomes of a request that was really said to Claudio: the microphone level learns from
-# these only (a false wake, noise, the TV in the conversation window or a timeout are not it).
-LEVEL_OUTCOMES = frozenset({"ok", "interrupted", "stopped"})
-# The conversation window is deaf while the reply can still be in the room: a phrase heard
-# later than this once it listens cannot be the reply's echo, whatever words it shares with
-# it (28-29/10: "apri la chat" after "Chiudo la chat." was dropped as CLAUDIO's own voice).
-ECHO_GRACE_MS = 300
-# Nor can a phrase with more voice than this: the echo left after the reply and its tail is a
-# fading word or two (29/10: 3 s of "non si dice sono sempre ragione..." said over the end of
-# the reply were dropped as its echo).
-ECHO_VOICE_MS = 1000
-OTHER_HEARINGS = 3  # of Whisper's other guesses, given to Claude with a phrase to guess
-# A phrase said over the reply is judged whole: its slices are only checked for "basta" while
-# the voice goes on, up to this long (then it is judged anyway: the TV never pauses).
-BARGE_PHRASE_MAX_S = 8.0
-# After a slice, no clear voice and no pause for this long: the phrase is judged as it is.
-BARGE_RESTART_S = 1.5
-# What a window heard while it was deaf (the reply's tail, the beep) is kept this long, and
-# put before a phrase whose voice was already there when the window began to listen.
-DEAF_FRAMES = 12  # ~1 s of 80 ms frames
-DEAF_JOIN_S = 0.3
-# The phrase over a question still going when it ends goes before the answer window's deaf
-# frames (answer over the question), up to this many 80 ms frames (BARGE_PHRASE_MAX_S): longer, its
-# head is lost.
-GOING_FRAMES = 100
 
-
-class State(enum.StrEnum):
-    IDLE = "idle"
-    LISTENING = "listening"
-    TRANSCRIBING = "transcribing"
-    RESPONDING = "responding"
-    SPEAKING = "speaking"
-
-
-@dataclass
-class BargeIn:
-    """Listens while CLAUDIO speaks: its own endpointer (its own, stricter VAD, so the
-    request's stats stay intact) and a quick Whisper pass on each phrase. "basta" stops the
-    reply; other words said close to the microphone stop it too and become the next request.
-
-    `mode`: "duck" lowers the reply as soon as a loud voice starts and stops it when Whisper
-    hears words; "stop" stops it at once; "confirm" waits for Whisper at full volume.
-    `min_dbfs`: the loudest 32 ms of the voice must reach this before the microphone's gain
-    (the TV and the echo do not): AutoGain moves by up to 12 dB, the room does not.
-    `needs_name`: a new request said over the reply must have the name ("Claudio, che ore
-    sono") or be a local command; "basta" always works. With speakers the reply's echo is
-    never taken for a request (the user 26/10: it answered its own voice).
-    `echo_similarity`: 0-100, a phrase whose letters are this close to what was just said
-    is the echo (echo.py); 0 = only the word check."""
-
-    endpointer: Endpointer
-    transcribe: Callable[[np.ndarray], str]
-    mode: str = "duck"
-    min_dbfs: float = -42.0
-    # A voice over a question, or in its answer window's deaf start, counts only this many dB
-    # over the question's echo measured while it played (ReplyEcho), and never under min_dbfs.
-    answer_over_echo_db: float = 10.0
-    # Only on these (microphone, output) pairs, part of each name in any case: the microphone in
-    # use and the output the question came out of. Their echo was measured; on any other
-    # pair such a voice is left as before the answer over the question.
-    answer_over_echo_pairs: tuple[tuple[str, str], ...] = ()
-    # More such pairs, measured with the echo cancelled: they count only while it is, without a
-    # break since the reply began to sound. cancel_run: EchoCanceller.run.
-    cancelled_pairs: tuple[tuple[str, str], ...] = ()
-    cancel_run: Callable[[], int | None] = lambda: None
-    duck_volume: float = 0.3
-    # (microphone part, output part, volume): on the first pair in use the reply is lowered to
-    # that volume instead of duck_volume (parts as in answer_over_echo_pairs).
-    duck_volume_by_pair: tuple[tuple[str, str, float], ...] = ()
-    # (microphone part, output part, dBFS before the gain): on the first pair in use this is the
-    # reply's echo level, fixed: it replaces the one learnt per reply, and nothing is learnt there.
-    echo_level_by_pair: tuple[tuple[str, str, float], ...] = ()
-    # A phrase taken for echo sets the echo level only if it is at most this many dB over the
-    # echo ReplyEcho measured in this reply (None: no cap, as before 26/11: a loud "Confermo."
-    # taken for echo kept the level up for the whole session).
-    echo_level_margin_db: float | None = None
-    needs_name: bool = False
-    echo_similarity: float = 70.0
-    # A reply cut by a new request goes on ("Dicevo: ...") after that request is answered,
-    # if it took less than this (0: never) and the reply was long enough to be worth it.
-    resume_s: float = 60.0
-    resume_min_chars: int = 200
-    # "continua" says again the text still missing of a cut reply for this long (the time after
-    # which Claude's context starts over too).
-    rest_s: float = 300.0
-
-
-@dataclass(frozen=True)
-class CutReply:
-    """A reply a new request cut short: the stream still reading it, the sentences that had
-    started playing, when it was cut, whether it answered a request Whisper was
-    unsure of, whether it was already a resumed one ("Dicevo: ...") and (once read) the part
-    not said."""
-
-    stream: DrainedStream
-    played: list[str]
-    at: float
-    unsure: bool = False
-    resumed: bool = False
-    rest: str = ""
-    handle: object | None = None  # Claude's turn that was cut: "Dicevo" completes its history
-    dropped: bool = False  # its action was stopped: not resumed, the words would repeat the promise
-    story: bool | None = None  # judged on the original reply once resumed; None: judge its text
-
-
-class Going(NamedTuple):
-    """The phrase over a question still going when the question ended: its frames
-    from the first of its pre-roll, up to GOING_FRAMES, and how long its head that did not fit
-    lasted (ms): voice lost, as the deaf voice before an answer is. `before`: the frames before
-    it since the barge-in listener last started over."""
-
-    frames: list[np.ndarray]
-    lost_ms: int = 0
-    before: tuple[np.ndarray, ...] = ()
-
-
-def ends_question(piece: str, question: str) -> bool:
-    """`piece`, a piece of the reply, is the end of `question`: the sentence that asks it."""
-    said = normalize(piece, drop_fillers=False).split()
-    asked = normalize(question, drop_fillers=False).split()
-    return bool(said) and asked[-len(said) :] == said
-
-
-def question_sentences(question: str) -> list[str]:
-    """`question` in the sentences the voice says: the last one asks it."""
-    splitter = SentenceSplitter(max_chars=len(question) + 1)
-    return splitter.feed(question) + splitter.flush()
-
-
-def before_question(piece: str, question: str) -> bool:
-    """`piece` ends what `question` says before its last sentence, the one that asks: an answer
-    begun over it counts as one begun over the question (on 19/11 the user's
-    «Confermo.» began there twice)."""
-    sentences = question_sentences(question)
-    return len(sentences) > 1 and ends_question(piece, " ".join(sentences[:-1]))
-
-
-class Assistant:
+class Assistant(Records):
     def __init__(
         self,
         wake: WakeWordDetector,
@@ -2681,297 +2567,3 @@ class Assistant:
             self._reset_barge_listener()
         self._listens_while_thinking = False  # from here the reply itself is what listens
         self._set_state(State.SPEAKING)
-
-    def _finish(self, outcome: str) -> None:
-        # The early-answer mark ends with its request: an answer judged at the handover
-        # (_wait_for_checks) set it after the reply's cut, when the question had played whole.
-        self._asked_over = ""
-        inter = self._interaction
-        if inter is not None:
-            inter.mark("done")
-            inter.info["outcome"] = outcome
-            said_off = inter.off
-            before_the_name = self._prewake[:0] if said_off else self._prewake  # said while off
-            inter.off = inter.off and self.system.off  # on again: it was the turn-on, kept
-            stats = self.endpointer.stats()
-            inter.info.update(stats)
-            if self.level is not None:
-                inter.info["gain_db"] = self.level.gain_db
-            deaf = self._measure_deaf(inter)
-            if said_off:
-                deaf = deaf[:0]  # the window's deaf start before the turn-on: heard while off too
-            # Not a phrase said over the reply: louder than usual, with the reply's echo in it
-            # (the user 25/10: the gain fell to +0 dB after one and the next requests were -42 dBFS).
-            if self.endpointer.started and inter.info.get("wake_word") != BARGE_IN:
-                if self.level is None:
-                    self._check_level(stats["speech_dbfs"])
-                elif (
-                    outcome in LEVEL_OUTCOMES
-                    and inter.info.get("text")
-                    and self._heard_on == self._microphone()
-                ):
-                    # Only a request Whisper heard words in: noise, a breath or the TV says
-                    # nothing about the voice (26/10 19:50: an empty phrase at -50 dBFS
-                    # raised the gain, the next request saturated). And only on the
-                    # microphone that heard it.
-                    self.level.observe(stats)
-            if self.audio_sink is not None and not inter.off:
-                heard = np.concatenate((before_the_name, self.endpointer.listened()))
-                try:
-                    inter.info["audio_file"] = self.audio_sink(heard, outcome)
-                except Exception:
-                    log.exception("Impossibile salvare l'audio della richiesta")
-                else:
-                    self._note_request_wav(inter, deaf)
-            row = self.metrics.write(inter) if self.metrics else inter.summary()
-            self.history.append(row)
-        self._interaction = None
-        self._listens_while_thinking = False  # whichever way the request ended
-        self._stop_before_reply = False
-        self.wake.reset()
-        self._set_state(State.IDLE)
-
-    def _note_request_wav(self, inter: Interaction, deaf: np.ndarray) -> None:
-        """Beside the request's WAV: Whisper's prompt and the gain it was captured with (read
-        from inter.info: AutoGain has already moved on, for the next request), and the deaf
-        start of a window's phrase with its length, and what of it the answer window kept."""
-        meta: dict[str, Any] = {
-            "whisper_prompt": inter.whisper_prompt,
-            "gain_db": inter.info.get("gain_db", self.input_gain_db),
-        }
-        deaf_ms = self._save_deaf(inter, deaf)
-        if deaf_ms is not None:
-            meta["deaf_ms"] = deaf_ms
-        for key in ("deaf_kept_ms", "deaf_floor_dbfs"):
-            if key in inter.info:
-                meta[key] = inter.info[key]
-        self._note_wav(self.audio_sink, inter.info.get("audio_file"), **meta)
-
-    def _save_deaf(self, inter: Interaction, deaf: np.ndarray) -> int | None:
-        """What a window did not listen to before its phrase began, beside the phrase's WAV:
-        the user can hear what the deafness hid. Its length in ms (None: nothing saved). Never
-        stops the request."""
-        save = getattr(self.audio_sink, "save_deaf", None)
-        name = inter.info.get("audio_file")
-        in_a_window = inter.info.get("wake_word") in (CONVERSATION, FOLLOW_UP)
-        if save is None or name is None or not deaf.size or not in_a_window:
-            return None
-        try:
-            save(name, deaf)
-        except Exception:
-            log.exception("Impossibile salvare l'audio sordo accanto al WAV %s", name)
-            return None
-        return round(len(deaf) * 1000 / self.endpointer.sample_rate)
-
-    def _note_wav(self, sink: object, name: str | None, **meta: Any) -> None:
-        """A note beside a saved WAV, if the sink writes them. Never stops the request."""
-        note = getattr(sink, "note", None)
-        if note is None or name is None:
-            return
-        try:
-            note(name, meta)
-        except Exception:
-            log.exception("Impossibile salvare la nota accanto al WAV %s", name)
-
-    def _deaf_voice_ms(self, deaf: np.ndarray | None = None) -> int | None:
-        """How much voice the window's deaf start held, or `deaf` (None: not measured). Only
-        for windows that opened deaf. Does not clear what was heard: `_measure_deaf` does, at
-        the end."""
-        deaf = self._deaf_audio() if deaf is None else deaf
-        if not deaf.size or self.voice_meter is None:
-            return None
-        try:
-            return self.voice_meter(deaf)
-        except Exception:
-            log.exception("Misura della voce sorda non riuscita")
-            return None
-
-    def _deaf_voice_before_answer(self, info: dict[str, Any]) -> int:
-        """The voice lost while deaf before an answer in the window right after a question: its
-        head may be missing ("no, aspetta" heard from "aspetta"). A later answer, through a new
-        wake word, had no deaf stretch. What the answer window kept of it is not lost."""
-        if not self.responder.awaiting or info.get("wake_word") not in (CONVERSATION, FOLLOW_UP):
-            return 0
-        # The head of a phrase over the question that did not fit: voice lost too.
-        return (self._deaf_voice_ms(self._deaf_lost) or 0) + self._going_lost_ms
-
-    def _deaf_audio(self) -> np.ndarray:
-        """What the window heard while deaf (float32): taken when the phrase began, else the
-        frames still held."""
-        if self._deaf_heard.size or not self._deaf:
-            return self._deaf_heard
-        return np.concatenate(self._deaf).astype(np.float32) / 32768.0
-
-    def _measure_deaf(self, inter: Interaction) -> np.ndarray:
-        """Writes deaf_speech_ms: a "sì" said over the beep's tail used to be lost without a
-        trace. Returns the deaf audio it clears, to be saved beside the WAV."""
-        deaf = self._deaf_audio()
-        voice = self._deaf_voice_ms()
-        self._deaf.clear()
-        self._deaf_heard = np.zeros(0, dtype=np.float32)
-        self._deaf_lost = None
-        if voice is not None:
-            inter.info["deaf_speech_ms"] = voice
-        return deaf
-
-    # shortcut: the name comes from AutoGain; with the automatic gain off no pair is measured,
-    # upgrade by letting the capture tell the app
-    def _microphone(self) -> str | None:
-        """The microphone AutoGain is following now (None: no automatic gain)."""
-        return getattr(self.level, "microphone", None)
-
-    def _gain_db(self) -> float:
-        """The microphone's digital boost now: AutoGain's, else the configured one."""
-        return self.level.gain_db if self.level is not None else self.input_gain_db
-
-    def _before_gain(self, dbfs: float) -> float:
-        """A level measured on the boosted microphone, as it was before the boost."""
-        return dbfs - self._gain_db()
-
-    def _save_rejected(self, audio: np.ndarray, kind: str) -> str | None:
-        """Audio CLAUDIO heard and left alone, apart from the requests (None: not saved). Off
-        (a phrase over "Mi spengo"): nothing heard stays."""
-        if self.rejected_sink is None or self.system.off:
-            return None
-        try:
-            saved = self.rejected_sink(audio, kind)
-            self._note_wav(self.rejected_sink, saved, gain_db=self._gain_db())
-            return saved
-        except Exception:
-            log.exception("Impossibile salvare l'audio scartato")
-            return None
-
-    def _kept(self, text: str) -> str:
-        """What may stay on disk of a phrase just heard, in a log or a field. While off only
-        the turn-on: its words are a command's and nothing else, and they are known here,
-        once the phrase is transcribed; all the rest is hidden. The row of a request is
-        cleaned as a whole: Interaction.off."""
-        if not text or not self.system.off or self.responder.understands(text):
-            return text
-        return HIDDEN
-
-    def _check_level(self, speech_dbfs: float) -> None:
-        if speech_dbfs < QUIET_SPEECH_DBFS and not self._warned_quiet:
-            self._warned_quiet = True
-            log.warning(
-                "Microfono basso: la voce arriva al massimo a %.0f dBFS (meglio tra -20 e -10). "
-                "Aumenta il guadagno, per esempio CLAUDIO_AUDIO__INPUT_GAIN_DB=12 in .env",
-                speech_dbfs,
-            )
-
-    async def _beep_now(self, kind: str) -> None:
-        """A beep, except while off ("spegniti"): then CLAUDIO makes no sound at all."""
-        if not self.system.off:
-            await self._sound(self.speaker.beep(kind))
-
-    async def _sound(self, play: Awaitable[None]) -> None:
-        """Every sound of CLAUDIO's own is played through here (a reply, a beep, "Sono
-        pronto"): nothing listens to it nor to its tail, the part the speakers still had
-        queued when the player returned and the room's echo of it."""
-        self.own_sound.started()
-        try:
-            await play
-        finally:
-            self._sound_ended()
-
-    def _sound_ended(self) -> None:
-        try:
-            queued = self.speaker.queued_s()
-        except Exception:  # a sound that never ends would leave CLAUDIO deaf for good
-            log.exception("Durata dell'audio ancora in uscita non disponibile")
-            queued = 0.0
-        try:
-            output = self.speaker.output_name
-            tail = self._answer_tail_on(output)
-        except Exception:  # the same: the sound must end, with an unknown output's tail
-            log.exception("Nome dell'uscita audio non disponibile: coda della risposta di base")
-            output, tail = "", self._answer_tail_default
-        self._sound_output = output
-        self.own_sound.answer_tail_ms = tail
-        self.own_sound.ended(queued)
-
-    def _answer_tail_on(self, output: str) -> int | None:
-        """The answer tail of the output a sound came out of: the first key of
-        answer_echo_tail_by_output in its name, else answer_echo_tail_ms."""
-        name = output.casefold()
-        return next(
-            (ms for key, ms in self._answer_tails.items() if key in name),
-            self._answer_tail_default,
-        )
-
-    def _beep(self, kind: str) -> None:
-        """A beep played alongside: the sound starts now, before its task runs. While off
-        ("spegniti") only the soft tick of a name Whisper heard is played."""
-        if self.system.off and kind != "tick":
-            return
-        self.own_sound.started()
-        task = asyncio.create_task(self.speaker.beep(kind))
-        self._beeps.add(task)
-        task.add_done_callback(self._beep_done)
-
-    def _beep_done(self, task: asyncio.Task[None]) -> None:
-        self._beeps.discard(task)
-        self._sound_ended()
-
-    def _hears_itself(self, own: bool) -> bool:
-        """While CLAUDIO's own sound may be in the microphone the wake word does not listen
-        and nothing is kept for the second chance or the lead-in: Whisper never hears CLAUDIO
-        say the name (the user 28/10: the low beep that closes a conversation woke the "claudio"
-        model at 0.6-0.8, beep after beep). Then the model starts clean."""
-        if own:
-            self._wake_stale = True
-            return True
-        if self._wake_stale:
-            self._wake_stale = False
-            self.wake.reset()
-            self._recent.clear()
-        return False
-
-    async def wait_idle(self) -> None:
-        if self._waiting is not None:  # the frames ended: nothing more to wait for
-            self._start_check()
-        if self._checks:
-            await asyncio.gather(*self._checks, return_exceptions=True)
-        # A request that listened again has started a new task: wait for that one too.
-        while self._task is not None and not self._task.done():
-            await asyncio.gather(self._task, return_exceptions=True)
-        if self._beeps:
-            await asyncio.gather(*self._beeps, return_exceptions=True)
-
-
-def _distinct(text: str, candidates: Sequence[str], limit: int) -> tuple[str, ...]:
-    """Up to `limit` of `candidates` that differ from `text` and from each other."""
-    seen = {normalize(text, drop_fillers=False)}
-    out: list[str] = []
-    for candidate in candidates:
-        key = normalize(candidate, drop_fillers=False)
-        if key and key not in seen:
-            seen.add(key)
-            out.append(candidate)
-    return tuple(out[:limit])
-
-
-def _second_opinion(
-    text: str, alternatives: Sequence[str], proposal: str | None
-) -> tuple[str, ...]:
-    """The recovery's proposal, past the alternatives' limit, unless empty or already there."""
-    key = normalize(proposal or "", drop_fillers=False)
-    known = {normalize(t, drop_fillers=False) for t in (text, *alternatives)}
-    return (proposal,) if proposal and key and key not in known else ()
-
-
-async def _no_reply() -> AsyncIterator[str]:
-    return
-    yield  # makes this an async generator
-
-
-async def _fixed_reply(text: str) -> AsyncIterator[str]:
-    """A fixed sentence of Claudio's own, as a reply stream."""
-    yield text
-
-
-# A typed message came while a question was waiting for a spoken answer.
-TYPED_CANCELS_QUESTION = "Ho annullato la domanda a voce."
-
-# A level 2-3 action written in the chat window: it is confirmed by voice only.
-TYPED_NEEDS_VOICE = "Questa azione va confermata a voce: chiedimela parlando."
