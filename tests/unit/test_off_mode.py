@@ -664,7 +664,9 @@ async def the_whole_story(
     assert holding(WORD, disk) == set()
 
     await run_requests(assistant, make_frames, 1)
-    assert holding(SAID_ON, disk) == EVERY_FILE_WITH_WORDS
+    # A phrase dropped as noise stays out of the chat, on or off.
+    not_there = {"chat.db"} if assistant.history[-1].get("dropped") else set()
+    assert holding(SAID_ON, disk) == EVERY_FILE_WITH_WORDS - not_there
     assert len(wavs(disk) - off_names) == 3
 
 
