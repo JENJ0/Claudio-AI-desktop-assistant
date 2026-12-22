@@ -214,10 +214,23 @@ def test_chat_opens_once_and_closes(matcher, rec) -> None:
 
 @pytest.mark.parametrize("phrase", ["espandi", "espandi la barra"])
 def test_the_wide_bar_opens_by_voice(matcher, rec, phrase: str) -> None:
-    chat = FakeChat()
+    chat, presence = FakeChat(), FakePresence()
     match = matcher.match(phrase)
-    said = ActionRunner(rec.ctx(), chat=chat).execute(match)  # type: ignore[arg-type]
-    assert (said, chat.open_now) == ("Barra estesa.", True)
+    runner = ActionRunner(rec.ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
+    assert (runner.execute(match), chat.open_now) == ("Barra estesa.", True)
+
+
+@pytest.mark.parametrize("fallen", [True, False])
+def test_without_the_bar_there_is_nothing_to_widen(matcher, rec, fallen: bool) -> None:
+    """[presence] enabled = false, or fallen too often: only "apri la chat" opens the window."""
+    chat, presence = FakeChat(), FakePresence() if fallen else None
+    if presence:
+        presence.given_up = True
+    runner = ActionRunner(rec.ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
+    assert runner.execute(matcher.match("espandi")) == "Qui la barra non c'è."
+    assert not chat.open_now
+    assert runner.execute(matcher.match("apri la chat")) == "Apro la chat."
+    assert chat.open_now
 
 
 def test_chiudi_alone_never_closes_claudio(matcher, rec) -> None:

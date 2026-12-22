@@ -321,8 +321,9 @@ class ActionRunner:
         return match.command.reply, True
 
     def _chat(self, match: Match) -> str | None:
-        """params["do"]: open or close; params["already"] when there is nothing to do."""
-        if self.chat is None:
+        """params["do"]: open or close; params["already"] when there is nothing to do. With
+        params["bar"] it is about the bar: without one, no other window opens in its place."""
+        if self.chat is None or (match.command.params.get("bar") and not self._graphics()):
             return str(match.command.params.get("unavailable") or "")
         what = match.command.params["do"]
         if what not in ("open", "close"):
@@ -330,15 +331,19 @@ class ActionRunner:
         changed = self.chat.open() if what == "open" else self.chat.close()
         return None if changed else str(match.command.params.get("already") or "")
 
+    def _graphics(self) -> Presence | None:
+        """Brain and bar; None when they are switched off or have fallen too often."""
+        return None if self.presence is None or self.presence.given_up else self.presence
+
     def _bar(self, match: Match) -> str | None:
         """params["do"]: show, hide, smaller or bigger; params["already"] at the last size."""
-        params = match.command.params
-        if self.presence is None or self.presence.given_up:
+        params, presence = match.command.params, self._graphics()
+        if presence is None:
             return str(params.get("unavailable") or "")
         change, last = BAR_CHANGES[params["do"]]
-        if self.presence.size == last:
+        if presence.size == last:
             return str(params.get("already") or "")
-        self.presence.send(do="size", **change)
+        presence.send(do="size", **change)
         return None
 
     def _memory(self, match: Match) -> str:

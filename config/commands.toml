@@ -150,7 +150,7 @@ id = "expand_bar"
 phrases = ["espandi", "espandi la barra"]
 exact = true
 action = "chat"
-params = { do = "open", already = "È già aperta.", unavailable = "Qui la barra non c'è." }
+params = { do = "open", bar = true, already = "È già aperta.", unavailable = "Qui la barra non c'è." }
 reply = "Barra estesa."
 
 [[command]]
