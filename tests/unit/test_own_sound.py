@@ -1748,9 +1748,7 @@ async def test_the_hole_inside_the_word_of_21_20_01_keeps_it_whole(
     assert voiced(stt.audio[1]) == [-34, -33, -46, -30, -33]
     assert rec.closed == [7]
     assert assistant.history[1]["deaf_kept_ms"] == 400
-    assert (
-        "Tengo la risposta cominciata mentre non ascoltavo (400 ms, sopra -40 dBFS)" in caplog.text
-    )
+    assert "Tengo la frase cominciata mentre non ascoltavo (400 ms, sopra -40 dBFS)" in caplog.text
 
 
 async def test_a_yes_ended_while_deaf_runs(fake_vad, vad_settings, matcher, tmp_path) -> None:
@@ -2019,22 +2017,118 @@ async def test_a_microphone_changed_before_the_answer_window_keeps_no_deaf_voice
     assert "deaf_kept_ms" not in assistant.history[1]
 
 
-async def test_the_conversation_window_keeps_its_own_way(fake_vad, vad_settings, matcher) -> None:
-    """Only the answer window keeps its deaf voice over the echo: in the conversation window a
-    phrase ended while deaf stays lost, as before (_join_deaf joins only a phrase going on)."""
-    stt = HeardStt(["apri chrome", "che ore sono"])
-    deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
+# --- the session keeps a phrase said in the reply's tail (22/12) ------------------------------
+
+
+async def said_in_the_tail(
+    fake_vad, vad_settings, matcher, text: str, deaf, heard=(), **pair
+) -> tuple[Assistant, HeardStt]:
+    """A reply, then the session: `deaf` while it is still deaf, `heard` once it listens,
+    silence. The webcam's echo is cancelled, as shipped."""
+    stt = HeardStt(["apri chrome", text])
     assistant, speaker, _ = answering(
-        fake_vad, vad_settings, matcher, stt, len(deaf), conversation_s=3.0
+        fake_vad, vad_settings, matcher, stt, len(deaf), conversation_s=3.0, **pair
     )
+    assert assistant.barge_in is not None
+    assistant.barge_in.cancelled_pairs = (("C270", "Odyssey G80SD"),)
+    assistant.barge_in.cancel_run = lambda: 1
+    assistant.barge_in.echo_level_by_pair = (("C270", "Odyssey G80SD", -24.0),)
     seen: list[bool] = []
-
-    await play(assistant, the_question_then(assistant, speaker, deaf, several(SILENCE, 50), seen))
-
+    after = [*heard, *several(SILENCE, 50)]
+    await play(assistant, the_question_then(assistant, speaker, deaf, after, seen))
     assert seen == [True] * len(deaf) + [False]
-    assert assistant.history[1]["wake_word"] == CONVERSATION
+    return assistant, stt
+
+
+async def test_a_phrase_said_whole_in_the_replys_tail_is_heard(
+    fake_vad, vad_settings, matcher
+) -> None:
+    deaf = [*raw(ECHO_DBFS), *raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 3)]
+
+    assistant, stt = await said_in_the_tail(fake_vad, vad_settings, matcher, "che ore sono", deaf)
+
+    assert stt.heard == ["apri chrome", "che ore sono"]
+    assert voiced(stt.audio[1])[:4] == [-30, -30, -30, -50]  # not the echo before it
+    row = assistant.history[1]
+    assert (row["wake_word"], row["outcome"]) == (CONVERSATION, "ok")
+    assert (row["deaf_kept_ms"], row["deaf_floor_dbfs"]) == (480, -40.0)
+
+
+async def test_the_claudio_stop_of_15_07_09_is_heard_whole_and_once(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """22/12, webcam and monitor: said from 0.1 to 0.64 s after the reply, -23 dBFS before the
+    gain. _join_deaf alone does not take it: there it wants 3 dB over the -24 of an echo that
+    was measured before AEC3."""
+    assistant, stt = await said_in_the_tail(
+        fake_vad,
+        vad_settings,
+        matcher,
+        "Claudio, stop.",
+        [*raw(ECHO_DBFS), *raw(-23.0, 6)],
+        heard=raw(-23.0),
+        output=MONITOR,
+        microphone=WEBCAM_MIC,
+    )
+
+    assert stt.heard == ["apri chrome", "Claudio, stop."]
+    assert voiced(stt.audio[1]) == [-23] * 7
+    assert assistant.history[1]["outcome"] == "stopped" and assistant.state is State.IDLE
+
+
+async def test_a_phrase_with_a_pause_in_the_replys_tail_keeps_its_first_word(
+    fake_vad, vad_settings, matcher
+) -> None:
+    deaf = [*raw(VOICE_DBFS, 2), *raw(ECHO_DBFS, 3), *raw(VOICE_DBFS, 2)]
+
+    _, stt = await said_in_the_tail(fake_vad, vad_settings, matcher, "apri chrome", deaf)
+
+    assert voiced(stt.audio[1]) == [-30, -30, -50, -50, -50, -30, -30]
+
+
+@pytest.mark.parametrize(
+    ("voice", "output"),
+    [
+        pytest.param(-41.0, MONITOR, id="under 10 dB over the echo"),
+        pytest.param(VOICE_DBFS, "Altoparlanti (Bluetooth)", id="an echo never measured"),
+    ],
+)
+async def test_what_may_be_the_echo_in_the_replys_tail_stays_lost(
+    fake_vad, vad_settings, matcher, voice: float, output: str
+) -> None:
+    deaf = [*raw(ECHO_DBFS), *raw(voice, 3), *raw(ECHO_DBFS, 3)]
+
+    _, stt = await said_in_the_tail(
+        fake_vad, vad_settings, matcher, "che ore sono", deaf, output=output
+    )
+
     assert stt.heard == ["apri chrome"]
-    assert "deaf_kept_ms" not in assistant.history[1]
+
+
+@pytest.mark.parametrize(("before", "runs"), [(ECHO_DBFS, True), (-45.0, False)])
+async def test_a_yes_in_the_sessions_deaf_start_needs_all_its_words(
+    fake_vad, vad_settings, matcher, before: float, runs: bool
+) -> None:
+    """After the silence at "Confermi?" the action waits for the name. "Claudio, confermo" said
+    over the low beep runs it; with a voice before it too weak to keep ("non"?), it does not."""
+    stt = HeardStt(["chiudi la finestra", "Claudio, confermo."])
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, 7, conversation_s=20.0
+    )
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        async for f in the_question_then(assistant, speaker, [], [], []):
+            yield f
+        silence_over = lambda: len(assistant.history) == 2 and asked(assistant, speaker)  # noqa: E731
+        async for f in until(assistant, silence_over):
+            yield f
+        for f in [*raw(before, 2), *raw(VOICE_DBFS, 5), *several(SILENCE, 30)]:
+            yield f
+
+    await play(assistant, steps())
+
+    assert assistant.history[2]["deaf_kept_ms"] == 400
+    assert rec.closed == ([7] if runs else [])
 
 
 # --- in the headset a voice taken for the echo is not the echo's level (G5 D4, Task 2) -----

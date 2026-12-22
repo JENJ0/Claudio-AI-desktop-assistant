@@ -80,7 +80,7 @@ class Listening(Core):
                 self._deaf.append(frame)  # kept: the phrase may have begun in it
             return
         frames = [frame]
-        if window == FOLLOW_UP and not self._listened:  # the first frame the window hears
+        if window in (CONVERSATION, FOLLOW_UP) and not self._listened:  # its first frame heard
             frames = [*self._deaf_voice_kept(self._interaction), frame]
         for heard in frames:
             if self.state is not State.LISTENING:  # the phrase already ended
@@ -121,9 +121,8 @@ class Listening(Core):
         echo_tail_ms goes mostly on the speakers' delay, 0.17-0.41 s on 30/10).
         When the voice was there as soon as the window listened, the loud end of the deaf
         frames is its start. Only a voice louder than CLAUDIO's echo can be: the reply's end
-        never goes to Whisper. Never in the window that answers "Confermi?": that one keeps
-        its deaf voice before its first frame heard, over the question's echo
-        (_deaf_voice_kept)."""
+        never goes to Whisper. Not when the window heard its deaf voice already, over the
+        echo measured (_deaf_voice_kept), and never in the one that answers "Confermi?"."""
         if not self._deaf:
             return
         frames = list(self._deaf)
@@ -132,6 +131,8 @@ class Listening(Core):
         sr = self.endpointer.sample_rate
         if inter.info.get("wake_word") != CONVERSATION or self._listened > DEAF_JOIN_S * sr:
             return  # an answer, or a voice that began later: the deafness hid nothing of it
+        if inter.info.get("deaf_kept_ms"):
+            return
         voice = self._loud_end(frames)
         if not voice.size:
             return
@@ -164,9 +165,11 @@ class Listening(Core):
         return [f for f in frames if self._before_gain(loudest_dbfs(f)) >= floor]
 
     def _deaf_voice_kept(self, inter: Interaction) -> list[np.ndarray]:
-        """The answer window's deaf frames to hear before its first frame heard: the
+        """A window's deaf frames to hear before its first frame heard: the
         most recent stretch clearly over the question's echo, before the gain (ReplyEcho), so
-        a voice that goes on and a «sì» that ended while deaf are heard whole. Before the deaf
+        a voice that goes on and a «sì» that ended while deaf are heard whole. In the session,
+        all of them from the first clearly over the reply's echo: a request needs its first
+        word and its pauses (22/12: a «Claudio, stop» lost in the reply's tail). Before the deaf
         frames, the phrase over the question still going when it ended. The audio before
         and after the stretch is lost (deaf_answer: a «no» after a «sì» counts), with the
         voice heard before that phrase. Nothing ([]) without a measured echo, on a microphone
@@ -184,6 +187,9 @@ class Listening(Core):
         if floor is not None:
             levels = [self._before_gain(loudest_dbfs(frame)) for frame in frames]
             stretch = recent_stretch(levels, floor, BRIDGE_FRAMES)
+            if stretch and inter.info.get("wake_word") == CONVERSATION:
+                first = next(i for i, level in enumerate(levels) if level >= floor)
+                stretch = range(first, len(frames))
         kept = frames[stretch.start : stretch.stop]
         lost = [*frames[: stretch.start], *frames[stretch.stop :]]  # a «no» after it counts
         kept_ms = round(sum(map(len, kept)) * 1000 / self.endpointer.sample_rate)
@@ -195,7 +201,7 @@ class Listening(Core):
             self._deaf_lost = audio.astype(np.float32) / 32768.0
         if kept:
             log.info(
-                "Tengo la risposta cominciata mentre non ascoltavo (%d ms, sopra %.0f dBFS)",
+                "Tengo la frase cominciata mentre non ascoltavo (%d ms, sopra %.0f dBFS)",
                 kept_ms,
                 floor,
             )

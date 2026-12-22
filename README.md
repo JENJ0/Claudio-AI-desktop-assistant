@@ -138,7 +138,9 @@ delay) plus `echo_tail_ms` for the room: not the wake word, not the conversation
 answer to "Confermi?" (it never confirms its own question); that last window has its own tail,
 `answer_echo_tail_ms`, chosen by output (measured 16-17/11): 200 ms with the monitor and any output not
 listed, 0 with the headset in `answer_echo_tail_by_output` (part of the output's name = ms), so a
-quick "sì" is heard whole. Headphones still work best. All of it is in `[conversation]` (`window_s = 0` turns the window
+quick "sì" is heard whole. In the session a phrase said in that tail ("Claudio, stop" as the reply
+ends) is kept from its first word when it is 10 dB over the echo of that reply, on the outputs whose
+echo was measured (see below). Headphones still work best. All of it is in `[conversation]` (`window_s = 0` turns the window
 off, `barge_in = false` the listening while speaking, `barge_in_mode` how it reacts).
 
 The answer to "Confermi?" may also come over the question itself. On the outputs whose echo

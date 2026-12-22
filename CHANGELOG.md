@@ -44,6 +44,9 @@
   the name alone, starts the time again (`[conversation] window_s`, now up to 300).
 - No beep after a reply any more: the bar says that CLAUDIO listens, about 0.1 s sooner than with
   the beep. "Confermi?" keeps its beep, and so does the name said alone.
+- A phrase said while the end of a reply is still in the room is heard whole, from its first word,
+  when it is 10 dB over that reply's echo ("Claudio, stop" of 22/12 was lost there). On the two tapes
+  of 21/12: something kept in 16 tails of 91, each with a phrase of his in the log right after.
 - A phrase that is not a request (the TV, noise, an empty transcription) no longer ends it: no
   beep, no new deadline, and what was said while Whisper judged it is still heard.
 - After "Confermi?" the session goes on too. Noise cancels the action, with the beep; after
