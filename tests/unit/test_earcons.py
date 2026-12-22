@@ -36,3 +36,18 @@ def test_wake_sound_does_not_click() -> None:
     assert wake.dtype != np.float64
     assert abs(wake[0]) < 50
     assert abs(wake[-1]) < 100
+
+
+@pytest.mark.parametrize("rate", RATES)
+def test_the_closing_sound_is_the_quiet_brother_of_the_wake_sound(rate: int) -> None:
+    """It ends every conversation: heard, but less than the one that opens it."""
+    wake, close = (make_earcons(rate, 0.25)[kind].astype(float) for kind in ("wake", "cancel"))
+    assert len(close) / rate == pytest.approx(0.14, abs=0.001)
+    assert 0.5 < np.abs(close).max() / np.abs(wake).max() < 0.8
+    assert abs(close[0]) < 50 and abs(close[-1]) < 50  # no click
+
+
+def test_the_closing_sound_falls() -> None:
+    close = make_earcons(48_000, 0.25)["cancel"]
+    assert 850 < loudest_hz(close[:1500], 48_000) < 1050
+    assert 520 < loudest_hz(close[-2000:-500], 48_000) < 700
