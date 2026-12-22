@@ -326,9 +326,11 @@ Un cervello dietro le icone del desktop e una barra sottile in alto mostrano cos
 CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascolta, pensa, parla
 (ogni parola muove il suo punto del cervello), ed è grigio quando CLAUDIO è spento.
 
-- La barra compare quando sente il suo nome e sparisce quando ha finito. I clic la attraversano,
-  tranne sui due tasti piccoli, "−" e "+". A voce: "barra" (o "mostra la barra"), "togli la
-  barra", "rimpicciolisci la barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
+- La barra compare quando sente il suo nome; quando ha finito resta piccola, scura e ferma. I clic
+  la attraversano, tranne sui due tasti piccoli, "−" e "+": a riposo "+" apre la barra normale, con
+  l'ultima frase detta, per un minuto, poi la conversazione; "−" torna indietro, fino a toglierla.
+  A voce: "barra" (o "mostra la barra", "apri la barra"), "togli la barra", "rimpicciolisci la
+  barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
   da cui si richiama quando è nascosta.
 - Mentre parla, la parola che si sente è accesa e le tre dopo sono più tenui, nella barra e nella
   conversazione. ElevenLabs dice quando pronuncia ogni parola; con le altre voci, e con le risposte
@@ -345,9 +347,10 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
 - Barra e conversazione escono dalle foto dello schermo che guarda Claude; quella che non lo fa
   entro 0,3 s nella foto è coperta di nero. Il cervello ci resta, e Claude sa che è CLAUDIO.
 - È un processo a parte (`python -m claudio.presence`), con priorità sotto il normale: se cade,
-  CLAUDIO continua ad ascoltare e lo riavvia, al massimo tre volte in dieci minuti. Disegna 15
-  immagini al secondo a riposo e 30 quando è attivo, e nessuna quando del desktop non si vede
-  niente. Su uno schermo OLED nulla resta fermo: anche da spento si muove piano.
+  CLAUDIO continua ad ascoltare e lo riavvia, al massimo tre volte in dieci minuti. Disegna 30
+  immagini al secondo (`fps_rest`, `fps_active`); con il desktop coperto niente cervello, e la barra
+  a riposo quattro volte al secondo. Su uno schermo OLED il cervello non resta mai fermo: anche da
+  spento si muove piano.
 - Per il cervello servono Windows 11 24H2 o successivo (usa gli strati del suo desktop) e una
   scheda video con OpenGL; senza, resta solo la barra.
 
