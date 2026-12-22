@@ -39,8 +39,7 @@ def test_rows_without_text_are_skipped(store) -> None:
 
 def test_cost_is_kept_on_the_answer(store) -> None:
     store.add(row("domanda", "risposta", route="claude", model="haiku", cost=0.0002))
-    assert store.cost_since(0) == pytest.approx(0.0002)
-    assert store.cost_since(time.time() + 10) == 0
+    assert [m["cost"] for m in store.messages()] == [None, pytest.approx(0.0002)]
 
 
 def test_search_finds_text_in_every_session_and_escapes_wildcards(tmp_path) -> None:
@@ -57,15 +56,6 @@ def test_after_id_returns_only_what_is_new(store) -> None:
     last = store.messages()[-1]["id"]
     store.add(row("due", "2"))
     assert [m["text"] for m in store.messages(after_id=last)] == ["due", "2"]
-
-
-def test_sessions_are_listed_newest_first_with_a_preview(tmp_path) -> None:
-    ChatStore(tmp_path / "c.db", "old").add(row("prima", "ok", cost=0.001))
-    new = ChatStore(tmp_path / "c.db", "new")
-    new.add(row("dopo", "ok"))
-    sessions = new.sessions()
-    assert [s["session"] for s in sessions] == ["new", "old"]
-    assert sessions[1]["preview"] == "prima" and sessions[1]["cost"] == pytest.approx(0.001)
 
 
 def test_purge_forgets_old_messages(store) -> None:
@@ -106,8 +96,6 @@ def test_server_serves_the_page_and_the_data(store) -> None:
     assert "Claudio" in client.get("/").text
     assert [m["text"] for m in client.get("/api/messages").json()] == ["ciao", "Ciao!"]
     assert client.get("/api/messages", params={"q": "ciao"}).json()[0]["text"] == "ciao"
-    assert client.get("/api/sessions").json()[0]["messages"] == 2
-    assert client.get("/api/today").json()["cost"] == pytest.approx(0.5)
 
 
 def test_no_other_page_can_hold_ours_in_a_frame(store) -> None:

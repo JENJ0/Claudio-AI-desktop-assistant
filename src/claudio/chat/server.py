@@ -14,7 +14,6 @@ import socket
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -102,10 +101,6 @@ def create_app(
     def index() -> HTMLResponse:
         return HTMLResponse(page)
 
-    @app.get("/api/sessions")
-    def sessions() -> list[dict[str, Any]]:
-        return store.sessions()
-
     @app.get("/api/messages")
     def messages(
         session: str | None = None,
@@ -115,11 +110,6 @@ def create_app(
         limit: int = Query(200, ge=1, le=500),
     ) -> list[dict[str, Any]]:
         return store.messages(session, q, after_id=after_id, before_id=before_id, limit=limit)
-
-    @app.get("/api/today")
-    def today() -> dict[str, float]:
-        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        return {"cost": store.cost_since(midnight), "now": time.time()}
 
     @app.post("/api/send")
     def send(message: Typed, request: Request) -> dict[str, int]:

@@ -149,25 +149,6 @@ class ChatStore:
             rows = db.execute(sql, (*args, limit)).fetchall()
         return [dict(r) for r in reversed(rows)]
 
-    def sessions(self, limit: int = 100) -> list[dict[str, Any]]:
-        """Newest first: when it started, how many messages, what it cost, how it begins."""
-        sql = """
-            SELECT m.session AS session, MIN(m.ts) AS started, MAX(m.ts) AS last,
-                   COUNT(*) AS messages, COALESCE(SUM(m.cost), 0) AS cost,
-                   (SELECT text FROM messages u WHERE u.session = m.session AND u.role = 'user'
-                    ORDER BY u.id LIMIT 1) AS preview
-            FROM messages m GROUP BY m.session ORDER BY MAX(m.id) DESC LIMIT ?
-        """
-        with self._connect() as db:
-            return [dict(r) for r in db.execute(sql, (max(1, min(limit, MAX_LIMIT)),))]
-
-    def cost_since(self, since_ts: float) -> float:
-        with self._connect() as db:
-            (total,) = db.execute(
-                "SELECT COALESCE(SUM(cost), 0) FROM messages WHERE ts >= ?", (since_ts,)
-            ).fetchone()
-        return float(total)
-
     def purge_older_than(self, days: int, now: float | None = None) -> int:
         """Privacy: everything the microphone picked up goes after `days` days."""
         cutoff = (now or time.time()) - days * 86400
