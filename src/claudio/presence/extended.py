@@ -184,6 +184,10 @@ class ExtendedBar:
     def is_open(self) -> bool:
         return self._presence.size == BIG or self._window.is_open
 
+    @property
+    def shows_command(self) -> bool:
+        return bool(self._amber) and self._presence.size == BIG
+
     def open(self) -> bool:
         """False when it was already open: over a game it is called back all the same."""
         if self._presence.given_up:

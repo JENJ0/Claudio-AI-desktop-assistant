@@ -282,7 +282,7 @@ async def test_a_window_that_never_comes_types_nothing(tmp_path: Path) -> None:
 class Conversation:
     """The wide bar, open."""
 
-    is_open = True
+    is_open, shows_command = True, False
 
     def close(self) -> bool:
         self.is_open, was = False, self.is_open
@@ -326,3 +326,27 @@ async def test_chiudi_over_confermi_never_cancels_it(
     assert b.awaiting  # not a yes and not a no: he asks once more
     assert "Cosa devo chiudere" not in said and CANCELLED not in said
     assert screen.is_open
+
+
+async def test_chiudi_with_the_exact_command_in_sight_is_a_no(
+    matcher: CommandMatcher, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """the user, 22/12: the bar opened by itself to show it, and "chiudi" sends both away."""
+    ask_first = use("run_command", command="Get-Date", purpose="vedere l'ora")
+    client = ScriptedClient(([], "tool_use", [ask_first]))
+    b = acting_brain(load_pricing(PRICES), client, tools)
+    r = LocalResponder(
+        matcher,
+        ActionRunner(Recorder().ctx()),
+        fallback=b.ask,
+        fallback_awaiting=lambda: b.awaiting,
+        fallback_cancel=b.cancel_pending,
+    )
+    r.actions.chat = screen = Conversation()
+    screen.shows_command = True
+    await say(r, "che ore sono sul pc, secondo windows?")
+    assert b.awaiting
+    assert (await say(r, "chiudi")).strip() == CANCELLED
+    assert not b.awaiting and not screen.is_open
+    assert not [done for done in desk.done if done[0] == "command"]
+    assert len(client.calls) == 1  # nothing more is asked of Claude

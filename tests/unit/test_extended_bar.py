@@ -343,6 +343,22 @@ def test_the_command_opens_it_and_the_answer_puts_it_back(size: str) -> None:
     assert stand.graphics.size == size
 
 
+def test_it_shows_a_command_only_while_it_waits_in_a_wide_bar() -> None:
+    """Then "chiudi" is a no to it (router/responder.py)."""
+    stand = Stand("small").opened()
+    assert not stand.bar.shows_command
+    stand.bar.state("responding")
+    show(stand)
+    assert stand.bar.shows_command
+    stand.graphics.says(size="normal")  # «−»: out of sight
+    assert not stand.bar.shows_command
+    stand.graphics.says(size="big")
+    assert stand.bar.shows_command
+    stand.bar.waiting = lambda: False
+    stand.bar.state("responding")
+    assert not stand.bar.shows_command
+
+
 def test_the_command_in_a_bar_already_wide_leaves_it_wide() -> None:
     stand = Stand().opened()
     stand.bar.state("responding")

@@ -21,8 +21,9 @@
   CLAUDIO's still in sight when the picture is taken is painted black in it.
 - "Chiudi" closes it, and "spegniti" too; "chiuditi" closes it first and CLAUDIO the second time.
   With nothing open "chiudi" now asks "Cosa devo chiudere?" locally instead of going to Claude.
-  Over "Confermi?", or within 45 s of another question of Claude's, "chiudi" is still the answer to
-  it, and "chiudi..." left halfway waits for the rest.
+  With the exact command in sight it is a no: nothing runs and the bar goes back as it was. Over any
+  other "Confermi?", or within 45 s of another question of Claude's, "chiudi" is still the answer
+  to it, and "chiudi..." left halfway waits for the rest.
 - Seven colours and a second brain, of hexagons (`[presence] shape`), chosen in it and kept in
   `data/presence.json`. The line under the bar is brighter, amber while he asks.
 - `data/claudio.db` says whether a request was spoken or written (`messages.source`).

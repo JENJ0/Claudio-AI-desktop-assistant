@@ -704,11 +704,15 @@ class LocalResponder:
             match is not None
             and match.score == 100.0
             and match.command.action != "repeat"  # "ripeti": Claude says its question again
-            and match.command.id != ALSO_AN_ANSWER
+            and (match.command.id != ALSO_AN_ANSWER or self._command_in_sight())
             # Nothing to resume: _respond would send "continua" to Claude anyway, as a new request.
             and not (match.command.action == "resume" and not self._has_rest())
             and not (self.fallback_repeats is not None and self.fallback_repeats(text))
         )
+
+    def _command_in_sight(self) -> bool:
+        """Claude's question is on the screen, with the exact command: "chiudi" is a no to it."""
+        return self.actions.chat is not None and self.actions.chat.shows_command
 
     async def _cancel_by_name(
         self, text: str, what: str, waiting: Pending | None = None
