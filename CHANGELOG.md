@@ -2,6 +2,14 @@
 
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
+### Changed: a quicker start, and an icon
+- The task at login has no delay any more and runs at normal priority: Task Scheduler's default is
+  background work, with disk and memory after everybody else's. **Run `python -m claudio.autostart
+  install` again.** The audio output and the network are waited for, if they are late, while the
+  models load.
+- `python -m claudio.shortcuts install` puts CLAUDIO on the desktop and in the Start menu. Clicked
+  while he is running, the icon turns him on if he was off and opens the conversation.
+
 ### Changed: Sonnet 5.6 is the main model
 - `claude-sonnet-5-6` takes the place of `claude-sonnet-5-5`, at the same prices, still with
   adaptive thinking at low effort. The 5.5 prices stay for what was already spent.

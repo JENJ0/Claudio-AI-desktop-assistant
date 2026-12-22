@@ -289,7 +289,7 @@ La velocità di Kokoro e Piper si regola con `CLAUDIO_TTS__LENGTH_SCALE`
 
 ## Avvio all'accesso
 
-CLAUDIO può partire da solo 30 s dopo l'accesso a Windows (Utilità di pianificazione, solo il
+CLAUDIO può partire da solo all'accesso a Windows (Utilità di pianificazione, solo il
 tuo utente, senza diritti di amministratore, senza finestra: `pythonw.exe`, log in `logs/`).
 Solo `install` lo registra; le altre righe lo controllano o lo annullano. Eseguile dalla
 cartella del progetto (`install` e `uninstall` si possono ripetere):
@@ -301,6 +301,22 @@ uv run python -m claudio.autostart status
 uv run python -m claudio.autostart uninstall
 ```
 
+Parte subito e a priorità normale: quella predefinita dell'Utilità di pianificazione è 7, lavoro in
+secondo piano, e i modelli ci mettevano 51-86 s a caricarsi invece di 3-8 (misurato su dieci
+accessi, 22/12/2026). Quello che ancora manca si aspetta mentre il resto carica: l'uscita audio (20
+s al massimo), la rete (10 s), il microfono (sempre). Se hai registrato il task prima della v0.5.0,
+rilancia `install`.
+
+L'icona sul desktop e nel menu Start è un altro comando, con le stesse quattro forme:
+
+```powershell
+uv run python -m claudio.shortcuts install
+```
+
+Avvia CLAUDIO come fa il task. Cliccata mentre è acceso, lo riaccende se era spento e apre la
+conversazione. Per la barra delle applicazioni: clic destro su "Claudio" nel menu Start, "Aggiungi
+alla barra delle applicazioni" (Windows non lascia che un programma lo faccia di nascosto).
+
 Il task esegue `python -m claudio.supervisor`, che avvia CLAUDIO e lo riavvia dopo un crash:
 dopo 5 s, 30 s e 60 s, poi si arrende se CLAUDIO è caduto 4 volte in 10 minuti (il motivo è in
 `logs/claudio.log.jsonl`, le righe del supervisore in `logs/supervisor.log.jsonl`). Lo fermano
@@ -310,7 +326,7 @@ uno che si chiude con un errore (provato sul PC il 30/10/2026).
 
 Gira un solo CLAUDIO alla volta (un mutex di Windows con nome): un secondo `uv run claudio`,
 lanciato mentre gira quello partito all'accesso, scrive "CLAUDIO è già acceso" nel log e si chiude
-con codice 3 prima di caricare qualsiasi cosa, così due CLAUDIO non si contendono il microfono.
+con codice 183 prima di caricare qualsiasi cosa, così due CLAUDIO non si contendono il microfono.
 
 ## System tray
 

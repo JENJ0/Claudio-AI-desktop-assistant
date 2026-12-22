@@ -434,7 +434,7 @@ Kokoro and Piper (lower = faster; 0.77 = +30%, the shipped value; Voice's is `ja
 
 ## Start at login
 
-CLAUDIO can start by itself 30 s after you log in to Windows (Task Scheduler, your user only,
+CLAUDIO can start by itself when you log in to Windows (Task Scheduler, your user only,
 no admin rights, no console window: `pythonw.exe`, logs in `logs/`). Only `install`
 registers it; the other lines check or undo it. Run them from the project folder (`install` and
 `uninstall` are safe to run twice):
@@ -446,6 +446,21 @@ uv run python -m claudio.autostart status
 uv run python -m claudio.autostart uninstall
 ```
 
+It starts at once and at normal priority: Task Scheduler's own default is 7, background work, and
+the models took 51-86 s to load instead of 3-8 (measured on ten logins, 22/12/2026). What is not
+there yet is waited for while the rest loads: the audio output (20 s at most), the network (10 s),
+the microphone (for ever). If you installed the task before v0.5.0, run `install` again.
+
+The icon on the desktop and in the Start menu is another command, with the same four forms:
+
+```powershell
+uv run python -m claudio.shortcuts install
+```
+
+It starts CLAUDIO as the task does. Clicked while he is running, it turns him on again if he was
+off and opens the conversation. For the taskbar: right click on "Claudio" in the Start menu, "Pin
+to taskbar" (Windows does not let a program do it unseen).
+
 The task runs `python -m claudio.supervisor`, which starts CLAUDIO and starts it again after a
 crash: 5 s, 30 s and 60 s later, then it gives up if CLAUDIO crashed 4 times in 10 minutes (the
 reason is in `logs/claudio.log.jsonl`, the supervisor's own lines in
@@ -455,7 +470,7 @@ start, never one that ends with an error (tried on the PC, 30/10/2026).
 
 Only one CLAUDIO runs at a time (a named Windows mutex): a second `uv run claudio`, typed while
 the one started at login is running, writes "CLAUDIO è già acceso" in the log and closes with
-exit code 3 before loading anything, so two of them never share the microphone.
+exit code 183 before loading anything, so two of them never share the microphone.
 
 ## System tray
 
