@@ -3,6 +3,7 @@ native crash leaves behind."""
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import faulthandler
 import json
@@ -14,7 +15,6 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
@@ -76,7 +76,7 @@ def enable_crash_log(logs: Path) -> None:
     _crash_file = file
 
 
-@contextmanager
+@contextlib.contextmanager
 def loading_trace(path: Path) -> Iterator[None]:
     """While this is open, every second the line where each thread is goes to `path`, with
     the seconds passed and the processor's time used. Not with
@@ -94,27 +94,27 @@ def loading_trace(path: Path) -> Iterator[None]:
 
     def look() -> None:
         start = time.perf_counter()
-        while not done.wait(TRACE_EVERY_S):
-            names = {thread.ident: thread.name for thread in threading.enumerate()}
-            file.write(
-                f"--- {time.perf_counter() - start:.1f} s, cpu {time.process_time():.1f} s\n"
-            )
-            for ident, frame in sys._current_frames().items():
-                if ident == threading.get_ident():
-                    continue
-                file.write(f"{names.get(ident, ident)}\n")
-                for where, line in islice(walk_stack(frame), TRACE_DEPTH):  # no source is read
-                    code = where.f_code
-                    file.write(f"  {code.co_filename}:{line} in {code.co_name}\n")
+        with contextlib.suppress(OSError):  # a full disk: Claudio starts all the same
+            while not done.wait(TRACE_EVERY_S):
+                now, names = time.perf_counter(), {t.ident: t.name for t in threading.enumerate()}
+                file.write(f"--- {now - start:.1f} s, cpu {time.process_time():.1f} s\n")
+                for ident, frame in sys._current_frames().items():
+                    if ident == threading.get_ident():
+                        continue
+                    file.write(f"{names.get(ident, ident)}\n")
+                    for where, line in islice(walk_stack(frame), TRACE_DEPTH):  # no source read
+                        code = where.f_code
+                        file.write(f"  {code.co_filename}:{line} in {code.co_name}\n")
 
     looker = threading.Thread(target=look, name="loading-trace", daemon=True)
-    with file:
-        looker.start()
-        try:
-            yield
-        finally:
-            done.set()
-            looker.join()
+    looker.start()
+    try:
+        yield
+    finally:
+        done.set()
+        looker.join()
+        with contextlib.suppress(OSError):
+            file.close()
 
 
 class JsonFormatter(logging.Formatter):

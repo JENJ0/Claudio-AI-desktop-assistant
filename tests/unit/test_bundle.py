@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +100,23 @@ def test_a_ruined_archive_goes_away(
     assert sys.path == before
     assert not bundle.archive(tmp_path).exists()  # so that it is made again
     assert len(caplog.records) == 1
+
+
+@pytest.mark.parametrize("where", ["header", "code"])
+def test_an_archive_ruined_inside_goes_away(library: Path, tmp_path: Path, where: str) -> None:
+    """A bad sector, or the current gone while it was written: the list of the files is whole, the
+    import would fail at every start, and Claudio would never come up again."""
+    assert bundle.build(tmp_path)
+    file = bundle.archive(tmp_path)
+    with zipfile.ZipFile(file) as made:
+        entry = made.getinfo(f"{LIBRARY}/__init__.pyc")
+    content = bytearray(file.read_bytes())
+    start = entry.header_offset + (0 if where == "header" else 30 + len(entry.filename) + 16)
+    content[start : start + 40] = bytes(40)
+    file.write_bytes(content)
+    before = list(sys.path)
+    assert not bundle.use(tmp_path)
+    assert sys.path == before and not file.exists()
 
 
 def test_it_is_made_only_when_it_is_not_there(

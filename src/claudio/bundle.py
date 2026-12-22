@@ -20,7 +20,7 @@ import zipfile
 from importlib.metadata import version
 from importlib.util import MAGIC_NUMBER, find_spec
 from pathlib import Path
-from zipimport import ZipImportError, zipimporter
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -39,9 +39,12 @@ def use(folder: Path) -> bool:
     if LIBRARY in sys.modules or not file.is_file():
         return False
     try:
-        zipimporter(str(file))
-    except ZipImportError as exc:
-        log.warning("Archivio della libreria di Claude rovinato (%s): lo rifaccio", exc)
+        with zipfile.ZipFile(file) as made:
+            ruined: Any = made.testzip()  # all of it, 33 ms: the import would fail at every start
+    except Exception as exc:  # what a ruined file raises depends on where it is
+        ruined = exc
+    if ruined:
+        log.warning("Archivio della libreria di Claude rovinato (%s): lo rifaccio", ruined)
         with contextlib.suppress(OSError):
             file.unlink()
         return False

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import logging
 import subprocess
 import sys
@@ -77,6 +78,24 @@ def test_the_trace_says_where_each_loader_is_and_stops_with_the_load(
     assert "in whisper" in written and "in load" in written  # both threads, in one look
     time.sleep(0.15)
     assert trace.read_text(encoding="utf-8") == written
+
+
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.parametrize("depth", [1, 40])  # the error comes at the end, or while it looks
+def test_a_full_disk_does_not_stop_the_start(tmp_path, monkeypatch, depth: int) -> None:
+    class Full(io.RawIOBase):
+        def writable(self) -> bool:
+            return True
+
+        def write(self, _data) -> int:
+            raise OSError(28, "No space left on device")
+
+    file = io.TextIOWrapper(io.BufferedWriter(Full()), encoding="utf-8")
+    monkeypatch.setattr(logging_setup, "open", lambda *_, **__: file, raising=False)
+    monkeypatch.setattr(logging_setup, "TRACE_EVERY_S", 0.05)
+    monkeypatch.setattr(logging_setup, "TRACE_DEPTH", depth)
+    traced = logging_setup.loading_trace(tmp_path / "loading.txt")(load_all)
+    assert traced({"voce": sleeper("v")}) == {"voce": "v"}
 
 
 def test_a_trace_that_cannot_be_written_does_not_stop_the_start(tmp_path, caplog) -> None:
