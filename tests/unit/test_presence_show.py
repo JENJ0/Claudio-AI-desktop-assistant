@@ -759,6 +759,8 @@ def test_style_changes_the_brain_and_the_bar_without_closing_them_both_dark() ->
     stand = Stand("speak")
     stand.play(1)
     stand.inbox.put(Style("oro", "esagoni", 50))
+    assert stand.show.turn()
+    assert (stand.bar.accent, stand.bar.wide) == (PALETTES["oro"].accent, 50)
     stand.play(0.1)
     assert (len(stand.brains), len(stand.bars)) == (1, 1)  # the same windows, never closed
     assert stand.brain.style == (PALETTES["oro"], "esagoni")
