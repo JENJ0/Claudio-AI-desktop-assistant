@@ -14,7 +14,18 @@ from typing import Any
 import pytest
 
 from claudio.presence.desktop import View
-from claudio.presence.messages import Message, Photo, Say, Size, StateIs, Stop, parse, read
+from claudio.presence.messages import (
+    Message,
+    Photo,
+    Say,
+    Size,
+    StateIs,
+    Stop,
+    Style,
+    parse,
+    read,
+)
+from claudio.presence.palette import PALETTES
 from claudio.presence.show import Show
 from claudio.presence.stage import Draw, Stage
 
@@ -37,6 +48,7 @@ OPEN, COVERED, GAME, OTHER_GAME = View(True, 0), View(False, 0), View(False, 77)
         ('{"do": "size", "size": "big"}', Size("big")),
         ('{"do": "size", "step": -1}', Size(step=-1)),
         ('{"do": "photo", "on": true}', Photo(True)),
+        ('{"do": "style", "color": "oro", "shape": "esagoni"}', Style("oro", "esagoni")),
         ('{"do": "stop"}', Stop()),
     ],
 )
@@ -67,6 +79,10 @@ def test_every_message(line: str, message: Message) -> None:
         '{"do": "size", "size": "huge"}',
         '{"do": "size", "step": 2}',
         '{"do": "photo", "on": 1}',
+        '{"do": "style", "color": "oro"}',
+        '{"do": "style", "color": "verde", "shape": "nucleo"}',
+        '{"do": "style", "color": "oro", "shape": "cubi"}',
+        '{"do": "style", "color": ["oro"], "shape": "nucleo"}',
     ],
 )
 def test_broken_line_is_ignored(line: str, caplog: pytest.LogCaptureFixture) -> None:
@@ -216,6 +232,10 @@ class FakeBrain:
         self.size, self.hwnd = size, 5
         self.pictures, self.living, self.closed = 0, True, False
         self.lights: list[float] = []
+        self.style: Any = None
+
+    def dress(self, palette: Any, shape: str) -> None:
+        self.style = (palette, shape)
 
     def alive(self) -> bool:
         return self.living
@@ -234,7 +254,7 @@ class FakeBar:
 
     def __init__(self, screen: tuple[int, int], order: list[Any]) -> None:
         self.screen, self.visible, self.closed = screen, False, False
-        self.still = True
+        self.still, self.accent = True, 0
         self.order = order
         self.drawn: list[dict[str, Any]] = []
         self.done: list[Any] = []
@@ -268,6 +288,7 @@ class Stand:
     def __init__(self, state: str = "speak", brain: Any = FakeBrain) -> None:
         self.desktop, self.inbox = FakeDesktop(), queue.SimpleQueue[Message]()
         self.brains: list[FakeBrain] = []
+        self.styles: list[Style] = []  # the one each brain and bar was made with
         self.bars: list[FakeBar] = []
         self.told: list[dict[str, Any]] = []
         self.order: list[Any] = []
@@ -276,8 +297,11 @@ class Stand:
         self.show = Show(
             Stage("normal", 15, 30),
             self.desktop,
-            new_brain=lambda size: self._kept(self.brains, brain(size)),
-            new_bar=lambda screen, _on_key: self._kept(self.bars, FakeBar(screen, self.order)),
+            Style("ghiaccio", "nucleo"),
+            new_brain=lambda size, style: self._kept(self.brains, brain(size), style),
+            new_bar=lambda screen, style, _on_key: self._kept(
+                self.bars, FakeBar(screen, self.order), style
+            ),
             inbox=self.inbox,
             tell=self._tell,
             clock=lambda: self.now,
@@ -286,8 +310,9 @@ class Stand:
         )
         self.inbox.put(StateIs(state))
 
-    def _kept(self, where: list[Any], one: Any) -> Any:
+    def _kept(self, where: list[Any], one: Any, style: Style) -> Any:
         where.append(one)
+        self.styles.append(style)
         return one
 
     def _tell(self, answer: dict[str, Any]) -> None:
@@ -478,6 +503,37 @@ def test_bar_told_to_leave_fades_at_the_size_it_had() -> None:
     stand.inbox.put(Size("hidden"))
     stand.play(0.05)
     assert (stand.bar.drawn[-1]["on"], stand.bar.drawn[-1]["size"]) == (False, "normal")
+
+
+def test_style_changes_the_brain_and_the_bar_without_closing_them_both_dark() -> None:
+    stand = Stand("speak")
+    stand.play(1)
+    stand.inbox.put(Style("oro", "esagoni"))
+    stand.play(0.1)
+    assert (len(stand.brains), len(stand.bars)) == (1, 1)  # the same windows, never closed
+    assert stand.brain.style == (PALETTES["oro"], "esagoni")
+    assert stand.bar.accent == PALETTES["oro"].accent
+    stand.desktop.screen = (2560, 1441)  # and what is made again is made like that
+    stand.play(1.5)
+    assert set(stand.styles[2:]) == {Style("oro", "esagoni")}
+
+
+def test_style_without_a_brain_waits_for_the_next_one() -> None:
+    from claudio.presence.brain import GraphicsError
+
+    tries: list[int] = []
+
+    def shaky(size: tuple[int, int]) -> FakeBrain:
+        tries.append(1)
+        if len(tries) == 1:
+            raise GraphicsError("not now")
+        return FakeBrain(size)
+
+    stand = Stand("speak", brain=shaky)
+    stand.play(1)
+    stand.inbox.put(Style("rubino", "nucleo"))
+    stand.play(62)
+    assert stand.styles[-1] == Style("rubino", "nucleo")
 
 
 def panels(stand: Stand) -> list[Any]:

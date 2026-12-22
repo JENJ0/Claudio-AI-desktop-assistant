@@ -86,6 +86,25 @@ def test_brain_is_lit_and_moves(brain: Brain) -> None:
 
 
 @needs_card
+def test_the_brain_changes_dress_in_its_own_window(brain: Brain) -> None:
+    look = look_after("listen", 4.0)
+    brain.draw(look)
+    ice = picture(brain)
+    brain.dress(PALETTES["ghiaccio"], "esagoni")
+    brain.draw(look)
+    cells = picture(brain)
+    assert np.abs(cells - ice).max() > 100
+    assert cells[100:260, 220:420].max() > 150
+    brain.dress(PALETTES["rubino"], "nucleo")
+    brain.draw(look)
+    red = picture(brain)[100:260, 220:420]
+    assert red[..., 0].mean() > 1.5 * red[..., 2].mean()
+    brain.dress(PALETTES["ghiaccio"], "nucleo")
+    brain.draw(look)
+    assert np.array_equal(picture(brain), ice)
+
+
+@needs_card
 def test_streams_reach_the_edges(brain: Brain) -> None:
     brain.draw(look_after("listen", 4.0))
     edge = picture(brain)[:, :100]
@@ -182,6 +201,15 @@ def test_amber_when_he_asks(bar: Bar) -> None:
 
     assert amber(draw(bar)) == 0
     assert amber(draw(bar, ask=True)) > 500
+
+
+@needs_card
+def test_the_bar_takes_another_color(bar: Bar) -> None:
+    draw(bar)
+    bar.accent = PALETTES["rubino"].accent
+    ring = draw(bar, start=101)[:, : bar.sheet.width // 2]
+    assert (ring[..., 2] - ring[..., 0] > 80).sum() > 100
+    assert not (ring[..., 0] - ring[..., 2] > 80).any()
 
 
 @needs_card

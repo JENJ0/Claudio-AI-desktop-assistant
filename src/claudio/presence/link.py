@@ -23,9 +23,12 @@ PHOTO_WAIT_S = 0.3
 END_WAIT_S = 1.0
 
 
-def graphics_command(*, color: str, size: str, fps_rest: int, fps_active: int) -> list[str]:
-    command = [sys.executable, "-m", "claudio.presence", "--color", color, "--size", size]
-    return [*command, "--fps-rest", str(fps_rest), "--fps-active", str(fps_active)]
+def graphics_command(
+    *, color: str, shape: str, size: str, fps_rest: int, fps_active: int
+) -> list[str]:
+    command = [sys.executable, "-m", "claudio.presence", "--color", color, "--shape", shape]
+    fluid = ["--fps-rest", str(fps_rest), "--fps-active", str(fps_active)]
+    return [*command, "--size", size, *fluid]
 
 
 def _popen(command: Sequence[str]) -> subprocess.Popen[bytes]:
@@ -55,7 +58,7 @@ class Presence:
         self.given_up = False
         self.command, self._popen, self._clock = command, popen or _popen, clock
         self._queue: deque[dict[str, Any]] = deque(maxlen=QUEUE)
-        self._state: dict[str, Any] | None = None
+        self._last: dict[str, dict[str, Any]] = {}  # the last state and the last style sent
         self._news = threading.Condition()
         self._process: subprocess.Popen[bytes] | None = None
         self._bar_is_out = threading.Event()
@@ -72,8 +75,8 @@ class Presence:
     def send(self, **message: Any) -> None:
         """Returns at once, from any thread, whatever the graphics is doing."""
         with self._news:
-            if message["do"] == "state":
-                self._state = message
+            if message["do"] in ("state", "style"):
+                self._last[message["do"]] = message
             self._queue.append(message)
             self._news.notify()
 
@@ -131,13 +134,14 @@ class Presence:
         self.given_up = not self._closing
 
     def _as_it_was(self) -> None:
-        """Old messages are stale: a new graphics only needs the size and the state."""
+        """Old messages are stale: a new graphics only needs size, style and state."""
         with self._news:
             self._queue.clear()
             if self.size:
                 self._queue.append({"do": "size", "size": self.size, "again": True})
-            if self._state:
-                self._queue.append(self._state)
+            self._queue.extend(
+                self._last[kind] for kind in ("style", "state") if kind in self._last
+            )
 
     def _write(self, process: subprocess.Popen[bytes], gone: threading.Event) -> None:
         assert process.stdin

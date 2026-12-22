@@ -15,11 +15,11 @@ from claudio.presence import shaders
 from claudio.presence import win32 as w32
 from claudio.presence.mood import HITS, Look
 from claudio.presence.palette import Palette
-from claudio.presence.shape import DOT_FLOATS, WIRE_FLOATS, build
+from claudio.presence.shape import DOT_FLOATS, WIRE_FLOATS, Shape, build
 
 SEED = 7
 SAMPLES = 2  # smooth edges: 4 samples would take twice the video memory
-WIRE_WIDTH, DOT_SIZE = 0.0013, 0.021
+WIRE_WIDTH, DOT_SIZE = {"nucleo": 0.0013, "esagoni": 0.0019}, 0.021
 
 PFD_DOUBLEBUFFER, PFD_DRAW_TO_WINDOW, PFD_SUPPORT_OPENGL, PFD_GENERIC = 0x1, 0x4, 0x20, 0x40
 PFD_DEPTH_DONTCARE = 0x20000000  # without it: a depth buffer nobody uses, 33 MB on a 4K screen
@@ -102,8 +102,9 @@ class _Mesh(NamedTuple):
 class Brain:
     """Everything here dies with the window: when Explorer restarts, a new Brain is made."""
 
-    def __init__(self, size: tuple[int, int], palette: Palette) -> None:
-        self._size, self._palette = size, palette
+    def __init__(self, size: tuple[int, int], palette: Palette, shape: str = "nucleo") -> None:
+        self._size = size
+        self._meshes: dict[str, tuple[_Mesh, _Mesh]] = {}  # wires and dots of each shape worn
         self.hwnd = w32.create_window(0, size)
         self._dc = w32.user32.GetDC(self.hwnd)
         self._context: int | None = None
@@ -112,9 +113,16 @@ class Brain:
             self.gl = _functions()
             self.picture = self._new_picture()
             self._load()
+            self.dress(palette, shape)
         except GraphicsError:
             self.close()
             raise
+
+    def dress(self, palette: Palette, shape: str) -> None:
+        """Another colour, another shape, in the same window: from the next picture."""
+        if shape not in self._meshes:
+            self._meshes[shape] = self._mesh_of(build(SEED, shape))
+        self._palette, self._shape = palette, shape
 
     def alive(self) -> bool:
         return bool(w32.user32.IsWindow(self.hwnd))
@@ -137,12 +145,13 @@ class Brain:
         self._paint(self._screen, GL_TRIANGLES)
         _OPENGL32.glEnable(GL_BLEND)
         hits = (_F * (4 * HITS))(*look.hits)
-        self._use(self._wire, look, P=look.pulses, wide=WIRE_WIDTH)
+        wires, dots = self._meshes[self._shape]
+        self._use(self._wire, look, P=look.pulses, wide=WIRE_WIDTH[self._shape])
         gl.glUniform4fv(self._at(self._wire, "H"), HITS, hits)
-        self._paint(self._wires, GL_TRIANGLES)
+        self._paint(wires, GL_TRIANGLES)
         self._use(self._dot, look, px=height * DOT_SIZE)
         gl.glUniform4fv(self._at(self._dot, "H"), HITS, hits)
-        self._paint(self._dots, GL_POINTS)
+        self._paint(dots, GL_POINTS)
         self._copy_to_window()
 
     def _copy_to_window(self) -> None:
@@ -183,23 +192,22 @@ class Brain:
         _OPENGL32.glDrawArrays(kind, 0, mesh.points)
 
     def _load(self) -> None:
-        shape = build(SEED)
         self._back = self._program(shaders.BACK_VERTEX, shaders.BACK_FRAGMENT)
         self._wire = self._program(shaders.WIRE_VERTEX, shaders.WIRE_FRAGMENT)
         self._dot = self._program(shaders.DOT_VERTEX, shaders.DOT_FRAGMENT)
         one_big_triangle = (-1, -1, 3, -1, -1, 3)
         self._screen = self._mesh(self._back, one_big_triangle, (("p", 2),), 2)
-        self._wires = self._mesh(
-            self._wire,
-            shape.wires,
-            (("p", 3), ("p2", 3), ("n", 3), ("seed", 1), ("t", 1), ("side", 1), ("end", 1)),
-            WIRE_FLOATS,
-        )
-        dot = (("p", 3), ("n", 3), ("seed", 1), ("size", 1))
-        self._dots = self._mesh(self._dot, shape.dots, dot, DOT_FLOATS)
         _OPENGL32.glEnable(GL_POINT_SPRITE)
         _OPENGL32.glEnable(GL_VERTEX_PROGRAM_POINT_SIZE)
         _OPENGL32.glBlendFunc(GL_ONE, GL_ONE)
+
+    def _mesh_of(self, shape: Shape) -> tuple[_Mesh, _Mesh]:
+        wire = (("p", 3), ("p2", 3), ("n", 3), ("seed", 1), ("t", 1), ("side", 1), ("end", 1))
+        dot = (("p", 3), ("n", 3), ("seed", 1), ("size", 1))
+        return (
+            self._mesh(self._wire, shape.wires, wire, WIRE_FLOATS),
+            self._mesh(self._dot, shape.dots, dot, DOT_FLOATS),
+        )
 
     def _new_picture(self) -> int:
         """The hidden picture, with SAMPLES samples a pixel."""

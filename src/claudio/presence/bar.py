@@ -26,7 +26,7 @@ ROOM_FOR_WORDS = 8  # times its height: narrower, ring and wave only
 
 class Bar:
     def __init__(self, screen: tuple[int, int], accent: int, on_key: Callable[[int], None]) -> None:
-        (self._screen, self._screen_high), self._accent, self._on_key = screen, accent, on_key
+        (self._screen, self._screen_high), self.accent, self._on_key = screen, accent, on_key
         width, high = int(self._screen * WIDE["big"]), int(self._screen * HIGH)
         self.sheet = Sheet(width, high, clicks=False)
         self.keys = Sheet(2 * int(high * 0.55), high * 3 // 5, clicks=True, on_message=self._mouse)
@@ -88,7 +88,7 @@ class Bar:
         if not self._alpha:
             self.hide()
             return
-        accent = AMBER if ask else self._accent
+        accent = AMBER if ask else self.accent
         width, high = self._width, self.sheet.height
         x, words = (self.sheet.width - width) // 2, width > high * ROOM_FOR_WORDS
         self._place_keys(x, words)

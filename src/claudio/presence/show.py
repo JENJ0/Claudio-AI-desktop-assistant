@@ -8,7 +8,8 @@ from collections.abc import Callable
 from typing import Any
 
 from claudio.presence.brain import GraphicsError
-from claudio.presence.messages import Message, Photo, Size, Stop
+from claudio.presence.messages import Message, Photo, Size, Stop, Style
+from claudio.presence.palette import PALETTES
 from claudio.presence.stage import Stage
 
 log = logging.getLogger(__name__)
@@ -26,9 +27,10 @@ class Show:
         self,
         stage: Stage,
         desktop: Any,
+        style: Style,
         *,
-        new_brain: Callable[[tuple[int, int]], Any],
-        new_bar: Callable[[tuple[int, int], Callable[[int], None]], Any],
+        new_brain: Callable[[tuple[int, int], Style], Any],
+        new_bar: Callable[[tuple[int, int], Style, Callable[[int], None]], Any],
         inbox: queue.SimpleQueue[Message],
         tell: Callable[[dict[str, Any]], None],
         clock: Callable[[], float],
@@ -36,7 +38,7 @@ class Show:
         idle: Callable[[float], None],
     ) -> None:
         self.stage, self._desktop, self._inbox, self._tell = stage, desktop, inbox, tell
-        self._new_brain, self._new_bar = new_brain, new_bar
+        self._style, self._new_brain, self._new_bar = style, new_brain, new_bar
         self.clock, self.sleep, self.idle = clock, sleep, idle
         self._size, self._bar_size = (0, 0), "normal"
         self._brain: Any = None
@@ -108,8 +110,16 @@ class Show:
                 self._bar.leave_photo(message.on)
                 if message.on:
                     self._tell({"done": "photo"})
+            elif isinstance(message, Style):
+                self._dress(message)
             else:
                 self._take(message, now)
+
+    def _dress(self, style: Style) -> None:
+        self._style, palette = style, PALETTES[style.color]
+        self._bar.accent = palette.accent
+        if self._brain:  # without one, the next is made like this
+            self._brain.dress(palette, style.shape)
 
     def _take(self, message: Message, now: float) -> None:
         before = self.stage.size
@@ -131,13 +141,15 @@ class Show:
             self._drop_brain()
             if self._bar:
                 self._bar.close()
-            self._bar = self._new_bar(size, lambda key: self._take(Size(step=key), self.clock()))
+            self._bar = self._new_bar(
+                size, self._style, lambda key: self._take(Size(step=key), self.clock())
+            )
         if self._brain and not self._brain.alive():
             log.info("Finestra del cervello chiusa da Windows (Esplora risorse): la rifaccio")
             self._drop_brain()
         if not self._brain and now >= self._try_brain:
             try:
-                self._brain = self._new_brain(size)
+                self._brain = self._new_brain(size, self._style)
                 self._brain.draw(self.stage.mood.step(now))  # never seen empty
                 self._told_error = False
             except (GraphicsError, OSError) as exc:

@@ -22,6 +22,7 @@ from claudio.presence.link import Presence, graphics_command
 from claudio.presence.link import _popen as real_popen  # conftest.py takes it away from the tests
 from claudio.presence.messages import SIZES, parse
 from claudio.presence.palette import PALETTES
+from claudio.presence.shape import SHAPES
 from claudio.system import OFF, ON, SystemControl
 
 DEAF = "import time; time.sleep(60)"
@@ -140,6 +141,17 @@ def test_it_starts_again_as_it_was(link: Any, heard: Any) -> None:
     ]
 
 
+def test_a_restarted_graphics_keeps_the_style(link: Any, heard: Any) -> None:
+    """Its command still has the colour of the start."""
+    one = link(GOOD)
+    one.send(do="style", color="oro", shape="nucleo")
+    one.send(do="style", color="rubino", shape="esagoni")
+    until(lambda: len(heard()) == 2)
+    one.send(do="die")
+    until(lambda: len(heard()) >= 4)
+    assert heard()[3:] == [{"do": "style", "color": "rubino", "shape": "esagoni"}]
+
+
 def test_three_restarts_in_ten_minutes_and_no_more(
     link: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -185,10 +197,18 @@ def test_what_it_says_goes_to_the_log(link: Any, caplog: pytest.LogCaptureFixtur
 
 
 def test_command_is_understood_by_the_graphics() -> None:
-    command = graphics_command(color="oro", size="small", fps_rest=10, fps_active=20)
+    command = graphics_command(
+        color="oro", shape="esagoni", size="small", fps_rest=10, fps_active=20
+    )
     assert command[:3] == [sys.executable, "-m", "claudio.presence"]
     chosen = options(command[3:])
-    assert vars(chosen) == {"color": "oro", "size": "small", "fps_rest": 10, "fps_active": 20}
+    assert vars(chosen) == {
+        "color": "oro",
+        "shape": "esagoni",
+        "size": "small",
+        "fps_rest": 10,
+        "fps_active": 20,
+    }
 
 
 def test_odd_words_do_not_deafen_the_listener(link: Any, caplog: pytest.LogCaptureFixture) -> None:
@@ -290,16 +310,20 @@ def test_the_goodbye_of_off_leaves_it_off(followed: Any) -> None:
 def test_settings_reach_the_graphics(monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[Any] = []
     monkeypatch.setattr(Presence, "start", lambda self: started.append(self))
-    chosen = PresenceSettings(size="small", color="oro", fps_rest=10, fps_active=20)
+    chosen = PresenceSettings(
+        size="small", color="oro", shape="esagoni", fps_rest=10, fps_active=20
+    )
     one = start_presence(chosen)
     assert one is not None
     assert started == [one]
     assert one.size == "small"
-    assert options(one.command[3:]).color == "oro"
+    asked = options(one.command[3:])
+    assert (asked.color, asked.shape) == ("oro", "esagoni")
     assert start_presence(PresenceSettings(enabled=False)) is None
 
 
 def test_settings_offer_what_the_graphics_has() -> None:
     schema = PresenceSettings.model_json_schema()["properties"]
     assert set(schema["color"]["enum"]) == set(PALETTES)
+    assert set(schema["shape"]["enum"]) == set(SHAPES)
     assert {*schema["size"]["enum"], "big"} == set(SIZES)  # wide only when asked, not at startup

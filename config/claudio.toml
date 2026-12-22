@@ -208,6 +208,7 @@ tray = true                # icon next to the clock: state by color, menu to tur
 enabled = true
 size = "normal"            # of the bar at startup: normal | small | hidden (by voice: "barra", "togli la barra", "rimpicciolisci / ingrandisci la barra")
 color = "ghiaccio"         # ghiaccio | plasma | neon | smeraldo | oro | argento | rubino
+shape = "nucleo"           # of the brain: nucleo (a net around a core of cubes) | esagoni (hexagonal cells)
 fps_rest = 15              # pictures a second while he waits for his name (0 when nothing of the desktop is in sight)
 fps_active = 30            # and while he listens, thinks or speaks
 

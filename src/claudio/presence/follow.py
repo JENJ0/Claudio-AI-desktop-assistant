@@ -28,6 +28,7 @@ def start_presence(settings: PresenceSettings) -> Presence | None:
         return None
     command = graphics_command(
         color=settings.color,
+        shape=settings.shape,
         size=settings.size,
         fps_rest=settings.fps_rest,
         fps_active=settings.fps_active,

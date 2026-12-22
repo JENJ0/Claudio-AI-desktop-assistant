@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from claudio.presence.mood import STATES
+from claudio.presence.palette import PALETTES
+from claudio.presence.shape import SHAPES
 
 log = logging.getLogger(__name__)
 
@@ -44,11 +46,17 @@ class Photo:
 
 
 @dataclass(frozen=True)
+class Style:
+    color: str  # of palette.py
+    shape: str  # of shape.py
+
+
+@dataclass(frozen=True)
 class Stop:
     pass
 
 
-Message = StateIs | Say | Size | Photo | Stop
+Message = StateIs | Say | Size | Style | Photo | Stop
 
 
 def _checked(value: Any, good: bool) -> Any:
@@ -83,10 +91,16 @@ def _size(fields: dict[str, Any]) -> Size:
     return Size(_checked(fields["size"], fields["size"] in SIZES), again=again)
 
 
+def _style(fields: dict[str, Any]) -> Style:
+    color, shape = fields["color"], fields["shape"]
+    return Style(_checked(color, color in PALETTES), _checked(shape, shape in SHAPES))
+
+
 _MAKERS: dict[str, Callable[[dict[str, Any]], Message]] = {
     "state": _state,
     "say": lambda fields: Say(_text(fields["text"]), _seconds(fields["in_s"])),
     "size": _size,
+    "style": _style,
     "photo": lambda fields: Photo(_yes_or_no(fields["on"])),
     "stop": lambda _: Stop(),
 }

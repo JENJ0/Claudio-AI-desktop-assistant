@@ -316,6 +316,7 @@ class PresenceSettings(BaseModel):
     color: Literal["ghiaccio", "plasma", "neon", "smeraldo", "oro", "argento", "rubino"] = (
         "ghiaccio"
     )
+    shape: Literal["nucleo", "esagoni"] = "nucleo"  # of the brain
     # Pictures a second: waiting for his name, and while he listens, thinks or speaks.
     fps_rest: int = Field(default=15, ge=1, le=60)
     fps_active: int = Field(default=30, ge=1, le=60)
