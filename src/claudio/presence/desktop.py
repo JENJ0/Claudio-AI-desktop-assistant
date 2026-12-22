@@ -98,9 +98,10 @@ class Desktop:
 
         def visit(other: int, _: int) -> bool:
             nonlocal above
+            owner = self._api.GetAncestor(other, w32.GA_ROOTOWNER)
             if other == hwnd or self._api.GetPropW(other, WINDOW_CLASS):
                 above = len(others)
-            else:
+            elif not self._api.GetPropW(owner, WINDOW_CLASS):  # else a list dropped from the panel
                 others.append(other)
             return True
 

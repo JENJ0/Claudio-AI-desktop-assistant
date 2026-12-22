@@ -286,6 +286,7 @@ class Scene:
             fallback_cut=self.brain.reply_cut,
             fallback_dropped=self.brain.dropped_action,
             fallback_heard=self.brain.heard,
+            fallback_shown=self.brain.command_shown,
         )
         self.assistant = Assistant(
             self.wake,

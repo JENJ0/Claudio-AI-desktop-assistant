@@ -132,6 +132,7 @@ class LocalResponder:
         fallback_cut: Callable[[Sequence[str], object | None], object | None] | None = None,
         fallback_dropped: Callable[[object | None], bool] | None = None,
         fallback_heard: Callable[[Hearing], None] | None = None,
+        fallback_shown: Callable[[], None] | None = None,
         fallback_guess: GuessCall | None = None,
         fallback_guess_info: Callable[[], dict[str, Any]] | None = None,
         guess: GuessSettings | None = None,
@@ -163,6 +164,7 @@ class LocalResponder:
         self.mark_error: Callable[[], bool] | None = None
         self.claude_replied = False  # the reply being spoken came from Claude
         self.fallback_heard = fallback_heard  # how sure Whisper was, for Claude's next request
+        self.fallback_shown = fallback_shown  # its command is shown again: a full minute to read
         # A phrase about to be dropped that sounds like a command: Claude guesses what the user
         # said (None: dropped as always). `guess` holds the thresholds.
         self.fallback_guess = fallback_guess
@@ -261,16 +263,22 @@ class LocalResponder:
     @property
     def yes_with_name(self) -> str:
         """What the action that waits wants to hear after the name, once the name is needed: for
-        the bar, that says it. "" when the yes alone is enough, or nothing waits."""
+        the bar, that says it. "" when the yes alone is enough, or nothing waits. A command never
+        seen is read first: "barra"."""
         if not self.name_needed:
             return ""
-        level = LEVEL_CONFIRM
+        if self._waiting_level() < LEVEL_EXPLICIT:
+            return "sì"
+        chat = self.actions.chat
+        return "barra" if chat is not None and chat.hides_command else "confermo"
+
+    def _waiting_level(self) -> int:
         if self._pending is not None:
-            level = self._pending.level
-        elif self._proposal is None and self.fallback_question is not None:
+            return self._pending.level
+        asked = None
+        if self._proposal is None and self.fallback_question is not None:
             asked = self.fallback_question()
-            level = asked[1] if asked is not None else level
-        return "confermo" if level >= LEVEL_EXPLICIT else "sì"
+        return asked[1] if asked is not None else LEVEL_CONFIRM
 
     @property
     def name_needed(self) -> bool:
@@ -630,11 +638,14 @@ class LocalResponder:
                 extra={"route": "confirm_timeout"},
             )
             self._pending = None  # the phrase is a normal request
-        if self.name_needed and not (self._addressed or named or heard_wake_word(text)):
+        nameless = self.name_needed and not (self._addressed or named or heard_wake_word(text))
+        match = self._asks_to_see(text)
+        if match is not None and (not nameless or self._bar_alone(text)):
+            self._name_needed = False
+            return self._show_command(match)
+        if nameless:
             return self._without_name(text)
         self._name_needed = False
-        if (match := self._asks_to_see(text)) is not None:
-            return self._show_command(match)
         if self._pending is not None:
             return self._answer(text, named)
         if self._proposal is not None:
@@ -654,22 +665,31 @@ class LocalResponder:
         return None
 
     def _asks_to_see(self, text: str) -> Match | None:
-        """The bar is asked for while the command that waits for "confermo" has never been in
-        sight: it is to read it, not a new request that would cancel it."""
+        """The bar is asked for while a command waits for "confermo": it is to read it, also a
+        second time, not a new request that would cancel it."""
         chat = self.actions.chat
-        if chat is None or not self._fallback_waits() or not chat.hides_command:
+        if chat is None or not self._fallback_waits() or not chat.holds_command:
             return None
         if parse_answer(text) is Answer.NO:  # "no, mostra la chat"
             return None
         match = self.matcher.match(after_wake_word(text) if heard_wake_word(text) else text)
         if match is None or match.command.action not in ("bar", "chat"):
             return None
-        return match if match.command.params["do"] in ("show", "open") else None
+        return match if match.command.params["do"] in ("show", "open", "bigger") else None
+
+    def _bar_alone(self, text: str) -> bool:
+        """After a silence "barra" is enough, without the name (the user, 22/12): showing a command
+        runs nothing, and only "confermo" can then. Not "chat", which a video says, nor for
+        what a mere "sì" would run, like a web address."""
+        words = normalize(text, drop_fillers=False).split()
+        return "barra" in words and self._waiting_level() >= LEVEL_EXPLICIT
 
     async def _show_command(self, match: Match) -> AsyncIterator[str]:
         assert self.actions.chat is not None
         self.last_route = {"route": "local", "command": match.command.id}
         self.actions.chat.open()
+        if self.fallback_shown is not None:
+            self.fallback_shown()
         yield HERE_IT_IS
 
     def _without_name(self, text: str) -> AsyncIterator[str] | None:

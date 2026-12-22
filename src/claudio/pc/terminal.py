@@ -28,7 +28,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-NOT_SEEN = ("Cc", "Cf", "Zl", "Zp")  # kinds of characters: controls, direction, zero width...
+# Kinds of characters: controls, direction, zero width... and those not given to any letter yet.
+NOT_SEEN = ("Cc", "Cf", "Cn", "Zl", "Zp")
 # ... and those of other kinds that draw nothing (Unicode's Default_Ignorable_Code_Point, and the
 # empty Braille cell).
 _DRAWS_NOTHING = re.compile(

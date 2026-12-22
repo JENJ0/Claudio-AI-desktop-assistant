@@ -177,7 +177,7 @@ def test_tell_spend_without_and_with_a_counter(matcher, rec) -> None:
 
 
 class FakeChat:
-    hides_command = False
+    holds_command = hides_command = False
 
     def __init__(self, open_now: bool = False) -> None:
         self.open_now, self.in_sight = open_now, True
@@ -329,6 +329,20 @@ def test_bar_that_cannot_change_says_so(matcher, rec, phrase: str, size: str) ->
     said = ActionRunner(rec.ctx(), presence=presence).execute(match)  # type: ignore[arg-type]
     assert said == match.command.params["already"] != ""
     assert presence.sent == []
+
+
+def test_bigger_with_the_conversation_behind_a_window_brings_it_back(matcher, rec) -> None:
+    """What he sees is the usual bar: «già alla grandezza massima» was false."""
+    presence, chat = FakePresence("big"), FakeChat(open_now=True)
+    chat.in_sight = False
+    match = matcher.match("ingrandisci la barra")
+    runner = ActionRunner(rec.ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
+    assert runner.execute(match) == match.command.reply
+    assert presence.sent == [{"do": "size", "step": 1}]
+    chat.in_sight = True
+    assert runner.execute(match) == match.command.params["already"]
+    presence.size, chat.in_sight, away = "hidden", False, matcher.match("togli la barra")
+    assert runner.execute(away) == away.command.params["already"]
 
 
 def test_bar_asked_for_again_is_sent_again(matcher, rec) -> None:

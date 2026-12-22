@@ -238,6 +238,13 @@ class ClaudeBrain:
         """An action asked "Confermi?": the next request is the answer."""
         return self._action is not None and self.clock() - self._action.asked < ACTION_TTL_S
 
+    def command_shown(self) -> None:
+        """the user asked to read the waiting command: a full ACTION_TTL_S from now. One that is
+        over stays over."""
+        if self.awaiting:
+            assert self._action is not None
+            self._action.asked = self.clock()
+
     @property
     def question_waiting(self) -> tuple[str, int] | None:
         """The question that action waits on, as the reply said it with the sentences before

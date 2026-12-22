@@ -36,6 +36,7 @@ class Win:
     style: int = WS_CAPTION
     ex: int = 0
     parent: int = 0
+    owner: int = 0  # a list that drops down has its window's
     cloaked: bool = False
     visible: bool = True
     iconic: bool = False
@@ -116,6 +117,8 @@ class FakeWindows:
         return self.pointed + 1000  # a button or a page inside it
 
     def GetAncestor(self, hwnd: int, which: int) -> int:
+        if which == 3:  # the owner of all, or itself
+            return self.wins[hwnd].owner or hwnd
         assert which == 2
         return hwnd - 1000
 
@@ -352,6 +355,36 @@ def test_its_own_panel_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> 
     win.marked.add(OTHER)
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    assert not desktop.covered(BAR, PLACE, False)
+
+
+def test_a_list_that_drops_down_from_the_panel_does_not_cover_it(
+    desktop: Desktop, win: FakeWindows
+) -> None:
+    """Choosing the brain, the small bar came up over the wide one (real screen, 22/12)."""
+    panel, dropped = 40, 41
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    win.wins[dropped] = Win("Chrome_WidgetWin_1", (2343, 292, 2623, 404), WS_POPUP, owner=panel)
+    win.wins[panel] = Win("WindowsForms10", PLACE)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    win.marked.add(panel)
+    assert not desktop.covered(BAR, PLACE, False)
+    win.wins[dropped].owner = 0  # of somebody else
+    assert desktop.covered(BAR, PLACE, False)
+
+
+def test_a_service_window_of_the_panel_far_below_changes_nothing(
+    desktop: Desktop, win: FakeWindows
+) -> None:
+    """Windows gives every window some it never shows, like the one of the keyboard, down among
+    the last: everything seemed to be over the conversation (real screen, 22/12)."""
+    panel, service = 40, 41
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    win.wins[panel] = Win("WindowsForms10", PLACE)
+    add(win, (0, 0, 3840, 2088))
+    win.wins[service] = Win("IME", visible=False, owner=panel)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    win.marked.add(panel)
     assert not desktop.covered(BAR, PLACE, False)
 
 

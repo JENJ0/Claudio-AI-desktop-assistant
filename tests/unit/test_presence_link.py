@@ -347,7 +347,7 @@ def test_a_question_of_his_is_amber_until_the_answer_is_said(followed: Any) -> N
     assert presence.state == "listen"
 
 
-def test_an_action_that_wants_the_name_is_written_in_the_bar() -> None:
+async def test_an_action_that_wants_the_name_is_written_in_the_bar() -> None:
     presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
     speaker = type("Speaker", (), {"on_sentence": None})()
     wanted = ""
@@ -373,6 +373,17 @@ def test_while_others_talk_the_bar_says_to_call_him(followed: Any) -> None:
     assert presence.sent[-1] == {"do": "state", "state": "listen", "words": "Di' «Claudio»"}
     assistant.go(State.TRANSCRIBING)
     assert presence.sent[-1] == {"do": "state", "state": "think"}
+
+
+async def test_an_action_that_waits_comes_before_the_others_talking() -> None:
+    """A video plays and a command waits for its yes: the bar says how to give it."""
+    presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
+    speaker = type("Speaker", (), {"on_sentence": None})()
+    follow(presence, assistant, system, speaker, named=lambda: "confermo")  # type: ignore[arg-type]
+    assistant.name_only = True
+    assistant.go(State.LISTENING)
+    asks = {"do": "state", "state": "ask", "words": "Di' «Claudio, confermo»"}
+    assert presence.sent[-1] == asks
 
 
 def test_the_time_left_is_told_when_it_starts_and_when_it_ends(followed: Any) -> None:
