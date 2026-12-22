@@ -366,6 +366,8 @@ def test_the_line_goes_on_through_a_noise() -> None:
     one.take(StateIs("listen", left_s=60), 10.0)
     one.take(StateIs("think"), 30.0)
     assert one.left(30.0) == 0  # it says how long he listens
+    one.take(StateIs("ask"), 30.5)
+    assert one.left(40.0) == pytest.approx(0.5)  # a yes has that time too: the line is amber
     one.take(StateIs("listen"), 31.0)
     assert one.left(40.0) == pytest.approx(0.5)
     one.take(StateIs("listen", left_s=0), 41.0)

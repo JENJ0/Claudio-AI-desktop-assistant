@@ -112,8 +112,8 @@ class Stage:
         )
 
     def left(self, now: float) -> float:
-        """The part of the listening session still to go, 0-1, while he listens; 0 when nobody
-        said how long."""
-        if self.state != "listen" or not self._session_s:
+        """The part of the listening session still to go, 0-1, while he listens, also for a yes;
+        0 when nobody said how long."""
+        if self.state not in ("listen", "ask") or not self._session_s:
             return 0.0
         return max(0.0, (self._session_end - now) / self._session_s)
