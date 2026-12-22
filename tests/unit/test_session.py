@@ -209,17 +209,18 @@ async def test_grazie_alone_does_not_close_the_session(
     assert speaker.spoken == ["Sono le 14 e 5.", "Sono le 14 e 5."]
 
 
-class SlowOnSecond:
-    """FakeStt whose second transcription waits until `go`."""
+class SlowStt:
+    """FakeStt whose transcription number `slow` (from 0) waits until `go`."""
 
-    def __init__(self, texts: list[str]) -> None:
+    def __init__(self, texts: list[str], slow: int = 1) -> None:
         from tests.unit.test_app import FakeStt
 
         self.stt = FakeStt(texts)
+        self.slow = slow
         self.go = threading.Event()
 
     def transcribe(self, audio: np.ndarray) -> str:
-        if len(self.stt.heard) == 1:
+        if len(self.stt.heard) == self.slow:
             assert self.go.wait(5)
         return self.stt.transcribe(audio)
 
@@ -228,7 +229,7 @@ class SlowOnSecond:
 async def test_a_request_begun_while_a_line_for_others_is_judged_is_heard(
     fake_vad, vad_settings, make_frames, matcher, listens_over: bool
 ) -> None:
-    stt = SlowOnSecond(["che ore sono", TV, "ripeti"])
+    stt = SlowStt(["che ore sono", TV, "ripeti"])
     room, assistant, speaker, _ = setup(
         fake_vad,
         vad_settings,
@@ -523,6 +524,31 @@ async def test_silence_after_confirmi_keeps_the_session(
 
     assert outcomes(assistant)[:3] == ["ok", "timeout", "ok"]
     assert seen == [[30.0]] and ran() == 0  # no restart, nothing told at the silence
+
+
+async def test_a_voice_before_the_question_is_not_heard_again_after_the_silence(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """Someone talks while Whisper works on the request that Claudio then asks about."""
+    room, assistant, _, _ = setup(fake_vad, vad_settings, make_frames, matcher, [], window_s=6.0)
+    stt = SlowStt(["chiudi la finestra", "no"], slow=0)
+    assistant.transcriber = stt
+
+    async def talked_over():
+        for f in make_frames("silence", 240):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: assistant.state is State.TRANSCRIBING):
+            yield f
+        async for f in room.say():
+            yield f
+        stt.go.set()
+
+    await room.run(talked_over, room.rows(3))
+
+    assert outcomes(assistant) == ["ok", "timeout", "timeout"]
+    assert len(stt.stt.heard) == 1
 
 
 @pytest.mark.parametrize("phrase", ["sì", "confermo", "ok, vai", "sì, chiudi la finestra"])

@@ -159,6 +159,7 @@ class Session(Core):
         self._going_before = list(going.before)
         if restart:
             self._start_session()
+            self._held.clear()  # heard before the reply: too old to listen to later
         if restart and not self._going:  # the answer already going on gets no beep over it
             self._beep("wake")  # deaf until it and the reply before it are out of the room
         self._listened = 0
