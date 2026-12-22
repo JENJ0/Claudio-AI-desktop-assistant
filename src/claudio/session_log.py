@@ -137,11 +137,16 @@ class RestLog:
     to find a name Whisper missed. They may be other people's words, so they are kept nowhere
     else, and for less time than the other logs."""
 
-    def __init__(self, path: Path) -> None:
-        self.path = path
+    def __init__(self, path: Path, days: int = 7) -> None:
+        self.path, self.days = path, days
+        self._trimmed = time.time()  # purge_old_logs did it at the start
 
     def add(self, text: str) -> None:
-        row = {"ts": round(time.time(), 3), "text": text}
+        now = time.time()
+        if now - self._trimmed >= 86400:  # CLAUDIO stays on for weeks
+            drop_old_lines(self.path, now - self.days * 86400)
+            self._trimmed = now
+        row = {"ts": round(now, 3), "text": text}
         try:
             with self.path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")

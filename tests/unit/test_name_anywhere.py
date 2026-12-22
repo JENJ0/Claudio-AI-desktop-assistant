@@ -596,3 +596,36 @@ def test_the_startup_wires_the_rest(matcher, monkeypatch, anywhere: bool) -> Non
     assert assistant.room.settings.end_silence_ms == settings.vad.end_silence_ms
     assert assistant.room.vad is not vad  # a state of its own
     assert assistant.hear_at_rest is stt.hear_at_rest and assistant.room_log == log.append
+
+
+async def test_a_phrase_whisper_is_writing_at_rest_keeps_the_turn(resting) -> None:
+    """A notice or a written message came then: the request was lost without a word."""
+    it = resting(["Che ore sono, Claudio?"])
+    it.whisper.open.clear()
+    free: list[bool] = []
+
+    async def judged():
+        async for f in it.room.quiet(lambda: bool(it.whisper.heard)):
+            yield f
+        free.append(it.assistant.free)
+        it.whisper.open.set()
+
+    assert it.assistant.free
+    await it.room.run(pause(it.room), it.room.say(), judged, it.room.rows(1))
+
+    assert free == [False]
+
+
+def test_the_words_at_rest_go_after_their_days_with_claudio_left_on(
+    tmp_path: Path, monkeypatch
+) -> None:
+    path, day = tmp_path / REST_LOG, 86400.0
+    now = [1000 * day]
+    monkeypatch.setattr("claudio.session_log.time.time", lambda: now[0])
+    log = RestLog(path, days=7)
+    for text, after in (("vecchia", 0), ("recente", 5), ("oggi", 3)):
+        now[0] += after * day
+        log.add(text)
+
+    kept = [json.loads(line)["text"] for line in path.read_text(encoding="utf-8").splitlines()]
+    assert kept == ["recente", "oggi"]

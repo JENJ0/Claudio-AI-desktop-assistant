@@ -74,10 +74,11 @@ class Session(Core):
 
     @property
     def free(self) -> bool:
-        """Whether something else may take the turn now: at rest, or while the session waits
-        and nobody is speaking or expected to (an answer, the request after the name)."""
+        """Whether something else may take the turn now: at rest, unless Whisper is writing a
+        phrase that may be a request, or while the session waits and nobody is speaking or
+        expected to (an answer, the request after the name)."""
         if self.state is State.IDLE:
-            return True
+            return not self._room_checks  # not a voice still going on: a TV would hold it forever
         if self.state is not State.LISTENING:
             return False
         assert self._interaction is not None

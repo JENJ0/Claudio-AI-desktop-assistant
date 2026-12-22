@@ -530,3 +530,21 @@ async def test_basta_over_a_phrase_for_others_is_not_in_the_chat(tmp_path: Path)
     store.add({"text": FOR_OTHERS, "outcome": "stopped", "silent": True, "reply": ""})
 
     assert store.messages() == []
+
+
+async def test_a_phrase_dropped_in_the_session_is_not_in_the_chat(
+    fake_vad, vad_settings, make_frames, matcher, tmp_path: Path
+) -> None:
+    """The TV with the session open: the metrics keep the row, the chat's archive does not."""
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher,
+        ["che ore sono", "e poi gli ho detto di no"], window_s=8.0,
+    )  # fmt: skip
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1))
+    store = ChatStore(tmp_path / "chat.db", "s")
+    for row in assistant.history:
+        store.add(row)
+
+    assert assistant.history[1]["text"] == "e poi gli ho detto di no"
+    assert [m["text"] for m in store.messages()] == ["che ore sono", "Sono le 14 e 5."]

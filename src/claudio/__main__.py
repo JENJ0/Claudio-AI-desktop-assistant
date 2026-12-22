@@ -1272,7 +1272,7 @@ async def _run_assistant(
         audio_sink=recorder,
         rejected_sink=rejected,
         cancel_run=lambda: None if canceller is None else canceller.run,
-        room_log=RestLog(logs / REST_LOG).add,
+        room_log=RestLog(logs / REST_LOG, kept.rest_days).add,
     )
     late["assistant"] = assistant
     if presence is not None:
