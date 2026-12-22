@@ -322,8 +322,9 @@ class PresenceSettings(BaseModel):
 
 
 class ConversationSettings(BaseModel):
-    # After a reply CLAUDIO keeps listening this long without the wake word (0 = off).
-    window_s: float = Field(default=6.0, ge=0, le=30)
+    # The listening session: after a reply CLAUDIO listens this long without the wake word
+    # (0 = off). A request starts it again, a line said to others does not.
+    window_s: float = Field(default=60.0, ge=0, le=300)
     # Listen while speaking: "basta" / "stop" cuts the reply short (best with headphones).
     barge_in: bool = True
     # Speech over the reply is checked for "basta" every this many seconds of voice; the

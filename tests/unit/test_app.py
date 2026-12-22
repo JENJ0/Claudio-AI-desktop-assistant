@@ -71,11 +71,15 @@ class FakeResponder:
         self.last_route: dict = {}
         self.seen: list[str] = []
         self.awaiting = False
+        self.name_needed = False
         self.asked_question = False
         self.answer_expected = False
         self.question_waiting: tuple[str, int] | None = None
         self.claude_replied = False
         self.prepared = 0
+
+    def name_said(self) -> None:
+        pass
 
     @property
     def needs_voice(self) -> bool:

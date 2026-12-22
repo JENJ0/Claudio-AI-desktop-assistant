@@ -653,11 +653,11 @@ async def test_a_microphone_change_falls_back_to_the_fixed_floor(
     assert "below_request_db" not in assistant.history[1]
 
 
-async def test_the_low_beep_after_a_dropped_phrase_does_not_wake_claudio(
+async def test_the_low_beep_that_ends_the_session_does_not_wake_claudio(
     fake_vad, vad_settings, matcher
 ) -> None:
-    """28/10: the beep that ends a conversation woke the "claudio" model. It is also played
-    when a phrase in the window is not a request: the wake word heard that one in full."""
+    """28/10: the beep that ends a conversation woke the "claudio" model. A phrase that is not
+    a request has none: the session goes on until its end."""
     stt = EchoStt(["che ore sono", "e poi gli ho detto di no"], echo="")
     wake = EarWake({3})
     assistant, speaker, _ = assistant_for(
@@ -671,13 +671,13 @@ async def test_the_low_beep_after_a_dropped_phrase_does_not_wake_claudio(
             yield f
         for f in several(SILENCE, 10) + several(VOICE, 10):  # the TV, in the window
             yield f
-        async for f in until(assistant, lambda: len(assistant.history) == 2):
+        async for f in until(assistant, lambda: len(assistant.history) == 3):
             yield f
         for f in several(ECHO, 6) + several(SILENCE, 20):  # the low beep, from the speakers
             yield f
 
     await play(assistant, steps())
-    assert [row["outcome"] for row in assistant.history] == ["ok", "conversation_end"]
+    assert [row["outcome"] for row in assistant.history] == ["ok", "conversation_end", "timeout"]
     assert speaker.beeps == ["wake", "wake", "cancel"]
     assert wake.loud == 0  # the wake word never heard the beep
 

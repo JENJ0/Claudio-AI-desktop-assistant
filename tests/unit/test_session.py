@@ -1,0 +1,713 @@
+"""The listening session: after a reply CLAUDIO listens for window_s, a request starts it
+again, a line said to others neither ends it nor moves its end."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from claudio.app import Assistant, State
+from claudio.intake import Hearing, NoiseSettings, Segment
+from claudio.safety.confirmation import Answer, parse_answer
+from claudio.system import OFF
+from tests.unit.test_actions import Recorder
+from tests.unit.test_app import FakeSpeaker
+from tests.unit.test_conversation import LongSpeaker, barge, build, responder, speak_over
+
+WINDOW_S = 2.0
+TV = "e poi gli ho detto di no"
+
+
+class Room:
+    """What the microphone hears, one 80 ms frame at a time, moving the assistant's clock."""
+
+    def __init__(self, assistant: Assistant, make_frames) -> None:
+        self.assistant = assistant
+        self.make_frames = make_frames
+        self.rows_at: list[float] = []  # when each metrics row was closed
+        self.rec: Recorder  # what the commands did
+
+    @property
+    def now(self) -> float:
+        return self.assistant.clock()
+
+    async def quiet(self, done: Callable[[], bool], limit: int = 200):
+        for _ in range(limit):
+            if done():
+                return
+            yield self.make_frames("silence", 80)[0]
+        raise AssertionError("the room waited in vain")
+
+    async def rows(self, n: int):
+        """Silence until `n` requests are over."""
+        async for f in self.quiet(lambda: len(self.assistant.history) >= n):
+            yield f
+
+    async def until(self, t: float):
+        async for f in self.quiet(lambda: self.now >= t):
+            yield f
+
+    async def say(self):
+        for f in self.make_frames("speech", 640):
+            yield f
+
+    async def first_request(self):
+        for f in self.make_frames("silence", 240):
+            yield f
+        async for f in self.say():
+            yield f
+        async for f in self.rows(1):
+            yield f
+
+    async def run(self, *script) -> None:
+        clock = self.assistant.clock
+
+        async def gen() -> AsyncIterator[np.ndarray]:
+            for part in script:
+                async for frame in part() if callable(part) else part:
+                    clock.t += 0.08
+                    yield frame
+                    await asyncio.sleep(0.001)
+                    while len(self.rows_at) < len(self.assistant.history):
+                        self.rows_at.append(clock.t)
+
+        await self.assistant.run(gen())
+
+
+def setup(fake_vad, vad_settings, make_frames, matcher, texts: list[str], **kwargs):
+    kwargs.setdefault("window_s", WINDOW_S)
+    assistant, speaker, rec, responder = build(fake_vad, vad_settings, matcher, texts, **kwargs)
+    room = Room(assistant, make_frames)
+    room.rec = rec
+    return room, assistant, speaker, responder
+
+
+def outcomes(assistant: Assistant) -> list[str]:
+    return [row["outcome"] for row in assistant.history]
+
+
+def then_say(room: Room, after_s: float, row: int):
+    """`after_s` after row number `row` closed, one phrase, then silence until its row."""
+
+    async def part():
+        async for f in room.until(room.rows_at[row - 1] + after_s):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.rows(row + 1):
+            yield f
+
+    return part
+
+
+async def test_the_session_lasts_its_window_after_the_reply(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono"]
+    )
+
+    await room.run(room.first_request(), room.rows(2))
+
+    assert outcomes(assistant) == ["ok", "timeout"]
+    assert WINDOW_S <= room.rows_at[1] - room.rows_at[0] <= WINDOW_S + 0.2
+    assert speaker.beeps == ["wake", "wake", "cancel"] and assistant.state is State.IDLE
+
+
+class QueuedSpeaker(FakeSpeaker):
+    """The speakers still play for 0.6 s after each sound: CLAUDIO is deaf meanwhile."""
+
+    def queued_s(self) -> float:
+        return 0.6
+
+
+async def test_the_deaf_frames_do_not_move_the_session_end(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, _, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono"], speaker=QueuedSpeaker()
+    )
+
+    await room.run(room.first_request(), room.rows(2))
+
+    assert WINDOW_S <= room.rows_at[1] - room.rows_at[0] <= WINDOW_S + 0.2
+
+
+async def test_a_line_for_others_in_the_session_makes_no_sound(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", TV]
+    )
+    beeps: list[str] = []
+
+    async def note():
+        beeps.extend(speaker.beeps)
+        return
+        yield
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1), note, room.rows(3))
+
+    assert outcomes(assistant) == ["ok", "conversation_end", "timeout"]
+    assert beeps == ["wake", "wake"]  # nothing for the TV's line
+    assert speaker.beeps == ["wake", "wake", "cancel"]  # the end of the session is heard
+
+
+async def test_a_line_for_others_keeps_the_session(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", TV, "ripeti"]
+    )
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1), then_say(room, 0.2, 2))
+
+    assert outcomes(assistant)[:3] == ["ok", "conversation_end", "ok"]
+    assert speaker.spoken == ["Sono le 14 e 5.", "Sono le 14 e 5."]  # no answer to the TV
+
+
+async def test_a_line_for_others_does_not_restart_the_session(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", TV], window_s=4.0
+    )
+
+    await room.run(room.first_request(), then_say(room, 1.0, 1), room.rows(3))
+
+    assert outcomes(assistant) == ["ok", "conversation_end", "timeout"]
+    assert room.rows_at[2] - room.rows_at[0] <= 4.2  # not the drop's time plus 4 s
+
+
+async def test_a_request_restarts_the_session(fake_vad, vad_settings, make_frames, matcher) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", "ripeti"]
+    )
+
+    await room.run(room.first_request(), then_say(room, 1.0, 1), room.rows(3))
+
+    assert outcomes(assistant) == ["ok", "ok", "timeout"]
+    assert WINDOW_S <= room.rows_at[2] - room.rows_at[1] <= WINDOW_S + 0.2
+
+
+async def test_grazie_alone_does_not_close_the_session(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", "Grazie.", "ripeti"]
+    )
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1), then_say(room, 0.2, 2))
+
+    assert outcomes(assistant)[1] != "ok"
+    assert outcomes(assistant)[2] == "ok"
+    assert speaker.spoken == ["Sono le 14 e 5.", "Sono le 14 e 5."]
+
+
+class SlowOnSecond:
+    """FakeStt whose second transcription waits until `go`."""
+
+    def __init__(self, texts: list[str]) -> None:
+        from tests.unit.test_app import FakeStt
+
+        self.stt = FakeStt(texts)
+        self.go = threading.Event()
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        if len(self.stt.heard) == 1:
+            assert self.go.wait(5)
+        return self.stt.transcribe(audio)
+
+
+@pytest.mark.parametrize("listens_over", [False, True])
+async def test_a_request_begun_while_a_line_for_others_is_judged_is_heard(
+    fake_vad, vad_settings, make_frames, matcher, listens_over: bool
+) -> None:
+    stt = SlowOnSecond(["che ore sono", TV, "ripeti"])
+    room, assistant, speaker, _ = setup(
+        fake_vad,
+        vad_settings,
+        make_frames,
+        matcher,
+        [],
+        stt=stt,
+        window_s=8.0,
+        barge_in=barge(vad_settings, []) if listens_over else None,
+    )
+
+    async def over_the_judging():
+        async for f in room.until(room.now + 0.4):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: assistant.state is State.TRANSCRIBING):
+            yield f
+        async for f in room.say():  # begun while Whisper still works on the TV's line
+            yield f
+        stt.go.set()
+        async for f in room.rows(3):
+            yield f
+
+    await room.run(room.first_request(), over_the_judging)
+
+    assert outcomes(assistant)[:3] == ["ok", "conversation_end", "ok"]
+    assert speaker.spoken == ["Sono le 14 e 5.", "Sono le 14 e 5."]
+
+
+async def test_the_name_alone_gives_the_whole_session_from_there(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["Claudio."], window_s=5.0
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    named_at: list[float] = []
+
+    async def script():
+        for f in make_frames("silence", 240):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: bool(told)):
+            yield f
+        named_at.append(room.now)
+        async for f in room.rows(1):
+            yield f
+
+    await room.run(script)
+
+    assert outcomes(assistant) == ["timeout"]
+    assert 4.8 <= room.rows_at[0] - named_at[0] <= 5.2  # not the 3 s of a wake word alone
+    assert told == [5.0, 0.0] and speaker.beeps[-1] == "cancel"
+
+
+async def test_a_dropped_answer_beeps_and_the_session_goes_on(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """Noise in the answer window cancels the pending action, and the user must hear it: the
+    session goes on to its end, as after a silence."""
+    room, assistant, speaker, responder = setup(
+        fake_vad,
+        vad_settings,
+        make_frames,
+        matcher,
+        ["chiudi la finestra", "", "che ore sono"],
+        window_s=10.0,
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[tuple] = []
+
+    async def note():
+        seen.append((list(told), responder.awaiting, assistant.state))
+        return
+        yield
+
+    await room.run(
+        room.first_request(), then_say(room, 0.2, 1), note, then_say(room, 0.4, 2), room.rows(3)
+    )
+
+    assert outcomes(assistant)[:3] == ["ok", "empty", "ok"] and room.rec.closed == []
+    assert seen == [([10.0], False, State.LISTENING)]  # no restart at the noise
+    assert speaker.beeps == ["wake", "wake", "cancel", "wake"]
+
+
+async def test_a_dropped_answer_with_the_session_off_goes_back_to_rest(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["chiudi la finestra", ""], window_s=0.0
+    )
+
+    await room.run(room.first_request(), then_say(room, 0.2, 1))
+
+    assert outcomes(assistant) == ["ok", "empty"]
+    assert speaker.beeps[-1] == "cancel" and assistant.state is State.IDLE
+
+
+async def test_session_listener_gets_the_window_at_each_start(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", "ripeti"]
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[list[float]] = []
+
+    async def note():
+        seen.append(list(told))
+        return
+        yield
+
+    await room.run(room.first_request(), note, then_say(room, 0.4, 1), note)
+
+    assert seen == [[WINDOW_S], [WINDOW_S, WINDOW_S]]
+
+
+async def test_session_listener_gets_zero_when_the_session_ends(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, _ = setup(fake_vad, vad_settings, make_frames, matcher, ["che ore sono"])
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+
+    await room.run(room.first_request(), room.rows(2))
+
+    assert told == [WINDOW_S, 0.0]
+
+
+async def test_session_listener_gets_zero_once_when_turned_off(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, _ = setup(fake_vad, vad_settings, make_frames, matcher, ["che ore sono"])
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+
+    async def off():
+        assistant.system.apply(OFF)  # as from the tray
+        assert told == [WINDOW_S, 0.0]
+        return
+        yield
+
+    await room.run(room.first_request(), off, room.rows(2))
+
+    assert told == [WINDOW_S, 0.0]
+
+
+async def test_session_listener_is_silent_for_a_line_for_others(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", TV]
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[float] = []
+
+    async def note():
+        seen.extend(told)
+        return
+        yield
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1), note)
+
+    assert seen == [WINDOW_S]
+
+
+async def test_a_failing_session_listener_does_not_stop_claudio(
+    fake_vad, vad_settings, make_frames, matcher, caplog: pytest.LogCaptureFixture
+) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", "ripeti"]
+    )
+
+    def broken(seconds: float) -> None:
+        raise RuntimeError("the window is gone")
+
+    assistant.subscribe_session(broken)
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1), room.rows(3))
+
+    assert outcomes(assistant) == ["ok", "ok", "timeout"]
+    assert "the window is gone" in caplog.text
+
+
+async def test_a_request_over_the_reply_starts_the_session(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    speaker = LongSpeaker()
+    assistant, _, _, _ = build(
+        fake_vad,
+        vad_settings,
+        matcher,
+        ["che ore sono", "che giorno è oggi"],
+        window_s=WINDOW_S,
+        speaker=speaker,
+        barge_in=barge(vad_settings, ["che giorno è oggi"], resume_min_chars=0),
+    )
+    told: list[float] = []
+    states: list[tuple[int, State]] = []
+    assistant.subscribe_session(told.append)
+    assistant.subscribe(lambda state: states.append((len(told), state)))
+
+    await speak_over(assistant, make_frames, speaker)
+
+    assert outcomes(assistant)[:2] == ["interrupted", "ok"]
+    takeover = [n for n, state in states if state is State.LISTENING][1]
+    assert takeover == 1  # told as the request over the reply is taken
+
+
+# --- confirmations after the silence: only with the name ------------------------------
+
+CLOSE_REPLY = "Fatto."
+KINDS = ["router", "claude"]
+
+
+class FakeAction:
+    """Claude's side of a confirmation: an action armed by the first request, run by a yes."""
+
+    def __init__(self, responder) -> None:
+        self.waiting = False
+        self.ran = 0
+        responder.fallback = self.reply
+        responder.fallback_awaiting = lambda: self.waiting
+        responder.fallback_cancel = self.cancel
+
+    def cancel(self, cut: bool) -> None:
+        self.waiting = False
+
+    async def reply(self, text: str) -> AsyncIterator[str]:
+        if self.waiting and parse_answer(text) is Answer.YES:
+            self.waiting = False
+            self.ran += 1
+            yield CLOSE_REPLY
+        elif self.waiting or "chiudi" in text:  # an unclear answer: asked again
+            self.waiting = True
+            yield "Confermi?"
+        else:
+            yield "Non so."
+
+
+def asking(fake_vad, vad_settings, make_frames, matcher, kind: str, texts: list[str], **kwargs):
+    """A session whose first request leaves a question of `kind` waiting. Returns the room,
+    the assistant and how many times the action ran."""
+    first = {"router": "chiudi la finestra", "proposal": "chiudi", "claude": "chiudi quello"}
+    kwargs.setdefault("window_s", 30.0)
+    room, assistant, _, responder = setup(
+        fake_vad, vad_settings, make_frames, matcher, [first[kind], *texts], **kwargs
+    )
+    assistant.on_heard = responder.heard  # as in __main__
+    closed = room.rec.closed  # what WM_CLOSE got
+    if kind == "claude":
+        action = FakeAction(responder)
+        return room, assistant, lambda: action.ran
+    if kind == "proposal":
+        original = responder.respond
+
+        async def propose_first(text: str, named: bool = False) -> AsyncIterator[str]:
+            if text == "chiudi":
+                yield responder.propose("chiudi la finestra")
+                return
+            async for chunk in original(text, named=named):
+                yield chunk
+
+        responder.respond = propose_first
+    return room, assistant, lambda: len(closed)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_silence_after_confirmi_keeps_the_session(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, ["che ore sono"]
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[list[float]] = []
+
+    async def note():
+        seen.append(list(told))
+        assert assistant.state is State.LISTENING
+        return
+        yield
+
+    await room.run(room.first_request(), room.rows(2), note, then_say(room, 0.4, 2))
+
+    assert outcomes(assistant)[:3] == ["ok", "timeout", "ok"]
+    assert seen == [[30.0]] and ran() == 0  # no restart, nothing told at the silence
+
+
+@pytest.mark.parametrize("phrase", ["sì", "confermo", "ok, vai", "sì, chiudi la finestra"])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_yes_without_the_name_after_the_silence_runs_nothing(
+    fake_vad, vad_settings, make_frames, matcher, kind: str, phrase: str
+) -> None:
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, [phrase, phrase]
+    )
+
+    await room.run(
+        room.first_request(), room.rows(2), then_say(room, 0.4, 2), then_say(room, 0.4, 3)
+    )
+
+    assert ran() == 0
+    assert outcomes(assistant)[2:4] == ["conversation_end", "conversation_end"]
+    assert assistant.responder.needs_voice  # still waiting for the name
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_the_name_and_yes_after_the_silence_runs_it_once(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    room, _, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, ["sì", "Claudio, confermo", "sì"]
+    )
+
+    await room.run(
+        room.first_request(),
+        room.rows(2),
+        then_say(room, 0.4, 2),
+        then_say(room, 0.4, 3),
+        then_say(room, 0.4, 4),
+    )
+
+    assert ran() == 1
+
+
+async def test_the_silence_drops_a_guessed_request(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """ "Hai detto: ...?" is Claudio's guess, not a request of the user's: it never waits."""
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, "proposal", ["Claudio, confermo"]
+    )
+    waiting: list[bool] = []
+
+    async def note():
+        waiting.append(assistant.responder.awaiting)
+        return
+        yield
+
+    await room.run(room.first_request(), note, room.rows(2), note, then_say(room, 0.4, 2))
+
+    assert waiting == [True, False] and ran() == 0
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_doubtful_yes_with_the_name_is_asked_again(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    """A yes Whisper is unsure of reaches the responder as "": the name said with it still
+    counts, so the question is asked once more instead of being dropped in silence."""
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, ["Claudio, confermo", "sì"]
+    )
+    noise = NoiseSettings(enabled=True, answer_min_logprob=-0.5)
+    assistant.intake = replace(assistant.intake, noise=noise)
+    logprob = {"now": -0.2}
+    assistant.stt_segments = lambda: [Segment(0.05, logprob["now"])]
+    waiting: list[bool] = []
+
+    async def doubtful():
+        logprob["now"] = -0.7
+        return
+        yield
+
+    async def sure():
+        logprob["now"] = -0.2
+        waiting.append(assistant.responder.needs_voice and not assistant.responder.name_needed)
+        return
+        yield
+
+    await room.run(
+        room.first_request(),
+        room.rows(2),
+        doubtful,
+        then_say(room, 0.4, 2),
+        sure,
+        then_say(room, 0.4, 3),
+    )
+
+    assert waiting == [True] and ran() == 1
+
+
+@pytest.mark.parametrize("in_session", [False, True])
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_the_name_alone_with_a_waiting_action_listens_for_the_short_time(
+    fake_vad, vad_settings, make_frames, matcher, kind: str, late: bool, in_session: bool
+) -> None:
+    room, assistant, ran = asking(
+        fake_vad,
+        vad_settings,
+        make_frames,
+        matcher,
+        kind,
+        ["Claudio.", "sì"],
+        window_s=30.0 if in_session else 2.0,
+    )
+    short_s = vad_settings.no_speech_timeout_s
+
+    async def name_then_yes():
+        if not in_session:  # the session is over: the name wakes Claudio from rest
+            async for f in room.until(room.rows_at[1] + 3.0):
+                yield f
+            assistant.wake.fire_on.add(assistant.wake.calls + 1)
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: assistant.responder.name_needed is False):
+            yield f
+        named = room.now
+        if late:
+            async for f in room.rows(3):
+                yield f
+            assert short_s - 0.2 <= room.now - named <= short_s + 1.0
+        async for f in room.until(room.now + 0.4):
+            yield f
+        if late and not in_session:  # at rest only a wake hears it: noise woke the detector
+            assistant.intake = replace(assistant.intake, verify_wake=True)  # as shipped
+            assistant.wake.fire_on.add(assistant.wake.calls + 1)
+        async for f in room.say():
+            yield f
+        async for f in room.rows(4 if late else 3):
+            yield f
+
+    await room.run(room.first_request(), room.rows(2), name_then_yes)
+
+    assert ran() == (0 if late else 1)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_no_without_the_name_after_the_silence_cancels_it(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, ["no", "Claudio, confermo"]
+    )
+
+    await room.run(
+        room.first_request(), room.rows(2), then_say(room, 0.4, 2), then_say(room, 0.4, 3)
+    )
+
+    assert ran() == 0 and not assistant.responder.needs_voice
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_another_request_without_the_name_drops_the_waiting_action(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, ["che ore sono", "sì"]
+    )
+
+    await room.run(
+        room.first_request(), room.rows(2), then_say(room, 0.4, 2), then_say(room, 0.4, 3)
+    )
+
+    assert ran() == 0 and not assistant.responder.needs_voice
+
+
+@pytest.mark.parametrize("phrase", ["sì", "confermo", "chiudi la finestra"])
+async def test_the_responder_itself_never_confirms_without_the_name(matcher, phrase: str) -> None:
+    """The last check before the action, whatever the listening let through."""
+    rec = Recorder()
+    r = responder(matcher, rec)
+
+    async def say(text: str, addressed: bool) -> None:
+        r.heard(Hearing(addressed=addressed))
+        async for _ in r.respond(text):
+            pass
+
+    await say("chiudi la finestra", True)
+    r.cancel_pending(silence=True)
+    await say(phrase, False)
+
+    assert rec.closed == [] and r.needs_voice and r.name_needed

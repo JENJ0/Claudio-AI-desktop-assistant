@@ -58,6 +58,19 @@ class Responder(Protocol):
         ...
 
     @property
+    def name_needed(self) -> bool:
+        """The waiting action is confirmed only by a phrase said with the name."""
+        ...
+
+    def name_said(self) -> None:
+        """The name alone, surely heard: the answer may follow without it."""
+        ...
+
+    def confirms(self, text: str) -> bool:
+        """`text` without the name could be taken for the waiting action's yes."""
+        ...
+
+    @property
     def needs_voice(self) -> bool:
         """An action waits for a spoken yes: a message typed in the chat never gives it."""
         ...

@@ -9,8 +9,9 @@ import numpy as np
 
 from claudio.assistant.core import Core
 from claudio.assistant.kinds import Going, State
-from claudio.intake import CONVERSATION, FOLLOW_UP, Kind
+from claudio.intake import CONVERSATION, FOLLOW_UP
 from claudio.metrics import Interaction
+from claudio.system import OFF
 
 log = logging.getLogger("claudio.app")
 
@@ -41,40 +42,106 @@ class Session(Core):
             # An error or silence never leaves an action armed (a phrase said over the reply does:
             # it is the answer).
             cut = outcome in ("interrupted", "stopped") and self._takeover is None
-            self.responder.cancel_pending(cut=cut, takeover=self._takeover is not None)
+            # A line for others in the session leaves an action that needs the name waiting.
+            silence = self.responder.name_needed and self._dropped_in_session
+            self.responder.cancel_pending(
+                silence=silence, cut=cut, takeover=self._takeover is not None
+            )
         self._finish(outcome)
         if self._takeover is not None:
             self._listen_to_takeover()
         elif follow_up:
             self._listen_for_answer(going=going)
-        elif self._keeps_conversation(outcome, inter):
-            self._listen_for_answer(conversation=True)
+        elif self._keeps_conversation(outcome):
+            self._listen_for_answer(conversation=True, restart=outcome == "ok")
+        else:
+            self._set_session(0.0)
 
-    def _keeps_conversation(self, outcome: str, inter: Interaction) -> bool:
-        """After a reply the window stays open. An empty phrase in the window (noise Whisper
-        threw away as "Grazie a tutti") keeps it open once more while Claude's question waits
-        for its answer (26/10: the window closed and the "Confermo." after it was lost)."""
+    def _keeps_conversation(self, outcome: str) -> bool:
+        """After a reply the session is open. A phrase dropped inside it (the TV, noise) is
+        listened past, until the session's end."""
         system = self.system
         if self.conversation_s <= 0 or system.off or system.stopping:
             return False
-        if outcome == "ok":
-            self._kept_after_empty = False
-            return True
-        if (
-            outcome == Kind.EMPTY.value
-            and inter.info.get("wake_word") == CONVERSATION
-            and self.responder.answer_expected
-            and not self._kept_after_empty
-        ):
-            self._kept_after_empty = True
-            log.info("Frase vuota mentre aspetto una risposta: continuo ad ascoltare")
-            return True
-        return False
+        return outcome == "ok" or (self._dropped_in_session and self._session_until is not None)
 
-    def _listen_for_answer(self, conversation: bool = False, going: Going | None = None) -> None:
+    def _session_open(self) -> bool:
+        return self._session_until is not None and self.clock() < self._session_until
+
+    @staticmethod
+    def _answering(inter: Interaction) -> bool:
+        """The short time for a question's answer: right after it, or after the name alone."""
+        return inter.info.get("wake_word") == FOLLOW_UP or "answer_window" in inter.info
+
+    def _set_session(self, seconds: float) -> None:
+        """The only writer of the session's end: `seconds` from now, 0 or less to close it.
+        The listeners are told each start, and each end once."""
+        if seconds <= 0 and self._session_until is None:
+            return
+        self._session_until = self.clock() + seconds if seconds > 0 else None
+        self._tell(self._session_listeners, max(seconds, 0.0))
+
+    def _start_session(self) -> None:
+        """Claudio listens again after a phrase for him: the whole window from now."""
+        self._set_session(0.0 if self.system.off else self.conversation_s)
+
+    def _session_left_s(self) -> float:
+        """The session's time left for the Endpointer, which also hears the frames held while
+        Whisper worked: they are past already, so their length comes on top."""
+        assert self._session_until is not None
+        held = sum(map(len, self._held)) / self.endpointer.sample_rate
+        return max(self._session_until - self.clock(), 0.0) + held
+
+    def _end_expired_session(self) -> None:
+        """The Endpointer counts only what it hears, not the deaf frames: the session ends on
+        the clock. A voice already begun is heard whole."""
+        if self.state is not State.LISTENING or self._session_until is None:
+            return
+        assert self._interaction is not None
+        if self._answering(self._interaction):
+            return  # the answer window has its own time
+        if self.endpointer.started or self.endpointer.speech_run_s > 0:
+            return
+        if self.clock() >= self._session_until:
+            self._give_up()
+
+    def _end_session_when_off(self, what: str) -> None:
+        if what == OFF:
+            self._set_session(0.0)
+
+    def _give_up(self) -> None:
+        """Nothing was said in time: back to rest, or, when only the answer to a question was
+        awaited, back to the session until its end."""
+        assert self._interaction is not None
+        goes_on = (
+            self._answering(self._interaction)
+            and self._session_open()
+            and not (self.system.off or self.system.stopping)
+        )
+        if goes_on:
+            log.info("Nessuna risposta: la sessione continua")
+        elif self._interaction.info.get("wake_word") == CONVERSATION:
+            log.info("Fine della conversazione: torno in attesa della wake word")
+        else:
+            log.info("Nessuna richiesta dopo la wake word: torno in attesa")
+        self._beep("cancel")
+        # Silence: a question, Claude's or a local command's, keeps waiting (ACTION_TTL_S) for
+        # "Hey Claudio, confermo" (24/10: the user answered 30 s later and it had been dropped).
+        self.responder.cancel_pending(silence=True)
+        self._finish(outcome="timeout")
+        if goes_on:
+            self._listen_for_answer(conversation=True, restart=False)
+        else:
+            self._set_session(0.0)
+
+    def _listen_for_answer(
+        self, conversation: bool = False, going: Going | None = None, restart: bool = True
+    ) -> None:
         """Listen again at once, no wake word needed: the answer to the question just asked,
         or (`conversation`) another request within conversation_s of the reply. `going`: the
-        phrase over the question still going when it ended, heard before the deaf frames."""
+        phrase over the question still going when it ended, heard before the deaf frames.
+        Without `restart` (a phrase was dropped) the session's end stays, there is no beep,
+        and what was heard while Whisper judged it is listened to."""
         kind = CONVERSATION if conversation else FOLLOW_UP
         if kind == FOLLOW_UP:  # the output and tail the question's own end just set
             log.info(
@@ -90,7 +157,9 @@ class Session(Core):
         going = going or Going([])
         self._going, self._going_lost_ms = going.frames, going.lost_ms
         self._going_before = list(going.before)
-        if not self._going:  # the answer already going on gets no beep over it
+        if restart:
+            self._start_session()
+        if restart and not self._going:  # the answer already going on gets no beep over it
             self._beep("wake")  # deaf until it and the reply before it are out of the room
         self._listened = 0
         self._deaf.clear()
@@ -98,5 +167,9 @@ class Session(Core):
         self._deaf_lost = None
         self._prewake = np.zeros(0, dtype=np.float32)
         self._recent.clear()
-        self.endpointer.reset(timeout_s=self.conversation_s if conversation else None)
-        self._set_state(State.LISTENING)
+        if restart:
+            self.endpointer.reset(timeout_s=self.conversation_s if conversation else None)
+            self._set_state(State.LISTENING)
+        else:
+            self.endpointer.reset(timeout_s=self._session_left_s())
+            self._listen_to_held()

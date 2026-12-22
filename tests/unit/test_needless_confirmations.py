@@ -136,7 +136,7 @@ async def test_answer_expected_lasts_only_a_while(matcher: CommandMatcher) -> No
     assert r.asked_question and not r.answer_expected
 
 
-# --- the conversation window outlives one empty phrase while a question waits -----------------
+# --- empty phrases never end the listening session --------------------------------------------
 
 
 async def test_window_survives_one_empty_phrase_when_an_answer_is_expected(
@@ -144,28 +144,21 @@ async def test_window_survives_one_empty_phrase_when_an_answer_is_expected(
 ) -> None:
     monkeypatch.setattr(LocalResponder, "answer_expected", property(lambda self: True))
     assistant, speaker, _, _ = build(
-        fake_vad, vad_settings, matcher, ["che ore sono", "", "ripeti"]
+        fake_vad, vad_settings, matcher, ["che ore sono", "", "ripeti"], window_s=5.0
     )
-    await talk(assistant, make_frames, speaker, requests=3)
+    await talk(assistant, make_frames, speaker, requests=3, tail_frames=100)
     outcomes = [row["outcome"] for row in assistant.history]
     assert outcomes == ["ok", "empty", "ok", "timeout"]
 
 
-async def test_only_one_empty_phrase_is_forgiven(
-    fake_vad, vad_settings, make_frames, matcher, monkeypatch
-) -> None:
-    monkeypatch.setattr(LocalResponder, "answer_expected", property(lambda self: True))
-    assistant, speaker, _, _ = build(fake_vad, vad_settings, matcher, ["che ore sono", "", ""])
-    await talk(assistant, make_frames, speaker, requests=3)
-    assert [row["outcome"] for row in assistant.history] == ["ok", "empty", "empty"]
-
-
-async def test_without_a_question_an_empty_phrase_ends_the_window(
+async def test_every_empty_phrase_leaves_the_session_open(
     fake_vad, vad_settings, make_frames, matcher
 ) -> None:
-    assistant, speaker, _, _ = build(fake_vad, vad_settings, matcher, ["che ore sono", ""])
-    await talk(assistant, make_frames, speaker, requests=2)
-    assert [row["outcome"] for row in assistant.history] == ["ok", "empty"]
+    assistant, speaker, _, _ = build(
+        fake_vad, vad_settings, matcher, ["che ore sono", "", ""], window_s=8.0
+    )
+    await talk(assistant, make_frames, speaker, requests=3, tail_frames=140)
+    assert [row["outcome"] for row in assistant.history] == ["ok", "empty", "empty", "timeout"]
 
 
 # --- the whole behaviour, not only web searches: direct tools, and typing after a launch -------

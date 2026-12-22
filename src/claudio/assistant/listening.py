@@ -101,15 +101,7 @@ class Listening(Core):
                 sr = self.endpointer.sample_rate
                 self._interaction.info["listened_ms"] = round(self._listened * 1000 / sr)
         elif event is EndpointEvent.TIMEOUT:
-            if self._interaction.info.get("wake_word") == CONVERSATION:
-                log.info("Fine della conversazione: torno in attesa della wake word")
-            else:
-                log.info("Nessuna richiesta dopo la wake word: torno in attesa")
-            self._beep("cancel")
-            # Silence: a question, Claude's or a local command's, keeps waiting (ACTION_TTL_S) for
-            # "Hey Claudio, confermo" (24/10: the user answered 30 s later and it had been dropped).
-            self.responder.cancel_pending(silence=True)
-            self._finish(outcome="timeout")
+            self._give_up()
         elif event is EndpointEvent.END:
             now = self.clock()
             # The phrase really ended when the trailing silence began.
@@ -210,6 +202,7 @@ class Listening(Core):
         assert inter is not None
         outcome = "ok"
         follow_up = False
+        self._dropped_in_session = False
         self._interrupted = False
         self._takeover = None
         self._back_to_rest = False
@@ -237,7 +230,12 @@ class Listening(Core):
                 return
             if decision.dropped:
                 self._log_drop(decision, inter)
-                if decision.kind is not Kind.FALSE_WAKE:  # a false wake ends in silence
+                self._dropped_in_session = self._session_open()
+                if self._dropped_in_session:
+                    if self._answering(inter):  # the question is over: the user must hear it
+                        self._beep("cancel")
+                # A false wake ends in silence, unless it is where an open session closes.
+                elif decision.kind is not Kind.FALSE_WAKE or self._session_until is not None:
                     await self._beep_now("cancel")
                 return
             reply = await self._reply_to(decision, audio, segments, inter)
@@ -257,7 +255,13 @@ class Listening(Core):
             if outcome == "stopped":
                 await self._beep_now("cancel")
             # A confirmation question ("Confermi?"): the answer comes without the wake word.
-            follow_up = self.responder.awaiting and not self._interrupted and not self._silenced()
+            # A question that needs the name gets no window that does without it.
+            follow_up = (
+                self.responder.awaiting
+                and not self.responder.name_needed
+                and not self._interrupted
+                and not self._silenced()
+            )
             ok = outcome == "ok" and not follow_up and self._takeover is None
             await self._go_on(resume, decision.text, inter, route_before, ok)
         except Exception:
@@ -732,8 +736,12 @@ class Listening(Core):
         the reply, without the name, it may be the TV (the memory then asks first)."""
         if self.on_heard is None:
             return
-        addressed = inter.info.get("wake_word") not in (CONVERSATION, FOLLOW_UP, BARGE_IN) or (
-            heard_wake_word(text)
+        # As transcribed too: a doubtful "Claudio, confermo" gets here as "".
+        name = heard_wake_word(text) or heard_wake_word(str(inter.info.get("text", "")))
+        addressed = name or (
+            inter.info.get("wake_word") not in (CONVERSATION, FOLLOW_UP, BARGE_IN)
+            # A lone greeting woke it: not the name.
+            and not (self.responder.name_needed and "relisten" in inter.info)
         )
         hearing = Hearing(addressed=addressed)
         if (

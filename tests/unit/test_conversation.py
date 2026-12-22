@@ -344,7 +344,7 @@ def test_is_stop_sees_a_stop_at_the_end_too(matcher: CommandMatcher, text: str, 
 
 def test_conversation_settings_are_shipped() -> None:
     s = load_settings()
-    assert s.conversation.window_s == 6.0
+    assert s.conversation.window_s == 60.0
     assert s.conversation.barge_in and s.conversation.barge_in_max_s == 1.2
     assert s.conversation.barge_in_mode == "duck"
 
@@ -484,7 +484,7 @@ async def talk(
         for n in range(1, requests):
             for _ in range(200):  # until the reply is over and CLAUDIO listens again
                 if (
-                    len(speaker.beeps) > n
+                    (len(speaker.beeps) > n or len(assistant.history) >= n)  # a drop is silent
                     and assistant.state is State.LISTENING
                     and not assistant.own_sound.playing  # beep over; its echo tail may still deafen
                 ):
@@ -520,16 +520,16 @@ async def test_conversation_needs_no_wake_word_then_times_out(
     assert assistant.state is State.IDLE
 
 
-async def test_conversation_ends_on_what_is_not_a_request(
+async def test_a_line_for_others_keeps_the_session(
     fake_vad, vad_settings, make_frames, matcher
 ) -> None:
     assistant, speaker, _, _ = build(
-        fake_vad, vad_settings, matcher, ["che ore sono", "e poi gli ho detto di no"]
+        fake_vad, vad_settings, matcher, ["che ore sono", "e poi gli ho detto di no"], 5.0
     )
-    await talk(assistant, make_frames, speaker, requests=2)
+    await talk(assistant, make_frames, speaker, requests=2, tail_frames=100)
     assert speaker.spoken == ["Sono le 14 e 5."]  # the TV's line gets no "non lo so fare"
-    assert [r["outcome"] for r in assistant.history] == ["ok", "conversation_end"]
-    assert speaker.beeps[-1] == "cancel" and assistant.state is State.IDLE
+    assert [r["outcome"] for r in assistant.history] == ["ok", "conversation_end", "timeout"]
+    assert speaker.beeps == ["wake", "wake", "cancel"] and assistant.state is State.IDLE
 
 
 async def test_basta_ends_the_conversation(fake_vad, vad_settings, make_frames, matcher) -> None:

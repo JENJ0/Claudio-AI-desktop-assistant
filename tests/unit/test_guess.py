@@ -604,6 +604,15 @@ async def test_silence_after_the_question_does_nothing(matcher: CommandMatcher) 
     assert not r.awaiting and not r.actions.system.off
 
 
+async def test_a_silence_before_the_question_does_not_ask_for_the_name(
+    matcher: CommandMatcher,
+) -> None:
+    r, _, _ = responder(matcher, Guess("spegniti", 0.99, "off"))
+    r.cancel_pending(silence=True)  # an earlier wake with nothing said after it
+    await r.guess(Doubt("Spenditi.", "not_a_request"))
+    assert r.awaiting and not r.name_needed
+
+
 @pytest.mark.parametrize(
     "guess",
     [

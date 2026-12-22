@@ -102,9 +102,13 @@ ends with the action read out, which can end in outside text such as a window ti
 ending with a yes word ("Conferma", "OK") whose echo outlasts the answer window's deaf tail could
 count as a yes.
 
-After a reply CLAUDIO keeps listening for 6 seconds without the wake word (a beep says so):
-another command needs no "Hey Claudio". The window closes on silence, on "basta", or on
-anything that is not a command (the TV, someone else talking), with a low beep and no reply.
+After a reply CLAUDIO keeps listening for 60 seconds without the wake word (a beep says so):
+another command needs no "Hey Claudio", and each one starts the 60 seconds again, as the name
+alone does. What is not a request (the TV, someone else talking, noise) gets no reply and no
+sound, and neither ends the session nor extends it. The session closes on silence or on "basta",
+with a low beep. After "Confermi?", silence or noise gives that beep too, but the session goes
+on. Noise cancels the action; after silence it waits for 60 s from the question, and only an
+answer with the name ("Claudio, confermo") runs it: a yes without the name does nothing.
 While it speaks, CLAUDIO keeps listening. A voice close to the microphone (`barge_in_min_dbfs`,
 measured before the microphone's gain, at least 0.3 s) lowers the reply at once; when Whisper hears words the reply stops and what you
 said becomes the next request if it starts with the name ("Claudio, che ore sono") or is a

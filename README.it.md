@@ -101,10 +101,14 @@ Il livello 2 chiede "Confermi?" e Claudio ascolta subito la risposta, senza wake
 capisce) la annulla. Il livello 3 legge un riepilogo di cosa succederà e solo "confermo" la
 esegue. Ogni domanda e risposta finisce nel log.
 
-Dopo una risposta Claudio resta in ascolto per 6 secondi senza wake word (lo dice un bip): un
-altro comando non richiede "Hey Claudio". La finestra si chiude con il silenzio, con "basta" o
-con qualcosa che non è un comando (la TV, qualcun altro che parla), con un bip basso e nessuna
-risposta. Mentre parla, Claudio continua ad
+Dopo una risposta Claudio resta in ascolto per 60 secondi senza wake word (lo dice un bip): un
+altro comando non richiede "Hey Claudio", e ognuno fa ripartire i 60 secondi, come anche il nome
+da solo. Quello che non è una richiesta (la TV, qualcun altro che parla, un rumore) non ha
+risposta né suono, e non chiude né allunga la sessione. La sessione si chiude con il silenzio o
+con "basta", con un bip basso. Dopo "Confermi?" anche il silenzio o un rumore danno quel bip, ma
+la sessione continua. Il rumore annulla l'azione; dopo il silenzio l'azione aspetta fino a 60
+secondi dalla domanda, e la esegue solo una risposta con il nome ("Claudio, confermo"): un sì
+senza il nome non fa niente. Mentre parla, Claudio continua ad
 ascoltare. Una voce vicina al microfono (`barge_in_min_dbfs`, misurata prima del
 guadagno del microfono, almeno 0,3 s) abbassa subito la
 risposta; quando Whisper sente parole la risposta si ferma e quello che hai detto diventa la

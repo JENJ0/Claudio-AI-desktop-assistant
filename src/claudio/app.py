@@ -285,7 +285,11 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         self.system.subscribe(self._forget_rest_when_off)  # also from the tray menu
         self.system.subscribe(self._end_questions_when_silenced)
         self.system.subscribe(self._drop_deaf_when_switched)
-        self._kept_after_empty = False  # the window already outlived one empty phrase
+        self.system.subscribe(self._end_session_when_off)
+        # When the listening session ends (self.clock()); None at rest and while off.
+        self._session_until: float | None = None
+        self._session_listeners: list[Callable[[float], None]] = []
+        self._dropped_in_session = False  # the phrase just dropped leaves the session open
         self._listened = 0  # samples the window heard before its phrase began
         # Frames heard since the last phrase went to Whisper: if it was someone talking, they
         # are the rest of the request.
@@ -343,6 +347,12 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         left halfway. On the event loop thread, as `subscribe`."""
         self._asking_listeners.append(listener)
 
+    def subscribe_session(self, listener: Callable[[float], None]) -> None:
+        """Call `listener(seconds)` with the time left each time the listening session starts
+        or starts again, `listener(0.0)` once when it closes or Claudio is turned off. Nothing
+        for a phrase said to others. On the event loop thread, as `subscribe`."""
+        self._session_listeners.append(listener)
+
     def _tell(self, listeners: list[Callable[[T], None]], value: T) -> None:
         for listener in listeners:
             try:
@@ -394,6 +404,7 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
             self._on_idle_frame(frame, own)
         elif self.state == State.LISTENING:
             self._on_listen(frame, own)
+            self._end_expired_session()
         elif self.state == State.TRANSCRIBING:
             self._held.append(frame)  # the request itself, if the phrase was only the wake word
             self._on_thinking_frame(frame, own)

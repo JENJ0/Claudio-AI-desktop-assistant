@@ -218,7 +218,10 @@ unknown_reply = "Questo non lo so ancora fare."
 error_reply = "Non ci sono riuscito."
 
 [conversation]
-window_s = 6.0             # after a reply, listen this long without the wake word (0 = off)
+# The listening session (0 = off): after a reply CLAUDIO listens this long without the wake word.
+# Each request, or the name alone, starts it again; the TV or noise neither end it nor move its
+# end, in silence. It closes on silence, "basta" or "spegniti".
+window_s = 60.0
 barge_in = true            # talking while CLAUDIO speaks interrupts it: "basta" ends, anything else is the next request
 barge_in_max_s = 1.2       # speech heard while speaking is checked for "basta" every this many seconds of voice; the whole phrase is judged when it ends
 barge_in_mode = "duck"     # duck: lower the reply at once, stop on real words | stop: stop at once | confirm: wait for words

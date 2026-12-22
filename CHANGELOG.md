@@ -2,6 +2,16 @@
 
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
+### Changed: a listening session of 60 seconds
+- After a reply CLAUDIO listens without the wake word for 60 s (it was 6); each request, and
+  the name alone, starts the time again (`[conversation] window_s`, now up to 300).
+- A phrase that is not a request (the TV, noise, an empty transcription) no longer ends it: no
+  beep, no new deadline, and what was said while Whisper judged it is still heard.
+- After "Confermi?" the session goes on too. Noise cancels the action, with the beep; after
+  silence the action waits up to 60 s from the question, and only a phrase with the name
+  ("Claudio, confermo") runs it. The name alone gives the usual short time for the answer.
+- `Assistant.subscribe_session` tells the on-screen presence the time left.
+
 ### Changed: the assistant split by state
 - `app.py` (2,977 lines) keeps `Assistant` in 392; its states live in `src/claudio/assistant/`
   (waking, listening, the session, barging in, speaking, records), with no change in behaviour:

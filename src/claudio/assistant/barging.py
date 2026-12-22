@@ -23,7 +23,14 @@ from claudio.assistant.kinds import (
 )
 from claudio.audio.vad import Endpointer, EndpointEvent
 from claudio.echo import echo_around_name, is_echo, recent_reply
-from claudio.intake import BARGE_IN, CONVERSATION, Segment, content_words, echo_of
+from claudio.intake import (
+    BARGE_IN,
+    CONVERSATION,
+    NoiseSettings,
+    Segment,
+    content_words,
+    echo_of,
+)
 from claudio.metrics import Interaction
 from claudio.router.normalizer import heard_wake_word, normalize, said_in
 from claudio.safety.confirmation import Answer, parse_answer
@@ -653,6 +660,7 @@ class BargingIn(Core):
         self._interaction.mark("speech_start")
         self._prewake = np.zeros(0, dtype=np.float32)
         self._recent.clear()
+        self._start_session()  # a request said over the reply is one for Claudio
         self.endpointer.resume(start, timeout_s=self.conversation_s or None)
         self._set_state(State.LISTENING)
         self.responder.prepare()
@@ -674,10 +682,28 @@ class BargingIn(Core):
         for stage in ("speech_start", "speech_end", "endpoint", "stt_done"):
             inter.marks.pop(stage, None)
         self._prewake = np.concatenate((self._prewake, self.endpointer.listened()))  # saved WAV
-        self.endpointer.reset()
+        self._start_session()  # the name alone: the whole window from here
+        if self._name_surely_said(inter):
+            self.responder.name_said()
+        if self.responder.needs_voice:  # an action waits: only the short time for its answer
+            inter.info["answer_window"] = True
+            self.endpointer.reset()
+        else:
+            left_s = None if self._session_until is None else self._session_left_s()
+            self.endpointer.reset(timeout_s=left_s)
         if inter.info.get("wake_word") in (CONVERSATION, BARGE_IN) and not self._silenced():
             self._beep("wake")  # off: only "accenditi" counts, no beep
         self._listen_to_held()
+
+    def _name_surely_said(self, inter: Interaction) -> bool:
+        """The lone phrase was the name (not a greeting): heard by Whisper and by a wake from
+        rest, or, while already listening (Whisper alone), one Whisper was sure of."""
+        if not heard_wake_word(inter.info["relisten"]) or "name_scored" in inter.info:
+            return False
+        if inter.info.get("wake_word") not in (CONVERSATION, BARGE_IN):
+            return True
+        noise = self.intake.noise or NoiseSettings()
+        return inter.info["relisten_logprob"] >= noise.name_min_logprob
 
     def _continue(self, inter: Interaction, audio: np.ndarray, text: str) -> None:
         """The phrase was left halfway ("apri Chrome e cerca..."): keep listening up to

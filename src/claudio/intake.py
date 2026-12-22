@@ -240,6 +240,16 @@ class RequestFilter:
         listen to the wake word itself and, if the name is there, decides again with
         name_heard. While a question is open, a yes or no that carries the name ("No,
         Claudio.") is the answer, not the name alone."""
+        if self._unnamed_after_silence(text, heard, responder):
+            # It never confirms: a "no" cancels, another request is answered, the rest is
+            # for others and the action keeps waiting.
+            if parse_answer(text) is Answer.NO or (
+                not prompt_copy(text, heard)
+                and not responder.confirms(text)
+                and self.is_request(text, responder)
+            ):
+                return Decision(Kind.ANSWER, text)
+            return Decision(Kind.NOT_REQUEST, text, "name_needed")
         if prompt_copy(text, heard):  # with a question waiting, Claudio asks it again
             if responder.awaiting:
                 return Decision(Kind.ANSWER, "", "prompt_copy")
@@ -274,6 +284,16 @@ class RequestFilter:
         return Decision(Kind.ANSWER, text)
 
     @staticmethod
+    def _unnamed_after_silence(text: str, heard: Heard, responder: Responder) -> bool:
+        """The action needs the name and this phrase, heard while already listening (or after
+        a lone greeting), does not carry it."""
+        return (
+            responder.name_needed
+            and (heard.relistened or heard.wake_word in (CONVERSATION, BARGE_IN, FOLLOW_UP))
+            and not (heard.name_heard or heard.second_chance or heard_wake_word(text))
+        )
+
+    @staticmethod
     def _is_answer(text: str, responder: Responder) -> bool:
         return responder.awaiting and parse_answer(text) is not Answer.UNCLEAR
 
@@ -294,7 +314,8 @@ class RequestFilter:
         detto di no" is not: it costs nothing."""
         if responder.understands(text):
             return True
-        if self.claude_min_words is not None and responder.asked_question:
+        asked = responder.asked_question and not responder.name_needed
+        if self.claude_min_words is not None and asked:
             return True  # Claude asked "da dove parti?": "Milano." is the answer
         if self.claude_min_words is None:
             return False

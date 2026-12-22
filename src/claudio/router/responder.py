@@ -149,6 +149,7 @@ class LocalResponder:
         # before any command (None: no long-term memory).
         self.memory = memory
         self._addressed = True  # the next request was said with the wake word (or typed)
+        self._name_needed = False  # silence followed the question: see name_needed
 
     def prepare(self) -> None:
         """the user started speaking to Claudio: whatever the request needs can get ready now.
@@ -206,18 +207,37 @@ class LocalResponder:
     @property
     def awaiting(self) -> bool:
         """True after a confirmation question: the assistant listens again, no wake word."""
-        return (
-            self._pending_open()
-            or self._proposal is not None
-            or self._fallback_waits()
-            or (self.memory is not None and self.memory.awaiting)
-        )
+        return self.needs_voice or (self.memory is not None and self.memory.awaiting)
 
     @property
     def needs_voice(self) -> bool:
         """An action waits for a spoken yes (never given in the chat window). The memory's
         question ("Quale dimentico?") is not one: it can be answered by typing too."""
         return self._pending_open() or self._proposal is not None or self._fallback_waits()
+
+    @property
+    def name_needed(self) -> bool:
+        """An action waits and its answer window went by in silence: from then on only a
+        phrase said with the name confirms it (the TV's "sì" must not)."""
+        return self._name_needed and self.needs_voice
+
+    def name_said(self) -> None:
+        """The name alone, surely heard: the answer may follow without it."""
+        self._name_needed = False
+
+    def confirms(self, text: str) -> bool:
+        """`text`, said without the name, could be taken for the yes of the waiting action:
+        a yes word first, a clear yes, or its command said again."""
+        answer = parse_answer(text)
+        if answer is Answer.NO:
+            return False
+        words = strip_wake_words(normalize(text, drop_fillers=False).split())
+        if not words or words[0] in YES_WORDS or answer is Answer.YES:
+            return True
+        if self._pending is not None:
+            match = self.matcher.match(text)
+            return match is not None and _same_command(match, self._pending.match)
+        return self.fallback_repeats is not None and self.fallback_repeats(text)
 
     @property
     def question_waiting(self) -> tuple[str, int] | None:
@@ -363,6 +383,7 @@ class LocalResponder:
         question = DID_YOU_SAY.format(text=quoted(text))
         self.claude_replied = False  # a reply of its own, which never goes through respond()
         self._proposal = Proposal(text, question)
+        self._name_needed = False  # just asked: an earlier silence is not about it
         self.last_route = {"route": "guess", "guess": text}
         log.info("Chiedo conferma della richiesta dedotta: %r", text, extra={"route": "guess"})
         return question
@@ -371,9 +392,12 @@ class LocalResponder:
         self, silence: bool = False, cut: bool = False, takeover: bool = False
     ) -> None:
         """Nothing was said after the question (or it was not understood as speech). After
-        mere `silence` a question (Claude's or the router's) stays armed until it expires:
-        the user may answer later with the wake word ("Hey Claudio, confermo"). `takeover`: a
-        phrase was said over the reply and answers a question next: it stays (either kind)."""
+        mere `silence` a question (Claude's or the router's) stays armed until it expires, but
+        from now on it needs the name (name_needed): the user may answer later with the wake word
+        ("Hey Claudio, confermo"). `takeover`: a phrase was said over the reply and answers a
+        question next: it stays (either kind)."""
+        if silence:
+            self._name_needed = True
         if self._pending is not None and not silence and not takeover:
             log.info(
                 "Conferma scaduta: %s non eseguito",
@@ -498,6 +522,9 @@ class LocalResponder:
                 extra={"route": "confirm_timeout"},
             )
             self._pending = None  # the phrase is a normal request
+        if self.name_needed and not (self._addressed or named or heard_wake_word(text)):
+            return self._without_name(text)
+        self._name_needed = False
         if self._pending is not None:
             return self._answer(text, named)
         if self._proposal is not None:
@@ -512,6 +539,22 @@ class LocalResponder:
             log.info("Risposta alla conferma di Claude: %r", text, extra={"route": "claude"})
             return self._ask_fallback(text)
         return None
+
+    def _without_name(self, text: str) -> AsyncIterator[str] | None:
+        """A phrase without the name while the action needs it. It never confirms: a "no"
+        cancels, a would-be yes is ignored, any other request cancels and is answered."""
+        refusal = parse_answer(text) is Answer.NO
+        if self.confirms(text):
+            self.last_route = {"route": "name_needed"}
+            log.info("Senza il nome non confermo: l'azione resta in attesa")
+            return _nothing()
+        what = self._pending.match.command.id if self._pending is not None else "claude"
+        self.cancel_pending()
+        self._name_needed = False
+        if refusal:
+            self.last_route = {"route": "refused", "answer": Answer.NO.value}
+            return _say(CANCELLED)
+        return self._cancel_by_name(text, what)
 
     def _memory_reply(self, text: str, match: Match | None, addressed: bool) -> str | None:
         """What the memory says to `text`: None when it is not the memory's, "" when it was
@@ -762,6 +805,15 @@ class LocalResponder:
             return
         if reply:
             yield reply
+
+
+async def _nothing() -> AsyncIterator[str]:
+    return
+    yield
+
+
+async def _say(reply: str) -> AsyncIterator[str]:
+    yield reply
 
 
 def _yes_then_guess(text: str, words: list[str], guess: str) -> bool:

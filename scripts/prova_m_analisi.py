@@ -389,6 +389,7 @@ class _Awaiting:
     """The responder while a question waits for its yes: all RequestFilter reads of it then."""
 
     awaiting = True
+    name_needed = False  # the question was just asked
     answer_expected = False
     asked_question = False
 
