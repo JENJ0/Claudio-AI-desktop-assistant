@@ -392,9 +392,13 @@ def answer(stand: Stand) -> None:
     stand.bar.state("idle")
 
 
+@pytest.mark.parametrize("ready", [True, False])
 @pytest.mark.parametrize("size", ["normal", "small", "hidden"])
-def test_the_command_opens_it_and_the_answer_puts_it_back(size: str) -> None:
+def test_the_command_opens_it_and_the_answer_puts_it_back(size: str, ready: bool) -> None:
     stand = Stand(size)
+    if ready:  # away from the screen, as it is all day
+        stand.bar.get_ready()
+        stand.loop.play(READY_AFTER_S)
     stand.bar.state("responding")
     show(stand)
     assert stand.graphics.size == "big"

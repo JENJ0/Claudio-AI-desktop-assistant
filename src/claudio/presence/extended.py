@@ -321,8 +321,7 @@ class ExtendedBar:
     def _show_command(self, command: str, waits: Callable[[], bool]) -> None:
         self._command, self._waits = command, waits
         self._check_command()
-        # Wide without a panel, that one has just fallen: the bar is going back.
-        if not self._panel and self._presence.size != BIG:
+        if self._presence.size != BIG:
             self._before, self._lent = self._presence.size, True
             self._presence.send(do="size", size=BIG, again=True)  # not over a game: nobody asked
 
