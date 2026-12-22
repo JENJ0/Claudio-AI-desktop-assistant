@@ -363,6 +363,22 @@ def script_runner(form: Any, action: Callable[[Callable[[], None]], Any]) -> Cal
     return run
 
 
+def keep_the_page(view: Any, leave: Callable[[int], None] = os._exit) -> None:
+    """One page for the whole day. A file dropped on it would be opened in its place, and one that
+    has fallen stays an error: the process goes, and Claudio starts another."""
+    view.AllowExternalDrop = False
+
+    def fallen(_core: Any, what: Any) -> None:
+        if str(what.ProcessFailedKind) in ("RenderProcessExited", "BrowserProcessExited"):
+            leave(1)
+
+    def born(_view: Any, how: Any) -> None:
+        if how.IsSuccess:
+            view.CoreWebView2.ProcessFailed += fallen
+
+    view.CoreWebView2InitializationCompleted += born
+
+
 def _teller() -> Callable[[dict[str, Any]], None]:
     """Answers come from more than one thread: each line goes out whole."""
     lock = threading.Lock()
@@ -401,6 +417,7 @@ def _quiet_form() -> None:
             # What gets the keyboard when a click brings it to the front. Left to choose, the
             # form enters the page as Tab does: on the lens, not in the box that was clicked.
             self.ActiveControl = self.webview
+            keep_the_page(self.webview)
 
         def Show(self) -> None:
             w32.user32.ShowWindow(int(self.Handle.ToInt64()), w32.SW_SHOWNOACTIVATE)

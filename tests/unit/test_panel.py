@@ -20,6 +20,7 @@ from claudio.chat.panel import (
     CLICK_WAIT_S,
     Panel,
     PanelWindow,
+    keep_the_page,
     options,
     script_runner,
 )
@@ -489,6 +490,45 @@ class FakeForm:
 
     def BeginInvoke(self, action: Any) -> None:
         self.later.append(action)
+
+
+class Hook:
+    """An event of .NET: `+=` adds a listener."""
+
+    def __init__(self) -> None:
+        self.listeners: list[Any] = []
+
+    def __iadd__(self, listener: Any) -> Hook:
+        self.listeners.append(listener)
+        return self
+
+    def fire(self, *what: Any) -> None:
+        for listener in self.listeners:
+            listener(*what)
+
+
+@pytest.mark.parametrize(
+    ("kind", "left"),
+    [
+        ("RenderProcessExited", [1]),
+        ("BrowserProcessExited", [1]),
+        ("GpuProcessExited", []),  # the browser starts it again by itself
+        ("RenderProcessUnresponsive", []),  # it may pass
+    ],
+)
+def test_a_page_that_falls_ends_the_process(kind: str, left: list[int]) -> None:
+    """Claudio starts another one: here the page would stay an error for the whole day, and the
+    exact command with it."""
+    exits: list[int] = []
+    core = SimpleNamespace(ProcessFailed=Hook())
+    view = SimpleNamespace(CoreWebView2InitializationCompleted=Hook(), CoreWebView2=core)
+    keep_the_page(view, exits.append)
+    assert view.AllowExternalDrop is False  # a file dropped on it would take the page's place
+    view.CoreWebView2InitializationCompleted.fire(view, SimpleNamespace(IsSuccess=False))
+    assert not core.ProcessFailed.listeners
+    view.CoreWebView2InitializationCompleted.fire(view, SimpleNamespace(IsSuccess=True))
+    core.ProcessFailed.fire(core, SimpleNamespace(ProcessFailedKind=kind))
+    assert exits == left
 
 
 def test_a_script_never_waits_for_the_page(caplog: pytest.LogCaptureFixture) -> None:
