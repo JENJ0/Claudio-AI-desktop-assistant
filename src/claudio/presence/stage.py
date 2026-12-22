@@ -90,6 +90,12 @@ class Stage:
             return self._chosen
         return "normal" if now < self._held_until else "small"
 
+    @property
+    def usual_there(self) -> bool:
+        """The bar without a conversation would be in sight: at rest small and dark, but never over
+        a game; off, never."""
+        return not self.quiet or (self.state == "rest" and not self.view.fullscreen)
+
     def _resize(self, asked: Size, now: float) -> None:
         size = asked.size
         if asked.step:  # from the one in sight
@@ -108,12 +114,11 @@ class Stage:
             self._called_over = self.view.fullscreen
 
     def plan(self, now: float) -> Draw:
-        big, game = self.size == "big", self.view.fullscreen  # big, somebody is reading
-        free = game == self._called_over  # both 0: nothing is full screen
-        at_rest = self.state == "rest" and not game  # small and dark, never over a game
+        free = self.view.fullscreen == self._called_over  # both 0: nothing is full screen
+        there = self.size == "big" or self.usual_there  # big, somebody is reading
         return Draw(
             brain=self.view.visible,
-            bar=free and (big or at_rest or not self.quiet) and self.size != "hidden",
+            bar=free and there and self.size != "hidden",
             fps=self.fps_rest if self.quiet else self.fps_active,
         )
 

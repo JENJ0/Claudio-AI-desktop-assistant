@@ -343,7 +343,9 @@ class ActionRunner:
         if presence is None:
             return str(params.get("unavailable") or "")
         change, last = BAR_CHANGES[params["do"]]
-        if presence.size == last:
+        # Behind a window it is not the bar he sees: bigger brings it back.
+        behind = last == "big" and self.chat is not None and not self.chat.in_sight
+        if presence.size == last and not behind:
             return str(params.get("already") or "")
         presence.send(do="size", **change)
         return None

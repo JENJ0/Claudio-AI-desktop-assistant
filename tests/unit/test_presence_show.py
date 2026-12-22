@@ -519,7 +519,7 @@ class Stand:
 
     def _new_bar(self, screen: tuple[int, int], style: Style, on_key: Any) -> FakeBar:
         bar = FakeBar(screen, self.order)
-        if on_key != self.show._key:
+        if len(self.bars) > len(self.overs):  # they are born together, the wide one first
             bar.hwnds, self.press_over = (508, 509), on_key
             return self._kept(self.overs, bar, style)
         bar.hwnds = (8 + 10 * len(self.bars), 9 + 10 * len(self.bars))
@@ -834,7 +834,6 @@ def test_covered_the_usual_bar_is_over_everything() -> None:
     stand.play(0.4)
     assert not over.visible
     assert not stand.bar.drawn[-1]["bare"]
-    assert len(stand.overs) == 1  # kept for the next time
 
 
 def test_the_time_left_and_the_question_are_in_the_bar_in_sight() -> None:
@@ -853,7 +852,7 @@ def test_just_opened_it_is_not_covered_by_what_the_panel_has_still_to_pass() -> 
     stand.play(0.3)
     stand.desktop.over = False
     stand.play(1)
-    assert stand.overs == []
+    assert stand.overs[0].drawn == []
 
 
 def test_plus_on_the_bar_over_the_others_brings_the_conversation_back() -> None:
@@ -867,16 +866,28 @@ def test_plus_on_the_bar_over_the_others_brings_the_conversation_back() -> None:
     assert stand.show.stage.size == "big"
 
 
+@pytest.mark.parametrize("by_voice", [False, True])
 @pytest.mark.parametrize(("state", "after"), [("listen", "small"), ("rest", "hidden")])
 def test_minus_there_makes_smaller_what_he_sees_and_closes_the_conversation(
-    state: str, after: str
+    state: str, after: str, by_voice: bool
 ) -> None:
     stand = covered(state)
-    stand.press_over(-1)
+    if by_voice:
+        stand.inbox.put(Size(step=-1))
+    else:
+        stand.press_over(-1)
     stand.play(0.3)
     assert stand.show.stage.size == after
     assert stand.told[-1] != {"covered": True} and panels(stand)[-1] is None
     assert not stand.overs[0].visible
+
+
+def test_minus_on_the_conversation_in_sight_is_one_size_less() -> None:
+    stand = Stand("listen")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    stand.press(-1)
+    assert stand.show.stage.size == "normal"
 
 
 def test_closed_while_covered_the_wide_bar_does_not_shrink_over_the_others() -> None:
@@ -887,6 +898,25 @@ def test_closed_while_covered_the_wide_bar_does_not_shrink_over_the_others() -> 
     assert "hide" in stand.bar.done[done:]  # it is back at once, as small as the usual one
     stand.play(0.5)
     assert not stand.overs[0].visible and stand.bar.drawn[-1]["size"] == "small"
+
+
+def test_called_over_a_game_that_one_goes_too_when_he_rests() -> None:
+    """He calls the conversation over the game, then clicks the game: at rest nothing of
+    Claudio's stays on it, as with the usual bar."""
+    stand = Stand("listen")
+    stand.desktop.view = GAME
+    stand.play(0.3)
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    stand.desktop.over = True
+    stand.play(0.4)
+    assert stand.overs[0].visible
+    stand.inbox.put(StateIs("rest"))
+    stand.play(0.4)
+    assert not stand.overs[0].visible
+    stand.inbox.put(StateIs("listen"))  # called again: it is told where he is
+    stand.play(0.4)
+    assert stand.bar.visible
 
 
 def test_over_a_game_not_even_that_one() -> None:
@@ -910,22 +940,16 @@ def test_with_the_exact_command_on_top_there_is_one_bar() -> None:
     stand.play(1)
     stand.desktop.over = True
     stand.play(1)
-    assert stand.overs == []
+    assert stand.overs[0].drawn == []
 
 
-def test_both_bars_leave_the_photo() -> None:
-    stand = covered()
+@pytest.mark.parametrize("seen", [False, True])
+def test_both_bars_leave_the_photo(seen: bool) -> None:
+    """Also the one not in sight: a window may cover the conversation meanwhile."""
+    stand = covered() if seen else Stand("rest")
     stand.inbox.put(Photo(True))
     stand.play(0.1)
     assert ("photo", True) in stand.bar.done and ("photo", True) in stand.overs[0].done
-    born = Stand("rest")  # and one that is born meanwhile
-    born.desktop.view = COVERED
-    born.inbox.put(Size("big"))
-    born.inbox.put(Photo(True))
-    born.play(1)
-    born.desktop.over = True
-    born.play(0.5)
-    assert born.overs[0].done[0] == ("photo", True)
 
 
 def test_both_bars_take_the_colour_and_go_with_the_screen() -> None:
@@ -973,7 +997,7 @@ def test_closed_while_covered_it_is_not_covered_any_more() -> None:
 def test_own_windows_are_not_what_covers_the_desktop() -> None:
     stand = Stand()
     stand.play(0.5)
-    assert set(stand.desktop.own) == {5, 8, 9}
+    assert set(stand.desktop.own) == {5, 8, 9, 508, 509}
 
 
 def test_explorer_restarted_a_new_brain_is_attached() -> None:
@@ -1042,7 +1066,11 @@ def test_photo_is_answered_when_the_bar_is_out() -> None:
     stand.inbox.put(Photo(True))
     stand.play(0.05)
     assert stand.told == [{"done": "photo"}]
-    assert stand.order == [("photo", True), "told"]  # told before, the picture would hold it
+    assert stand.order == [
+        ("photo", True),
+        ("photo", True),
+        "told",
+    ]  # told before, the picture would hold it
     stand.inbox.put(Photo(False))  # nobody waits for this one: an answer could fool the next
     stand.play(0.05)
     assert stand.bar.done[-1] == ("photo", False)
@@ -1091,7 +1119,7 @@ def test_style_changes_the_brain_and_the_bar_without_closing_them_both_dark() ->
     assert stand.bar.accent == PALETTES["oro"].accent
     stand.desktop.screen = (2560, 1441)  # and what is made again is made like that
     stand.play(1.5)
-    assert set(stand.styles[2:]) == {Style("oro", "esagoni", 50, 40.5)}
+    assert set(stand.styles[3:]) == {Style("oro", "esagoni", 50, 40.5)}
 
 
 def test_style_without_a_brain_waits_for_the_next_one() -> None:
