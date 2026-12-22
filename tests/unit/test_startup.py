@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from typing import ClassVar
 import numpy as np
 import pytest
 
-from claudio import bundle
+from claudio import bundle, logging_setup
 from claudio.__main__ import (
     answer_click,
     jack_needed_now,
@@ -54,6 +55,34 @@ def test_sequential_start_still_works() -> None:
     loaded = load_all({"a": sleeper("a", 0.1), "b": sleeper("b", 0.1)}, parallel=False)
     assert time.perf_counter() - start >= 0.2
     assert loaded == {"a": "a", "b": "b"}
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_trace_says_where_each_loader_is_and_stops_with_the_load(
+    tmp_path, monkeypatch, fails: bool
+) -> None:
+    monkeypatch.setattr(logging_setup, "TRACE_EVERY_S", 0.05)
+    trace = tmp_path / "loading.txt"
+
+    def whisper() -> str:
+        time.sleep(0.3)
+        if fails:
+            raise FileNotFoundError("models/whisper")
+        return "w"
+
+    with pytest.raises(FileNotFoundError) if fails else contextlib.nullcontext():
+        logging_setup.loading_trace(trace)(load_all)({"whisper": whisper, "voce": sleeper("v")})
+    written = trace.read_text(encoding="utf-8")
+    assert written.count("--- ") >= 3  # one for each look
+    assert "in whisper" in written and "in load" in written  # both threads, in one look
+    time.sleep(0.15)
+    assert trace.read_text(encoding="utf-8") == written
+
+
+def test_a_trace_that_cannot_be_written_does_not_stop_the_start(tmp_path, caplog) -> None:
+    traced = logging_setup.loading_trace(tmp_path / "missing" / "loading.txt")(load_all)
+    loaded = traced({"voce": sleeper("v", 0)})
+    assert loaded == {"voce": "v"} and "non apribile" in caplog.text
 
 
 @pytest.mark.parametrize("parallel", [True, False])

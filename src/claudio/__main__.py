@@ -24,7 +24,7 @@ from claudio.config import (
     load_settings,
 )
 from claudio.gpu import GpuMemory, GpuSampler, has_room, read_gpu
-from claudio.logging_setup import enable_crash_log, setup_logging
+from claudio.logging_setup import enable_crash_log, loading_trace, setup_logging
 from claudio.presence.follow import (
     CHAT_DB,
     STYLE_FILE,
@@ -1156,7 +1156,7 @@ async def _run_assistant(
     library = data / "bundle"
     if bundle.use(library):
         log.info("Libreria di Claude: da un file solo")
-    loaded = load_all(
+    loaded = loading_trace(session / "loading.txt")(load_all)(
         {
             "whisper": lambda: WhisperTranscriber(settings.stt, models / "whisper"),
             "wake word": after_preload(
