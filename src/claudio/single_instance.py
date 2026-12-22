@@ -4,17 +4,27 @@ With the start at login, a second `claudio` (typed in a terminal, or the task st
 would share the microphone with the first: two wake words, two replies to every request.
 The name is per Windows session ("Local\\"): another user logged in on the same PC has
 their own CLAUDIO. Windows closes the handle when the process ends, a crash included, so a
-restart never finds a stale lock, as it could with a lock file."""
+restart never finds a stale lock, as it could with a lock file.
+
+Started again while he is there (a click on his icon), the second one calls the first with a
+named event, `call_running`, and the first answers, `Calls`."""
 
 from __future__ import annotations
 
 import ctypes
 import functools
+import logging
 import sys
+import threading
+from collections.abc import Callable
 from types import TracebackType
 from typing import Any
 
+log = logging.getLogger(__name__)
+
 MUTEX_NAME = "Local\\CLAUDIO-voice-assistant"
+CALL_NAME = "Local\\CLAUDIO-called"
+EVENT_MODIFY_STATE, INFINITE, WAIT_OBJECT_0 = 0x0002, 0xFFFFFFFF, 0
 ERROR_ACCESS_DENIED = 5
 ERROR_ALREADY_EXISTS = 183
 # The exit code of a CLAUDIO that found another one running: not a crash, never restarted.
@@ -30,6 +40,18 @@ def _kernel32() -> Any:
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CreateEventW.argtypes = [
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    ]
+    kernel32.CreateEventW.restype = wintypes.HANDLE
+    kernel32.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.OpenEventW.restype = wintypes.HANDLE
+    kernel32.SetEvent.argtypes = [wintypes.HANDLE]
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
     return kernel32
@@ -90,3 +112,51 @@ class SingleInstance:
         traceback: TracebackType | None,
     ) -> None:
         self.release()
+
+
+def call_running(name: str = CALL_NAME) -> bool:
+    """Call the CLAUDIO that is running; False when there is none (Windows forgets the event
+    with the process that made it, a crash included)."""
+    if sys.platform != "win32":
+        return False
+    event = _kernel32().OpenEventW(EVENT_MODIFY_STATE, False, name)
+    if not event:
+        return False
+    try:
+        return bool(_kernel32().SetEvent(event))
+    finally:
+        _kernel32().CloseHandle(event)
+
+
+class Calls:
+    """Runs `answer`, on a thread of its own, every time another CLAUDIO is started."""
+
+    def __init__(self, answer: Callable[[], object], name: str = CALL_NAME) -> None:
+        self._answer, self._closing = answer, False
+        self._event = 0
+        if sys.platform != "win32":
+            return
+        self._event = _kernel32().CreateEventW(None, False, False, name) or 0  # resets by itself
+        if not self._event:  # the icon opens nothing: no reason to stay without CLAUDIO
+            log.warning("Clic sull'icona non ascoltati (errore %d)", ctypes.get_last_error())
+            return
+        self._thread = threading.Thread(target=self._listen, name="calls", daemon=True)
+        self._thread.start()
+
+    def _listen(self) -> None:
+        while _kernel32().WaitForSingleObject(self._event, INFINITE) == WAIT_OBJECT_0:
+            if self._closing:
+                return
+            try:
+                self._answer()
+            except Exception:  # the next click is still heard
+                log.exception("Clic sull'icona non riuscito")
+
+    def close(self) -> None:
+        if not self._event:
+            return
+        self._closing = True
+        _kernel32().SetEvent(self._event)
+        self._thread.join()
+        _kernel32().CloseHandle(self._event)
+        self._event = 0

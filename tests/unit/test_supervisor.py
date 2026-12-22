@@ -266,6 +266,24 @@ def restore_logging() -> Iterator[None]:
     root.setLevel(level)
 
 
+@pytest.fixture(autouse=True)
+def nobody_there(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The CLAUDIO that runs on this PC must never be called by a test."""
+    monkeypatch.setattr(supervisor, "call_running", lambda: False)
+
+
+def test_the_icon_clicked_while_he_is_there_only_calls_him(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def never(*_: object, **__: object) -> int:
+        raise AssertionError("a second supervisor, or a second log")
+
+    monkeypatch.setattr(supervisor, "call_running", lambda: True)
+    monkeypatch.setattr(supervisor, "supervise", never)
+    monkeypatch.setattr(supervisor, "setup_logging", never)
+    assert supervisor.main([]) == supervisor.EXIT_ALREADY_RUNNING
+
+
 def test_main_passes_the_arguments_and_logs_apart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restore_logging: None
 ) -> None:

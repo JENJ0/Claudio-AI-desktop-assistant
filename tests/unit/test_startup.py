@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import subprocess
 import sys
@@ -12,7 +13,33 @@ from typing import ClassVar
 import numpy as np
 import pytest
 
-from claudio.__main__ import jack_needed_now, jack_on_demand, load_all, startup_notices
+from claudio.__main__ import (
+    answer_click,
+    jack_needed_now,
+    jack_on_demand,
+    load_all,
+    startup_notices,
+)
+
+
+class FakeCalls:
+    """A click on the icon of the CLAUDIO that runs on this PC must not end up in a test."""
+
+    made: ClassVar[list[FakeCalls]] = []
+
+    def __init__(self, answer) -> None:
+        self.answer, self.closed = answer, False
+        self.made.append(self)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture(autouse=True)
+def clicks(monkeypatch) -> list[FakeCalls]:
+    monkeypatch.setattr(FakeCalls, "made", [])
+    monkeypatch.setattr("claudio.single_instance.Calls", FakeCalls)
+    return FakeCalls.made
 
 
 def sleeper(value: str, seconds: float = 0.3):
@@ -156,7 +183,7 @@ async def test_the_screen_comes_alive_before_the_models_and_goes_with_claudio(
 
 @pytest.mark.parametrize("with_window", [False, True])
 async def test_the_screen_is_wired_to_everything_that_needs_it(
-    tmp_path, monkeypatch, with_window: bool
+    tmp_path, monkeypatch, clicks, with_window: bool
 ) -> None:
     """Each wire is one argument that nothing else would miss: voice commands and pictures,
     the tray's menu, the states. Where a chat window can open, the wide bar takes its place."""
@@ -171,11 +198,16 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
 
     ended: list[str] = []
     presence = SimpleNamespace(close=lambda: ended.append("screen"), photo=object())
-    wide = SimpleNamespace(stop=lambda: ended.append("panel"), photo=object(), waiting=None)
+    wide = SimpleNamespace(
+        stop=lambda: ended.append("panel"),
+        open=lambda: ended.append("opened"),
+        photo=object(),
+        waiting=None,
+    )
     window = object() if with_window else None
     got: dict[str, object] = {}
     speaker = SimpleNamespace(
-        synth=object(), player=SimpleNamespace(start=lambda: None, close=lambda: None)
+        synth=object(), player=SimpleNamespace(start_when_there=lambda: None, close=lambda: None)
     )
 
     def fake_load_all(given, parallel=True):
@@ -220,6 +252,10 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
         assert got["wide"] == (presence, window, settings.presence, tmp_path / "data")
         assert wide.waiting is not None  # an action that waits for a yes keeps it open
     assert ended == (["panel", "screen"] if with_window else ["screen"])
+    assert [click.closed for click in clicks] == [True]
+    clicks[0].answer()  # from its own thread: it opens on the event loop, when that is free
+    await asyncio.sleep(0)
+    assert ended[2:] == (["opened"] if with_window else [])
 
 
 def test_preload_lets_one_thread_import_at_a_time(monkeypatch) -> None:
@@ -509,7 +545,9 @@ async def test_run_assistant_loads_jack_at_start_only_when_the_online_voice_fail
 
     def fake_load_all(given, parallel=True):
         assert calls == []  # on demand: nothing started before the loaders
-        speaker = SimpleNamespace(synth=online(problem, False), player=SimpleNamespace(start=stop))
+        speaker = SimpleNamespace(
+            synth=online(problem, False), player=SimpleNamespace(start_when_there=stop)
+        )
         whisper = SimpleNamespace(vocabulary=None)
         return {"whisper": whisper, "wake word": (None, None), "voce": speaker, "claude": None}
 
@@ -752,7 +790,9 @@ async def test_the_tape_and_the_loopback_close_when_start_up_fails(monkeypatch, 
     def fake_load_all(given, parallel=True):
         speaker = SimpleNamespace(
             synth=online(None, False),
-            player=SimpleNamespace(start=lambda: None, output_name="", close=lambda: None),
+            player=SimpleNamespace(
+                start_when_there=lambda: None, output_name="", close=lambda: None
+            ),
         )
         whisper = SimpleNamespace(vocabulary=None, model_name="tiny", device="cpu")
         return {"whisper": whisper, "wake word": (None, None), "voce": speaker, "claude": None}
@@ -805,3 +845,24 @@ def test_tape_probes_read_the_live_objects() -> None:
     assert probes.gain_db() == pytest.approx(20 * math.log10(2.0))
     assert probes.microphone() == "Mic (Windows WASAPI)"
     assert probes.output() == "Speakers (Windows WASAPI)"
+
+
+@pytest.mark.parametrize("off", [True, False])
+def test_a_click_on_his_icon_wakes_him_and_opens_the_conversation(off: bool) -> None:
+    from claudio.system import OFF, SystemControl
+
+    class Window:
+        opened = 0
+
+        def open(self) -> bool:
+            self.opened += 1
+            return True
+
+    system, window, changes = SystemControl(), Window(), []
+    if off:
+        system.apply(OFF)
+    system.subscribe(changes.append)
+    answer_click(system, window)
+    assert (system.off, window.opened) == (False, 1)
+    assert changes == (["on"] if off else [])  # already on, nobody is told
+    answer_click(system, None)  # without the chat

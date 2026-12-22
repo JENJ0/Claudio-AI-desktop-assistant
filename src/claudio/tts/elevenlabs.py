@@ -27,6 +27,8 @@ log = logging.getLogger(__name__)
 API = "https://api.elevenlabs.io"
 SAMPLE_RATE = 24000
 ERROR_BODY_CHARS = 200
+NETWORK_WAIT_S = 10.0  # at the start: right after the login the network may be coming up
+NETWORK_STEP_S = 1.0
 NO_TIMES = (400, 404, 405, 422)  # and any 5xx: the word times alone may be refused, or broken
 
 
@@ -79,6 +81,7 @@ class ElevenLabsSynth:
         )
         self.sample_rate = SAMPLE_RATE
         self.problem: str | None = None
+        self._no_answer = False  # the problem is the way there, not what ElevenLabs said
         self.last_cost: int | None = None
         self.last_first_ms: float | None = None
         self._previous_text: str | None = None
@@ -113,12 +116,28 @@ class ElevenLabsSynth:
         try:
             response = self._client.get("/v1/user/subscription")
         except httpx2.HTTPError as exc:
+            self._no_answer = True
             self.problem = self._mask(f"{type(exc).__name__}: {exc}")
         else:
+            self._no_answer = False
             self.problem = None if response.status_code == 200 else f"HTTP {response.status_code}"
             if self.problem is None:
                 self._read_credits(response)
         return self.problem
+
+    def probe_at_start(
+        self,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> str | None:
+        """`probe`, asked again for NETWORK_WAIT_S while nobody answers: a voice taken for lost
+        loads Voice on the card. The other models load meanwhile."""
+        began = clock()
+        while (problem := self.probe()) and self._no_answer:
+            if clock() - began >= NETWORK_WAIT_S:
+                break
+            sleep(NETWORK_STEP_S)
+        return problem
 
     def _read_credits(self, response: httpx2.Response) -> None:
         """Bookkeeping must never change the probe: any error here is only logged."""

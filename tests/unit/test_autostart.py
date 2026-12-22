@@ -33,7 +33,7 @@ def test_xml_runs_pythonw_at_login_for_the_user(spec: TaskSpec) -> None:
     trigger = root.find("t:Triggers/t:LogonTrigger", NS)
     assert trigger is not None
     assert trigger.findtext("t:UserId", namespaces=NS) == "PC\\the user & Co"  # & escaped
-    assert trigger.findtext("t:Delay", namespaces=NS) == "PT30S"
+    assert trigger.find("t:Delay", NS) is None  # CLAUDIO waits by himself, for what is missing
     principal = root.find("t:Principals/t:Principal", NS)
     assert principal is not None
     assert principal.findtext("t:RunLevel", namespaces=NS) == "LeastPrivilege"  # no admin
@@ -41,6 +41,8 @@ def test_xml_runs_pythonw_at_login_for_the_user(spec: TaskSpec) -> None:
     assert settings is not None
     assert settings.findtext("t:MultipleInstancesPolicy", namespaces=NS) == "IgnoreNew"
     assert settings.findtext("t:ExecutionTimeLimit", namespaces=NS) == "PT0S"  # runs for weeks
+    # Without it Windows takes 7, a task for the background: disk and memory come last.
+    assert settings.findtext("t:Priority", namespaces=NS) == "4"
 
 
 def test_install_replaces_and_uninstall_is_forced() -> None:

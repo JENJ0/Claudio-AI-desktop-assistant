@@ -1,8 +1,9 @@
 """Start CLAUDIO at Windows login: a Task Scheduler task, installed and removed on request.
 
 The task runs `pythonw.exe -m claudio.supervisor` from the project's virtual environment
-(pythonw: no console window), 30 s after login so the microphone and the network are ready,
-for the logged-in user only and without admin rights. The supervisor starts CLAUDIO and
+(pythonw: no console window) at login, for the logged-in user only and without admin rights.
+There is no delay: CLAUDIO waits by himself for what is not there yet (the output, the network,
+the microphone), while the models load. The supervisor starts CLAUDIO and
 starts it again after a crash: Task Scheduler's own RestartOnFailure (kept below) only
 covers a program that cannot be started at all. Installing twice replaces the task (/F), so
 the commands are idempotent."""
@@ -21,7 +22,10 @@ from xml.sax.saxutils import escape
 from claudio.config import PROJECT_ROOT
 
 TASK_NAME = "Claudio"
-LOGON_DELAY = "PT30S"  # ISO 8601: the audio device is often not ready at the first second
+# 4-6 are for what one interacts with, on a scale of 10. Without a number Windows takes 7: work
+# for the background, with processor, disk and memory after everybody else's. Loading the models
+# took 51-86 s like that, 3-8 s when started by hand (measured 22/12, ten logins).
+PRIORITY = 4
 # Task Scheduler retries only a start that failed (pythonw.exe missing for a moment): a
 # crash of CLAUDIO is handled by claudio.supervisor.
 RESTARTS = 3
@@ -66,7 +70,6 @@ def task_xml(spec: TaskSpec) -> str:
     <LogonTrigger>
       <Enabled>true</Enabled>
       <UserId>{user}</UserId>
-      <Delay>{LOGON_DELAY}</Delay>
     </LogonTrigger>
   </Triggers>
   <Principals>
@@ -81,6 +84,7 @@ def task_xml(spec: TaskSpec) -> str:
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>{PRIORITY}</Priority>
     <RestartOnFailure>
       <Interval>{RESTART_EVERY}</Interval>
       <Count>{RESTARTS}</Count>

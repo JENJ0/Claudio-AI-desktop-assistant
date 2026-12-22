@@ -16,7 +16,7 @@ import pytest
 
 from claudio.cost.ledger import VoiceLedger
 from claudio.cost.voice import OUT_TEXT, WARN_TEXT, VoiceCredits
-from claudio.tts.elevenlabs import SAMPLE_RATE, ElevenLabsSynth
+from claudio.tts.elevenlabs import NETWORK_WAIT_S, SAMPLE_RATE, ElevenLabsSynth
 from claudio.tts.words import WordTimes
 
 KEY = "sk_test_SECRET123"
@@ -276,6 +276,34 @@ def test_probe() -> None:
     down = make(Server(connect))
     result = down.probe()
     assert result is not None and "ConnectError" in result and KEY not in result
+
+
+@pytest.mark.parametrize(
+    ("answers", "problem", "waited"),
+    [
+        ([200], None, 0),
+        ([None, None, 200], None, 2),  # the network comes up while the models load
+        ([None, 401], "HTTP 401", 1),  # an answer, whatever it is, ends the wait
+        ([401], "HTTP 401", 0),
+        ([None] * 99, "ConnectError: no network", NETWORK_WAIT_S),
+    ],
+)
+def test_at_the_start_the_network_is_waited_for(
+    answers: list[int | None], problem: str | None, waited: float
+) -> None:
+    left, slept = iter(answers), [0.0]
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if (status := next(left)) is None:
+            raise httpx2.ConnectError("no network")
+        return httpx2.Response(status, json={})
+
+    def sleep(seconds: float) -> None:
+        slept[0] += seconds
+
+    synth = make(Server(respond))
+    assert synth.probe_at_start(sleep=sleep, clock=lambda: slept[0]) == problem
+    assert (synth.problem, slept[0]) == (problem, waited)
 
 
 def test_an_abandoned_stream_failing_late_does_not_move_the_new_reply_to_the_fallback() -> None:

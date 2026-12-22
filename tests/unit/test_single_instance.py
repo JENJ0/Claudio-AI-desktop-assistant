@@ -4,9 +4,11 @@ uses a name of its own, so a CLAUDIO running on the PC is never disturbed."""
 from __future__ import annotations
 
 import logging
+import queue
 import subprocess
 import sys
 import textwrap
+import threading
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -14,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from claudio import single_instance
-from claudio.single_instance import SingleInstance
+from claudio.single_instance import Calls, SingleInstance, call_running
 
 SRC = str(Path(single_instance.__file__).resolve().parents[1])
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows mutex")
@@ -84,7 +86,7 @@ def test_a_crash_never_leaves_the_name_taken(name: str) -> None:
 @windows_only
 def test_held_by_an_administrator_is_taken_too(monkeypatch: pytest.MonkeyPatch) -> None:
     """A CLAUDIO started as administrator: CreateMutexW cannot open its mutex and says
-    ERROR_ACCESS_DENIED. That is "already running" (code 3), not a crash (code 1)."""
+    ERROR_ACCESS_DENIED. That is "already running" (code 183), not a crash (code 1)."""
     monkeypatch.setattr(single_instance, "_create_mutex", lambda name: (0, 5))
     assert SingleInstance("x").acquire() is False
     monkeypatch.setattr(single_instance, "_create_mutex", lambda name: (0, 87))
@@ -148,3 +150,54 @@ def test_an_unexpected_error_reaches_the_log(
     text = (logs / "claudio.log.jsonl").read_text(encoding="utf-8")
     assert "si è fermato per un errore" in text
     assert "CUDA failed to initialize" in text  # the traceback is in the record
+
+
+# ---------- started again while he is there ----------
+
+
+@windows_only
+def test_nobody_there_nobody_called(name: str) -> None:
+    assert call_running(name) is False
+
+
+@windows_only
+def test_every_call_is_heard_and_none_after_the_end(name: str) -> None:
+    heard: queue.SimpleQueue[int] = queue.SimpleQueue()
+    calls = Calls(lambda: heard.put(1), name)
+    for _ in range(3):  # not only the first
+        assert call_running(name) is True
+        heard.get(timeout=5)
+    calls.close()
+    calls.close()  # twice is harmless
+    assert heard.empty()  # closing is not a call
+    assert call_running(name) is False
+
+
+@windows_only
+def test_a_call_from_another_process(name: str) -> None:
+    heard = threading.Event()
+    calls = Calls(heard.set, name)
+    code = f"import sys; sys.path.insert(0, {SRC!r}); from claudio.single_instance import *; "
+    code += f"from claudio import single_instance as s; print(s.call_running({name!r}))"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert done.stdout.strip() == "True", done.stderr
+    assert heard.wait(5)
+    calls.close()
+
+
+@windows_only
+def test_an_answer_that_fails_does_not_stop_the_next(
+    name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    heard: queue.SimpleQueue[int] = queue.SimpleQueue()
+
+    def answer() -> None:
+        heard.put(1)
+        raise RuntimeError("broken")
+
+    calls = Calls(answer, name)
+    for _ in range(2):
+        assert call_running(name)
+        heard.get(timeout=5)
+    calls.close()
+    assert "RuntimeError" in caplog.text

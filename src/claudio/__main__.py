@@ -364,7 +364,7 @@ def build_synth(settings: Settings, jack: JackSynth | None = None) -> tuple[Any,
         return build_base_synth(settings)
     synth, name = _jack_over_base(settings, jack)
     if settings.tts.engine == "elevenlabs" and (online := make_elevenlabs(settings, synth)):
-        if problem := online.probe():  # kept in the chain: the network may come back
+        if problem := online.probe_at_start():  # kept in the chain: the network may come back
             log.warning("Voce online non disponibile (%s): parla %s", problem, name)
         return online, f"ElevenLabs (fallback {name})"
     return synth, name
@@ -1089,6 +1089,7 @@ async def _run_assistant(
     from claudio.metrics import MetricsWriter
     from claudio.router.actions import ActionContext
     from claudio.session_log import ConversationLog, purge_old_logs
+    from claudio.single_instance import Calls
     from claudio.stt.transcriber import WhisperTranscriber
     from claudio.supervisor import close_marker
     from claudio.system import SystemControl
@@ -1123,6 +1124,9 @@ async def _run_assistant(
             cleanup.callback(wide.stop)
             photo = wide.photo
     tray = start_tray(settings.startup.tray, system, chat_window, presence)  # blue while loading
+    loop = asyncio.get_running_loop()  # busy until the models are there: a click waits for them
+    calls = Calls(lambda: loop.call_soon_threadsafe(answer_click, system, chat_window))
+    cleanup.callback(calls.close)
     tracker = build_tracker(settings)  # SQLite: opened on the thread that uses it
     loaded = load_all(
         {
@@ -1160,7 +1164,7 @@ async def _run_assistant(
         else:
             log.info("Voice su richiesta: non lo carico finché ElevenLabs risponde")
     responder: LocalResponder = loaded["claude"]
-    speaker.player.start()
+    speaker.player.start_when_there()
     log.info(
         "STT: %s su %s",
         transcriber.model_name,
@@ -1312,6 +1316,15 @@ async def _run_assistant(
         speaker.player.close()
         if chat_window is not None:
             chat_window.close()  # "chiuditi" or Ctrl+C: the window goes with Claudio
+
+
+def answer_click(system: SystemControl, chat_window: ChatWindow | None) -> None:
+    """His icon was clicked while he is there: on again if he was off, and the conversation."""
+    from claudio.system import ON
+
+    system.apply(ON)
+    if chat_window is not None:
+        chat_window.open()
 
 
 async def close_when_idle(assistant: Any, system: SystemControl, run: asyncio.Task[None]) -> None:
