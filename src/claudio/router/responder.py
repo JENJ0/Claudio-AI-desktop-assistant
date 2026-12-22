@@ -291,11 +291,12 @@ class LocalResponder:
         if answer is Answer.NO or self.closes_session(text):
             return False
         words = strip_wake_words(normalize(text, drop_fillers=False).split())
-        if not words or words[0] in YES_WORDS or answer is Answer.YES or self._said_again(text):
+        if not words or words[0] in YES_WORDS or answer is Answer.YES:
             return True
         if self._pending is not None:
             return False
-        return self.fallback_repeats is not None and self.fallback_repeats(text)
+        repeats = self.fallback_repeats
+        return self._said_again(text) or (repeats is not None and repeats(text))
 
     @property
     def question_waiting(self) -> tuple[str, int] | None:
@@ -351,7 +352,7 @@ class LocalResponder:
     def _asked(self, pending: Pending) -> str:
         """The question `pending` was last asked with."""
         if pending.asked_again:
-            return self._ask_again(pending.match, pending.level)
+            return self._ask_again(pending.match, pending.level, pending.wrong)
         return question(pending.match, pending.target, self.private_words)
 
     def _fallback_waits(self) -> bool:
@@ -868,7 +869,9 @@ class LocalResponder:
         if unheard and answer is Answer.YES:
             answer = Answer.UNCLEAR  # nobody heard the question, even said again: never a yes
         if answer is Answer.UNCLEAR and not pending.asked_again:
-            self._pending = replace(pending, asked_again=True, asked=self.clock())
+            wrong = wrong_word(text, level)
+            now = self.clock()
+            self._pending = replace(pending, asked_again=True, wrong=wrong, asked=now)
             self._note_asked(match, pending.target)
             self.last_route = {
                 "route": "confirm",
@@ -877,7 +880,7 @@ class LocalResponder:
                 "asked_again": True,
             }
             log.info("Conferma non sentita: chiedo ancora (%s)", match.command.id)
-            yield self._ask_again(match, level, wrong_word(text, level))
+            yield self._ask_again(match, level, wrong)
             return
         self.last_route = {
             "route": "confirmed" if answer is Answer.YES else "refused",

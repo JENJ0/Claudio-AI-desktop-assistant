@@ -14,7 +14,7 @@ from claudio.app import Assistant, State
 from claudio.brain.claude import ClaudeBrain
 from claudio.brain.prompts import MAYBE_OTHERS, SILENT_MARK
 from claudio.chat.store import ChatStore
-from claudio.config import ClaudeSettings
+from claudio.config import ClaudeSettings, NoiseSettings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.intake import ANYWHERE, Hearing
 from claudio.protocols import CUT_SHORT
@@ -436,6 +436,50 @@ async def test_after_a_phrase_for_others_claude_needs_the_name(
     assert [row.get("reply") for row in list(assistant.history)[4:6]] == ["Pasta.", "Torta."]
     assert len(client.noted) == 3  # the first for others, and the two after the name
     assert name_only == [False, True, True, False]
+
+
+async def test_a_dropped_phrase_with_the_name_does_not_call_him(
+    fake_vad, vad_settings, make_frames, matcher, pricing
+) -> None:
+    """22/12 22:06:39: Whisper wrote "Ehi Claudio, che ore sono?", its own prompt, on a video."""
+    copied = "Claudio, uno due tre quattro cinque sei"  # too many words for 640 ms
+    stt = FakeStt(["che ore sono", FOR_OTHERS, copied, "e per dolce cosa prendiamo?"])
+    stt.last_prompt = copied
+    client = Gated(SILENCE, *says("Torta."))
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, [], stt=stt, window_s=30.0
+    )
+    with_claude(assistant, client, pricing)
+    assistant.intake.noise = NoiseSettings()
+
+    await room.run(
+        pause(room, 240), room.say, room.rows(1),
+        then_say(room, 0.4, 1), then_say(room, 0.4, 2), then_say(room, 0.4, 3),
+    )  # fmt: skip
+
+    assert outcomes(assistant) == ["ok", "not_for_me", "noise", "conversation_end"]
+    assert assistant.name_only and len(client.noted) == 1
+
+
+async def test_after_a_typed_message_his_spoken_answer_needs_no_name(
+    fake_vad, vad_settings, make_frames, matcher, pricing
+) -> None:
+    client = Gated(SILENCE, *says("Che tema vuoi?", "Onde."))
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher,
+        ["che ore sono", FOR_OTHERS, "sul mare"], window_s=30.0,
+    )  # fmt: skip
+    with_claude(assistant, client, pricing)
+
+    async def typed():
+        task = asyncio.create_task(assistant.handle_typed("scrivimi una poesia"))
+        async for f in room.quiet(task.done):
+            yield f
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1), typed, then_say(room, 0.4, 3))
+
+    assert outcomes(assistant) == ["ok", "not_for_me", "ok", "ok"]
+    assert assistant.history[3]["reply"] == "Onde."
 
 
 async def test_the_name_is_needed_only_until_the_session_ends(

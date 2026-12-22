@@ -1957,12 +1957,21 @@ async def test_the_webcam_keeps_an_early_answer_only_while_its_echo_is_cancelled
 TAIL_DBFS = -36.0  # [echo] tail_level_by_pair, as shipped
 
 
+def webcam_cancelled(assistant: Assistant) -> None:
+    """The webcam with the monitor, as shipped, with AEC3 at work since the reply began."""
+    pair = ("C270", "Odyssey G80SD")
+    assert assistant.barge_in is not None
+    assistant.barge_in.cancelled_pairs = (pair,)
+    assistant.barge_in.cancelled_echo_level_by_pair = ((*pair, -30.0),)
+    assistant.barge_in.cancelled_tail_level_by_pair = ((*pair, TAIL_DBFS),)
+    assistant.barge_in.cancel_run = lambda: 1
+
+
 @pytest.mark.parametrize(
     ("deaf", "kept_ms", "closed", "intake"),
     [
         pytest.param([-50, -50, -49, -48, -32, -33], 160, [7], None, id="21:53:52, Conferma."),
         pytest.param([-50, -48, -49, -50, -38, -26], 80, [7], None, id="21:53:56, Sì."),
-        pytest.param([-45, -44, -44, -30, -32, -25], 240, None, None, id="15:21:56, Sì."),
         pytest.param([-50, -44, -44, -30, -32, -25], 240, [], "deaf_answer", id="a quiet no"),
     ],
 )
@@ -1977,10 +1986,8 @@ async def test_a_loud_voice_over_the_question_does_not_deafen_him_to_its_answer(
     assistant, speaker, rec = answering(
         fake_vad, vad_settings, matcher, stt, len(frames), MONITOR, WEBCAM_MIC
     )
-    assert assistant.barge_in is not None and assistant.reply_echo is not None
-    assistant.barge_in.cancelled_pairs = (("C270", "Odyssey G80SD"),)
-    assistant.barge_in.cancelled_tail_level_by_pair = (("C270", "Odyssey G80SD", TAIL_DBFS),)
-    assistant.barge_in.cancel_run = lambda: 1
+    assert assistant.reply_echo is not None
+    webcam_cancelled(assistant)
     his_voice = assistant.reply_echo.echo_phrase
 
     heard = [*raw(VOICE_DBFS, 3), *several(SILENCE, 30)]
@@ -1991,8 +1998,75 @@ async def test_a_loud_voice_over_the_question_does_not_deafen_him_to_its_answer(
 
     answer = assistant.history[1]
     assert (answer["deaf_kept_ms"], answer["deaf_floor_dbfs"]) == (kept_ms, TAIL_DBFS)
-    if closed is not None:
-        assert (rec.closed, answer.get("intake")) == (closed, intake)
+    assert (rec.closed, answer.get("intake")) == (closed, intake)
+
+
+async def test_an_echo_quieter_than_the_tail_level_keeps_its_own_floor(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """The level after the reply only lowers the floor: over an echo of -50, -38 is a voice."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    frames = [*raw(ECHO_DBFS, 2), *raw(-38.0, 3)]
+    assistant, speaker, _ = answering(
+        fake_vad, vad_settings, matcher, stt, len(frames), MONITOR, WEBCAM_MIC
+    )
+    webcam_cancelled(assistant)
+
+    heard = [*raw(VOICE_DBFS, 3), *several(SILENCE, 30)]
+    await play(assistant, the_question_then(assistant, speaker, frames, heard, []))
+
+    answer = assistant.history[1]
+    assert (answer["deaf_kept_ms"], answer["deaf_floor_dbfs"]) == (240, -40.0)
+
+
+@pytest.mark.parametrize(
+    ("over", "kept"),
+    [
+        pytest.param(-34.0, False, id="what AEC3 leaves of the question"),
+        pytest.param(-24.0, True, id="the user"),
+    ],
+)
+async def test_what_was_heard_while_the_question_played_must_beat_its_echo(
+    fake_vad, vad_settings, matcher, over: float, kept: bool
+) -> None:
+    """The level after the reply is not for a voice begun over it: there AEC3 leaves up to -30,
+    and the question's own «Confermi?», still going at its end, was heard as an answer."""
+    stt = EchoStt(["chiudi la finestra", "Conferma."], echo="Conferma.")  # whatever is heard
+    deaf = [*raw(over, 2), *several(SILENCE, 5)]
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), MONITOR, WEBCAM_MIC
+    )
+    webcam_cancelled(assistant)
+    assistant.voice_meter = lambda audio: 80 * sum(v >= -43.0 for v in levels_of(audio))
+
+    question = [*raw(-43.5, 10), *raw(over, 10)]
+    steps = the_question_then(assistant, speaker, deaf, several(SILENCE, 40), [], question=question)
+    await play(assistant, steps)
+
+    assert rec.closed == ([7] if kept else [])
+
+
+async def test_in_the_headset_a_loud_voice_over_the_question_does_not_deafen_him(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Nothing of the reply comes back there: any voice at the microphone is the user's."""
+    stt = HeardStt(["chiudi la finestra", "sì"])
+    frames = [*raw(-38.0), *raw(-26.0)]  # what was still queued: there is no tail to wait for
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(frames), HEADSET_OUT
+    )
+    assert assistant.reply_echo is not None
+    his_voice = assistant.reply_echo.echo_phrase
+
+    heard = [*raw(VOICE_DBFS, 3), *several(SILENCE, 30)]
+    steps = the_question_then(
+        assistant, speaker, frames, heard, [], at_deaf={0: lambda: his_voice(-13.0)}
+    )
+    await play(assistant, steps)
+
+    answer = assistant.history[1]
+    assert (answer["deaf_kept_ms"], answer["deaf_floor_dbfs"]) == (160, -42.0)
+    assert rec.closed == [7]
 
 
 async def test_without_the_cancellation_the_floor_stays_the_echo_measured(

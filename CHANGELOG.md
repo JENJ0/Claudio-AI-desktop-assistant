@@ -55,10 +55,12 @@
 - An answer begun as soon as the question ends is heard. the user's own voice over the question was
   measured as its echo, and the answers he gave at once were thrown away as heard in part (five in a
   row, 21:53). What the cancellation leaves after a reply is now known per pair of microphone and
-  output (`[echo] tail_level_by_pair`, -36 dBFS for the webcam with the monitor). A "no" too quiet to
-  be kept still counts as voice lost: the question is asked again.
-- After "Confermi?" and a silence, the same command said again without the name is asked about again,
-  on the window in front at that moment. It was ignored without a word.
+  output (`[echo] tail_level_by_pair`, -36 dBFS for the webcam with the monitor); in the headset, where
+  nothing comes back, any voice at the microphone counts. A phrase begun while the question still
+  played must beat its echo as before, at most -27. A "no" too quiet to be kept still counts as voice
+  lost: the question is asked again.
+- After "Confermi?" and a silence, the same command said again without the name ("ho detto ..." too) is
+  asked about again, on the window in front at that moment. It was ignored without a word.
 - A plain "sì" where "confermo" is needed is told so ("Serve la parola confermo, per procedere.")
   instead of hearing the same question and then "Non ho capito".
 - "Premi invio" and other short requests for the PC need no name in the session.
@@ -77,7 +79,8 @@
   Claude's history and of the chat; its cost is counted (`silent` in `logs/metrics.jsonl`).
 - From the first phrase met with silence, and until the session ends, only the name or a local command
   is heard (22/12: 25 phrases of a video went to Claude, who answered 10, and each answer opened the
-  session again). The name puts things back; the bar says "Di' «Claudio»" meanwhile.
+  session again). The name, or a message written in the conversation, puts things back; the bar says
+  "Di' «Claudio»" meanwhile. An action that waits for its yes is not cancelled by a video any more.
 - What is said while Claude decides is listened to after a silence, from its first word.
 - A phrase dropped as no request (the TV in a session) stays out of the chat's archive too, and the
   words said at rest leave after their 7 days also with CLAUDIO never restarted.

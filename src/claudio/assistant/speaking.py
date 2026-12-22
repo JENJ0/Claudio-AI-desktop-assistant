@@ -46,6 +46,7 @@ class Speaking(Core):
             await asyncio.sleep(0.05)
         suspended = self._suspend_session()  # no await since `free`
         inter = Interaction(clock=self.clock, info={"wake_word": "typed", "text": text})
+        self._others_talking = False  # the user is here: his spoken answer needs no name
         inter.mark("stt_done")
         outcome = "ok"
         route_before = self.responder.last_route

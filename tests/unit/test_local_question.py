@@ -475,7 +475,9 @@ async def test_claudio_si_at_level_3_asks_again_instead_of_cancelling(
 ) -> None:
     r = local(matcher, Recorder(), Monotonic())
     await say(r, "dimentica tutto")
-    assert await say(r, "Claudio, sì") == ASK_FOR_THE_WORD.format(what="Dimentica tutto")
+    second = ASK_FOR_THE_WORD.format(what="Dimentica tutto")
+    assert await say(r, "Claudio, sì") == second
+    assert r.question_waiting == (second, 3)  # as it was said: a "confermo" over it answers it
     assert r.awaiting and r.last_route.get("asked_again") is True
     assert await say(r, "sì") == NEEDS_THE_WORD
     assert not r.awaiting

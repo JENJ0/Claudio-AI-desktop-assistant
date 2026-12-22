@@ -134,6 +134,8 @@ def test_while_others_talk_only_the_name_or_a_command_is_for_him() -> None:
     assert decide("Claudio, che tempo fa domani?", **others).kind is Kind.ANSWER
     assert decide("apri chrome", **others).kind is Kind.ANSWER
     assert decide("che tempo fa domani", relistened=True, **others).kind is Kind.ANSWER
+    over_a_reply = {**others, "wake_word": BARGE_IN}  # it had the name, or was a command
+    assert decide("che tempo fa domani", **over_a_reply).kind is Kind.ANSWER
     assert "others_talking" in NEVER_GUESSED  # neither Whisper again nor Haiku for a video
 
 
@@ -467,6 +469,20 @@ def test_a_prompt_sentence_for_a_voice_far_too_long_is_noise() -> None:
     """22/12 22:06:39: 12.8 s of a video were written as those five words, and he told the time."""
     decision = decide(WHAT_TIME, voice_ms=12832, prompt=PROMPT, wake_word=CONVERSATION)
     assert decision == Decision(Kind.NOISE, WHAT_TIME, "prompt_copy")
+    # After a wake word the name was heard by itself: he asked, with the video under his voice.
+    assert decide(WHAT_TIME, voice_ms=12832, prompt=PROMPT).kind is Kind.ANSWER
+
+
+def test_a_video_does_not_cancel_an_action_that_waits_for_the_name() -> None:
+    waiting = Commands()
+    waiting.awaiting = waiting.name_needed = True
+    waiting.confirms = lambda text: False
+    f = RequestFilter(claude_min_words=3, only_addressed=False, noise=NOISE)
+    video = "e adesso noi due cosa facciamo qui?"
+    said = {"responder": waiting, "f": f, "wake_word": CONVERSATION}
+    assert decide(video, **said).kind is Kind.ANSWER  # nobody else was heard talking so far
+    assert decide(video, others_talking=True, **said).dropped
+    assert decide("no", others_talking=True, **said).kind is Kind.ANSWER  # a no is always a no
 
 
 def test_unmeasured_voice_is_not_judged() -> None:

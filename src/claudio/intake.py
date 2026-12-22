@@ -193,30 +193,29 @@ class Heard:
 
 # Measured: copies of the prompt had 63-384 ms of voice for 5 words, said for real 928-1760 ms.
 PROMPT_COPY_MS_PER_WORD = 120
-# ... or far too much: 2,566 ms a word on a video (22/12). the user's slowest true request: 608.
+# ... or far too much, in the session: 2,566 ms a word on a video (22/12). the user's slowest sure
+# request: 608 (one at 811 Whisper doubted, and it is no sentence of the prompt).
 PROMPT_COPY_SLOW_MS_PER_WORD = 800
 
 
 def prompt_copy(text: str, heard: Heard) -> bool:
     """Whisper wrote a sentence of its own prompt on audio that says something else: near-silent
     (14/11: 0.8 s at -33 dBFS became "Ehi Claudio, che ore sono?") or 13 s of a video (22/12).
-    The voice is too short, or too long, for those words. Nothing, or the name alone, is never
+    The voice is too short, or too long, for those words; too long only in the session, where
+    nobody was heard to call him. Nothing, or the name alone, is never
     one: it still waits for the request."""
     said = normalize(text, drop_fillers=False)
     sentences = {normalize(s, drop_fillers=False) for s in re.split(r"[.?!]", heard.prompt)}
-    return (
-        bool(said)
-        and not only_wake_words(text)
-        and said in sentences
-        and heard.voice_ms is not None
-        and not (
-            PROMPT_COPY_MS_PER_WORD <= heard.voice_ms / words(text) <= PROMPT_COPY_SLOW_MS_PER_WORD
-        )
-    )
+    if not said or only_wake_words(text) or said not in sentences or heard.voice_ms is None:
+        return False
+    ms_per_word = heard.voice_ms / words(text)
+    too_long = heard.wake_word == CONVERSATION and ms_per_word > PROMPT_COPY_SLOW_MS_PER_WORD
+    return ms_per_word < PROMPT_COPY_MS_PER_WORD or too_long
 
 
 # Whisper's no_speech_prob under this: somebody spoke. The noises written as words after a name
-# (seven, 01-22/12) had 0.129 or more, a true request with digits 0.006.
+# (seven, 01-22/12) had 0.129 or more, a true request with digits 0.006 and one cut short
+# ("Claudio, nomi...", 06/12) 0.035.
 SURELY_SPEECH = 0.05
 
 
@@ -274,6 +273,7 @@ class RequestFilter:
             # for others and the action keeps waiting.
             if parse_answer(text) is Answer.NO or (
                 not prompt_copy(text, heard)
+                and not self._for_others(text, heard, responder)
                 and not responder.confirms(text)
                 and self.is_request(text, responder)
             ):

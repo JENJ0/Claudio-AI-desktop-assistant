@@ -564,13 +564,25 @@ class BargingIn(Core):
         """`_answer_floor` for a window's deaf start: the reply is over there, so what the
         cancellation leaves of it is known and quieter (cancelled_tail_level_by_pair). Without
         this a voice of the user's over the question counted as its echo, and the answers he gave at
-        once were thrown away (22/12 21:53, a floor of -2.7)."""
+        once were thrown away (22/12 21:53, a floor of -2.7). Where nothing comes back (an answer
+        tail of 0: the headset) any voice at the microphone is his."""
         floor, barge = self._answer_floor(output), self.barge_in
-        if floor is None or barge is None or not self._echo_cancelled(barge):
+        if floor is None or barge is None:
+            return floor
+        if self._answer_tail_on(output) == 0:
+            return barge.min_dbfs
+        if not self._echo_cancelled(barge):
             return floor
         tails = barge.cancelled_tail_level_by_pair
         tail = next((v for mic, out, v in tails if self._pair_in_use(mic, out, output)), floor)
         return min(floor, tail)
+
+    def _going_floor(self, output: str) -> float | None:
+        """`_answer_floor` for a phrase begun over the question and still going at its end: it was
+        heard while the question played, over an echo louder than what is left after it. Never
+        higher than the most that echo can be, where that is known."""
+        floor, echo = self._answer_floor(output), self._expected_echo(self.barge_in, output)
+        return floor if floor is None or echo is None else min(floor, echo + ECHO_MARGIN_DB)
 
     def _output_playing(self) -> str:
         """The output the reply is coming out of now ("": not known)."""

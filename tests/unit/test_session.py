@@ -762,14 +762,16 @@ async def test_another_request_without_the_name_drops_the_waiting_action(
     assert ran() == 0 and not assistant.responder.needs_voice
 
 
+@pytest.mark.parametrize("again", ["Chiudi la finestra.", "Ho detto chiudi la finestra."])
 async def test_the_command_said_again_after_the_silence_is_asked_about_again(
-    fake_vad, vad_settings, make_frames, matcher
+    fake_vad, vad_settings, make_frames, matcher, again: str
 ) -> None:
     """22/12 21:49: «Chiudi la finestra» was ignored three times in silence, while the question
     about another window waited for the name. Said again it never closes anything: it asks."""
     room, assistant, ran = asking(
-        fake_vad, vad_settings, make_frames, matcher, "router", ["Chiudi la finestra.", "sì"]
+        fake_vad, vad_settings, make_frames, matcher, "router", [again, "sì"]
     )
+    assistant.intake.claude_min_words, assistant.intake.only_addressed = 3, False  # as shipped
     before_the_yes: list[int] = []
 
     async def then_yes():

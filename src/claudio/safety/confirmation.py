@@ -200,6 +200,7 @@ class Pending:
     match: Match
     asked: float  # the responder's clock when it was asked: ACTION_TTL_S from then
     asked_again: bool = False  # the answer was not heard once: the second question is the last
+    wrong: bool = False  # ...or it was a plain yes at level 3: the second question says so
     heard: bool = True  # False: a phrase cut the question before its last sentence played
     said_unheard: bool = False  # the unheard question was already said again once
     target: Target | None = None  # the window the question named: the yes closes this one

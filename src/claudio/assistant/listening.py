@@ -186,6 +186,10 @@ class Listening(Core):
         stretch = range(0)
         if floor is not None:
             levels = [self._before_gain(loudest_dbfs(frame)) for frame in frames]
+            # Heard over the question, `going` has a floor of its own: its levels, down by as much.
+            over = self._going_floor(self._sound_output)
+            higher = 0.0 if over is None else over - floor
+            levels[: len(going)] = [level - higher for level in levels[: len(going)]]
             stretch = recent_stretch(levels, floor, BRIDGE_FRAMES)
             if stretch and inter.info.get("wake_word") == CONVERSATION:
                 first = next(i for i, level in enumerate(levels) if level >= floor)
