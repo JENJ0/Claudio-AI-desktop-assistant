@@ -11,23 +11,30 @@ from claudio.presence.mood import MAX_STEP_S, Look
 from claudio.presence.palette import AMBER
 from claudio.presence.sheet import Sheet
 
-WIDE = {"normal": 0.25, "small": 0.085}  # of the screen's width
+WIDE = {"big": 0.38, "normal": 0.25, "small": 0.085}  # of the screen's width
+PANEL_HIGH = 0.56  # of the screen's height: the panel under the big bar
+WIDEN_S = 0.35  # from one width to another
+PANEL_GONE_S = 0.1  # the panel is another process: the bar gives it time to go, then shrinks
 HIGH, TOP = 0.019, 0.01
 FADE_S = 0.22
 PEEK_S = 1.5  # when the bar comes, the keys flash for a moment: one learns where they are
 IDLE, OFF = 0.34, 0.14  # how much a key shows: not under the mouse; not usable
 INK, DARK = 0xFFE9F1F7, 0xFF03121A
 WAVE_BARS = 22
+ROOM_FOR_WORDS = 8  # times its height: narrower, ring and wave only
 
 
 class Bar:
-    def __init__(self, screen_width: int, accent: int, on_key: Callable[[int], None]) -> None:
-        self._screen, self._accent, self._on_key = screen_width, accent, on_key
-        width, high = int(screen_width * WIDE["normal"]), int(screen_width * HIGH)
+    def __init__(self, screen: tuple[int, int], accent: int, on_key: Callable[[int], None]) -> None:
+        (self._screen, self._screen_high), self._accent, self._on_key = screen, accent, on_key
+        width, high = int(self._screen * WIDE["big"]), int(self._screen * HIGH)
         self.sheet = Sheet(width, high, clicks=False)
         self.keys = Sheet(2 * int(high * 0.55), high * 3 // 5, clicks=True, on_message=self._mouse)
-        self.sheet.move((screen_width - width) // 2, int(screen_width * TOP))
+        self.sheet.move((self._screen - width) // 2, int(self._screen * TOP))
         self._size, self._under_mouse = "", 0
+        self._width = self._from = 0  # now, and when it started to change
+        self._start, self._moved = 0.0, 1.0  # when, and how much of the way is done
+        self._keys_at = 0
         self._alpha, self._last, self._shown_at = 0.0, 0.0, 0.0
         self._keys_drawn: tuple[object, ...] = ()
 
@@ -38,6 +45,18 @@ class Bar:
     @property
     def visible(self) -> bool:
         return self._alpha > 0
+
+    @property
+    def still(self) -> bool:
+        """All there, and not on its way to another width."""
+        return self._alpha == 1 and self._moved == 1
+
+    def under(self) -> tuple[int, int, int, int] | None:
+        """Where the panel goes, in pixels of the screen; None while it would not fit the bar."""
+        if self._size != "big" or not self.still:
+            return None
+        left, top = (self._screen - self._width) // 2, int(self._screen * TOP)
+        return left, top + self.sheet.height, self._width, int(self._screen_high * PANEL_HIGH)
 
     def close(self) -> None:
         self.sheet.close()
@@ -60,29 +79,44 @@ class Bar:
     ) -> None:
         """One picture. `on` False fades it away; `left` is the part of the session to go."""
         passed, self._last = min(MAX_STEP_S, max(0.0, now - self._last)), now
-        if on and not self._alpha:
+        appears = on and not self._alpha
+        if appears:
             self._shown_at = now
+        self._widen(size, now, at_once=appears)
         change = passed / FADE_S if on else -passed / FADE_S
         self._alpha = min(1.0, max(0.0, self._alpha + change))
         if not self._alpha:
             self.hide()
             return
         accent = AMBER if ask else self._accent
-        width = int(self._screen * WIDE[size])
-        x = (self.sheet.width - width) // 2
-        if size != self._size:
-            self._size = size
-            self._place_keys(x)
+        width, high = self._width, self.sheet.height
+        x, words = (self.sheet.width - width) // 2, width > high * ROOM_FOR_WORDS
+        self._place_keys(x, words)
         self.sheet.clear()
-        self.sheet.pill(x, width, 0xF20B121B, _solid(AMBER if ask else _mix(accent, 0x0C1520)))
+        edge = _solid(AMBER if ask else _mix(accent, 0x0C1520))
+        self.sheet.pill(x, width, 0xF20B121B, edge, square_foot=size == "big")
         self._ring(look, x, accent)
-        self._words(look, x, width, "" if size == "small" else text, accent)
+        if words:
+            self._words(look, x, width, text, accent)
+        else:
+            self._wave(look, x + high * 2.4, width - high * 2.75, accent)
         if left:
-            high = self.sheet.height
-            self.sheet.box(x + high / 2, high - 5, (width - high) * left, 3, _solid(accent))
+            line = AMBER if ask else _mix(accent, 0xFFFFFF, 0.7)
+            self.sheet.box(x + high / 2, high - 5, (width - high) * left, 3, _solid(line))
         self.sheet.push(self._alpha)
         self._draw_keys(now, accent)
         self._show(True)
+
+    def _widen(self, size: str, now: float, *, at_once: bool) -> None:
+        """One step towards the width of `size`, soft at both ends."""
+        if size != self._size:
+            self._start = now + (PANEL_GONE_S if self.under() else 0)
+            self._size, self._from = size, self._width
+        goal = int(self._screen * WIDE[size])
+        if at_once:
+            self._start, self._from = now - WIDEN_S, goal
+        self._moved = part = min(1.0, max(0.0, (now - self._start) / WIDEN_S))
+        self._width = round(self._from + (goal - self._from) * part * part * (3 - 2 * part))
 
     def _show(self, on: bool) -> None:
         self.sheet.show(on)
@@ -101,9 +135,6 @@ class Bar:
 
     def _words(self, look: Look, x: float, width: float, text: str, accent: int) -> None:
         high = self.sheet.height
-        if self._size == "small":
-            self._wave(look, x + high * 2.4, width - high * 2.75, accent)
-            return
         pixels = int(high * 0.40)
         self.sheet.text("CLAUDIO", x + high * 1.15, high * 2.6, pixels, True, INK)
         self.sheet.text(text, x + high * 4.7, width - high * 6.5, pixels, False, 0xFFCFDBE6)
@@ -122,14 +153,15 @@ class Bar:
 
     # ---------- the keys ----------
 
-    def _place_keys(self, x: int) -> None:
+    def _place_keys(self, x: int, words: bool) -> None:
         high = self.sheet.height
-        along = 1.2 if self._size == "small" else 3.5
-        left = (self._screen - self.sheet.width) // 2 + x + int(high * along)
-        self.keys.move(left, int(self._screen * TOP) + (high - self.keys.height) // 2)
+        left = (self._screen - self.sheet.width) // 2 + x + int(high * (3.5 if words else 1.2))
+        if left != self._keys_at:
+            self._keys_at = left
+            self.keys.move(left, int(self._screen * TOP) + (high - self.keys.height) // 2)
 
     def _usable(self, key: int) -> bool:
-        return key < 0 or self._size == "small"  # the bigger bar is not there yet
+        return key < 0 or self._size != "big"
 
     def _draw_keys(self, now: float, accent: int) -> None:
         age = now - self._shown_at

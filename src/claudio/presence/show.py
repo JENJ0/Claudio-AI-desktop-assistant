@@ -28,7 +28,7 @@ class Show:
         desktop: Any,
         *,
         new_brain: Callable[[tuple[int, int]], Any],
-        new_bar: Callable[[int, Callable[[int], None]], Any],
+        new_bar: Callable[[tuple[int, int], Callable[[int], None]], Any],
         inbox: queue.SimpleQueue[Message],
         tell: Callable[[dict[str, Any]], None],
         clock: Callable[[], float],
@@ -41,6 +41,7 @@ class Show:
         self._size, self._bar_size = (0, 0), "normal"
         self._brain: Any = None
         self._bar: Any = None
+        self._panel: list[int] | None = None  # the place under the bar, as told to Claudio
         self._attached = self._told_error = False
         self._try_brain = float("-inf")
         self._looked = self._checked = self._next = float("-inf")
@@ -71,6 +72,7 @@ class Show:
             self._bar.hide()  # over a game it does not fade: it goes
         brain, bar = plan.brain and self._attached, plan.bar or self._bar.visible
         if not brain and not bar:
+            self._tell_panel()
             self.idle(LOOK_S)
             return True
         look = self.stage.mood.step(now)
@@ -88,7 +90,8 @@ class Show:
                 ask=self.stage.state == "ask",
                 left=self.stage.left(now),
             )
-        fps = self.stage.fps_active if bar else plan.fps
+        self._tell_panel()
+        fps = self.stage.fps_active if bar and not self._bar.still else plan.fps
         self._next = max(self._next + 1 / fps, now)  # after a pause: no burst to catch up
         self.sleep(max(0.0, self._next - self.clock()))
         return True
@@ -114,6 +117,13 @@ class Show:
         if self.stage.size != before:  # Claudio does not know where a step, or a click, leads
             self._tell({"size": self.stage.size})
 
+    def _tell_panel(self) -> None:
+        under = self._bar.under()
+        place = list(under) if under else None
+        if place != self._panel:
+            self._panel = place
+            self._tell({"panel": place})
+
     def _check_windows(self, now: float) -> None:
         size = self._desktop.size()
         if size != self._size:  # at the start, and when resolution or scale change
@@ -121,7 +131,7 @@ class Show:
             self._drop_brain()
             if self._bar:
                 self._bar.close()
-            self._bar = self._new_bar(size[0], lambda key: self._take(Size(step=key), self.clock()))
+            self._bar = self._new_bar(size, lambda key: self._take(Size(step=key), self.clock()))
         if self._brain and not self._brain.alive():
             log.info("Finestra del cervello chiusa da Windows (Esplora risorse): la rifaccio")
             self._drop_brain()

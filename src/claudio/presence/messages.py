@@ -15,7 +15,7 @@ from claudio.presence.mood import STATES
 
 log = logging.getLogger(__name__)
 
-SIZES = ("hidden", "small", "normal")  # of the bar, one step apart
+SIZES = ("hidden", "small", "normal", "big")  # of the bar, one step apart
 
 
 @dataclass(frozen=True)

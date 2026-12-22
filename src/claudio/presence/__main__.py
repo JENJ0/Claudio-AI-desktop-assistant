@@ -55,7 +55,7 @@ def main() -> None:
         Stage(chosen.size, chosen.fps_rest, chosen.fps_active),
         Desktop(),
         new_brain=lambda size: Brain(size, palette),
-        new_bar=lambda width, on_key: Bar(width, palette.accent, on_key),
+        new_bar=lambda screen, on_key: Bar(screen, palette.accent, on_key),
         inbox=inbox,
         tell=_tell,
         clock=time.perf_counter,

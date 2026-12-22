@@ -34,6 +34,7 @@ OPEN, COVERED, GAME, OTHER_GAME = View(True, 0), View(False, 0), View(False, 77)
         ),
         ('{"do": "say", "text": "È qui.", "in_s": 0.12}', Say("È qui.", 0.12)),
         ('{"do": "size", "size": "small"}', Size("small")),
+        ('{"do": "size", "size": "big"}', Size("big")),
         ('{"do": "size", "step": -1}', Size(step=-1)),
         ('{"do": "photo", "on": true}', Photo(True)),
         ('{"do": "stop"}', Stop()),
@@ -108,6 +109,10 @@ def stage(state: str = "rest", view: View = OPEN, size: str = "normal") -> Stage
         ("speak", OPEN, "hidden", Draw(brain=True, bar=False, fps=30)),
         ("speak", GAME, "normal", Draw(brain=False, bar=False, fps=30)),
         ("rest", COVERED, "normal", Draw(brain=False, bar=False, fps=15)),
+        ("speak", OPEN, "big", Draw(brain=True, bar=True, fps=30)),
+        ("rest", COVERED, "big", Draw(brain=False, bar=True, fps=15)),
+        ("off", OPEN, "big", Draw(brain=True, bar=True, fps=15)),
+        ("rest", GAME, "big", Draw(brain=False, bar=False, fps=15)),
     ],
 )
 def test_plan(state: str, view: View, size: str, expected: Draw) -> None:
@@ -145,7 +150,16 @@ def test_size_moves_one_step_at_a_time() -> None:
     for step in (-1, -1, -1, 1, 1, 1):
         one.take(Size(step=step), 0.0)
         seen.append(one.size)
-    assert seen == ["small", "hidden", "hidden", "small", "normal", "normal"]
+    assert seen == ["small", "hidden", "hidden", "small", "normal", "big"]
+
+
+def test_plus_goes_one_step_past_normal() -> None:
+    one = stage(size="normal")
+    for expected in ("big", "big"):  # and there it ends
+        one.take(Size(step=1), 0.0)
+        assert one.size == expected
+    one.take(Size(step=-1), 0.0)
+    assert one.size == "normal"
 
 
 def test_words_in_the_bar() -> None:
@@ -218,8 +232,9 @@ class FakeBrain:
 class FakeBar:
     hwnds = (8, 9)
 
-    def __init__(self, width: int, order: list[Any]) -> None:
-        self.width, self.visible, self.closed = width, False, False
+    def __init__(self, screen: tuple[int, int], order: list[Any]) -> None:
+        self.screen, self.visible, self.closed = screen, False, False
+        self.still = True
         self.order = order
         self.drawn: list[dict[str, Any]] = []
         self.done: list[Any] = []
@@ -227,6 +242,10 @@ class FakeBar:
     def draw(self, _look: Any, _now: float, **what: Any) -> None:
         self.visible = what["on"]
         self.drawn.append(what)
+
+    def under(self) -> tuple[int, int, int, int] | None:
+        there = self.visible and self.still and self.drawn[-1]["size"] == "big"
+        return (0, 100, *self.screen) if there else None
 
     def hide(self) -> None:
         self.visible = False
@@ -258,7 +277,7 @@ class Stand:
             Stage("normal", 15, 30),
             self.desktop,
             new_brain=lambda size: self._kept(self.brains, brain(size)),
-            new_bar=lambda width, _on_key: self._kept(self.bars, FakeBar(width, self.order)),
+            new_bar=lambda screen, _on_key: self._kept(self.bars, FakeBar(screen, self.order)),
             inbox=self.inbox,
             tell=self._tell,
             clock=lambda: self.now,
@@ -386,7 +405,7 @@ def test_resolution_changed_everything_is_made_again() -> None:
     stand.play(1)
     stand.desktop.screen = (2560, 1441)
     stand.play(1.5)
-    assert (stand.brain.size, stand.bar.width) == ((2560, 1441), 2560)
+    assert stand.brain.size == stand.bar.screen == (2560, 1441)
     assert stand.brains[0].closed
     assert stand.bars[0].closed
 
@@ -459,6 +478,58 @@ def test_bar_told_to_leave_fades_at_the_size_it_had() -> None:
     stand.inbox.put(Size("hidden"))
     stand.play(0.05)
     assert (stand.bar.drawn[-1]["on"], stand.bar.drawn[-1]["size"]) == (False, "normal")
+
+
+def panels(stand: Stand) -> list[Any]:
+    return [told["panel"] for told in stand.told if "panel" in told]
+
+
+def test_big_bar_stays_at_rest_at_the_slow_rate() -> None:
+    stand = Stand("rest")
+    stand.desktop.view = COVERED
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    before = len(stand.bar.drawn)
+    stand.play(2)
+    assert len(stand.bar.drawn) - before == pytest.approx(30, abs=2)
+    stand.bar.still = False  # widening, or fading: at 15 a second it would jerk
+    stand.play(1)
+    before = len(stand.bar.drawn)
+    stand.play(2)
+    assert len(stand.bar.drawn) - before == pytest.approx(60, abs=2)
+
+
+def test_the_place_of_the_panel_is_told_once_and_taken_back() -> None:
+    stand = Stand("speak")
+    stand.play(0.5)
+    assert panels(stand) == []
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    assert panels(stand) == [[0, 100, 3840, 2161]]
+    stand.inbox.put(Size(step=-1))
+    assert stand.show.turn()  # at once, not at the end of the movement
+    assert panels(stand)[1:] == [None]
+
+
+def test_a_game_takes_the_panel_away_and_gives_it_back() -> None:
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    stand.desktop.view = GAME
+    stand.play(0.3)
+    assert panels(stand)[1:] == [None]
+    stand.desktop.view = COVERED
+    stand.play(0.3)
+    assert panels(stand)[2:] == [[0, 100, 3840, 2161]]
+
+
+def test_a_new_resolution_moves_the_panel() -> None:
+    stand = Stand("speak")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    stand.desktop.screen = (2560, 1441)
+    stand.play(1.5)
+    assert panels(stand)[-1] == [0, 100, 2560, 1441]
 
 
 def test_stop_closes_the_windows() -> None:

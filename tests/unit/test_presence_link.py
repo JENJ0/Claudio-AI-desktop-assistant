@@ -302,4 +302,4 @@ def test_settings_reach_the_graphics(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_settings_offer_what_the_graphics_has() -> None:
     schema = PresenceSettings.model_json_schema()["properties"]
     assert set(schema["color"]["enum"]) == set(PALETTES)
-    assert set(schema["size"]["enum"]) == set(SIZES)
+    assert {*schema["size"]["enum"], "big"} == set(SIZES)  # wide only when asked, not at startup
