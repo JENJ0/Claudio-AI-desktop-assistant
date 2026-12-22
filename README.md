@@ -241,7 +241,7 @@ screenshot (long side 1024 px, JPEG, ~0.002 USD on Sonnet for a 16:9 screen; nev
 never photographed.
 
 **Terminal:** Claude may run one PowerShell command per reply, always at level 3: Claudio says
-the purpose, shows the exact command in the chat window (opened if needed) and runs it only after
+the purpose, shows the exact command under the bar, which widens for it, and runs it only after
 you say "confermo" aloud (never from the chat, never with a plain "sì"). PowerShell without
 profile, never as administrator (if Claudio itself runs elevated, commands are off), stopped
 after 30 s with its whole process tree, output cut at 2000 characters. A deny list in
@@ -299,14 +299,17 @@ out loud ("La voce di Voice non è partita") and the reason is in
 
 ## Chat window
 
-With Claudio running (`uv run claudio`), say **"apri la chat"**, "chat" or "fammi scrivere"
-("open the chat"): the window opens, Claudio keeps listening. "chiudi la chat" closes it, and it
-closes with Claudio. The phrases are in `config/commands.toml` (`open_chat`, `close_chat`), matched
-locally at no cost. `uv run claudio --ui` opens the same window alone (read-only, no voice).
+With Claudio running (`uv run claudio`), say **"apri la chat"**, "espandi" or "fammi scrivere", or
+press "+" on the bar until it is wide: the conversation opens under it, in about 1.2 s, and
+Claudio keeps listening. "chiudi", "−" or Esc closes it. The phrases are in
+`config/commands.toml` (`open_chat`, `expand_bar`, `close_chat`, `close_panel`), matched locally at
+no cost. `uv run claudio --ui` opens the same page alone in a framed window (read-only, no voice);
+so does "apri la chat" when the graphics on the screen is off.
 
-The window shows the conversations: pick a session on the left, search
-all of them at the top, see what each answer cost. It reads `data/claudio.db`, so it works with
-Claudio running (it updates by itself) or not. Messages older than `logging.retention_days`
+The page is one conversation, by day: older days load as you scroll up, the lens searches all of
+it, the mouse over an answer shows the model, the cost and the time. The sentence Claudio is
+saying is there while he says it. It reads `data/claudio.db`, so it works with Claudio running
+(it updates by itself) or not. Messages older than `logging.retention_days`
 (30) are deleted when Claudio starts, and so are the older session logs (`logs/sessions/`), the
 recordings in `logs/audio/` with their notes (missed wake words too) and the rotated `logs/metrics.jsonl.*`.
 
@@ -458,7 +461,7 @@ exit code 3 before loading anything, so two of them never share the microphone.
 While CLAUDIO runs, its icon sits next to the clock (`[startup] tray`, on by default; it needs
 `pystray`, installed by `uv sync`). The color is the state: blue while the models load, green
 when on, gray when off ("spegniti"), and it follows the voice commands too.
-A left click opens the chat window; the right-click menu turns CLAUDIO off or on,
+A left click opens the conversation; the right-click menu turns CLAUDIO off or on,
 opens the chat and closes CLAUDIO. Without `pystray` CLAUDIO runs as before, with a warning in
 the log.
 
@@ -472,10 +475,15 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   its two small keys, "−" and "+". By voice: "barra" (also "mostra la barra"), "togli la barra",
   "rimpicciolisci la barra", "ingrandisci la barra"; also from the tray menu ("Barra"), where it
   can be called back when hidden.
+- The widest size ("espandi") holds the conversation (see "Chat window"), with seven colours and two
+  brains to choose from; the choice is kept in `data/presence.json`. It never takes the keyboard
+  until you click in it. It closes by itself after a minute without clicks, keys or requests
+  (`panel_idle_s`), never while CLAUDIO speaks or waits for a yes. With it open "chiuditi" closes it
+  and leaves CLAUDIO on. It is one more process, with about 300 MB of memory, only while it is open.
 - In front of a game or a video in full screen the bar is not there; "barra" calls it back over
   that window only.
-- The bar steps out of the pictures of the screen Claude looks at (unless the graphics does not
-  answer within 0.3 s). The brain stays in them, and Claude knows it is CLAUDIO.
+- The bar and the conversation step out of the pictures of the screen Claude looks at (unless they
+  do not answer within 0.3 s). The brain stays in them, and Claude knows it is CLAUDIO.
 - It is a process of its own (`python -m claudio.presence`), below normal priority: if it falls
   CLAUDIO goes on listening and starts it again, at most three times in ten minutes. It draws 15
   pictures a second at rest and 30 when active, and nothing at all when nothing of the desktop is
