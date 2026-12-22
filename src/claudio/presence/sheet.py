@@ -131,14 +131,17 @@ class Sheet:
         flags = w32.SWP_NOSIZE | w32.SWP_NOZORDER | w32.SWP_NOACTIVATE
         w32.user32.SetWindowPos(self.hwnd, None, x, y, 0, 0, flags)
 
-    def to_top(self, stay: bool) -> None:
+    def to_top(self, stay: bool) -> bool:
         """Over every other window; `stay` False: until another one is clicked. Always both
         orders, the one that counts last: TOPMOST alone is at times ignored, and going through
-        it is the only way up for a program that is not the one in use."""
+        it is the only way up for a program that is not the one in use. False: Windows said that
+        it was done, and it was not."""
         flags = w32.SWP_NOSIZE | w32.SWP_NOMOVE | w32.SWP_NOACTIVATE
         orders = (w32.HWND_TOPMOST, w32.HWND_NOTOPMOST)
         for where in reversed(orders) if stay else orders:
             w32.user32.SetWindowPos(self.hwnd, where, 0, 0, 0, 0, flags)
+        extra = w32.user32.GetWindowLongPtrW(self.hwnd, w32.GWL_EXSTYLE)
+        return bool(extra & w32.WS_EX_TOPMOST) == stay
 
     def leave_photo(self, out: bool) -> None:
         how = w32.WDA_EXCLUDEFROMCAPTURE if out else w32.WDA_NONE

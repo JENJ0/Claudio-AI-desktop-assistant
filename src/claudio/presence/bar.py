@@ -80,8 +80,9 @@ class Bar:
         self._show(False)
 
     def to_top(self, stay: bool) -> None:
-        self.sheet.to_top(stay)
-        self.keys.to_top(stay)
+        for _ in range(2):  # after a click in another program the first order may be ignored
+            if all([self.sheet.to_top(stay), self.keys.to_top(stay)]):  # both, always
+                break
 
     def leave_photo(self, out: bool) -> None:
         self.sheet.leave_photo(out)

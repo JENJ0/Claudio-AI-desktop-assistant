@@ -436,17 +436,39 @@ def test_going_on_top_never_takes_the_focus(bar: Bar, monkeypatch: pytest.Monkey
 
 
 @needs_card
+@pytest.mark.parametrize("ignored", [0, 1])
 @pytest.mark.parametrize("stay", [True, False])
-def test_both_orders_are_given_and_the_last_one_counts(
-    bar: Bar, monkeypatch: pytest.MonkeyPatch, stay: bool
+def test_on_top_or_not_even_when_windows_ignores_the_first_order(
+    bar: Bar, monkeypatch: pytest.MonkeyPatch, stay: bool, ignored: int
 ) -> None:
-    """After some clicks around the wide bar, Windows answered «done» to TOPMOST alone and did
-    nothing (seen on the screen, 22/12): the small bar stayed under the other windows."""
-    asked: list[tuple[int, int]] = []
-    monkeypatch.setattr(w32.user32, "SetWindowPos", lambda h, w, *_: asked.append((h, w)) or 1)
+    """After a click in another program Windows answers «done» to the first TOPMOST and does
+    nothing; without a NOTOPMOST before it, it ignores all the next ones too. The small bar stayed
+    under the other windows (every call written down on the real screen, 22/12)."""
+    sheet, keys = bar.hwnds
+    top = dict.fromkeys(bar.hwnds, not stay)
+    before: list[int] = []  # the orders to the sheet
+    left = ignored
+
+    def order(hwnd: int, where: int, *_: Any) -> int:
+        nonlocal left
+        if where == w32.HWND_NOTOPMOST:
+            top[hwnd] = False
+        elif hwnd == sheet and left and stay:
+            left -= 1
+        elif hwnd != sheet or not stay or before[-1:] == [w32.HWND_NOTOPMOST]:
+            top[hwnd] = True
+        if hwnd == sheet:
+            before.append(where)
+        return 1
+
+    monkeypatch.setattr(w32.user32, "SetWindowPos", order)
+    monkeypatch.setattr(
+        w32.user32, "GetWindowLongPtrW", lambda hwnd, _: w32.WS_EX_TOPMOST if top[hwnd] else 0
+    )
     bar.to_top(stay)
-    order = [w32.HWND_TOPMOST, w32.HWND_NOTOPMOST][:: -1 if stay else 1]
-    assert asked == [(hwnd, where) for hwnd in bar.hwnds for where in order]
+    assert top == {sheet: stay, keys: stay}
+    assert len(before) == (4 if ignored and stay else 2)  # again only when it was ignored
+    assert before[-1] == (w32.HWND_TOPMOST if stay else w32.HWND_NOTOPMOST)
 
 
 def send(hwnd: int, message: int, x: int = 0) -> int:
