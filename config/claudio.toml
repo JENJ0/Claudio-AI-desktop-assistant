@@ -254,7 +254,7 @@ answer_over_echo_pairs = [
     ["Wireless Stereo", "Wireless Stereo Headset"],
 ]
 barge_in_vad = 0.6         # speech probability needed while speaking (stricter than [vad] threshold)
-barge_in_min_speech_ms = 300  # voice this long before anything happens (a cough is shorter)
+barge_in_min_speech_ms = 256  # voice this long before anything happens (8 windows of the VAD). 22/12 (the user): on the tapes of 21/12 he said a lone "stop" 11 times over a reply: 5 heard live at 300, about 9 at 256; other voices let in: 0.7 in 8.6 minutes of replies (224 ms: 1.9)
 resume_s = 60.0            # a reply cut by a question goes on after the answer ("Dicevo: ..."); 0 = never
 resume_min_chars = 200     # ...only a long one (a story): never a short answer, a question or one to a phrase Whisper doubted
 duck_volume = 0.3          # the reply's volume while Whisper checks what was said

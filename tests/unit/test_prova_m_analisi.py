@@ -719,8 +719,8 @@ def test_the_bridge_keeps_the_whole_word_of_21_20_01() -> None:
 
 def test_the_reply_echo_leaves_out_a_phrase_and_its_pre_roll() -> None:
     """While the question plays: echo at -50 dBFS, a soft start at -40 (not voice for FakeVad),
-    then a voice. The barge-in listener starts the phrase after 300 ms of voice; the soft start
-    is in its pre-roll (550 ms): neither raises the echo (T5, caso 13). Before the gain."""
+    then a voice. The barge-in listener starts the phrase after 256 ms of voice; the soft start
+    is in its pre-roll (506 ms): neither raises the echo (T5, caso 13). Before the gain."""
     raw = [*tone(10, -50.0), *tone(1, -40.0), *tone(6, -10.0)]
     gained = [pa.frames_of(f, 8.3)[0] for f in raw]
 
@@ -731,7 +731,7 @@ def test_the_reply_echo_leaves_out_a_phrase_and_its_pre_roll() -> None:
 
 def test_a_phrase_going_on_at_the_handover_goes_before_the_deaf_frames() -> None:
     """T7: the barge-in phrase still open when the question is handed over, from its pre-roll
-    (START at sample 18944, 8800 samples back: frame 7), goes before the deaf frames."""
+    (START at sample 17920, 8096 samples back: frame 7), goes before the deaf frames."""
     frames = [*tone(10, -50.0), *tone(1, -40.0), *tone(6, -10.0)]
 
     heard = pa.heard_speaking(frames, 0.0, ears())
@@ -740,20 +740,20 @@ def test_a_phrase_going_on_at_the_handover_goes_before_the_deaf_frames() -> None
     assert np.array_equal(heard.in_progress[0], frames[7])
 
 
-def test_the_pre_roll_left_out_is_the_endpointers_8800_samples() -> None:
-    """START ends at sample 20480 (frame 15): the pre-roll begins at 11680, in frame 9. Frame
-    8, at -40, is before it and counts in the echo (8 whole frames back would hide it)."""
-    frames = [*tone(8, -50.0), *tone(1, -40.0), *tone(3, -50.0), *tone(6, -10.0)]
+def test_the_pre_roll_left_out_is_the_endpointers_8096_samples() -> None:
+    """START ends at sample 19456 (frame 15): the pre-roll begins at 11360, in frame 8. Frame
+    7, at -40, is before it and counts in the echo."""
+    frames = [*tone(7, -50.0), *tone(1, -40.0), *tone(4, -50.0), *tone(6, -10.0)]
 
     heard = pa.heard_speaking(frames, 0.0, ears())
 
     assert heard.echo_dbfs == pytest.approx(-40.0, abs=0.2)
-    assert np.array_equal(heard.in_progress[0], frames[9])
+    assert np.array_equal(heard.in_progress[0], frames[8])
 
 
 def test_a_voice_begun_without_start_is_the_phrase_going_on() -> None:
-    """Ruling 3: 160 ms of voice at the handover, too short for the barge-in START (300 ms):
-    the voice with the Endpointer's pre-roll before it (8800 samples: from frame 5) goes before
+    """Ruling 3: 160 ms of voice at the handover, too short for the barge-in START (256 ms):
+    the voice with the Endpointer's pre-roll before it (8096 samples: from frame 5) goes before
     the deaf frames and stays out of the echo (frame 6 at -40 is in that pre-roll)."""
     frames = [*tone(6, -50.0), *tone(1, -40.0), *tone(3, -50.0), *tone(2, -10.0)]
 
@@ -776,13 +776,13 @@ def test_levels_still_waiting_at_the_handover_enter_the_echo() -> None:
 
 def test_a_phrase_cut_at_max_utterance_goes_on_whole() -> None:
     """2.4 s of voice: the barge-in Endpointer cuts its slice at 1.45 s, the phrase goes on
-    (_on_barge_frame) and is still one at the handover: from its first pre-roll (frame 7), all
-    33 frames, more than the DEAF_FRAMES the deaf deque keeps."""
+    (_on_barge_frame) and is still one at the handover: from its first pre-roll (frame 6), all
+    34 frames, more than the DEAF_FRAMES the deaf deque keeps."""
     frames = [*tone(10, -50.0), *tone(30, -10.0)]
 
     heard = pa.heard_speaking(frames, 0.0, ears())
 
-    assert (len(heard.in_progress), heard.started, heard.phrases) == (33, True, 1)
+    assert (len(heard.in_progress), heard.started, heard.phrases) == (34, True, 1)
     assert heard.echo_dbfs == pytest.approx(-50.0, abs=0.2)
 
 
@@ -804,17 +804,17 @@ def test_the_voice_before_the_phrase_going_on_is_voice_lost() -> None:
     from frame 9), since the listener last started over, the frames at or over
     barge_in_min_dbfs (-42) are voice lost, ahead of what the kept stretch leaves out; quieter
     ones are not. The boundary row, without the open voice, loses none of them."""
-    frames = [*tone(8, -50.0), *tone(1, -40.0), *tone(1, -45.0), *tone(2, -50.0), *tone(4, -10.0)]
+    frames = [*tone(8, -50.0), *tone(1, -40.0), *tone(1, -45.0), *tone(3, -50.0), *tone(4, -10.0)]
     heard = pa.heard_speaking(frames, 0.0, ears())
     before = pa.deaf_before(heard, [], 0, start_only=False)
 
-    lost = pa.lost_before(heard, before, range(3, 7), 0.0, ears(), start_only=False)
+    lost = pa.lost_before(heard, before, range(4, 8), 0.0, ears(), start_only=False)
     boundary = pa.lost_before(
         replace(heard, started=False), [], range(0), 0.0, ears(), start_only=True
     )
 
     assert all(a is b for a, b in zip(heard.before_going, frames[:9], strict=True))
-    assert all(a is b for a, b in zip(lost, [frames[8], *frames[9:12]], strict=True))
+    assert all(a is b for a, b in zip(lost, [frames[8], *frames[9:13]], strict=True))
     assert boundary == []
 
 
@@ -982,7 +982,7 @@ def test_the_question_played_counts_the_frames_under_the_open_voice() -> None:
 
 def test_the_barge_listener_never_times_out_while_the_question_plays() -> None:
     """As _restart_barge (WHILE_SPEAKING_S): 4.2 s with no voice do not start it over, so a voice
-    at the end has the Endpointer's whole pre-roll before it (8800 samples: from frame 47)."""
+    at the end has the Endpointer's whole pre-roll before it (8096 samples: from frame 47)."""
     frames = [*tone(52, -50.0), *tone(2, -10.0)]
 
     heard = pa.heard_speaking(frames, 0.0, ears())
@@ -993,8 +993,8 @@ def test_the_barge_listener_never_times_out_while_the_question_plays() -> None:
 # What the question's microphone heard, raw, and the gain on it: the D2 cases above and more.
 SPEAKING_FRAMES = {
     "soft start in the pre-roll": ([*tone(10, -50.0), *tone(1, -40.0), *tone(6, -10.0)], 8.3),
-    "8800 samples of pre-roll": (
-        [*tone(8, -50.0), *tone(1, -40.0), *tone(3, -50.0), *tone(6, -10.0)],
+    "8096 samples of pre-roll": (
+        [*tone(7, -50.0), *tone(1, -40.0), *tone(4, -50.0), *tone(6, -10.0)],
         0.0,
     ),
     "voice begun without START": (

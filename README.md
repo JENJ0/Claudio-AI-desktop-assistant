@@ -125,7 +125,7 @@ the question is asked once more. After "Confermi?", silence or noise gives that 
 session goes on. Noise cancels the action; after silence it waits for 60 s from the question, and only an
 answer with the name ("Claudio, confermo") runs it: a yes without the name does nothing.
 While it speaks, CLAUDIO keeps listening. A voice close to the microphone (`barge_in_min_dbfs`,
-measured before the microphone's gain, at least 0.3 s) lowers the reply at once; when Whisper hears words the reply stops and what you
+measured before the microphone's gain, at least a quarter of a second) lowers the reply at once; when Whisper hears words the reply stops and what you
 said becomes the next request if it starts with the name ("Claudio, che ore sono") or is a
 command ("basta" / "stop" only stops, see above; `barge_in_needs_name = false` takes any phrase); once it
 is answered, the cut reply goes on ("Dicevo: ...", `resume_s`) if it was a long one (a story,

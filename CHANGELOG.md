@@ -47,7 +47,8 @@
 - A phrase said while the end of a reply is still in the room is heard whole, from its first word,
   when it is 10 dB over that reply's echo ("Claudio, stop" of 22/12 was lost there). On the two tapes
   of 21/12: something kept in 16 tails of 91, each with a phrase of his in the log right after.
-- A voice over the reply too short to reach Whisper leaves a line in the log: its length and level.
+- 256 ms of voice over a reply are enough for Whisper to hear it (300 before): a lone "stop" often
+  lasted less. What is shorter leaves a line in the log: its length and level.
 - A phrase that is not a request (the TV, noise, an empty transcription) no longer ends it: no
   beep, no new deadline, and what was said while Whisper judged it is still heard.
 - After "Confermi?" the session goes on too. Noise cancels the action, with the beep; after

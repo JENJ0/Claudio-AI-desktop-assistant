@@ -2775,7 +2775,8 @@ async def test_a_no_cut_off_before_the_kept_stretch_is_never_a_yes(
     ("before", "answer", "said", "closed", "intake"),
     [
         pytest.param(raw(-40.0, 3), -28.0, "Va bene.", [], "deaf_answer", id="no at -40"),
-        pytest.param(raw(-30.0, 3), -30.0, "Va bene.", [], None, id="no at -30"),
+        pytest.param(raw(-30.0, 2), -30.0, "Va bene.", [], None, id="short no at -30"),
+        pytest.param(raw(-30.0, 3), -30.0, "Va bene.", [], "deaf_answer", id="no at -30"),
         pytest.param(raw(-45.0, 3), -28.0, "Sì.", [7], None, id="noise under -42"),
         pytest.param(raw(ECHO_DBFS, 3), -30.0, "Sì.", [7], None, id="only the echo"),
     ],
@@ -2790,16 +2791,17 @@ async def test_a_voice_before_the_phrase_going_on_is_voice_lost(
     closed: list[int],
     intake: str | None,
 ) -> None:
-    """«il no conta»: over «Confermi?», 240 ms before a pause of 160 ms and an answer
+    """«il no conta»: over «Confermi?», 240 ms before a pause of 240 ms and an answer
     still going when the question ends. A «no» at -40, 12 dB under «va bene»: only its last
     frame is in the phrase going on and the rest raised the floor to -30, under «va bene»; its
     frames at or over barge_in_min_dbfs since the listener last started over count as voice
-    lost, so the answer is deaf_answer, never a yes. A «no» at -30 raises the floor over «va
-    bene»: nothing kept, no yes. Noise under -42 or the echo before a «sì» lose nothing: it
-    runs."""
+    lost, so the answer is deaf_answer, never a yes. A «no» at -30 too short to be heard (160
+    ms) raises the floor over «va bene»: nothing kept, no yes; one of 240 ms begins the phrase
+    itself: voice lost, the question is asked again. Noise under -42 or the echo before a «sì»
+    lose nothing: it runs."""
     stt = HeardStt(["chiudi la finestra", said])
     assistant, speaker, rec, _ = asking(fake_vad, vad_settings, matcher, stt, [])
-    question = [*raw(ECHO_DBFS, 4), *before, *raw(ECHO_DBFS, 2), *raw(answer, 4)]
+    question = [*raw(ECHO_DBFS, 4), *before, *raw(ECHO_DBFS, 3), *raw(answer, 4)]
     after = [*raw(ECHO_DBFS, 7), *several(SILENCE, 50)]  # nothing kept: until the timeout
 
     steps = over_the_question(assistant, speaker, [raw(ECHO_DBFS, 6), question], after)

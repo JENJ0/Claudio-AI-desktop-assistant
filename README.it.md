@@ -123,7 +123,7 @@ la domanda viene ripetuta una volta. Dopo "Confermi?" anche il silenzio o un rum
 ma la sessione continua. Il rumore annulla l'azione; dopo il silenzio l'azione aspetta fino a 60
 secondi dalla domanda, e la esegue solo una risposta con il nome ("Claudio, confermo"): un sì senza
 il nome non fa niente. Mentre parla, Claudio continua ad ascoltare. Una voce vicina al microfono
-(`barge_in_min_dbfs`, misurata prima del guadagno del microfono, almeno 0,3 s) abbassa subito la
+(`barge_in_min_dbfs`, misurata prima del guadagno del microfono, almeno un quarto di secondo) abbassa subito la
 risposta; quando Whisper sente parole la risposta si ferma e quello che hai detto diventa la
 richiesta successiva, senza "Hey Claudio" ("basta" / "stop" ferma soltanto, vedi sopra); dopo
 averle risposto riprende la risposta interrotta ("Dicevo: ...", `resume_s`) se era lunga (una

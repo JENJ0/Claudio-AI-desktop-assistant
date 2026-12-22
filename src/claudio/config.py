@@ -365,7 +365,7 @@ class ConversationSettings(BaseModel):
         default=0.6, gt=0, lt=1
     )  # speech probability needed (stricter than [vad])
     barge_in_min_speech_ms: int = Field(
-        default=300, ge=0
+        default=256, ge=0
     )  # voice this long before anything happens
     duck_volume: float = Field(default=0.3, ge=0, le=1)  # the reply's volume while Whisper checks
     # [microphone part, output part, volume]: on the first pair in use (parts as in

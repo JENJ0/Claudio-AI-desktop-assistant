@@ -1363,14 +1363,15 @@ def at_dbfs(dbfs: float, n: int = 1) -> list[np.ndarray]:
 
 def barge_listener() -> BargeIn:
     """The listener over the reply as __main__.build_barge_in makes it with the shipped
-    [conversation]: START after 300 ms of voice, 550 ms of pre-roll, the microphone and output
-    pairs whose echo prova M measured. Whisper writes nothing."""
+    [conversation]: START after 256 ms of voice, 250 ms of pre-roll before it, the microphone and
+    output pairs whose echo prova M measured. Whisper writes nothing."""
+    needed_ms = ConversationSettings().barge_in_min_speech_ms
     settings = VadSettings(
         threshold=0.6,
-        min_speech_ms=300,
+        min_speech_ms=needed_ms,
         end_silence_ms=300,
         long_end_silence_ms=0,
-        pre_roll_ms=550,
+        pre_roll_ms=needed_ms + 250,
         max_utterance_s=1.45,
     )
     measured = tuple(ConversationSettings().answer_over_echo_pairs)
@@ -2153,9 +2154,28 @@ async def test_a_voice_too_short_over_the_reply_leaves_its_length_and_level(
     assert (
         "160 ms" in first
         and "-10 dBFS (-30 prima del guadagno)" in first
-        and "ne servono 300" in first
+        and "ne servono 256" in first
     )
     assert "-15 dBFS (-35 prima del guadagno)" in second  # its own level, not the loudest so far
+
+
+@pytest.mark.parametrize(("voice_ms", "heard"), [(256, True), (224, False)])
+async def test_a_voice_as_short_as_a_stop_over_the_reply_reaches_whisper(
+    fake_vad, vad_settings, matcher, voice_ms: int, heard: bool
+) -> None:
+    """the user's card of 22/12: on the tapes of 21/12 a lone «stop» lasts 8 or 9 windows of the
+    VAD, and at 300 ms (10) CLAUDIO heard 5 of 11."""
+    assistant = speaking(fake_vad, vad_settings, matcher, input_gain_db=GAIN_DB)
+    assert assistant.barge_in is not None
+    clips: list[int] = []
+    assistant.barge_in.transcribe = lambda audio: clips.append(len(audio)) or ""
+    voice = np.concatenate(raw(VOICE_DBFS, 4))[: voice_ms * 16]
+    audio = np.concatenate([*raw(ECHO_DBFS, 4), voice, *raw(ECHO_DBFS, 10)])
+
+    await hear(assistant, [audio[i : i + FRAME] for i in range(0, len(audio) - FRAME, FRAME)])
+    await assistant.wait_idle()
+
+    assert bool(clips) is heard
 
 
 @pytest.mark.parametrize(
