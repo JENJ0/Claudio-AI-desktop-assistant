@@ -62,6 +62,8 @@
 - A phrase said while the end of a reply is still in the room is heard whole, from its first word,
   when it is 10 dB over that reply's echo ("Claudio, stop" of 22/12 was lost there). On the two tapes
   of 21/12: something kept in 16 tails of 91, each with a phrase of his in the log right after.
+- "La barra" is no longer "barra": the verb is lost, and it was "chiudi la barra" both times (22/12).
+  Whisper's second opinion hears it again. A stop, "spegniti" and "accenditi" are not touched.
 - 256 ms of voice over a reply are enough for Whisper to hear it (300 before): a lone "stop" often
   lasted less. What is shorter leaves a line in the log: its length and level.
 - On the webcam with the monitor any voice over a reply lowers its volume, not only a loud one: while

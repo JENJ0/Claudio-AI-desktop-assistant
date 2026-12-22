@@ -159,6 +159,10 @@ NEGATIVE = [
     "Che cos'è ChatGPT?",
     "Spegni",  # close to "spegniti", but shutting down needs the exact phrase
     "Spegniti il...",
+    "La barra.",  # "chiudi la barra" with its verb lost (22/12, twice): never "barra"
+    "Ok, la barra.",
+    "Claudio, la barra.",
+    "La bbarra.",  # by sound too
     "Spegni la luce",
     "Pausa",
     "Prenota un volo per Roma",
@@ -201,6 +205,23 @@ def test_positive(matcher: CommandMatcher, text: str, command_id: str) -> None:
 @pytest.mark.parametrize("text", NEGATIVE)
 def test_negative(matcher: CommandMatcher, text: str) -> None:
     assert matcher.match(text) is None
+
+
+def test_an_exact_phrase_written_with_its_article_is_still_a_command() -> None:
+    own = Command(id="own", phrases=("la mia musica",), action="keys", exact=True)
+    found = CommandMatcher([own]).match("Claudio, la mia musica.")
+    assert found is not None and found.command is own
+
+
+@pytest.mark.parametrize(
+    ("text", "command_id"),
+    [("Lo stop.", "stop"), ("Il basta.", "stop"), ("La spegniti.", "off"), ("L'accenditi.", "on")],
+)
+def test_an_article_in_front_never_loses_a_stop_or_a_switch(
+    matcher: CommandMatcher, text: str, command_id: str
+) -> None:
+    match = matcher.match(text)
+    assert match is not None and match.command.id == command_id
 
 
 def test_only_the_word_bar_moves_the_bar() -> None:

@@ -140,6 +140,8 @@ def test_ask_gap_cannot_be_above_act_gap() -> None:
         ("Scaniti.", True),
         ("Chi ce l'ha fatta?", True),  # a question too
         ("Claudio, chi ce l'ha fatta?", True),
+        ("Ok, la barra.", True),  # the verb is lost: "chiudi la barra" (22/12)
+        ("Barra.", False),
         ("Apri Chrome.", False),  # understood already
         ("Claudio.", False),  # only the name: the request is still to come
         ("", False),

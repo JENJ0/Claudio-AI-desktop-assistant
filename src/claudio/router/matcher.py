@@ -23,6 +23,7 @@ from claudio.router.normalizer import (
     extract_number,
     last_clauses,
     normalize,
+    strip_wake_words,
 )
 from claudio.router.phonetic import sound_key, spell_capitals
 
@@ -107,6 +108,26 @@ def _close(heard: str, verb: str) -> bool:
     return fuzz.ratio(heard, verb) >= VERB_MIN
 
 
+def _cut_off(heard: list[str], command: Command) -> bool:
+    """An exact-only command ("spegniti") must be all that was said, not cut off on an article
+    ("spegni il..."). One in front has lost its verb: twice on 22/12 "la barra" was "chiudi la
+    barra", and showed it. Not for a command written that way, nor for a stop, "spegniti" and
+    "accenditi": those are never missed."""
+
+    def article_first(words: list[str]) -> bool:
+        said = [w for w in strip_wake_words(words) if w not in RULES.fillers]
+        return bool(said) and said[0] in ARTICLES
+
+    lost_verb = (
+        command.action not in ("stop", "system")
+        and article_first(heard)
+        and not any(
+            article_first(normalize(p, drop_fillers=False).split()) for p in command.phrases
+        )
+    )
+    return lost_verb or (bool(heard) and heard[-1] in ARTICLES)
+
+
 class CommandMatcher:
     def __init__(self, commands: list[Command], threshold: float = 85) -> None:
         self.threshold = threshold
@@ -186,9 +207,7 @@ class CommandMatcher:
         cmd = self._by_phrase.get(norm) if norm else None
         if cmd is None:
             return None
-        # An exact-only command ("spegniti") must be all that was said: not cut off
-        # on an article ("spegni il...") nor followed by a number ("di dieci").
-        if cmd.exact and (number is not None or (raw and raw[-1] in ARTICLES)):
+        if cmd.exact and (number is not None or _cut_off(raw, cmd)):
             return None
         return Match(cmd, 100.0, number)
 
@@ -211,9 +230,7 @@ class CommandMatcher:
             return None
         key = sound_key(norm)
         cmd = self._by_sound.get(key) or self._by_joined_sound.get(key.replace(" ", ""))
-        if cmd is not None and not (
-            cmd.exact and (number is not None or (raw and raw[-1] in ARTICLES))
-        ):
+        if cmd is not None and not (cmd.exact and (number is not None or _cut_off(raw, cmd))):
             return Match(cmd, 100.0, number)
         heard = set(key.split())
         for phrase, score, _ in process.extract(
