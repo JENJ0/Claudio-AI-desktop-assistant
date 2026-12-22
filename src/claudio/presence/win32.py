@@ -35,7 +35,7 @@ LWA_ALPHA = 2
 SPI_GETWORKAREA = 0x0030
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 DWMWA_CLOAKED = 14
-SW_HIDE, SW_SHOWNA = 0, 8
+SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNA = 0, 4, 8
 ULW_ALPHA = 2
 WDA_NONE, WDA_EXCLUDEFROMCAPTURE = 0x00, 0x11
 IDC_ARROW = 32512
@@ -141,6 +141,7 @@ _USER32: _Table = {
     "SetWindowPos": (W.BOOL, (HWND, HWND, _INT, _INT, _INT, _INT, W.UINT)),
     "SetWindowRgn": (_INT, (HWND, W.HRGN, W.BOOL)),
     "ShowWindow": (W.BOOL, (HWND, _INT)),
+    "ShowWindowAsync": (W.BOOL, (HWND, _INT)),
     "SystemParametersInfoW": (W.BOOL, (W.UINT, W.UINT, _PTR, W.UINT)),
     "TrackMouseEvent": (W.BOOL, (C.POINTER(TrackMouse),)),
     "UpdateLayeredWindow": (

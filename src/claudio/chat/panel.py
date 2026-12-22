@@ -3,8 +3,9 @@ without a frame, in a process of its own. Claudio starts it when the bar widens 
 JSON object a line on its standard input; it answers the same way. It ends with him: when he
 goes, in any way, the standard input closes.
 
-It is born far from the screen and is shown and hidden only by moving it: `show()` of pywebview
-activates the window, and would take the keyboard away from what the user is writing."""
+It must never take the keyboard away from what the user is writing. So it is born far from the
+screen, without ever coming to the front (`_quiet_form`), and it is shown and hidden only by
+moving it: `show()` of pywebview would activate it."""
 
 from __future__ import annotations
 
@@ -119,6 +120,10 @@ class PanelWindow:
             self._round_foot(rect[2], rect[3])
         self._user32.SetWindowPos(self._hwnd, w32.HWND_TOPMOST, *rect, flags)
 
+    def hide(self) -> None:
+        """For good. If it had the keyboard, Windows gives it back to the window of before."""
+        self._user32.ShowWindowAsync(self._hwnd, w32.SW_HIDE)
+
     def let_type(self) -> None:
         """From now on a click in the box gives it the keyboard, like any window."""
         extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)
@@ -157,7 +162,7 @@ class Panel:
             if not self.take(line):
                 break
         if self._window:
-            self._window.place(None)  # out of sight at once: closing takes a second
+            self._window.hide()  # at once: closing takes a second
 
     def take(self, line: bytes) -> bool:
         """False when it was the last one: `stop`."""
@@ -229,12 +234,35 @@ def _listen(panel: Panel, page: Any) -> None:
         os._exit(1)  # still here: a browser that does not close must not outlive Claudio
 
 
+def _quiet_form() -> None:
+    """Windows gives the front to a new window in three places of pywebview, whatever its
+    `focus` says: the minimum size (kept at zero by `main`), `TopMost`, set even to False, and
+    `Show`. Refusing it later is worse: the front is taken from the others and nobody has it."""
+    from webview.platforms.winforms import BrowserView
+
+    class QuietForm(BrowserView.BrowserForm):
+        TopMost = property(lambda self: False, lambda self, value: None)  # `place` puts it on top
+
+        def __init__(self, *arguments: Any) -> None:
+            super().__init__(*arguments)
+            # What gets the keyboard when a click brings it to the front. Left to choose, the
+            # form enters the page as Tab does: on the lens, not in the box that was clicked.
+            self.ActiveControl = self.webview
+
+        def Show(self) -> None:
+            w32.user32.ShowWindow(int(self.Handle.ToInt64()), w32.SW_SHOWNOACTIVATE)
+            self.shown.set()
+
+    BrowserView.BrowserForm = QuietForm  # type: ignore[misc]
+
+
 def main() -> None:
     chosen = options()
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
     w32.user32.SetProcessDpiAwarenessContext(w32.DPI_PER_MONITOR_V2)  # the bar's own pixels
     import webview  # Windows only, and slow to load
 
+    _quiet_form()
     panel, port = Panel(_teller()), free_port()
     serve_in_thread(ChatStore(chosen.db), port, on_panel=panel.from_page)
     asked = urllib.parse.urlencode({"panel": 1, "color": chosen.color, "shape": chosen.shape})
@@ -243,11 +271,11 @@ def main() -> None:
         f"http://127.0.0.1:{port}/?{asked}",
         x=AWAY,
         y=AWAY,
+        min_size=(0, 0),  # see `_quiet_form`
         frameless=True,
         easy_drag=False,
         shadow=False,
         focus=False,
-        on_top=True,
         text_select=True,
         background_color="#060a11",
     )

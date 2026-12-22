@@ -3,9 +3,11 @@ lines, and what it asks of Windows, written down by a pretend one."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -115,6 +117,28 @@ def test_it_is_born_away_from_the_screen_and_off_the_taskbar() -> None:
     assert ("SetPropW", HWND, WINDOW_CLASS, 1) in windows.asked  # how the pictures know it
 
 
+def test_what_keeps_it_from_the_front_is_still_in_pywebview() -> None:
+    """`_quiet_form` replaces these by name: with others the panel would take the keyboard while
+    it is born, and only the real screen would show it (22/12: it did, after a pause in typing).
+    When this fails, look at the new pywebview and try it on the screen before changing it."""
+    package = importlib.util.find_spec("webview")
+    assert package and package.submodule_search_locations
+    code = (Path(package.submodule_search_locations[0]) / "platforms/winforms.py").read_text(
+        "utf-8"
+    )
+    for place in (
+        "    class BrowserForm(WinForms.Form):",
+        "        browser = BrowserView.BrowserForm(window, cache_dir)",
+        "            self.TopMost = window.on_top",
+        "            self.MinimumSize = Size(",
+        "            self.shown = window.events.shown",
+        "                self.webview = self.browser.webview",
+        "            browser.Show()\n\n        _main_window_created.set()",
+    ):
+        assert place in code, place
+    assert code.count("BrowserView.BrowserForm(") == 1
+
+
 def test_only_the_foot_is_round() -> None:
     windows = FakeWindows()
     PanelWindow(HWND, windows, windows).place((10, 20, 1000, 800))
@@ -179,7 +203,8 @@ def test_stop_ends_it_at_once_even_before_the_page_is_ready(ready: bool) -> None
     stand.panel.hear(lines)  # it returns: whoever called closes the window
     assert len(list(lines)) == 1
     assert stand.scripts == []
-    assert stand.windows.places()[-1][1:3] == (AWAY, AWAY)  # which takes a second: out of sight
+    # Closing takes a second: hidden, not moved away, or it would keep the keyboard till then.
+    assert stand.windows.asked[-1] == ("ShowWindowAsync", HWND, w32.SW_HIDE)
     assert stand.panel.ready.is_set() == ready
 
 
