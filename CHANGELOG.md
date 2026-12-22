@@ -51,6 +51,23 @@
 - In a terminal the keys that run a line (Enter with any other key, Ctrl+M, Ctrl+J and a paste) are
   level 3 too: they want "confermo". A terminal inside another program, as in VS Code, is not seen.
 
+### Fixed: what the hand test of 22/12 showed
+- An answer begun as soon as the question ends is heard. the user's own voice over the question was
+  measured as its echo, and the answers he gave at once were thrown away as heard in part (five in a
+  row, 21:53). What the cancellation leaves after a reply is now known per pair of microphone and
+  output (`[echo] tail_level_by_pair`, -36 dBFS for the webcam with the monitor). A "no" too quiet to
+  be kept still counts as voice lost: the question is asked again.
+- After "Confermi?" and a silence, the same command said again without the name is asked about again,
+  on the window in front at that moment. It was ignored without a word.
+- A plain "sì" where "confermo" is needed is told so ("Serve la parola confermo, per procedere.")
+  instead of hearing the same question and then "Non ho capito".
+- "Premi invio" and other short requests for the PC need no name in the session.
+- "Claudio, quanto fa 17x23?" is no longer noise: after the name, a phrase Whisper is sure somebody
+  said goes to Claude, who is told of the doubt.
+- A sentence of Whisper's own prompt written on 13 s of a video is dropped, as on near silence.
+- "Va bene, grazie" closes the session, as "ok, grazie" does; at a "Confermi?" it is no yes any more.
+- A web address with characters that cannot be seen is refused, as a command with them is.
+
 ### Added: silence for what is not for CLAUDIO
 - A phrase of the session without the name, or one at rest with the name in it, goes to Claude with
   a note in its tag: said clearly to somebody else, Claude answers `[silenzio]` and CLAUDIO makes no
@@ -58,6 +75,9 @@
   alone, for an answer to CLAUDIO's question or while an action waits.
 - The system prompt keeps its bytes, so the cache is still read. A silenced phrase stays out of
   Claude's history and of the chat; its cost is counted (`silent` in `logs/metrics.jsonl`).
+- From the first phrase met with silence, and until the session ends, only the name or a local command
+  is heard (22/12: 25 phrases of a video went to Claude, who answered 10, and each answer opened the
+  session again). The name puts things back; the bar says "Di' «Claudio»" meanwhile.
 - What is said while Claude decides is listened to after a silence, from its first word.
 - A phrase dropped as no request (the TV in a session) stays out of the chat's archive too, and the
   words said at rest leave after their 7 days also with CLAUDIO never restarted.

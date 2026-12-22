@@ -98,7 +98,7 @@ non si scrive niente. `[wakeword] name_anywhere = false` lo toglie.
 | "ripeti", "non ho capito" | ripete l'ultima risposta |
 | "basta", "stop" | chiude la sessione d'ascolto; detto mentre Claudio parla, lo interrompe soltanto (resta in ascolto) |
 | "segna errore" | copia l'ultima frase (audio, testo, risposta, suggerimento di Whisper) in `samples/errori/`, fuori da Git e mai cancellata, per riguardare uno sbaglio; anche quella detta dopo, a riposo e senza il nome, dalla memoria |
-| "ok, grazie", "abbiamo finito", "ho finito", "fermati" | chiude la sessione d'ascolto, anche mentre Claudio parla ("grazie" o "ok" da soli no); "grazie" da solo sopra una risposta la ferma, e Claudio resta in ascolto |
+| "ok, grazie", "va bene, grazie", "abbiamo finito", "ho finito", "fermati" | chiude la sessione d'ascolto, anche mentre Claudio parla ("grazie" o "ok" da soli no); "grazie" da solo sopra una risposta la ferma, e Claudio resta in ascolto |
 
 Le frasi stanno in [config/commands.toml](config/commands.toml): aggiungerne non richiede codice.
 Tutte le altre richieste vanno a Claude; con `[claude] enabled = false` ricevono "Questo non lo so
@@ -124,7 +124,9 @@ sullo schermo; il bip c'è solo dopo "Confermi?", per la risposta): un altro com
 "Hey Claudio", e ognuno fa ripartire i 60 secondi, come anche il nome da solo. Quello che non è una richiesta (la TV, qualcun altro che parla, un rumore) non ha risposta né
 suono, e non chiude né allunga la sessione. Una frase che sembra una richiesta ma forse è per un'altra
 persona nella stanza va a Claude (il suo testo arriva all'API) con una nota: se era chiaramente per
-altri Claude tace, nel dubbio risponde. La sessione si chiude con il silenzio, con "ok,
+altri Claude tace, nel dubbio risponde. Dalla prima frase per altri, e fino alla fine della sessione,
+Claudio sente solo il nome o un comando che conosce: con un video acceso a Claude non arriva altro, e
+la barra dice "Di' «Claudio»". La sessione si chiude con il silenzio, con "ok, grazie", "va bene,
 grazie", "abbiamo finito", "ho finito", "fermati" o "spegniti", con un bip basso. Le altre parole
 di arresto ("basta", "stop", "zitto", "silenzio"...) la chiudono solo se Claudio è zitto: dette
 sopra una risposta la fermano e i 60 secondi ripartono, e così "grazie" da solo, se è tutta la
