@@ -299,12 +299,12 @@ out loud ("La voce di Voice non è partita") and the reason is in
 
 ## Chat window
 
-With Claudio running (`uv run claudio`), say **"apri la chat"**, "espandi" or "fammi scrivere", or
-press "+" on the bar until it is wide: the conversation opens under it at once, and
-Claudio keeps listening. "chiudi", "−" or Esc closes it; right after a question of Claude's ("La
-chiudo?") "chiudi" is the answer to it instead. The phrases are in
-`config/commands.toml` (`open_chat`, `expand_bar`, `close_chat`, `close_panel`), matched locally at
-no cost. `uv run claudio --ui` opens the same page alone in a framed window (read-only, no voice);
+With Claudio running (`uv run claudio`), say **"apri la barra"**, "apri la chat" or "fammi
+scrivere", click his icon, or press "+" on the bar until it is wide: the conversation opens under
+it at once, and Claudio keeps listening. "chiudi la barra", "chiudi", "−", Esc or the icon again
+closes it; right after a question of Claude's ("La chiudo?") "chiudi" alone is the answer to it
+instead. The phrases are in `config/commands.toml` (`open_chat`, `expand_bar`, `close_bar`,
+`close_chat`, `close_panel`), matched locally at no cost. `uv run claudio --ui` opens the same page alone in a framed window (read-only, no voice);
 so does "apri la chat" when the graphics on the screen is off.
 
 The page is one conversation, by day: older days load as you scroll up, the lens searches all of
@@ -446,10 +446,12 @@ uv run python -m claudio.autostart status
 uv run python -m claudio.autostart uninstall
 ```
 
-It starts at once and at normal priority: Task Scheduler's own default is 7, background work, and
-the models took 51-86 s to load instead of 3-8 (measured on ten logins, 22/12/2026). What is not
-there yet is waited for while the rest loads: the audio output (about 20 s at most), the network (10),
-the microphone (for ever). If you installed the task before v0.5.0, run `install` again.
+It starts at once and at normal priority (Task Scheduler's own default is 7, background work):
+65-67 s from the login to "Sono pronto" instead of 88-123 (measured on twelve logins, 22/12/2026).
+Most of it is still the loading, about 50 s right after the login against 3-8 when started later by
+hand; why is not known yet. What is not there yet is waited for while the rest loads: the audio
+output (about 20 s at most), the network (10), the microphone (for ever). If you installed the task
+before v0.5.0, run `install` again.
 
 The icon on the desktop and in the Start menu is another command, with the same four forms:
 
@@ -458,7 +460,8 @@ uv run python -m claudio.shortcuts install
 ```
 
 It starts CLAUDIO as the task does. Clicked while he is running, it turns him on again if he was
-off and opens the conversation. For the taskbar: right click on "Claudio" in the Start menu, "Pin
+off and opens the conversation, or brings it back in front of the window that covers it; clicked
+again it closes it. The tray icon does the same. For the taskbar: right click on "Claudio" in the Start menu, "Pin
 to taskbar" (Windows does not let a program do it unseen).
 
 The task runs `python -m claudio.supervisor`, which starts CLAUDIO and starts it again after a
@@ -491,15 +494,17 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   through it, except on its two small keys, "−" and "+": at rest "+" opens the normal bar, with the
   last sentence said, for a minute, then the conversation; "−" goes back, down to no bar at all.
   At rest they only give a look: a bar made small by voice is small again when he hears his name.
-  By voice: "barra" (also "mostra la barra", "apri la barra"), "togli la barra",
+  By voice: "barra" (also "mostra la barra"), "togli la barra",
   "rimpicciolisci la barra", "ingrandisci la barra"; also from the tray menu ("Barra"), where it
   can be called back when hidden.
 - While he speaks the word being heard is lit and the next three come up fainter, in the bar and in
   the conversation. ElevenLabs says when each word is spoken; with the other voices, and with the
   fixed replies kept on the disk, the times are guessed on the length of the audio.
-- The widest size ("espandi") holds the conversation (see "Chat window"), with seven colours and two
-  brains to choose from; the choice is kept in `data/presence.json`. It never takes the keyboard
-  until you click in it. It closes by itself after a minute without clicks, keys or requests
+- The widest size ("apri la barra") holds the conversation (see "Chat window"), with seven colours,
+  two brains and the width (25-55% of the screen) to choose from; the choice is kept in
+  `data/presence.json`. It never takes the keyboard until you click in it. It is a window like the
+  others: the one clicked last is over it, and it comes back in front when it is clicked, asked for,
+  or CLAUDIO hears his name. The small and the normal bar are always in sight. It closes by itself after a minute without clicks, keys or requests
   (`panel_idle_s`), never while CLAUDIO speaks or waits for a yes. With it open "chiuditi" closes it
   and leaves CLAUDIO on. A command that waits for "confermo" is shown there in amber, only for as
   long as "confermo" would run that very command; "chiudi" is then a no, and sends both away. It is

@@ -3,12 +3,14 @@
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
 ### Changed: a quicker start, and an icon
-- The task at login has no delay any more and runs at normal priority: Task Scheduler's default is
-  background work, with disk and memory after everybody else's. **Run `python -m claudio.autostart
-  install` again.** The audio output and the network are waited for, if they are late, while the
+- The task at login has no delay any more and runs at normal priority: 65-67 s from the login to
+  "Sono pronto" instead of 88-123. Loading is still slow right after a login, about 50 s against 3-8
+  by hand: the priority was not the reason. **Run `python -m claudio.autostart install` again.** The
+  audio output and the network are waited for, if they are late, while the
   models load.
 - `python -m claudio.shortcuts install` puts CLAUDIO on the desktop and in the Start menu. Clicked
-  while he is running, the icon turns him on if he was off and opens the conversation.
+  while he is running, the icon turns him on if he was off and opens the conversation; clicked
+  again it closes it. The tray icon does the same.
 
 ### Changed: Sonnet 5.6 is the main model
 - `claude-sonnet-5-6` takes the place of `claude-sonnet-5-5`, at the same prices, still with
@@ -18,8 +20,8 @@
   none, and the room for its thinking in the reply cap even with `thinking = false`.
 
 ### Added: the wide bar, with the conversation under it
-- "Espandi", "ingrandisci la barra", "apri la chat", "+" or the tray menu widen the bar to 38% of the
-  screen and open the conversation under it, in place of the old chat window: one conversation by
+- "Apri la barra", "espandi", "ingrandisci la barra", "apri la chat", "+" or the tray menu widen the
+  bar to 38% of the screen (25-55% with a slider, `[presence] wide`) and open the conversation under it, in place of the old chat window: one conversation by
   day, search, the sentence being said, a box to write in. `claudio --ui` shows the same page.
 - A command that waits for "confermo" widens the bar by itself, never over a game, and shows its
   exact text before the question is said, only for as long as "confermo" would run that very
@@ -32,7 +34,9 @@
   the menu or in `claudio.toml`. Never over a game, nor while off.
 - The brain keeps 30 pictures a second at rest too (`[presence] fps_rest`, it was 15: it looked
   jerky). The sound that ends the listening is the quiet brother of the one that opens it.
-- "Apri la barra" is matched locally, like "mostra la barra".
+- "Chiudi la barra" closes the conversation, and the bar is small again; both are matched locally.
+- The wide bar is a window like the others: the one clicked last is over it. It comes back in front
+  when it is clicked, asked for, or CLAUDIO is called. It has no button of its own on the taskbar.
 - While he speaks the word being heard is lit, in the bar and in the conversation, and the next
   three come up fainter. The online voice says when each word is spoken (same request, same price:
   126 ms to the first audio against 127, 10 calls); if it stops doing so, or another voice speaks,
@@ -45,7 +49,7 @@
   With the exact command in sight it is a no: nothing runs and the bar goes back as it was. Over any
   other "Confermi?", or within 45 s of another question of Claude's, "chiudi" is still the answer
   to it, and "chiudi..." left halfway waits for the rest.
-- Seven colours and a second brain, of hexagons (`[presence] shape`), chosen in it and kept in
+- Seven colours, a second brain, of hexagons (`[presence] shape`), and the width, chosen in it and kept in
   `data/presence.json`. The line under the bar is brighter, amber while he asks.
 - `data/claudio.db` says whether a request was spoken or written (`messages.source`).
 

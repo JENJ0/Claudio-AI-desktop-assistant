@@ -219,11 +219,12 @@ misurata.
 
 ## Finestra con la chat
 
-Con Claudio acceso (`uv run claudio`) di' **"apri la chat"**, "espandi" o "fammi scrivere", oppure
-premi "+" sulla barra finché è larga: la conversazione si apre subito lì sotto, e Claudio
-continua ad ascoltare. La chiudono "chiudi", "−" o Esc; subito dopo una domanda di Claude ("La
-chiudo?") "chiudi" è invece la risposta. Le frasi sono in `config/commands.toml`
-(`open_chat`, `expand_bar`, `close_chat`, `close_panel`), riconosciute in locale a costo zero.
+Con Claudio acceso (`uv run claudio`) di' **"apri la barra"**, "apri la chat" o "fammi scrivere",
+clicca la sua icona, oppure premi "+" sulla barra finché è larga: la conversazione si apre subito
+lì sotto, e Claudio continua ad ascoltare. La chiudono "chiudi la barra", "chiudi", "−", Esc o un
+altro clic sull'icona; subito dopo una domanda di Claude ("La chiudo?") "chiudi" da solo è invece
+la risposta. Le frasi sono in `config/commands.toml` (`open_chat`, `expand_bar`, `close_bar`,
+`close_chat`, `close_panel`), riconosciute in locale a costo zero.
 `uv run claudio --ui` apre la stessa pagina da sola in una finestra con la cornice (solo lettura,
 senza voce); lo fa anche "apri la chat" quando la grafica sullo schermo è spenta.
 
@@ -301,11 +302,12 @@ uv run python -m claudio.autostart status
 uv run python -m claudio.autostart uninstall
 ```
 
-Parte subito e a priorità normale: quella predefinita dell'Utilità di pianificazione è 7, lavoro in
-secondo piano, e i modelli ci mettevano 51-86 s a caricarsi invece di 3-8 (misurato su dieci
-accessi, 22/12/2026). Quello che ancora manca si aspetta mentre il resto carica: l'uscita audio (circa
-20 s al massimo), la rete (10), il microfono (sempre). Se hai registrato il task prima della v0.5.0,
-rilancia `install`.
+Parte subito e a priorità normale (quella predefinita dell'Utilità di pianificazione è 7, lavoro in
+secondo piano): dall'accesso a "Sono pronto" 65-67 s invece di 88-123 (misurato su dodici accessi,
+22/12/2026). Il grosso resta il caricamento, circa 50 s appena dopo l'accesso contro 3-8 quando si
+avvia più tardi a mano; il perché non si sa ancora. Quello che ancora manca si aspetta mentre il
+resto carica: l'uscita audio (circa 20 s al massimo), la rete (10), il microfono (sempre). Se hai
+registrato il task prima della v0.5.0, rilancia `install`.
 
 L'icona sul desktop e nel menu Start è un altro comando, con le stesse quattro forme:
 
@@ -314,7 +316,8 @@ uv run python -m claudio.shortcuts install
 ```
 
 Avvia CLAUDIO come fa il task. Cliccata mentre è acceso, lo riaccende se era spento e apre la
-conversazione. Per la barra delle applicazioni: clic destro su "Claudio" nel menu Start, "Aggiungi
+conversazione, o la riporta davanti alla finestra che la copre; cliccata di nuovo la chiude. Lo
+stesso fa l'icona vicino all'orologio. Per la barra delle applicazioni: clic destro su "Claudio" nel menu Start, "Aggiungi
 alla barra delle applicazioni" (Windows non lascia che un programma lo faccia di nascosto).
 
 Il task esegue `python -m claudio.supervisor`, che avvia CLAUDIO e lo riavvia dopo un crash:
@@ -347,15 +350,17 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   l'ultima frase detta, per un minuto, poi la conversazione; "−" torna indietro, fino a toglierla.
   A riposo è solo uno sguardo: la barra rimpicciolita a voce è di nuovo piccola quando sente il suo
   nome.
-  A voce: "barra" (o "mostra la barra", "apri la barra"), "togli la barra", "rimpicciolisci la
+  A voce: "barra" (o "mostra la barra"), "togli la barra", "rimpicciolisci la
   barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
   da cui si richiama quando è nascosta.
 - Mentre parla, la parola che si sente è accesa e le tre dopo sono più tenui, nella barra e nella
   conversazione. ElevenLabs dice quando pronuncia ogni parola; con le altre voci, e con le risposte
   fisse tenute su disco, gli orari si stimano sulla durata dell'audio.
-- La grandezza massima ("espandi") contiene la conversazione (vedi "Finestra con la chat"), con sette
-  colori e due cervelli tra cui scegliere; la scelta resta in `data/presence.json`. Non prende mai la
-  tastiera finché non ci clicchi. Si chiude da sola dopo un minuto senza clic, tasti o richieste
+- La grandezza massima ("apri la barra") contiene la conversazione (vedi "Finestra con la chat"), con
+  sette colori, due cervelli e la larghezza (25-55% dello schermo) da scegliere; la scelta resta in
+  `data/presence.json`. Non prende mai la tastiera finché non ci clicchi. È una finestra come le
+  altre: quella cliccata per ultima le sta sopra, e lei torna davanti se la clicchi, se la chiedi o
+  se CLAUDIO sente il suo nome. La barra piccola e quella normale restano sempre in vista. Si chiude da sola dopo un minuto senza clic, tasti o richieste
   (`panel_idle_s`), mai mentre CLAUDIO parla o aspetta un sì. Quando è aperta, "chiuditi" chiude lei e
   lascia acceso CLAUDIO. Un comando che aspetta "confermo" si legge lì in ambra, solo finché
   "confermo" farebbe partire proprio quello; "chiudi" allora vale come un no, e manda via tutti e due.
