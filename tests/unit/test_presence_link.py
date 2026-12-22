@@ -273,16 +273,20 @@ def test_the_wide_bar_follows_too() -> None:
     presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
     speaker = type("Speaker", (), {"on_sentence": None})()
     seen: list[str] = []
-    wide = type("Wide", (), {"state": seen.append, "said": seen.append})
+    close = staticmethod(lambda: seen.append("closed"))
+    wide = type("Wide", (), {"state": seen.append, "said": seen.append, "close": close})
     follow(presence, assistant, system, speaker, wide)  # type: ignore[arg-type]
     assistant.go(State.RESPONDING)
     speaker.on_sentence("È sereno.", 0.1)
     assistant.go(State.LISTENING)
     assert seen == ["idle", "responding", "È sereno.", "listening"]
+    seen.clear()
     system.apply(OFF)
+    assert seen == ["idle", "closed"]  # nobody left to read or to write to
     seen.clear()
     assistant.go(State.TRANSCRIBING)  # off, he hears the whole room: it is not for him
-    assert seen == ["idle"]
+    system.apply(ON)
+    assert seen == ["idle", "transcribing"]
 
 
 # ---------- the style chosen in the panel ----------

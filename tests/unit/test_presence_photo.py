@@ -28,6 +28,7 @@ def events(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(ImageGrab, "grab", grab)
     monkeypatch.setattr(windows, "_window_box", lambda _hwnd: (0, 0, 800, 600))
+    monkeypatch.setattr(windows, "_ours_in_sight", list)
     return done
 
 
@@ -48,6 +49,33 @@ def test_every_picture_is_taken_without_the_bar(events: list[str], window: Windo
 def test_without_the_graphics_the_picture_is_taken_as_always(events: list[str]) -> None:
     assert WindowsDesktop().screenshot(None) == "picture"
     assert events == ["grab"]
+
+
+@pytest.mark.parametrize(
+    ("window", "corner"), [(None, (0, 0)), (Window(4, "x", "x", True), (5, 5))]
+)
+def test_a_window_of_ours_still_in_sight_is_painted_black(
+    window: Window | None, corner: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It did not answer in time, or Windows refused to leave it out: his words stay out all
+    the same. The brain lives inside the desktop, and is never among these windows."""
+    import win32gui
+    from PIL import Image, ImageGrab
+
+    boxes = {1: (0, 0, 40, 4), 2: (10, 4, 30, 20), 3: (0, 0, 40, 40), 4: (5, 5, 45, 45)}
+    in_sight = {1: False, 2: True, 3: True, 4: True}  # the bar has left, the panel has not
+    monkeypatch.setattr(windows, "_mark", lambda hwnd: hwnd == 2)
+    monkeypatch.setattr(windows, "_in_pictures", in_sight.__getitem__)
+    monkeypatch.setattr(windows, "_window_box", boxes.__getitem__)
+    monkeypatch.setattr(win32gui, "EnumWindows", lambda visit, _: [visit(h, None) for h in boxes])
+    monkeypatch.setattr(win32gui, "GetClassName", lambda h: WINDOW_CLASS if h == 1 else "Notepad")
+    monkeypatch.setattr(win32gui, "IsWindowVisible", lambda _: True)
+    monkeypatch.setattr(ImageGrab, "grab", lambda **_: Image.new("RGB", (40, 40), "white"))
+    image = WindowsDesktop().screenshot(window)
+    x, y = corner
+    black = {(i + x, j + y) for i in range(40) for j in range(40) if not image.getpixel((i, j))[0]}
+    left, top, right, bottom = boxes[2]
+    assert black == {(i, j) for i in range(max(left, x), right) for j in range(max(top, y), bottom)}
 
 
 def test_claudios_own_windows_hide_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,6 +117,20 @@ def test_the_mark_of_the_panel_is_read_from_a_real_window() -> None:
         assert windows._mark(hwnd)
     finally:
         w32.destroy_window(hwnd)
+
+
+def test_what_windows_says_about_a_real_window() -> None:
+    """Hidden, never shown."""
+    from claudio.presence import win32 as w32
+
+    hwnd = w32.create_window(0, (10, 10))
+    try:
+        assert windows._in_pictures(hwnd)
+        if w32.user32.SetWindowDisplayAffinity(hwnd, w32.WDA_EXCLUDEFROMCAPTURE):
+            assert not windows._in_pictures(hwnd)
+    finally:
+        w32.destroy_window(hwnd)
+    assert windows._in_pictures(hwnd)  # no answer: taken for being there
 
 
 def test_the_picture_for_claude_leaves_the_panel_out(events: list[str]) -> None:

@@ -16,7 +16,6 @@ import logging
 import os
 import sys
 import threading
-import time
 import urllib.parse
 from collections.abc import Callable, Iterable
 from dataclasses import astuple, dataclass
@@ -106,8 +105,10 @@ class PanelWindow:
 
     def prepare(self, size: tuple[int, int]) -> None:
         """Before it is shown: no button on the taskbar, and its real size, away. Marked as
-        ours: it leaves the pictures for Claude, so nothing in them may be hidden for it."""
+        ours: it leaves the pictures for Claude, so nothing in them may be hidden for it. Out of
+        them from birth: one may be taken while it opens, and Claudio says when it is over."""
         self._user32.SetPropW(self._hwnd, WINDOW_CLASS, 1)
+        self.leave_photo(True)
         extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)
         self._user32.SetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE, extra | w32.WS_EX_TOOLWINDOW)
         self.place((AWAY, AWAY, *size))
@@ -148,12 +149,13 @@ class Panel:
         self._tell = tell
         self._page: Any = None  # the pywebview window
         self._window: PanelWindow | None = None
+        self._run: Callable[[str], None] = lambda _code: None
         self.ready = threading.Event()  # the page has shown the conversation
         self._waiting: list[Place | Script | Photo] = []
         self._lock = threading.Lock()  # one message at a time, in order
 
-    def meet(self, page: Any, window: PanelWindow) -> None:
-        self._page, self._window = page, window
+    def meet(self, page: Any, window: PanelWindow, run: Callable[[str], None]) -> None:
+        self._page, self._window, self._run = page, window, run
 
     def hear(self, lines: Iterable[bytes]) -> None:
         """Claudio's lines; it returns when he wants the panel closed, or is no more. It never
@@ -161,6 +163,8 @@ class Panel:
         for line in lines:
             if not self.take(line):
                 break
+        with self._lock:
+            self._waiting.clear()  # ready only now, it must not show up
         if self._window:
             self._window.hide()  # at once: closing takes a second
 
@@ -204,12 +208,33 @@ class Panel:
                     self._tell({"done": "photo"})
             case Script(code):
                 try:
-                    self._page.run_js(code)
+                    self._run(code)
                 except Exception as exc:  # whatever it is, the next line must still be heard
-                    log.warning("Pannello: la pagina non risponde (%s)", type(exc).__name__)
+                    _no_answer(exc)
 
 
 # ---------- the process ----------
+
+
+def _no_answer(exc: Exception) -> None:  # never the script: it holds his words
+    log.warning("Pannello: la pagina non risponde (%s)", type(exc).__name__)
+
+
+def script_runner(form: Any, action: Callable[[Callable[[], None]], Any]) -> Callable[[str], None]:
+    """Runs a script in the page of pywebview's `form`, in order, without waiting. Its own
+    `run_js` waits for an answer that never comes when the script fails, and the thread that
+    hears Claudio with it. `action` makes .NET's `Action` of a function."""
+
+    def run(code: str) -> None:
+        def on_its_thread() -> None:
+            try:
+                form.webview.ExecuteScriptAsync(code)
+            except Exception as exc:  # unheard, .NET would open a dialog
+                _no_answer(exc)
+
+        form.BeginInvoke(action(on_its_thread))
+
+    return run
 
 
 def _teller() -> Callable[[dict[str, Any]], None]:
@@ -228,10 +253,12 @@ def _listen(panel: Panel, page: Any) -> None:
         panel.hear(sys.stdin.buffer)
         # A browser closed while it is born leaves its folder on the disk.
         panel.ready.wait(END_WAIT_S)
-        page.destroy()  # ends `webview.start()` and deletes that folder
     finally:
-        time.sleep(END_WAIT_S)
-        os._exit(1)  # still here: a browser that does not close must not outlive Claudio
+        # Armed first: a browser that does not close must not outlive Claudio, nor hold us here.
+        force = threading.Timer(END_WAIT_S, os._exit, (1,))
+        force.daemon = True
+        force.start()
+        page.destroy()  # ends `webview.start()` and deletes that folder
 
 
 def _quiet_form() -> None:
@@ -282,11 +309,13 @@ def main() -> None:
     assert page is not None
 
     def born() -> None:
+        from System import Action
+
         native: Any = page.native
         window = PanelWindow(int(native.Handle.ToInt64()))
         width, high = (w32.user32.GetSystemMetrics(i) for i in (0, 1))
         window.prepare((int(width * WIDE["big"]), int(high * PANEL_HIGH)))
-        panel.meet(page, window)
+        panel.meet(page, window, script_runner(native, Action))
 
     page.events.before_show += born
     threading.Thread(target=_listen, args=(panel, page), name="claudio", daemon=True).start()

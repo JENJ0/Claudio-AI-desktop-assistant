@@ -9,12 +9,20 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from claudio.config import PcSettings
+from claudio.cost.pricing import load_pricing
+from claudio.pc.tools import PcTools
 from claudio.presence.extended import ExtendedBar, PanelProcess
 from claudio.presence.link import _popen as real_popen  # conftest.py takes it away from the tests
+from claudio.safety.confirmation import ACTION_TTL_S
+from tests.unit.test_claude_brain import ScriptedClient
+from tests.unit.test_cost import PRICES
+from tests.unit.test_pc_tools import FakeDesktop, acting_brain, ask, use
 
 PLACE = [1190, 110, 1459, 1209]
 
@@ -303,10 +311,15 @@ def test_a_whole_minute_after_a_long_answer() -> None:
 # ---------- the exact command ----------
 
 
+def show(stand: Stand, command: str = "del *.tmp") -> None:
+    """Claude asks about `command`, and waits for the answer until `waiting` says no."""
+    stand.bar.waiting = lambda: True
+    stand.bar.show_command(command, lambda: stand.bar.waiting())
+
+
 def answer(stand: Stand) -> None:
     """The question is asked, «confermo» is said, the thing is done."""
     stand.bar.state("speaking")
-    stand.bar.waiting = lambda: True
     stand.bar.state("idle")
     stand.bar.state("listening")
     assert stand.graphics.size == "big"
@@ -322,7 +335,7 @@ def answer(stand: Stand) -> None:
 def test_the_command_opens_it_and_the_answer_puts_it_back(size: str) -> None:
     stand = Stand(size)
     stand.bar.state("responding")
-    stand.bar.show_command("del *.tmp")
+    show(stand)
     assert stand.graphics.size == "big"
     assert stand.panel.sent == [{"do": "command", "text": "del *.tmp"}]
     answer(stand)
@@ -333,7 +346,7 @@ def test_the_command_opens_it_and_the_answer_puts_it_back(size: str) -> None:
 def test_the_command_in_a_bar_already_wide_leaves_it_wide() -> None:
     stand = Stand().opened()
     stand.bar.state("responding")
-    stand.bar.show_command("del *.tmp")
+    show(stand)
     assert stand.panel.last("command")["text"] == "del *.tmp"
     answer(stand)
     assert stand.panel.last("command")["text"] == ""
@@ -342,14 +355,14 @@ def test_the_command_in_a_bar_already_wide_leaves_it_wide() -> None:
 
 def test_the_command_never_opens_it_over_a_game() -> None:
     stand = Stand()
-    stand.bar.show_command("del *.tmp")
+    show(stand)
     assert stand.graphics.sent == [{"do": "size", "size": "big", "again": True}]
 
 
 def test_a_command_closed_by_hand_is_there_when_it_opens_again() -> None:
     stand = Stand("small")
     stand.bar.state("responding")
-    stand.bar.show_command("del *.tmp")
+    show(stand)
     stand.graphics.says(size="normal")  # «−»
     stand.graphics.says(size="big")
     assert stand.panel.sent == [{"do": "command", "text": "del *.tmp"}]
@@ -361,28 +374,142 @@ def test_a_command_that_comes_as_the_panel_falls_does_not_leave_the_bar_wide() -
     stand = Stand().opened()
     stand.graphics.answers = False  # told to shrink, it has not said so yet
     stand.panel.hear({"gone": True})
-    stand.bar.show_command("del *.tmp")
+    show(stand)
     stand.graphics.says(size="normal")
+    stand.bar.waiting = lambda: False
     stand.bar.state("idle")
     assert all(m["size"] == "normal" for m in stand.graphics.sent[2:])
 
 
-def test_the_command_nobody_answers_goes_back_with_the_minute() -> None:
+def test_the_command_nobody_answers_goes_back_by_itself() -> None:
+    stand = Stand("small", idle_s=0)
+    stand.bar.state("responding")
+    show(stand)
+    stand.bar.state("idle")
+    stand.loop.play(50)
+    assert stand.graphics.size == "big"
+    stand.bar.waiting = lambda: False  # too late to say yes: no state says so
+    stand.loop.play(1)
+    assert stand.graphics.size == "small"
+
+
+def test_who_uses_a_panel_opened_by_a_command_keeps_it() -> None:
+    """He was writing in it: it must not go away under his fingers with the answer."""
     stand = Stand("small")
     stand.bar.state("responding")
-    stand.bar.show_command("del *.tmp")
-    stand.bar.waiting = lambda: True
-    stand.bar.state("idle")
-    stand.bar.waiting = lambda: False  # too late to say yes: no state says so
-    stand.loop.play(61)
+    show(stand)
+    stand.panel.hear({"ready": True})
+    stand.panel.hear({"touched": True})
+    answer(stand)
+    assert (stand.graphics.size, stand.panel.stopped) == ("big", False)
+    stand.loop.play(61)  # then the minute, like any other
     assert stand.graphics.size == "small"
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        lambda stand: stand.panel.hear({"close": True}),
+        lambda stand: stand.bar.close(),
+        lambda stand: stand.panel.hear({"gone": True}),
+    ],
+    ids=["escape", "chiudi", "fallen"],
+)
+def test_closed_while_he_asks_the_bar_is_as_it_was(end: Callable[[Stand], None]) -> None:
+    stand = Stand("small")
+    stand.bar.state("responding")
+    show(stand)
+    stand.panel.hear({"touched": True})  # a key, like Esc, is a touch too
+    end(stand)
+    assert stand.graphics.size == "small"
+    stand.bar.open()  # opened by him: as always
+    stand.bar.close()
+    assert stand.graphics.size == "normal"
 
 
 def test_the_command_without_graphics_opens_the_framed_window() -> None:
     stand = Stand()
     stand.graphics.given_up = True
-    stand.bar.show_command("del *.tmp")
+    show(stand)
     assert stand.window.calls == 1
+
+
+# ---------- the amber, with Claude's real brain: it says what «confermo» will do ----------
+
+DATE = [use("run_command", command="Get-Date", purpose="vedere l'ora")]
+SHOWN = "PS> Get-Date"
+
+
+class Asking:
+    """A wide bar and the brain that asks before it acts; `says` is one phrase and its reply."""
+
+    def __init__(self, home: Path, *legs: Any, idle_s: float = 60.0) -> None:
+        self.desk = FakeDesktop()
+        self.tools = PcTools(self.desk, PcSettings(), home=home)
+        self.brain = acting_brain(load_pricing(PRICES), ScriptedClient(*legs), self.tools)
+        self.stand = Stand(idle_s=idle_s).opened()
+        self.brain.on_show = self.stand.bar.show_command
+        self.stand.bar.waiting = lambda: self.brain.awaiting
+
+    async def says(self, words: str) -> str:
+        self.stand.bar.state("transcribing")
+        self.stand.bar.state("responding")
+        reply = await ask(self.brain, words)
+        for state in ("speaking", "idle", "listening"):
+            self.stand.bar.state(state)
+        return reply
+
+    @property
+    def amber(self) -> str:
+        return str(self.stand.panel.last("command")["text"])
+
+
+@pytest.fixture
+def asking(tmp_path: Path) -> Iterator[Callable[..., Asking]]:
+    made: list[Asking] = []
+
+    def new(*legs: Any, **options: Any) -> Asking:
+        made.append(Asking(tmp_path, *legs, **options))
+        return made[-1]
+
+    yield new
+    for one in made:
+        one.tools.close()
+
+
+async def test_the_amber_goes_when_claude_asks_about_something_else(asking: Any) -> None:
+    """It says «Parte solo se dici confermo»: a second «confermo» would close the window with
+    the old command still in sight."""
+    one = asking(
+        ([], "tool_use", DATE),
+        ([], "tool_use", [use("close_window", window="Word")]),
+    )
+    await one.says("che ore sono sul pc?")
+    assert one.amber == SHOWN
+    await one.says("confermo")  # the command runs, and Claude asks about the window
+    assert one.brain.awaiting
+    assert one.amber == ""
+
+
+async def test_the_amber_goes_by_itself_when_it_is_too_late_to_say_yes(asking: Any) -> None:
+    one = asking(([], "tool_use", DATE), idle_s=0)
+    await one.says("che ore sono sul pc?")
+    one.brain.clock.t += ACTION_TTL_S - 1
+    one.stand.loop.play(2)
+    assert one.amber == SHOWN
+    one.brain.clock.t += 1  # nothing happens to him: no state says that it is over
+    one.stand.loop.play(1)
+    assert one.amber == ""
+
+
+async def test_the_amber_stays_while_he_asks_the_same_thing_again(asking: Any) -> None:
+    one = asking(([], "tool_use", DATE))
+    await one.says("che ore sono sul pc?")
+    await one.says("mah, forse")  # neither yes nor no: he asks once more
+    assert one.brain.awaiting
+    assert one.amber == SHOWN
+    one.stand.loop.play(5)
+    assert one.amber == SHOWN
 
 
 # ---------- what he says ----------
@@ -446,6 +573,11 @@ for line in sys.stdin:
     if message.get("on"): print(json.dumps({"done": "photo"}), flush=True)
     if message["do"] == "stop": break
 """
+LATE = GOOD.replace('print(json.dumps({"ready": True}), flush=True)', "").replace(
+    'if message["do"] == "stop"',
+    """if message["do"] == "news": print(json.dumps({"ready": True}), flush=True)
+    if message["do"] == "stop\"""",
+)  # ready when it is told `news`
 DEAF = "import time; time.sleep(60)"
 
 
@@ -457,13 +589,14 @@ def until(test: Callable[[], Any], limit: float = 5.0) -> None:
 
 
 @pytest.fixture
-def process() -> Iterator[Callable[[str], tuple[PanelProcess, list[dict[str, Any]]]]]:
+def process() -> Iterator[Callable[..., tuple[PanelProcess, list[dict[str, Any]]]]]:
     made: list[PanelProcess] = []
 
-    def new(code: str) -> tuple[PanelProcess, list[dict[str, Any]]]:
+    def new(code: str, **waits: float) -> tuple[PanelProcess, list[dict[str, Any]]]:
         heard: list[dict[str, Any]] = []
         command = [sys.executable, "-S", "-c", code]
-        made.append(PanelProcess(command, heard.append, popen=real_popen, end_wait_s=0.5))
+        waits = {"end_wait_s": 0.5, **waits}
+        made.append(PanelProcess(command, heard.append, popen=real_popen, **waits))
         return made[-1], heard
 
     yield new
@@ -478,7 +611,8 @@ def test_the_process_hears_answers_and_ends(process: Any) -> None:
     one.stop()
     until(lambda: heard and heard[-1] == {"gone": True})
     assert heard[0] == {"ready": True}
-    assert [h["heard"]["do"] for h in heard if "heard" in h] == ["say", "stop"]
+    told = [h["heard"]["do"] for h in heard if "heard" in h]
+    assert [do for do in told if do != "photo"] == ["say", "stop"]
     until(lambda: not one.alive)
 
 
@@ -512,3 +646,38 @@ def test_the_photo_waits_for_the_panel_only_when_it_is_there(process: Any) -> No
         assert {"heard": {"do": "photo", "on": True}} in heard
     until(lambda: {"heard": {"do": "photo", "on": False}} in heard)
     assert json.dumps({"done": "photo"}) not in map(json.dumps, heard)  # nobody else needs it
+
+
+SEEN_AGAIN = {"heard": {"do": "photo", "on": False}}
+
+
+def test_ready_it_may_be_in_pictures_again(process: Any) -> None:
+    """It is born out of them (chat/panel.py)."""
+    one, heard = process(LATE)
+    one.send(do="say", text="ciao")
+    until(lambda: {"heard": {"do": "say", "text": "ciao"}} in heard)
+    assert SEEN_AGAIN not in heard
+    one.send(do="news")
+    until(lambda: SEEN_AGAIN in heard)
+
+
+def test_ready_in_the_middle_of_a_photo_it_stays_out_until_the_end(process: Any) -> None:
+    one, heard = process(LATE)
+    with one.photo():
+        one.send(do="news")
+        until(lambda: {"ready": True} in heard)
+        one.send(do="say", text="ciao")
+        until(lambda: {"heard": {"do": "say", "text": "ciao"}} in heard)
+        assert SEEN_AGAIN not in heard
+    until(lambda: SEEN_AGAIN in heard)
+
+
+def test_a_panel_never_ready_is_gone(process: Any) -> None:
+    """Without WebView2 the bar would stay wide, with nothing under it."""
+    one, heard = process(LATE, ready_wait_s=0.3)
+    until(lambda: {"gone": True} in heard)
+    until(lambda: not one.alive)
+    one, heard = process(GOOD, ready_wait_s=0.3)
+    until(lambda: {"ready": True} in heard)
+    time.sleep(0.5)
+    assert one.alive

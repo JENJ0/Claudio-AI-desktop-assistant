@@ -44,6 +44,7 @@ PASTE_SETTLE_S = 0.3
 READ_MAX_NODES = 2000  # elements visited by read_window: next to the time cap, for a huge tree
 CLIPBOARD_OPEN_TRIES = 10  # another app (or the Win+V history) may hold the clipboard a moment
 CLIPBOARD_RETRY_S = 0.05
+WDA_EXCLUDEFROMCAPTURE = 0x11
 DWMWA_EXTENDED_FRAME_BOUNDS = 9  # the visible frame, without the invisible resize border
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 UIA_VALUE_PROPERTY = 30045
@@ -239,8 +240,8 @@ class WindowsDesktop:
         def visit(hwnd: int, _: Any) -> bool:
             if not win32gui.IsWindowVisible(hwnd) or _cloaked(hwnd):
                 return True
-            if win32gui.GetClassName(hwnd) == WINDOW_CLASS or _mark(hwnd):
-                return True  # the bar and its panel: not in the pictures
+            if _ours(hwnd):
+                return True  # not in the pictures, or painted black by `screenshot`
             box = _window_box(hwnd)
             if box is None:
                 return True
@@ -364,12 +365,15 @@ class WindowsDesktop:
         from PIL import ImageGrab
 
         with self._photo():
+            ours = _ours_in_sight()
             if window is None:
-                return ImageGrab.grab()  # the primary screen
-            box = _window_box(window.handle)
-            if box is None:  # minimised or off screen: never the whole screen in its place
-                return None
-            return ImageGrab.grab(bbox=box, all_screens=True)
+                image, corner = ImageGrab.grab(), (0, 0)  # the primary screen
+            else:
+                box = _window_box(window.handle)
+                if box is None:  # minimised or off screen: never the whole screen in its place
+                    return None
+                image, corner = ImageGrab.grab(bbox=box, all_screens=True), box[:2]
+        return privacy.black_out(image, ours, corner) if ours else image
 
     def is_admin(self) -> bool:
         try:
@@ -412,6 +416,39 @@ def window_titles() -> list[str]:
 
     win32gui.EnumWindows(visit, None)
     return titles
+
+
+def _ours(hwnd: int) -> bool:
+    """The bar or the panel under it (the brain lives inside the desktop: never listed)."""
+    import win32gui
+
+    return win32gui.GetClassName(hwnd) == WINDOW_CLASS or bool(_mark(hwnd))
+
+
+def _in_pictures(hwnd: int) -> bool:
+    """Windows would copy it into a picture of the screen; also when it does not say."""
+    how = ctypes.c_ulong()
+    told = ctypes.windll.user32.GetWindowDisplayAffinity(ctypes.c_void_p(hwnd), ctypes.byref(how))
+    return not told or how.value != WDA_EXCLUDEFROMCAPTURE
+
+
+def _ours_in_sight() -> list[privacy.Box]:
+    """Where our own windows would still be in the picture: one that did not answer in time,
+    was just being born, or that Windows refused to leave out."""
+    import win32gui
+
+    found: list[privacy.Box] = []
+
+    def visit(hwnd: int, _: Any) -> bool:
+        seen = win32gui.IsWindowVisible(hwnd) and _ours(hwnd) and _in_pictures(hwnd)
+        if seen and (box := _window_box(hwnd)):
+            found.append(box)
+        return True
+
+    win32gui.EnumWindows(visit, None)
+    if found:
+        log.warning("Finestre di Claudio ancora in vista: coperte di nero nella foto")
+    return found
 
 
 def _mark(hwnd: int) -> int:

@@ -26,7 +26,9 @@ log = logging.getLogger(__name__)
 
 BIG = "big"
 RESTING, ANSWERING = ("idle", "listening"), ("responding", "speaking")  # of `app.State`
+READY_WAIT_S = 15.0  # ready in 1-2 s (22/12); without WebView2 it never is
 END_WAIT_S = 10.0  # a panel closed while it starts first finishes starting
+COMMAND_CHECK_S = 1.0  # nobody says when it is too late for «confermo»
 
 Answer = dict[str, Any]
 
@@ -46,12 +48,15 @@ class PanelProcess:
         hear: Callable[[Answer], None],
         popen: Callable[[Sequence[str]], subprocess.Popen[bytes]] | None = None,
         end_wait_s: float = END_WAIT_S,
+        ready_wait_s: float = READY_WAIT_S,
     ) -> None:
-        self._hear, self._end_wait_s = hear, end_wait_s
+        self._hear, self._end_wait_s, self._ready_wait_s = hear, end_wait_s, ready_wait_s
         self._outbox: queue.SimpleQueue[dict[str, Any]] = queue.SimpleQueue()
         self._process: subprocess.Popen[bytes] | None = None
         self._ready = False  # before, it is far from the screen
         self._is_out = threading.Event()  # of the photo
+        self._in_photo = False
+        self._lock = threading.Lock()  # ready and photo: which one came first
         start = (command, popen or link._popen)
         threading.Thread(target=self._run, args=start, name="panel", daemon=True).start()
 
@@ -62,16 +67,36 @@ class PanelProcess:
     def send(self, **message: Any) -> None:
         self._outbox.put(message)
 
-    def photo(self) -> contextlib.AbstractContextManager[None]:
-        asked = self._ready and self.alive
-        return out_of_photo(self.send, self._is_out, asked, "Pannello")
+    @contextlib.contextmanager
+    def photo(self) -> Iterator[None]:
+        with self._lock:
+            self._in_photo, asked = True, self._ready and self.alive
+        try:
+            with out_of_photo(self.send, self._is_out, asked, "Pannello"):
+                yield
+        finally:
+            with self._lock:
+                self._in_photo = False
+                if self._ready and not asked:
+                    self.send(do="photo", on=False)
+
+    def _now_ready(self) -> None:
+        """It is born out of the pictures, and comes back into them from here."""
+        with self._lock:
+            self._ready = True
+            if not self._in_photo:
+                self.send(do="photo", on=False)
 
     def stop(self) -> None:
         """It closes by itself, and cleans up; by force only if it does not."""
         self.send(do="stop")
-        force = threading.Timer(self._end_wait_s, self._kill)
-        force.daemon = True
-        force.start()
+        _later(self._end_wait_s, self._kill)
+
+    def _give_up(self) -> None:
+        if not self._ready:
+            log.warning("Pannello: non è pronto dopo %.0f s, lo chiudo", self._ready_wait_s)
+            self._hear({"gone": True})
+            self.stop()
 
     def _kill(self) -> None:
         if self._process and self.alive:
@@ -90,6 +115,7 @@ class PanelProcess:
         reader = threading.Thread(target=self._listen, args=(process,), daemon=True)
         reader.name = "panel-answers"
         reader.start()
+        _later(self._ready_wait_s, self._give_up)
         assert process.stdin
         with contextlib.suppress(OSError):  # it has ended: the other thread says so
             for message in iter(self._outbox.get, None):
@@ -104,12 +130,19 @@ class PanelProcess:
             if answer.get("done") == "photo":
                 self._is_out.set()
                 continue
-            self._ready = self._ready or "ready" in answer
+            if "ready" in answer:
+                self._now_ready()
             self._hear(answer)
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(self._end_wait_s)
         self.send(do="stop")  # nothing more to write: its thread ends too
         self._hear({"gone": True})
+
+
+def _later(seconds: float, action: Callable[[], None]) -> None:
+    timer = threading.Timer(seconds, action)
+    timer.daemon = True
+    timer.start()
 
 
 StartPanel = Callable[[Callable[[Answer], None], str, str], PanelProcess]
@@ -137,8 +170,12 @@ class ExtendedBar:
         self._timer: asyncio.TimerHandle | None = None
         self._state = "idle"
         self._saying = ""  # the answer being said: the archive has it only at the end
-        self._command = ""  # the exact one, waiting for «confermo»
-        self._before = ""  # the size to go back to after the command that widened the bar
+        self._command = ""  # the exact one Claude asked about, until he is at rest again
+        self._waits: Callable[[], bool] = lambda: False  # «confermo» would still run that one
+        self._amber = ""  # what the panel shows of it
+        self._check: asyncio.TimerHandle | None = None
+        self._before = "normal"  # the size to go back to
+        self._lent = False  # widened by a command, for its answer only: nobody uses it
         presence.subscribe(lambda answer: self._soon(self._graphics_said, answer))
 
     # ---------- like the chat window (any thread) ----------
@@ -159,7 +196,7 @@ class ExtendedBar:
         was = self.is_open
         self._window.close()
         if self._presence.size == BIG:
-            self._go_back("normal")
+            self._go_back()
         return was
 
     def stop(self) -> None:
@@ -171,12 +208,13 @@ class ExtendedBar:
 
     # ---------- what happens to Claudio (any thread) ----------
 
-    def show_command(self, command: str) -> None:
-        """An action waits for «confermo»: its exact text, where it can be read."""
+    def show_command(self, command: str, waits: Callable[[], bool]) -> None:
+        """An action waits for «confermo»: its exact text, where it can be read, for as long
+        as `waits` says that it is still the one."""
         if self._presence.given_up:
             self._window.open()
         else:
-            self._soon(self._show_command, command)
+            self._soon(self._show_command, command, waits)
 
     def state(self, state: str) -> None:
         self._soon(self._state_is, state)
@@ -219,37 +257,37 @@ class ExtendedBar:
         mine.append(self._panel)
         if self._saying:
             self._panel.send(do="say", text=self._saying)
-        if self._command:
-            self._panel.send(do="command", text=self._command)
+        if self._amber:
+            self._panel.send(do="command", text=self._amber)
 
     def _shrunk(self) -> None:
         self._stop_minute()
-        self._before = ""
+        self._before, self._lent = "normal", False
         if self._panel:
             self._panel.stop()
             self._panel = None
 
     def _panel_said(self, answer: Answer) -> None:
         if "touched" in answer:
+            self._lent = False  # it must not go away under his fingers
             self._start_minute()
         elif "style" in answer:
             color, shape = self._style = tuple(answer["style"])
             self._presence.send(do="style", color=color, shape=shape)
             self.on_style(color, shape)
         elif "close" in answer:
-            self._go_back("normal")
+            self._go_back()
         elif "gone" in answer:
-            log.warning("Pannello caduto: la barra torna normale")
+            log.warning("Pannello caduto: la barra torna com'era")
             self._panel = None
-            self._go_back("normal")
+            self._go_back()
 
-    def _show_command(self, command: str) -> None:
-        self._command = command
-        if self._panel:
-            self._panel.send(do="command", text=command)
-            return
-        if self._presence.size != BIG:  # else the panel has just fallen: the bar is going back
-            self._before = self._presence.size
+    def _show_command(self, command: str, waits: Callable[[], bool]) -> None:
+        self._command, self._waits = command, waits
+        self._check_command()
+        # Wide without a panel, that one has just fallen: the bar is going back.
+        if not self._panel and self._presence.size != BIG:
+            self._before, self._lent = self._presence.size, True
             self._presence.send(do="size", size=BIG, again=True)  # not over a game: nobody asked
 
     def _state_is(self, state: str) -> None:
@@ -258,8 +296,7 @@ class ExtendedBar:
             self._saying = ""
             if self._panel:
                 self._panel.send(do="news")
-            if self._command and not self.waiting():
-                self._command_answered()
+        self._check_command()
         if self._timer and (was in ANSWERING or state in ANSWERING):  # not for any noise heard
             self._start_minute()
 
@@ -268,16 +305,29 @@ class ExtendedBar:
         if self._panel:
             self._panel.send(do="say", text=text)
 
-    def _command_answered(self) -> None:
-        self._command = ""
-        if self._panel:
-            self._panel.send(do="command", text="")
-        if self._before:
-            self._go_back(self._before)
+    def _check_command(self) -> None:
+        """At every state, and now and then: «confermo» runs what is waiting now, so another
+        command, or one that is over, must not be in sight."""
+        if self._check:
+            self._check.cancel()
+            self._check = None
+        if not self._command:
+            return
+        amber = self._command if self._waits() else ""
+        if amber != self._amber:
+            self._amber = amber
+            if self._panel:
+                self._panel.send(do="command", text=amber)
+        if amber or self._state not in RESTING or self.waiting():
+            self._check = self._loop.call_later(COMMAND_CHECK_S, self._check_command)
+            return
+        self._command = ""  # and he has said how it went
+        if self._lent:
+            self._go_back()
 
-    def _go_back(self, size: str) -> None:
+    def _go_back(self) -> None:
         # `again`: closing never calls the bar over a game.
-        self._presence.send(do="size", size=size, again=True)
+        self._presence.send(do="size", size=self._before, again=True)
 
     # ---------- the minute ----------
 
@@ -295,4 +345,4 @@ class ExtendedBar:
         if self._state not in RESTING or self.waiting():
             self._start_minute()
         else:
-            self._go_back(self._before or "normal")
+            self._go_back()

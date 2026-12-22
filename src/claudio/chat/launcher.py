@@ -24,7 +24,7 @@ class ChatWindow(Protocol):
     def is_open(self) -> bool: ...
     def open(self) -> bool: ...
     def close(self) -> bool: ...
-    def show_command(self, command: str) -> None: ...
+    def show_command(self, command: str, waits: Callable[[], bool]) -> None: ...
 
 
 def window_command(config: Path | None = None) -> list[str]:
@@ -67,7 +67,7 @@ class ChatLauncher:
         log.info("Chat aperta", extra={"pid": getattr(self._process, "pid", None)})
         return True
 
-    def show_command(self, command: str) -> None:
+    def show_command(self, command: str, waits: Callable[[], bool]) -> None:
         """An action waits for "confermo": here its exact text is read under the reply."""
         self.open()
 

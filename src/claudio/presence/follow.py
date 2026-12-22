@@ -14,6 +14,7 @@ from claudio.config import PresenceSettings
 from claudio.presence import extended
 from claudio.presence.extended import ExtendedBar, panel_command
 from claudio.presence.link import Presence, graphics_command
+from claudio.system import OFF
 
 if TYPE_CHECKING:
     from claudio.app import Assistant
@@ -108,6 +109,11 @@ def follow(
         if wide:
             wide.state("idle" if system.off else assistant.state)
 
+    def switched(what: str) -> None:
+        show()
+        if wide and what == OFF:
+            wide.close()
+
     def say(text: str, in_s: float) -> None:
         if not system.off and STATES[assistant.state] != "speak":  # announce(): "Sono pronto."
             presence.send(do="state", state="speak")
@@ -116,6 +122,6 @@ def follow(
             wide.said(text)
 
     assistant.subscribe(show)
-    system.subscribe(show)
+    system.subscribe(switched)
     speaker.on_sentence = say
     show()

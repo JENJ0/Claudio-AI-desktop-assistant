@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from claudio.chat.panel import AWAY, Panel, PanelWindow, options
+from claudio.chat import panel as panel_module
+from claudio.chat.panel import AWAY, Panel, PanelWindow, options, script_runner
 from claudio.presence import WINDOW_CLASS
 from claudio.presence import win32 as w32
 from claudio.presence.extended import panel_command
@@ -51,9 +52,12 @@ class Stand:
         self.windows = FakeWindows()
         self.scripts: list[str] = []
         self.told: list[dict[str, Any]] = []
-        self.page = SimpleNamespace(focus=False, run_js=self.scripts.append)
+        self.page = SimpleNamespace(focus=False)
         self.panel = Panel(self.told.append)
-        self.panel.meet(self.page, PanelWindow(HWND, self.windows, self.windows))
+        self.meet(self.scripts.append)
+
+    def meet(self, run: Any) -> None:
+        self.panel.meet(self.page, PanelWindow(HWND, self.windows, self.windows), run)
 
     def hear(self, *messages: Any) -> None:
         for message in messages:
@@ -115,6 +119,19 @@ def test_it_is_born_away_from_the_screen_and_off_the_taskbar() -> None:
     assert windows.extra & w32.WS_EX_NOACTIVATE
     assert windows.places() == [(w32.HWND_TOPMOST, AWAY, AWAY, 1459, 1209, QUIET)]
     assert ("SetPropW", HWND, WINDOW_CLASS, 1) in windows.asked  # how the pictures know it
+
+
+def test_it_is_born_out_of_the_photos() -> None:
+    """A picture for Claude may be taken while it opens: only Claudio knows, and he says when
+    it may be seen again."""
+    stand = Stand()
+    PanelWindow(HWND, stand.windows, stand.windows).prepare((1459, 1209))
+    stand.hear({"do": "place", "rect": [1190, 110, 1459, 1209]})
+    stand.ready()
+    how = [asked for asked in stand.windows.asked if asked[0] == "SetWindowDisplayAffinity"]
+    assert how == [("SetWindowDisplayAffinity", HWND, w32.WDA_EXCLUDEFROMCAPTURE)]
+    names = [asked[0] for asked in stand.windows.asked]
+    assert names.index("SetWindowDisplayAffinity") < names.index("SetWindowPos")
 
 
 def test_what_keeps_it_from_the_front_is_still_in_pywebview() -> None:
@@ -187,10 +204,38 @@ def test_a_broken_line_is_skipped(line: bytes) -> None:
 def test_a_page_that_fails_does_not_deafen_the_panel(caplog: pytest.LogCaptureFixture) -> None:
     stand = Stand()
     stand.ready()
-    stand.page.run_js = lambda _script: 1 / 0
+    stand.meet(lambda _script: 1 / 0)
     stand.hear({"do": "say", "text": "segreto"}, {"do": "place", "rect": None})
     assert len(stand.windows.places()) == 1
     assert caplog.records
+    assert "segreto" not in caplog.text
+
+
+class FakeForm:
+    """The window of pywebview: what it was asked to do later waits in `later`."""
+
+    def __init__(self, browser: Any) -> None:
+        self.webview: Any = browser
+        self.later: list[Any] = []
+
+    def BeginInvoke(self, action: Any) -> None:
+        self.later.append(action)
+
+
+def test_a_script_never_waits_for_the_page(caplog: pytest.LogCaptureFixture) -> None:
+    """pywebview's own `run_js` waits for an answer that never comes when the script fails: the
+    panel went deaf, and stayed over a game."""
+    done: list[str] = []
+    form = FakeForm(SimpleNamespace(ExecuteScriptAsync=done.append))
+    run = script_runner(form, action=lambda function: function)
+    run("claudio.news()")
+    assert done == []  # only asked: whoever reads Claudio's lines goes on
+    form.later.pop()()
+    assert done == ["claudio.news()"]
+    form.webview = None  # the browser has died
+    run("claudio.say('segreto')")
+    form.later.pop()()  # on the window's own thread: an error there would open a dialog
+    assert "la pagina non risponde" in caplog.text
     assert "segreto" not in caplog.text
 
 
@@ -206,6 +251,63 @@ def test_stop_ends_it_at_once_even_before_the_page_is_ready(ready: bool) -> None
     # Closing takes a second: hidden, not moved away, or it would keep the keyboard till then.
     assert stand.windows.asked[-1] == ("ShowWindowAsync", HWND, w32.SW_HIDE)
     assert stand.panel.ready.is_set() == ready
+
+
+def test_a_panel_closed_before_it_is_ready_never_shows_up() -> None:
+    """«+» and at once «−»: the page may become ready while the window closes."""
+    stand = Stand()
+    lines = [{"do": "say", "text": "ciao"}, {"do": "place", "rect": [1, 2, 3, 4]}, {"do": "stop"}]
+    stand.panel.hear(json.dumps(line).encode() for line in lines)
+    stand.ready()
+    assert stand.windows.places() == []
+    assert stand.scripts == []
+
+
+@pytest.mark.parametrize("stuck", [True, False])
+def test_a_browser_that_does_not_close_is_ended_all_the_same(
+    stuck: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ended, closing = threading.Event(), threading.Event()
+    monkeypatch.setattr(panel_module, "END_WAIT_S", 0.05)
+    monkeypatch.setattr(panel_module.os, "_exit", lambda _code: ended.set())
+    monkeypatch.setattr(panel_module.sys, "stdin", SimpleNamespace(buffer=[]))
+
+    def destroy() -> None:
+        closing.set()
+        if stuck:
+            assert ended.wait(5)
+
+    panel_module._listen(Stand().panel, SimpleNamespace(destroy=destroy))
+    assert closing.is_set()
+    assert ended.wait(5)
+
+
+def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Without `_quiet_form`, or with other options, the panel takes the keyboard while it is
+    born, and only the real screen would show it."""
+    order: list[str] = []
+    made: dict[str, Any] = {}
+
+    class Hook:
+        def __iadd__(self, _listener: Any) -> Hook:
+            return self
+
+    def create_window(*_: Any, **options: Any) -> Any:
+        order.append("window")
+        made.update(options)
+        return SimpleNamespace(events=SimpleNamespace(before_show=Hook()))
+
+    webview = SimpleNamespace(create_window=create_window, start=lambda **_: order.append("start"))
+    monkeypatch.setitem(panel_module.sys.modules, "webview", webview)
+    monkeypatch.setattr(panel_module, "_quiet_form", lambda: order.append("quiet"))
+    monkeypatch.setattr(panel_module, "serve_in_thread", lambda *_, **__: None)
+    monkeypatch.setattr(panel_module, "_listen", lambda *_: None)
+    monkeypatch.setattr(panel_module.w32.user32, "SetProcessDpiAwarenessContext", lambda _: 1)
+    monkeypatch.setattr(panel_module.sys, "argv", ["panel", "--db", str(tmp_path / "c.db")])
+    panel_module.main()
+    assert order == ["quiet", "window", "start"]
+    asked = {name: made[name] for name in ("focus", "min_size", "x", "y")}
+    assert asked == {"focus": False, "min_size": (0, 0), "x": AWAY, "y": AWAY}
 
 
 def test_the_panel_ends_with_claudio() -> None:
