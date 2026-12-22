@@ -306,7 +306,7 @@ class ActionRunner:
         if match.command.params["do"] == SHUTDOWN and self.chat is not None and self.chat.is_open:
             seen = self.chat.in_sight
             self.chat.close()
-            return "" if seen else "Ho chiuso la conversazione."
+            return "" if seen else "Ho chiuso la barra."
         changed = self.system.apply(match.command.params["do"])
         return None if changed else str(match.command.params.get("already") or "")
 

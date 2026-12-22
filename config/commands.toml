@@ -132,16 +132,16 @@ id = "open_chat"
 phrases = ["apri la chat", "apri chat", "chat", "la chat", "fammi scrivere", "voglio scrivere", "mostra la chat", "apri la finestra della chat", "fammi vedere la chat"]
 keywords = ["chat", "scrivere"]
 action = "chat"
-params = { do = "open", already = "La chat è già aperta.", unavailable = "Qui la chat non si può aprire." }
-reply = "Apro la chat."
+params = { do = "open", already = "La barra è già aperta.", unavailable = "Qui la barra non si può aprire." }
+reply = "Apro la barra."
 
 [[command]]
 id = "close_chat"
 phrases = ["chiudi la chat", "chiudi chat", "chiudi la finestra della chat", "nascondi la chat"]
 keywords = ["chat"]
 action = "chat"
-params = { do = "close", already = "La chat non è aperta.", unavailable = "Qui la chat non si può aprire." }
-reply = "Chiudo la chat."
+params = { do = "close", already = "La barra è già chiusa.", unavailable = "Qui la barra non si può aprire." }
+reply = "Chiudo la barra."
 
 # The same, said to the bar: it widens, with the conversation under it. "chiudi" alone closes
 # that and nothing else; "chiudi Chrome" is not this command. Claude knows a command by its first

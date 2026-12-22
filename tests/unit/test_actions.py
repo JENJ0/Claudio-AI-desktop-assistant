@@ -207,10 +207,10 @@ def test_chat_opens_once_and_closes(matcher, rec) -> None:
         assert match is not None
         return runner.execute(match)
 
-    assert say("apri la chat") == "Apro la chat."
-    assert say("fammi scrivere") == "La chat è già aperta."
-    assert say("chiudi la chat") == "Chiudo la chat."
-    assert say("chiudi la chat") == "La chat non è aperta."
+    assert say("apri la chat") == "Apro la barra."
+    assert say("fammi scrivere") == "La barra è già aperta."
+    assert say("chiudi la chat") == "Chiudo la barra."
+    assert say("chiudi la chat") == "La barra è già chiusa."
     assert chat.calls == ["open", "open", "close", "close"]
 
 
@@ -241,7 +241,7 @@ def test_without_the_bar_there_is_nothing_to_widen(matcher, rec, fallen: bool) -
     runner = ActionRunner(rec.ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
     assert runner.execute(matcher.match("espandi")) == "Qui la barra non c'è."
     assert not chat.open_now
-    assert runner.execute(matcher.match("apri la chat")) == "Apro la chat."
+    assert runner.execute(matcher.match("apri la chat")) == "Apro la barra."
     assert chat.open_now
 
 
@@ -277,7 +277,7 @@ def test_chiuditi_says_so_when_what_it_closes_was_behind_a_window(matcher, rec) 
     chat, system = FakeChat(open_now=True), SystemControl()
     chat.in_sight = False
     runner = ActionRunner(rec.ctx(), system=system, chat=chat)  # type: ignore[arg-type]
-    assert runner.execute(matcher.match("chiuditi")) == "Ho chiuso la conversazione."
+    assert runner.execute(matcher.match("chiuditi")) == "Ho chiuso la barra."
     assert (chat.open_now, system.stopping) == (False, False)
 
 
@@ -351,7 +351,7 @@ def test_bar_without_the_graphics_says_so(matcher, rec) -> None:
 def test_chat_without_launcher_says_so(matcher, rec) -> None:
     match = matcher.match("apri la chat")
     assert match is not None
-    assert ActionRunner(rec.ctx()).execute(match) == "Qui la chat non si può aprire."
+    assert ActionRunner(rec.ctx()).execute(match) == "Qui la barra non si può aprire."
 
 
 def test_no_test_can_press_a_real_key() -> None:

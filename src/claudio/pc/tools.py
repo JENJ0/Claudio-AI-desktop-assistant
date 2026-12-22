@@ -370,7 +370,7 @@ _SAY = {
     "press_keys_into": 'premo {keys} in "{window}"',
     "close_window": 'chiudo la finestra "{window}"',
     "move_file": 'sposto "{source}" in "{destination}"',
-    "run_command": "{notice}. Per {purpose}: il comando è nella chat",
+    "run_command": "{notice}. Per {purpose}: il comando è nella barra",
     "open_website": "apro {host}",
     "open_website_data": "apro {host}, con altri dati nell'indirizzo",
     "claudio_command": "{phrase}",

@@ -257,7 +257,7 @@ async def test_a_harmless_purpose_does_not_hide_the_command(
     )
     b = acting_brain(pricing, client, tools)
     assert await ask(b, "quanto spazio ho?") == (
-        "Attenzione, cancella file. Per vedere quanto spazio c'è: il comando è nella chat. "
+        "Attenzione, cancella file. Per vedere quanto spazio c'è: il comando è nella barra. "
         "Dì confermo per procedere."
     )
 

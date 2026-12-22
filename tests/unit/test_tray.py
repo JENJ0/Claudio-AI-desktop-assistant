@@ -78,7 +78,7 @@ class FakePystray:
     Icon, Menu, MenuItem = FakeIcon, FakeMenu, FakeItem
 
 
-CHAT = "Apri o chiudi la chat"
+CHAT = "Apri o chiudi la barra"
 
 
 class FakeChat(Clickable):

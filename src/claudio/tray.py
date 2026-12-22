@@ -175,7 +175,7 @@ class Tray:
             item(lambda _: "Accendi" if self.system.off else "Spegni", self._on_off),
         ]
         if self.chat is not None:
-            items.append(item("Apri o chiudi la chat", self._click_chat, default=True))
+            items.append(item("Apri o chiudi la barra", self._click_chat, default=True))
         if self.presence is not None:
             sizes = (
                 ("Estesa", "big"),
