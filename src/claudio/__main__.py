@@ -821,6 +821,7 @@ def build_barge_in(
         duck_volume=c.duck_volume,
         duck_volume_by_pair=tuple(c.duck_volume_by_pair),
         echo_level_by_pair=tuple(c.echo_level_by_pair),
+        cancelled_echo_level_by_pair=tuple(settings.echo.echo_level_by_pair),
         echo_level_margin_db=c.echo_level_margin_db,
         needs_name=c.barge_in_needs_name,
         echo_similarity=c.echo_similarity,

@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 import tomllib
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -31,6 +32,18 @@ DEFAULT_CONFIG = PROJECT_ROOT / "config" / "claudio.toml"
 
 class ConfigError(Exception):
     """Configuration file missing or invalid, with a readable message."""
+
+
+def _echo_levels(value: list[tuple[str, str, float]]) -> list[tuple[str, str, float]]:
+    if any(not mic.strip() or not out.strip() for mic, out, _ in value):
+        raise ValueError("echo_level_by_pair: un nome vuoto varrebbe per ogni microfono o uscita")
+    if any(not -60 <= level <= 0 for _, _, level in value):
+        raise ValueError("echo_level_by_pair: il livello va da -60 a 0 dBFS")
+    return value
+
+
+# [microphone part, output part, dBFS before the gain]
+EchoLevels = Annotated[list[tuple[str, str, float]], AfterValidator(_echo_levels)]
 
 
 class AudioSettings(BaseModel):
@@ -373,7 +386,7 @@ class ConversationSettings(BaseModel):
     duck_volume_by_pair: list[tuple[str, str, float]] = Field(default_factory=list)
     # [microphone part, output part, dBFS before the gain]: on the first pair in use the reply's
     # echo is expected at that level: it replaces the level learnt per reply, and none is learnt.
-    echo_level_by_pair: list[tuple[str, str, float]] = Field(default_factory=list)
+    echo_level_by_pair: EchoLevels = Field(default_factory=list)
     # A phrase taken for echo sets the echo level only within this many dB of the echo measured
     # in the reply (None: no cap).
     echo_level_margin_db: float | None = Field(default=None, ge=0, le=30)
@@ -419,17 +432,6 @@ class ConversationSettings(BaseModel):
             )
         if any(not 0 <= volume <= 1 for _, _, volume in value):
             raise ValueError("duck_volume_by_pair: il volume va da 0 a 1")
-        return value
-
-    @field_validator("echo_level_by_pair")
-    @classmethod
-    def _echo_pairs(cls, value: list[tuple[str, str, float]]) -> list[tuple[str, str, float]]:
-        if any(not mic.strip() or not out.strip() for mic, out, _ in value):
-            raise ValueError(
-                "echo_level_by_pair: un nome vuoto varrebbe per ogni microfono o uscita"
-            )
-        if any(not -60 <= level <= 0 for _, _, level in value):
-            raise ValueError("echo_level_by_pair: il livello va da -60 a 0 dBFS")
         return value
 
     @field_validator("answer_echo_tail_by_output")
@@ -718,6 +720,9 @@ class EchoSettings(BaseModel):
     # [microphone, output] pairs added to answer_over_echo_pairs only while AEC3 is at work: their
     # echo is low enough only then.
     measured_pairs: list[tuple[str, str]] = [("C270", "Odyssey G80SD")]
+    # [microphone, output, dBFS before the gain]: what AEC3 leaves of the reply's echo, in place
+    # of [conversation] echo_level_by_pair while it is at work.
+    echo_level_by_pair: EchoLevels = [("C270", "Odyssey G80SD", -30.0)]
     # Delay hint for AEC3, in ms: the loopback runs ahead of what the microphone hears.
     reference_delay_ms: int = Field(default=63, ge=0, le=500)
 

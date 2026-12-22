@@ -19,6 +19,7 @@ from claudio.audio.vad import Endpointer, EndpointEvent
 from claudio.brain.claude import ClaudeBrain
 from claudio.config import (
     ConversationSettings,
+    EchoSettings,
     NoiseSettings,
     PcSettings,
     VadSettings,
@@ -1589,6 +1590,8 @@ def test_the_shipped_echo_levels() -> None:
     from tests.unit.test_own_sound import MONITOR, WEBCAM_MIC
 
     assert load_settings().conversation.echo_level_by_pair == [("C270", "Odyssey G80SD", -24.0)]
+    # 22/12: what AEC3 leaves of it, while it works.
+    assert load_settings().echo.echo_level_by_pair == [("C270", "Odyssey G80SD", -30.0)]
     assert ConversationSettings().echo_level_by_pair == []
     assert "C270".casefold() in WEBCAM_MIC.casefold()
     assert "Odyssey G80SD".casefold() in MONITOR.casefold()
@@ -1607,6 +1610,8 @@ def test_an_echo_pair_is_checked(pairs: list[tuple[str, str, float]]) -> None:
     """A blank name would match every microphone or output; a level is -60 to 0 dBFS."""
     with pytest.raises(ValueError, match="echo_level_by_pair"):
         ConversationSettings(echo_level_by_pair=pairs)
+    with pytest.raises(ValueError, match="echo_level_by_pair"):
+        EchoSettings(echo_level_by_pair=pairs)
 
 
 @pytest.mark.parametrize("tails", [{" ": 0}, {"Headset": -1}, {"Headset": 2001}])

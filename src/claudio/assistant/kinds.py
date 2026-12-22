@@ -102,6 +102,9 @@ class BargeIn:
     # (microphone part, output part, dBFS before the gain): on the first pair in use this is the
     # reply's echo level, fixed: it replaces the one learnt per reply, and nothing is learnt there.
     echo_level_by_pair: tuple[tuple[str, str, float], ...] = ()
+    # The same, for what the cancellation leaves of that echo: these come first, under the same
+    # condition as cancelled_pairs.
+    cancelled_echo_level_by_pair: tuple[tuple[str, str, float], ...] = ()
     # A phrase taken for echo sets the echo level only if it is at most this many dB over the
     # echo ReplyEcho measured in this reply (None: no cap, as before 26/11: a loud "Confermo."
     # taken for echo kept the level up for the whole session).

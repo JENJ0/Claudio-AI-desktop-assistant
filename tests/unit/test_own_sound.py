@@ -2380,6 +2380,44 @@ def test_the_reply_ducks_only_over_the_expected_echo_on_the_webcam_with_the_moni
     assert assistant.speaker.ducks == ducks
 
 
+@pytest.mark.parametrize(
+    ("at_start", "now", "speech_dbfs", "ducks"),
+    [
+        pytest.param(1, 1, -26.0, [0.15], id="a voice, cancelled since the reply began"),
+        pytest.param(1, 1, -28.0, [], id="the most echo AEC3 leaves"),
+        pytest.param(None, None, -26.0, [], id="never cancelled"),
+        pytest.param(None, 1, -26.0, [], id="AEC3 begun during the reply"),
+        pytest.param(1, None, -26.0, [], id="lost during the reply"),
+        pytest.param(1, 2, -26.0, [], id="started again during the reply"),
+        pytest.param(None, None, -20.0, [0.15], id="never cancelled, a voice over the old level"),
+    ],
+)
+def test_the_expected_echo_is_lower_only_while_the_cancellation_works(
+    fake_vad,
+    vad_settings,
+    matcher,
+    monkeypatch: pytest.MonkeyPatch,
+    at_start: int | None,
+    now: int | None,
+    speech_dbfs: float,
+    ducks: list[float],
+) -> None:
+    """22/12: -24 was measured before AEC3, and only 10 of the user's 30 voices over the replies
+    lowered the volume; the echo AEC3 leaves is -30 at most."""
+    assistant = expecting_echo(fake_vad, vad_settings, matcher)
+    barge = assistant.barge_in
+    assert barge is not None
+    barge.duck_volume_by_pair = (("C270", "Odyssey G80SD", 0.15),)
+    barge.cancelled_echo_level_by_pair = (("C270", "Odyssey G80SD", -30.0),)
+    barge.cancel_run = lambda: now
+    assistant._reply_cancel_run = at_start  # as first_sound() reads it
+    monkeypatch.setattr(barge.endpointer, "stats", lambda: {"speech_dbfs": speech_dbfs})
+
+    assistant._on_barge_voice(barge)
+
+    assert assistant.speaker.ducks == ducks
+
+
 async def test_a_phrase_taken_for_echo_never_sets_the_level_on_a_pair_with_an_expected_echo(
     fake_vad, vad_settings, matcher, caplog: pytest.LogCaptureFixture
 ) -> None:

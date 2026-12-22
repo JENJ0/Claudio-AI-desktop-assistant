@@ -401,6 +401,11 @@ no_echo_outputs = ["Headset"]
 # (21/11). With it, on the 43 answer windows of the 21/12 tape: the echo about -47, the 4 answers
 # begun while deaf (-24 to -29) all kept, nothing kept in the other 39 (-41 at most).
 measured_pairs = [["C270", "Odyssey G80SD"]]
+# [microphone, output, dBFS before the gain]: what AEC3 leaves of the reply's echo, in place of
+# [conversation] echo_level_by_pair while it is at work. 22/12 (the user), on the 21/12 tape: median
+# -47, at most -30 over 63 replies; of his 30 voices over a reply 10 lower the volume at -24, 29
+# at -30.
+echo_level_by_pair = [["C270", "Odyssey G80SD", -30.0]]
 # AEC3's delay hint: how late the microphone hears the reference. Measured live on 20/12 on a
 # tape (C270 RAW, monitor): 60.7-62.8 ms over a 46 s reply. AEC3 took out the same 10 dB with
 # any hint from 0 to 100 ms: it finds the delay on its own, this is only a starting point.

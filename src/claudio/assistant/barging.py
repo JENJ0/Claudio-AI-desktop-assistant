@@ -495,9 +495,13 @@ class BargingIn(Core):
         if barge is None:
             return False
         pairs = barge.answer_over_echo_pairs
-        if self._reply_cancel_run is not None and barge.cancel_run() == self._reply_cancel_run:
+        if self._echo_cancelled(barge):
             pairs += barge.cancelled_pairs
         return any(self._pair_in_use(mic, out, output) for mic, out in pairs)
+
+    def _echo_cancelled(self, barge: BargeIn) -> bool:
+        """One and the same cancellation has run since the reply began to sound."""
+        return self._reply_cancel_run is not None and barge.cancel_run() == self._reply_cancel_run
 
     def _pair_in_use(self, microphone_part: str, output_part: str, output: str) -> bool:
         """Each part is in the name of the microphone in use now and of `output`, any case. A
@@ -518,8 +522,13 @@ class BargingIn(Core):
 
     def _expected_echo(self, barge: BargeIn | None, output: str) -> float | None:
         """The fixed echo level (before the gain) of the first pair in use (the microphone and
-        `output`), None if no pair has one."""
-        pairs = barge.echo_level_by_pair if barge is not None else ()
+        `output`), None if no pair has one. What is left of the echo comes first, while it has
+        been cancelled since the reply began."""
+        if barge is None:
+            return None
+        pairs = barge.echo_level_by_pair
+        if self._echo_cancelled(barge):
+            pairs = barge.cancelled_echo_level_by_pair + pairs
         return next((v for mic, out, v in pairs if self._pair_in_use(mic, out, output)), None)
 
     def _echo_level(self, barge: BargeIn | None, output: str) -> float | None:
