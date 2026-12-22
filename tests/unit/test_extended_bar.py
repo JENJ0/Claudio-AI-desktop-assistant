@@ -605,6 +605,7 @@ def test_his_words_reach_the_panel_and_the_archive_is_read_at_the_end() -> None:
     stand.bar.state("idle")
     assert stand.panel.sent[-2:] == [word, {"do": "news"}]
     stand.bar.word("Domani sole.", 1, "")  # the loudspeaker is late: the answer is over
+    stand.bar.word("Sì.", 0, "")
     assert stand.panel.sent[-1] == {"do": "news"}
 
 

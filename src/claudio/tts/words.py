@@ -35,7 +35,7 @@ class WordTimes:
             self._in_word = not character.isspace()
 
     def lasts(self, seconds: float) -> None:
-        """How long the whole audio is: the guess is stretched to it."""
+        """How long the whole audio is: with no real times, the guess is stretched to it."""
         self._total_s = seconds
 
     def plays(self, heard_at: float, seconds: float) -> None:
@@ -50,11 +50,6 @@ class WordTimes:
         return self._begins_at + start if start < self._given_s else math.inf
 
     @property
-    def length_s(self) -> float:
-        """The guess for the whole sentence."""
-        return self._guess(0, len(self.words))
-
-    @property
     def ahead(self) -> str:
         return " ".join(self.after.words[:AHEAD]) if self.after else ""
 
@@ -62,11 +57,11 @@ class WordTimes:
         known = len(self._starts)
         if index < known:
             return self._starts[index]
-        last = max(0, known - 1)
-        begin = self._starts[last] if known else self.quiet_s
-        to_go, left = self._guess(last, len(self.words)), self._total_s - begin
-        stretch = left / to_go if left > 0 and to_go else 1.0
-        return begin + self._guess(last, index) * stretch
+        if known:  # not stretched: if the audio was cut short, the rest is never heard
+            return self._starts[-1] + self._guess(known - 1, index)
+        whole, left = self._guess(0, len(self.words)), self._total_s - self.quiet_s
+        stretch = left / whole if left > 0 and whole else 1.0
+        return self.quiet_s + self._guess(0, index) * stretch
 
     def _guess(self, first: int, end: int) -> float:
         """From the start of a word to that of another; the last word has no pause after it."""

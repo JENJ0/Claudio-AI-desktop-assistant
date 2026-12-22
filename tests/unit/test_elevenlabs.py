@@ -1330,7 +1330,30 @@ def test_times_that_cannot_be_read_the_same(line: bytes) -> None:
     assert account.rows(synth) == [(9, 3), (9, 3)]  # both requests were paid
 
 
-@pytest.mark.parametrize("status", [401, 402, 429, 500])
+def test_a_failure_of_the_times_alone_does_not_take_his_voice_away() -> None:
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if with_times(request):
+            return httpx2.Response(500)
+        return httpx2.Response(200, content=iter([samples(5)]))
+
+    server, fallback = Server(respond), FakeFallback()
+    synth = make(server, fallback)
+    assert [listen(synth)[0], listen(synth)[0]] == [[5], [5]]
+    assert [with_times(r) for r in server.requests] == [True, False, False]
+    assert fallback.calls == 0
+
+
+def test_a_failure_of_everything_is_not_the_fault_of_the_times() -> None:
+    server, fallback = Server(lambda _: httpx2.Response(503)), FakeFallback()
+    synth = make(server, fallback)
+    assert listen(synth)[0] == [7] * 10
+    assert [with_times(r) for r in server.requests] == [True, False]
+    synth.begin_reply()
+    listen(synth)
+    assert with_times(server.requests[2])  # asked again
+
+
+@pytest.mark.parametrize("status", [401, 402, 429])
 def test_any_other_refusal_goes_to_the_fallback_as_ever(status: int) -> None:
     server, fallback = Server(lambda _: httpx2.Response(status)), FakeFallback()
     synth = make(server, fallback)
@@ -1349,10 +1372,15 @@ def test_odd_times_never_take_the_audio_away(caplog: pytest.LogCaptureFixture) -
     assert "orari delle parole" in caplog.text.lower()
 
 
-def test_unreadable_in_the_middle_ends_the_sentence_without_repeating() -> None:
-    server, fallback = audio(timed(samples(1)), b"not json\n"), FakeFallback()
-    assert listen(make(server, fallback))[0] == [1]
+def test_unreadable_in_the_middle_only_that_line_is_lost(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    no_audio = json.dumps({"alignment": None}).encode() + b"\n"
+    server = audio(timed(samples(1)), b"not json\n", no_audio, timed(samples(2)))
+    fallback = FakeFallback()
+    assert listen(make(server, fallback))[0] == [1, 2]
     assert len(server.requests) == 1 and fallback.calls == 0
+    assert "non leggibile" in caplog.text
 
 
 def test_basta_while_the_times_are_refused_makes_no_other_request() -> None:

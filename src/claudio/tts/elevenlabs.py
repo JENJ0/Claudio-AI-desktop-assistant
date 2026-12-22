@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 API = "https://api.elevenlabs.io"
 SAMPLE_RATE = 24000
 ERROR_BODY_CHARS = 200
-NO_TIMES = (400, 404, 405, 422)  # what a request with the word times may be refused with
+NO_TIMES = (400, 404, 405, 422)  # and any 5xx: the word times alone may be refused, or broken
 
 
 class _OnlineError(Exception):
@@ -94,7 +94,7 @@ class ElevenLabsSynth:
         self._down = False  # a request failed before audio: no cache until one gets a 200
         self._complete = False  # the last online sentence came through whole
         self._out_logged = False  # one "credits finished" line per period, not per sentence
-        self._gives_times = True  # refused once: no more asking until the next start
+        self._gives_times = True  # False once the voice works only without: until the next start
 
     @staticmethod
     def _voice_settings(stability: float | None, similarity: float | None) -> dict[str, float]:
@@ -373,10 +373,9 @@ class ElevenLabsSynth:
             reason = self._mask(f"{type(exc).__name__}: {exc}")
             if isinstance(exc, _OnlineError) and exc.status == 402:
                 self._mark_out()  # any 402 counts: no body parsing
-            if hear is not None and _is_about_times(exc):
-                log.warning("ElevenLabs non dà gli orari delle parole (%s): continuo senza", reason)
-                self._gives_times = False
-                times_refused = not spoken
+            if hear is not None and not spoken and _is_about_times(exc):
+                log.warning("ElevenLabs con gli orari delle parole: %s. Riprovo senza", reason)
+                times_refused = True
             if spoken:  # cut in the middle: no second voice
                 log.warning("ElevenLabs interrotto a metà frase (%s)", reason)
                 return None
@@ -391,7 +390,10 @@ class ElevenLabsSynth:
         if self._is_cancelled(generation):
             return None
         if times_refused:  # the voice matters more than the words on the screen
-            return (yield from self._online(text, generation, keep))
+            failure = yield from self._online(text, generation, keep)
+            if self._complete:
+                self._gives_times = False
+            return failure
         self._previous_text = text
         self._complete = True  # not cut, not cancelled: the network works
         if keep and self.cache is not None and kept:  # only here: complete, not cut, not cancelled
@@ -405,18 +407,24 @@ class ElevenLabsSynth:
         return None
 
     def _timed(self, arriving: Iterable[bytes], hear: Hear) -> Iterator[bytes]:
-        """The audio of the answer with the times: a JSON object a line."""
+        """The audio of the answer with the times: a JSON object a line. One that cannot be read
+        is fatal only before any audio, when the sentence can still be asked again."""
+        begun = False
         for line in _lines(arriving):
             try:
                 piece = json.loads(line)
                 audio = base64.b64decode(piece["audio_base64"] or "")
             except (ValueError, KeyError, TypeError) as exc:
-                raise _TimesError(f"riga non leggibile: {type(exc).__name__}") from exc
+                if not begun:
+                    raise _TimesError(f"riga non leggibile: {type(exc).__name__}") from exc
+                log.warning("ElevenLabs: riga non leggibile (%s), la salto", type(exc).__name__)
+                continue
             try:
                 if times := piece.get("alignment"):
                     hear(times["characters"], times["character_start_times_seconds"])
             except Exception as exc:  # odd times never stop the voice
                 log.warning("Orari delle parole non leggibili (%s)", type(exc).__name__)
+            begun = begun or bool(audio)
             yield audio
 
     def _level(self, pcm: np.ndarray) -> np.ndarray:
@@ -443,7 +451,8 @@ class ElevenLabsSynth:
 
 
 def _is_about_times(exc: Exception) -> bool:
-    return isinstance(exc, _TimesError) or getattr(exc, "status", None) in NO_TIMES
+    status = getattr(exc, "status", None) or 0
+    return isinstance(exc, _TimesError) or status in NO_TIMES or status >= 500
 
 
 def _lines(arriving: Iterable[bytes]) -> Iterator[bytes]:

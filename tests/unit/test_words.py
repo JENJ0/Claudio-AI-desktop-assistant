@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import math
 
 import pytest
 
@@ -54,10 +55,19 @@ def test_without_times_every_word_is_guessed_after_the_silence_at_the_start() ->
 def test_the_guess_is_stretched_to_the_real_length() -> None:
     times, slow = WordTimes("Uno due tre quattro"), WordTimes("Uno due tre quattro")
     slow.quiet_s = 1.0
-    slow.lasts(1.0 + 10 * (guessed := times.length_s))
-    assert guessed == pytest.approx(3 * 0.225 + 7 * 0.075)
+    slow.lasts(1.0 + 10 * (3 * 0.225 + 7 * 0.075))
     for i in range(4):
         assert slow.start_of(i) == pytest.approx(1.0 + 10 * times.start_of(i))
+
+
+def test_words_never_made_are_not_squeezed_into_the_audio_there_is() -> None:
+    """The network fell in the middle: they would all light up in a flash."""
+    times = WordTimes("Un buco nerissimo e lontano da qui")
+    times.hear(*spoken("Un buco "))
+    times.plays(100.0, 0.8)
+    times.lasts(0.8)
+    assert times.heard_at(1) == pytest.approx(100.3)
+    assert [times.heard_at(i) for i in range(3, 7)] == [math.inf] * 4
 
 
 def test_a_length_that_makes_no_sense_changes_nothing() -> None:

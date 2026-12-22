@@ -64,13 +64,13 @@ class Caption:
             end = self._start + len(self._sentence)
             announced = self._words[end:]
             if announced and sentence[: len(announced)] == announced:
-                self._start = end - self._first  # it goes on from the words in sight
-                del self._words[: self._first], self._shown[: self._first]
+                self._start, gone = end - self._first, self._first  # it goes on from those in sight
             else:
-                self._start, self._shown = 0, []
-                self._words = []
+                self._start, gone = 0, len(self._words)
+            del self._words[:gone], self._shown[:gone]
+            self._places = []  # counted from the first word: to be measured again
         words = [*self._words[: self._start], *sentence, *word.ahead.split()]
-        if words != self._words:
+        if words != self._words or not self._places:
             self._words, self._places = words, self._measured(words)
             self._shown = [*self._shown, *[(0.0, 0.0)] * len(words)][: len(words)]
         self._heard, self._sentence = word, sentence

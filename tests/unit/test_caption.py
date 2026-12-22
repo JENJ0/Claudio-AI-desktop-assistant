@@ -73,6 +73,17 @@ def test_the_next_sentence_goes_on_from_the_words_already_in_sight() -> None:
     assert [s.word for s in first if s.lit] == ["Nasce"]
 
 
+def test_a_short_last_sentence_goes_on_in_a_bar_that_has_already_turned_over() -> None:
+    """«Vuoi altro?»: the words are those announced, and nothing comes after them."""
+    stand = Stand(room=260)
+    stand.hear(6)  # the first ones have gone: «dello spazio.»
+    last = stand.hear(7, ahead="Vuoi altro?")
+    assert words(last) == "dello spazio. Vuoi altro?"
+    first = stand.hear(0, "Vuoi altro?")
+    assert [(s.word, s.x) for s in first] == [(s.word, s.x) for s in last]
+    assert [s.x for s in first] == [0, 60, 140, 190]
+
+
 def test_a_sentence_nobody_announced_starts_from_the_left() -> None:
     stand = Stand()
     stand.hear(7)

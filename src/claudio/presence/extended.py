@@ -344,11 +344,10 @@ class ExtendedBar:
             self._start_minute()
 
     def _word_is(self, word: Word) -> None:
-        if word.at == 0:
-            before = self._word.text if self._word else ""
-            self._said = f"{self._said} {before}".strip()
-        elif not self._word:  # the loudspeaker is late: the answer is over
+        if self._state in RESTING:  # the loudspeaker is late: the answer is over
             return
+        if word.at == 0 and self._word:
+            self._said = f"{self._said} {self._word.text}".strip()
         self._word = word
         if self._panel:
             self._panel.send(do="word", **asdict(word))
