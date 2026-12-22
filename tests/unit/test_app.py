@@ -1413,6 +1413,15 @@ def build_system(fake_vad, vad_settings, texts: list[str]):
     return assistant, speaker, system
 
 
+async def whisper_done(assistant: Assistant) -> None:
+    """The made-up audio waits for Whisper's thread. It runs far faster than real time: 100 ms of
+    a busy PC were 2 s of audio, and the phrase was over before the wake it came with."""
+    deadline = time.monotonic() + 10
+    while assistant._checks or assistant.state is State.TRANSCRIBING:
+        assert time.monotonic() < deadline, f"Whisper still at work: {assistant.state}"
+        await asyncio.sleep(0.001)
+
+
 async def run_requests(assistant: Assistant, make_frames, n: int) -> None:
     """n requests (a wake word at the start of 800 ms of speech), each sent only once the
     previous one is over, with silence in between: no race with the STT worker thread."""
@@ -1427,10 +1436,12 @@ async def run_requests(assistant: Assistant, make_frames, n: int) -> None:
                 clock.t += 0.08
                 yield f
                 await asyncio.sleep(0)
+                await whisper_done(assistant)
             for _ in range(100):  # listening ends, then the reply
                 clock.t += 0.08
                 yield silence
                 await asyncio.sleep(0.001)
+                await whisper_done(assistant)
                 # Over: back to idle, and no second chance still deciding whether to wake.
                 if (
                     assistant.state is State.IDLE
