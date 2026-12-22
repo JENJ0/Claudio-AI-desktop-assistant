@@ -20,6 +20,7 @@ from claudio.router.actions import ActionRunner
 from claudio.router.normalizer import request_after_name, says_name
 from claudio.router.responder import LocalResponder
 from claudio.session_log import REST_LOG, RestLog, purge_old_logs
+from claudio.stt.recovery import NO_FIT, SecondHearing
 from claudio.stt.transcriber import WhisperTranscriber, prompt_without_name
 from claudio.system import OFF, SystemControl
 from tests.conftest import FakeVad
@@ -457,6 +458,35 @@ async def test_a_phrase_the_model_woke_on_is_answered_once(resting) -> None:
     assert len(it.whisper.heard) == 1
     assert outcomes(it.assistant) == ["ok", "timeout"]  # one answer, then the session ends
     assert it.assistant.history[0]["wake_word"] == "hey_claudio"  # the model's, already begun
+
+
+@pytest.mark.parametrize(
+    ("said", "order"),
+    [
+        ("Claudio, che ore sono?", ["reply"]),
+        ("Claudio.", ["wake"]),  # the name alone: he listens
+    ],
+)
+async def test_a_name_cut_by_the_wake_check_is_heard_in_the_whole_phrase(
+    resting, said: str, order: list[str]
+) -> None:
+    """22/12 15:43:29 and 15:44:25: the model fired early in the word, the check heard 0.2 s more
+    of it and Whisper wrote "Grazie.": both calls were lost. The phrase goes on being heard."""
+    checked: list[np.ndarray] = []
+
+    def check(audio: np.ndarray) -> SecondHearing:
+        checked.append(audio)
+        return SecondHearing("Grazie.", lambda texts: [NO_FIT] * len(texts))
+
+    it = resting([said], wake=FakeWake({10}), window_s=0.0, second_chance=check, confirm_below=0.95)
+
+    await it.room.run(
+        pause(it.room), it.room.say(), it.room.quiet(lambda: it.speaker.order == order)
+    )
+
+    whole = loud(*it.room.make_frames("speech", 640))
+    assert 0 < loud(checked[0]) < whole == loud(it.whisper.heard[0])
+    assert len(checked) == len(it.whisper.heard) == 1
 
 
 async def test_claudios_own_voice_is_not_a_phrase_at_rest(resting) -> None:
