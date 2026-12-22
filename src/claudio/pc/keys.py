@@ -55,6 +55,7 @@ ALIASES = {
 }
 _SPECIAL = set("+^%~(){}[]")  # send_keys syntax: typed literally only inside braces
 MAX_COMBOS = 10
+RUN_A_LINE = frozenset({"ctrl+m", "ctrl+j", "ctrl+v", "ctrl+shift+v", "shift+insert"})
 
 
 class BadKey(ValueError):
@@ -113,6 +114,12 @@ def sends(combo: str) -> bool:
     (Shift+Enter is a new line)."""
     *mods, key = combo.split("+")
     return key == "enter" and "shift" not in mods
+
+
+def runs_a_line(combo: str) -> bool:
+    """A canonical combination that can run what is written in a terminal: Enter (cmd runs on
+    Shift+Enter too), its control codes, and a paste, which may hold a new line."""
+    return combo.split("+")[-1] == "enter" or combo in RUN_A_LINE
 
 
 def escape_text(text: str) -> str:

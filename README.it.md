@@ -116,7 +116,8 @@ il nome. Se Claude deve rifare X, quel sì copre quello che scrive, non una fine
 spostato o un tasto premuto; e non in un terminale, né dopo che ha letto una finestra, lo schermo o
 un file. Scrivere e inviare (Invio, da solo o con Ctrl o Alt) vogliono sempre un sì ciascuno. Un testo
 con un a capo si incolla soltanto, non diventa mai un Invio e non va mai in un terminale, dove
-partirebbe come comando.
+partirebbe come comando. Lì Invio, o un incolla, è di livello 3. Limite noto: un terminale dentro un
+altro programma (VS Code) conta come quel programma.
 
 Dopo una risposta Claudio resta in ascolto per 60 secondi senza wake word (lo dice la barra
 sullo schermo; il bip c'è solo dopo "Confermi?", per la risposta): un altro comando non richiede

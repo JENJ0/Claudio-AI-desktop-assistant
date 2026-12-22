@@ -113,6 +113,10 @@ NEW_LINE_RUNS = (
     "Nothing was typed: in a terminal a new line runs the command. Type one line without it, or "
     "use run_command."
 )
+KEYS_RUN = (
+    "Nothing was pressed: a terminal is in front, and there these keys run the command. Ask again "
+    "with press_keys on its own, or use run_command."
+)
 NEW_LINE_SENDS = (
     "Nothing was typed: the text has a new line and could not be pasted. Typed key by key it is "
     "an Enter, which may send. Write it on one line, or try again."
@@ -391,13 +395,17 @@ def _has_new_line(text: str) -> bool:
     return "\n" in text or "\r" in text
 
 
-def _sends(call: ToolCall) -> bool:
+def _presses(call: ToolCall, wanted: Callable[[str], bool]) -> bool:
     if call.name != "press_keys":
         return False
     try:
-        return any(keys.sends(c) for c in keys.parse_combos(list(call.args.get("keys") or [])))
+        return any(wanted(c) for c in keys.parse_combos(list(call.args.get("keys") or [])))
     except (keys.BadKey, TypeError):
         return False  # nothing will be pressed
+
+
+def _sends(call: ToolCall) -> bool:
+    return _presses(call, keys.sends)
 
 
 def _writes_and_sends(call: ToolCall, calls: Sequence[ToolCall]) -> bool:
@@ -535,6 +543,7 @@ class PcTools:
         # typing alone, until text of a window, the screen or a file is read. `_agreed`: its calls.
         self._said_yes = False
         self._agreed: set[str] = set()
+        self._runs: set[str] = set()  # press_keys calls that run a line in a terminal: level 3
         # The window each question named for keys with no window of their own (by call id): the
         # yes must find that same window in front, or nothing is typed.
         self._named: dict[str, _Expect] = {}
@@ -633,7 +642,8 @@ class PcTools:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def level(self, call: ToolCall) -> int:
-        """Fixed per tool; press_keys is level 1 only when every combination is harmless."""
+        """Fixed per tool; press_keys is level 1 only when every combination is harmless, and
+        level 3 when `prepare` saw that it runs a line in a terminal (the user, 22/12)."""
         if call.name == command_tool.NAME and self.commands is not None:
             return self.commands.level(call.args)
         if call.name in memory_tools.NAMES and self.memory is not None:
@@ -645,6 +655,8 @@ class PcTools:
             return LEVEL_SAFE
         if call.name != "press_keys":
             return base
+        if call.id in self._runs:
+            return LEVEL_EXPLICIT
         try:
             combos = keys.parse_combos(list(call.args.get("keys") or []))
         except (keys.BadKey, TypeError):
@@ -676,6 +688,7 @@ class PcTools:
         refused before any question (id -> why): keys that would ask, with no window to name."""
         self._free.clear()  # only this reply's calls
         self._agreed.clear()
+        self._runs.clear()
         self._reply = list(calls)
         self._ran_into.clear()
         refused: dict[str, str] = {}
@@ -692,9 +705,13 @@ class PcTools:
         for call in calls:
             if _keys_ask_for_a_window(call) and self.level(call) > LEVEL_SAFE:
                 try:
-                    await self._expect(call, calls)
+                    there = await self._expect(call, calls)
                 except ToolFailed as exc:
                     refused[call.id] = str(exc)
+                    continue
+                name = there.window.process if there.window is not None else there.title
+                if _is_terminal(name) and _presses(call, keys.runs_a_line):
+                    self._runs.add(call.id)
         return refused
 
     async def _expected_target(self, query: str, earlier: Sequence[ToolCall]) -> str:
@@ -963,8 +980,12 @@ class PcTools:
             return f'"{self._shown(window)}" is now in front.'
         if call.name == "press_keys":
             combos = keys.parse_combos(list(a.get("keys") or []))
+            front = self._active_or_none()
             if call.id in self._named:
-                self._check_named(call.id, self._active_or_none())
+                self._check_named(call.id, front)
+            in_terminal = front is not None and _is_terminal(front.process)
+            if in_terminal and call.id not in self._runs and _presses(call, keys.runs_a_line):
+                raise ToolFailed(KEYS_RUN)  # nobody said "confermo" for it
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
             self._front_moved_at = self.clock()
             self._note_ran_into(self._active_or_none())

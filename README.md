@@ -114,6 +114,8 @@ the name. If Claude has to answer X again, that yes covers what he types, not a 
 file moved or a key pressed; and not in a terminal, nor after he read a window, the screen or a
 file. Writing and sending (Enter, alone or with Ctrl or Alt) always take a yes each. A text with a
 new line is only pasted, never typed as Enter, and never goes into a terminal, where it would run.
+There Enter, or a paste, is level 3. Known limit: a terminal inside another program (VS Code) counts
+as that program.
 Known limit (accepted): asked a second time at level 2 (`Non ho capito. {what}?`), the question
 ends with the action read out, which can end in outside text such as a window title; a title
 ending with a yes word ("Conferma", "OK") whose echo outlasts the answer window's deaf tail could

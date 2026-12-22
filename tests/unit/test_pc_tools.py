@@ -3817,6 +3817,76 @@ async def test_a_terminal_found_only_at_the_typing_gets_no_new_line(
     assert not (await tools.run(call("type_text", text="dir"))).error  # one line, not run
 
 
+TERMINAL = Window(4, "Terminale", "WindowsTerminal.exe")
+
+
+async def test_enter_in_a_terminal_wants_confermo(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """It runs the line written there, and commands are level 3 (the user, 22/12)."""
+    desk.open_windows.append(TERMINAL)
+    client = ScriptedClient(
+        ([], "tool_use", [use("type_text", text="del appunti.txt", window="terminale")]),
+        ([], "tool_use", [ENTER]),
+        (["Fatto."], "end_turn", [text("Fatto.")]),
+    )
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi del appunti nel terminale e premi invio")
+
+    asked = await ask(b, "sì")
+    assert asked.endswith('remo enter in "Terminale". Dì confermo per procedere.')
+    await ask(b, "sì")
+    assert typed(desk) == [("keys", "del appunti.txt")]  # a plain yes is not enough
+    assert await ask(b, "confermo") == "Fatto."
+    assert typed(desk)[-1] == ("keys", "{ENTER}")
+
+
+@pytest.mark.parametrize(
+    ("combo", "level"),
+    [
+        *((k, 3) for k in ("enter", "shift+enter", "ctrl+enter", "ctrl+m", "ctrl+j")),
+        *((k, 3) for k in ("ctrl+v", "ctrl+shift+v", "shift+insert")),  # may hold a new line
+        *((k, 2) for k in ("ctrl+a", "delete", "m")),
+        *((k, 1) for k in ("up", "ctrl+c")),
+    ],
+)
+async def test_what_runs_a_line_in_a_terminal_is_level_3(
+    tools: PcTools, desk: FakeDesktop, combo: str, level: int
+) -> None:
+    """By the program: a terminal's title is its folder, and a web page may be called PowerShell."""
+    keys_call = call("press_keys", keys=["up", combo])
+    desk.open_windows = [Window(4, "appunti", "WindowsTerminal.exe", active=True)]
+    assert await tools.prepare([keys_call]) == {}
+    assert tools.level(keys_call) == level
+    assert not (await tools.run(keys_call)).error  # after the yes that level wants
+    desk.open_windows = chrome_tab("PowerShell")
+    await tools.prepare([keys_call])
+    assert tools.level(keys_call) == min(level, 2)
+
+
+async def test_enter_in_a_terminal_opened_by_the_same_reply_is_level_3(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.app_list.extend(POWERSHELL)
+    enter = call("press_keys", keys=["enter"])
+    await tools.prepare([call("open_app", name="windows powershell"), enter])
+    assert tools.level(enter) == 3
+
+
+async def test_a_terminal_found_only_at_the_enter_gets_nothing(
+    desk: FakeDesktop, home: Path
+) -> None:
+    """Nobody said "confermo" for it, not even with Enter among the free keys."""
+    t = PcTools(desk, PcSettings(safe_keys=["enter"]), home=home)
+    enter = call("press_keys", keys=["enter"])
+    assert not (await t.run(enter)).error  # Notepad in front
+    desk.open_windows = [NOTE, replace(TERMINAL, active=True)]
+    out = await t.run(enter)
+    t.close()
+    assert out.error and "run_command" in out.text
+    assert typed(desk) == [("keys", "{ENTER}")]
+
+
 @pytest.mark.parametrize(
     "mover",
     [

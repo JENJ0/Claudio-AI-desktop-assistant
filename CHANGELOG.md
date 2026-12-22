@@ -42,6 +42,8 @@
   asked on its own. It costs one more call to Claude.
 - A text with a new line is only pasted: where the paste fails nothing is typed, as key by key it
   would be an Enter. Into a terminal it never goes: there it runs, and commands are level 3.
+- In a terminal the keys that run a line (Enter with any other key, Ctrl+M, Ctrl+J and a paste) are
+  level 3 too: they want "confermo". A terminal inside another program, as in VS Code, is not seen.
 
 ### Added: silence for what is not for CLAUDIO
 - A phrase of the session without the name, or one at rest with the name in it, goes to Claude with
