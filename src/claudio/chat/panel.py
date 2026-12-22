@@ -24,6 +24,7 @@ from typing import Any
 
 from claudio.chat.server import free_port, serve_in_thread
 from claudio.chat.store import ChatStore
+from claudio.presence import WINDOW_CLASS
 from claudio.presence import win32 as w32
 from claudio.presence.bar import PANEL_HIGH, WIDE
 from claudio.presence.messages import (
@@ -45,11 +46,6 @@ Rect = tuple[int, int, int, int]  # left, top, width, height, in real pixels
 AWAY = -20_000  # far from any screen
 ROUND = 0.0237  # of its width: the round corners of the foot, like the page's border
 END_WAIT_S = 5.0
-
-
-def panel_command(db: Path, *, color: str, shape: str) -> list[str]:
-    command = [sys.executable, "-m", "claudio.chat.panel", "--db", str(db)]
-    return [*command, "--color", color, "--shape", shape]
 
 
 def options(arguments: list[str] | None = None) -> argparse.Namespace:
@@ -108,7 +104,9 @@ class PanelWindow:
         self._hwnd, self._user32, self._gdi32 = hwnd, user32, gdi32
 
     def prepare(self, size: tuple[int, int]) -> None:
-        """Before it is shown: no button on the taskbar, and its real size, away."""
+        """Before it is shown: no button on the taskbar, and its real size, away. Marked as
+        ours: it leaves the pictures for Claude, so nothing in them may be hidden for it."""
+        self._user32.SetPropW(self._hwnd, WINDOW_CLASS, 1)
         extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)
         self._user32.SetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE, extra | w32.WS_EX_TOOLWINDOW)
         self.place((AWAY, AWAY, *size))

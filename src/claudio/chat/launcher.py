@@ -11,9 +11,20 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 log = logging.getLogger(__name__)
+
+
+class ChatWindow(Protocol):
+    """What "apri la chat" opens: this framed window, or the panel under the wide bar
+    (presence/extended.py)."""
+
+    @property
+    def is_open(self) -> bool: ...
+    def open(self) -> bool: ...
+    def close(self) -> bool: ...
+    def show_command(self, command: str) -> None: ...
 
 
 def window_command(config: Path | None = None) -> list[str]:
@@ -55,6 +66,10 @@ class ChatLauncher:
         self._process = self._popen(self.command)
         log.info("Chat aperta", extra={"pid": getattr(self._process, "pid", None)})
         return True
+
+    def show_command(self, command: str) -> None:
+        """An action waits for "confermo": here its exact text is read under the reply."""
+        self.open()
 
     def close(self) -> bool:
         """Close the window; False when it was not open."""

@@ -143,6 +143,24 @@ action = "chat"
 params = { do = "close", already = "La chat non è aperta.", unavailable = "Qui la chat non si può aprire." }
 reply = "Chiudo la chat."
 
+# The same, said to the bar: it widens, with the conversation under it. "chiudi" alone closes
+# that and nothing else; "chiudi Chrome" is not this command.
+[[command]]
+id = "expand_bar"
+phrases = ["espandi", "espandi la barra"]
+exact = true
+action = "chat"
+params = { do = "open", already = "È già aperta.", unavailable = "Qui la barra non c'è." }
+reply = "Barra estesa."
+
+[[command]]
+id = "close_panel"
+phrases = ["chiudi"]
+exact = true
+action = "chat"
+params = { do = "close", already = "Cosa devo chiudere?", unavailable = "Cosa devo chiudere?" }
+reply = ""
+
 # The bar at the top of the screen (src/claudio/presence/). exact = true: "togli la barra
 # laterale" is about another program. "show" also calls it back over a game or a video.
 [[command]]
@@ -243,7 +261,8 @@ exact = true
 params = { do = "on", already = "Sono già acceso." }
 reply = "Eccomi, sono acceso."
 
-# Shutdown closes the program ("chiuditi"); "spegniti" is the off command above.
+# Shutdown closes the program ("chiuditi"), or first the conversation if it is open;
+# "spegniti" is the off command above.
 [[command]]
 id = "shutdown"
 phrases = ["chiuditi", "chiuditi pure", "ora chiuditi", "puoi chiuderti", "esci dal programma"]

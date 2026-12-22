@@ -195,6 +195,7 @@ async def test_size_of_the_bar_from_the_menu() -> None:
     assert [i.text for i in icon.menu.items] == ["Spegni", "Barra", "- - - -", "Chiudi CLAUDIO"]
     sizes = {i.text: i for i in item(icon, "Barra").action.items}  # type: ignore[union-attr]
     assert {name: i.checked for name, i in sizes.items()} == {
+        "Estesa": False,
         "Normale": True,
         "Piccola": False,
         "Nascosta": False,

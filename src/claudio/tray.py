@@ -177,7 +177,12 @@ class Tray:
         if self.chat is not None:
             items.append(item("Apri la chat", self._open_chat, default=True))
         if self.presence is not None:
-            sizes = (("Normale", "normal"), ("Piccola", "small"), ("Nascosta", "hidden"))
+            sizes = (
+                ("Estesa", "big"),
+                ("Normale", "normal"),
+                ("Piccola", "small"),
+                ("Nascosta", "hidden"),
+            )
             items.append(item("Barra", pystray.Menu(*(self._bar_item(item, *s) for s in sizes))))
         items += [separator, item("Chiudi CLAUDIO", self._close)]
         return pystray.Menu(*items)

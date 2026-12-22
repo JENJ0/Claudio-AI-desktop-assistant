@@ -2,17 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+import os
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from claudio.config import PresenceSettings
+from claudio.presence import extended
+from claudio.presence.extended import ExtendedBar, panel_command
 from claudio.presence.link import Presence, graphics_command
 
 if TYPE_CHECKING:
     from claudio.app import Assistant
-    from claudio.config import PresenceSettings
+    from claudio.chat.launcher import ChatWindow
     from claudio.system import SystemControl
     from claudio.tts.speaker import StreamingSpeaker
 
+log = logging.getLogger(__name__)
+
+CHAT_DB = "claudio.db"  # in data/: every conversation, shown by the wide bar and `claudio --ui`
+STYLE_FILE = "presence.json"  # in data/: colour and brain chosen in the wide bar
 STATES = {  # `app.State` -> the graphics' own
     "idle": "rest",
     "listening": "listen",
@@ -20,6 +32,48 @@ STATES = {  # `app.State` -> the graphics' own
     "responding": "think",
     "speaking": "speak",
 }
+
+
+def load_style(file: Path, settings: PresenceSettings) -> PresenceSettings:
+    """The settings with the colour and the brain chosen in the wide bar, if they ever were."""
+    try:
+        saved = json.loads(file.read_text("utf-8"))
+        chosen = {"color": saved["color"], "shape": saved["shape"]}
+        return PresenceSettings.model_validate({**settings.model_dump(), **chosen})
+    except FileNotFoundError:
+        return settings
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.warning("%s non leggibile (%s): uso claudio.toml", file.name, type(exc).__name__)
+        return settings
+
+
+def save_style(file: Path, color: str, shape: str) -> None:
+    """Whole or not at all: a power cut leaves the old file."""
+    draft = file.with_suffix(".tmp")
+    try:
+        draft.write_text(json.dumps({"color": color, "shape": shape}), "utf-8")
+        os.replace(draft, file)
+    except OSError as exc:
+        log.warning("Colore e cervello non salvati (%s)", exc)
+
+
+def wide_bar(
+    presence: Presence, window: ChatWindow, settings: PresenceSettings, data: Path
+) -> ExtendedBar:
+    """The wide bar in place of the framed `window`, from the running event loop. `data`: the
+    folder of the conversations and of the chosen style."""
+    bar = ExtendedBar(
+        presence,
+        lambda hear, color, shape: extended.PanelProcess(
+            panel_command(data / CHAT_DB, color=color, shape=shape), hear
+        ),
+        window,
+        idle_s=settings.panel_idle_s,
+        loop=asyncio.get_running_loop(),
+        style=(settings.color, settings.shape),
+    )
+    bar.on_style = lambda color, shape: save_style(data / STYLE_FILE, color, shape)
+    return bar
 
 
 def start_presence(settings: PresenceSettings) -> Presence | None:
@@ -40,18 +94,26 @@ def start_presence(settings: PresenceSettings) -> Presence | None:
 
 
 def follow(
-    presence: Presence, assistant: Assistant, system: SystemControl, speaker: StreamingSpeaker
+    presence: Presence,
+    assistant: Assistant,
+    system: SystemControl,
+    speaker: StreamingSpeaker,
+    wide: ExtendedBar | None = None,
 ) -> None:
     """Called when Claudio is ready. Every call from him returns at once."""
 
     def show(_change: Any = None) -> None:
         # Off, he still listens for "accenditi": on the screen he stays asleep.
         presence.send(do="state", state="off" if system.off else STATES[assistant.state])
+        if wide:
+            wide.state("idle" if system.off else assistant.state)
 
     def say(text: str, in_s: float) -> None:
         if not system.off and STATES[assistant.state] != "speak":  # announce(): "Sono pronto."
             presence.send(do="state", state="speak")
         presence.send(do="say", text=text, in_s=in_s)
+        if wide:
+            wide.said(text)
 
     assistant.subscribe(show)
     system.subscribe(show)

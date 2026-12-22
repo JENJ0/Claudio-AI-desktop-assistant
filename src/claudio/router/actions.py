@@ -14,11 +14,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from claudio.chat.launcher import ChatLauncher
+from claudio.chat.launcher import ChatWindow
 from claudio.cost.tracker import CostTracker
 from claudio.presence.link import Presence
 from claudio.router.matcher import Match
-from claudio.system import SystemControl
+from claudio.system import SHUTDOWN, SystemControl
 
 if TYPE_CHECKING:
     from claudio.memory.voice import MemoryVoice
@@ -215,7 +215,7 @@ BAR_CHANGES: dict[str, tuple[dict[str, Any], str | None]] = {
     "show": ({"size": "normal"}, None),
     "hide": ({"size": "hidden"}, "hidden"),
     "smaller": ({"step": -1}, "hidden"),
-    "bigger": ({"step": 1}, "normal"),
+    "bigger": ({"step": 1}, "big"),
 }
 
 
@@ -225,7 +225,7 @@ class ActionRunner:
         ctx: ActionContext | None = None,
         system: SystemControl | None = None,
         tracker: CostTracker | None = None,
-        chat: ChatLauncher | None = None,
+        chat: ChatWindow | None = None,
         memory: MemoryVoice | None = None,
         presence: Presence | None = None,
     ) -> None:
@@ -301,7 +301,10 @@ class ActionRunner:
 
     def _system(self, match: Match) -> str | None:
         """The command's reply when something changed, params["already"] when not (switching
-        off while already off)."""
+        off while already off). "Chiuditi" with the conversation open closes only that."""
+        if match.command.params["do"] == SHUTDOWN and self.chat is not None and self.chat.is_open:
+            self.chat.close()
+            return ""
         changed = self.system.apply(match.command.params["do"])
         return None if changed else str(match.command.params.get("already") or "")
 

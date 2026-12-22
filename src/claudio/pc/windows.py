@@ -239,8 +239,8 @@ class WindowsDesktop:
         def visit(hwnd: int, _: Any) -> bool:
             if not win32gui.IsWindowVisible(hwnd) or _cloaked(hwnd):
                 return True
-            if win32gui.GetClassName(hwnd) == WINDOW_CLASS:  # the bar: not in the pictures
-                return True
+            if win32gui.GetClassName(hwnd) == WINDOW_CLASS or _mark(hwnd):
+                return True  # the bar and its panel: not in the pictures
             box = _window_box(hwnd)
             if box is None:
                 return True
@@ -412,6 +412,11 @@ def window_titles() -> list[str]:
 
     win32gui.EnumWindows(visit, None)
     return titles
+
+
+def _mark(hwnd: int) -> int:
+    """Not 0 on the panel under the wide bar (chat/panel.py), whose class is not ours."""
+    return int(ctypes.windll.user32.GetPropW(ctypes.c_void_p(hwnd), WINDOW_CLASS))
 
 
 def _alt_tab_window(hwnd: int) -> bool:

@@ -177,9 +177,13 @@ def test_tell_spend_without_and_with_a_counter(matcher, rec) -> None:
 
 
 class FakeChat:
-    def __init__(self) -> None:
-        self.open_now = False
+    def __init__(self, open_now: bool = False) -> None:
+        self.open_now = open_now
         self.calls: list[str] = []
+
+    @property
+    def is_open(self) -> bool:
+        return self.open_now
 
     def open(self) -> bool:
         self.calls.append("open")
@@ -206,6 +210,48 @@ def test_chat_opens_once_and_closes(matcher, rec) -> None:
     assert say("chiudi la chat") == "Chiudo la chat."
     assert say("chiudi la chat") == "La chat non è aperta."
     assert chat.calls == ["open", "open", "close", "close"]
+
+
+@pytest.mark.parametrize("phrase", ["espandi", "espandi la barra"])
+def test_the_wide_bar_opens_by_voice(matcher, rec, phrase: str) -> None:
+    chat = FakeChat()
+    match = matcher.match(phrase)
+    said = ActionRunner(rec.ctx(), chat=chat).execute(match)  # type: ignore[arg-type]
+    assert (said, chat.open_now) == ("Barra estesa.", True)
+
+
+def test_chiudi_alone_never_closes_claudio(matcher, rec) -> None:
+    chat, system = FakeChat(open_now=True), SystemControl()
+    runner = ActionRunner(rec.ctx(), system=system, chat=chat)  # type: ignore[arg-type]
+    match = matcher.match("chiudi")
+    assert runner.execute(match) == ""  # it is seen: nothing to say
+    assert not chat.open_now
+    assert runner.execute(match) == "Cosa devo chiudere?"
+    assert ActionRunner(rec.ctx(), system=system).execute(match) == "Cosa devo chiudere?"
+    assert not system.stopping
+
+
+@pytest.mark.parametrize("phrase", ["chiudi chrome", "chiudi tutto", "chiudi la"])
+def test_chiudi_something_is_not_chiudi(matcher, phrase: str) -> None:
+    match = matcher.match(phrase)
+    assert match is None or match.command.id != "close_panel"
+
+
+def test_chiuditi_closes_the_panel_first_and_claudio_second(matcher, rec) -> None:
+    chat, system = FakeChat(open_now=True), SystemControl()
+    runner = ActionRunner(rec.ctx(), system=system, chat=chat)  # type: ignore[arg-type]
+    match = matcher.match("chiuditi")
+    assert runner.execute(match) == ""
+    assert (chat.open_now, system.stopping) == (False, False)
+    assert runner.execute(match) == "A presto."
+    assert system.stopping
+
+
+@pytest.mark.parametrize("phrase", ["spegniti", "accenditi"])
+def test_only_chiuditi_is_about_the_panel(matcher, rec, phrase: str) -> None:
+    chat = FakeChat(open_now=True)
+    ActionRunner(rec.ctx(), chat=chat).execute(matcher.match(phrase))  # type: ignore[arg-type]
+    assert chat.open_now
 
 
 class FakePresence:
@@ -240,7 +286,7 @@ def test_bar_by_voice(matcher, rec, phrase: str, message: dict[str, object]) -> 
     [
         ("togli la barra", "hidden"),
         ("rimpicciolisci la barra", "hidden"),
-        ("ingrandisci la barra", "normal"),
+        ("ingrandisci la barra", "big"),
     ],
 )
 def test_bar_that_cannot_change_says_so(matcher, rec, phrase: str, size: str) -> None:

@@ -241,6 +241,17 @@ def test_it_closes_after_a_minute_untouched() -> None:
     assert stand.panel.stopped
 
 
+def test_words_that_are_not_for_him_do_not_keep_it_open() -> None:
+    stand = Stand().opened()
+    for _ in range(3):
+        stand.bar.state("transcribing")  # the television
+        stand.loop.play(15)
+        stand.bar.state("listening")
+        stand.loop.play(3)
+    stand.loop.play(8)
+    assert stand.graphics.size == "normal"
+
+
 def test_zero_seconds_means_never() -> None:
     stand = Stand(idle_s=0).opened()
     stand.loop.play(10_000)

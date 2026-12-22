@@ -11,8 +11,10 @@ from typing import Any
 
 import pytest
 
-from claudio.chat.panel import AWAY, Panel, PanelWindow, options, panel_command
+from claudio.chat.panel import AWAY, Panel, PanelWindow, options
+from claudio.presence import WINDOW_CLASS
 from claudio.presence import win32 as w32
+from claudio.presence.extended import panel_command
 
 HWND = 1234
 QUIET = w32.SWP_NOACTIVATE | w32.SWP_ASYNCWINDOWPOS
@@ -110,6 +112,7 @@ def test_it_is_born_away_from_the_screen_and_off_the_taskbar() -> None:
     assert windows.extra & w32.WS_EX_TOOLWINDOW
     assert windows.extra & w32.WS_EX_NOACTIVATE
     assert windows.places() == [(w32.HWND_TOPMOST, AWAY, AWAY, 1459, 1209, QUIET)]
+    assert ("SetPropW", HWND, WINDOW_CLASS, 1) in windows.asked  # how the pictures know it
 
 
 def test_only_the_foot_is_round() -> None:

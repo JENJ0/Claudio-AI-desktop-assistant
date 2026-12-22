@@ -12,6 +12,7 @@ from claudio.config import (
     ConversationSettings,
     EchoSettings,
     PcSettings,
+    PresenceSettings,
     Settings,
     load_settings,
 )
@@ -168,6 +169,19 @@ def test_claude_defaults_match_committed_toml(field: str) -> None:
 )
 def test_echo_defaults_match_committed_toml(field: str) -> None:
     assert getattr(EchoSettings(), field) == getattr(load_settings(DEFAULT_CONFIG).echo, field)
+
+
+@pytest.mark.parametrize("field", list(PresenceSettings.model_fields))
+def test_presence_defaults_match_committed_toml(field: str) -> None:
+    ours = load_settings(DEFAULT_CONFIG).presence
+    assert getattr(PresenceSettings(), field) == getattr(ours, field)
+
+
+def test_the_wide_bar_never_closes_before_it_opens(tmp_path: Path) -> None:
+    f = tmp_path / "c.toml"
+    f.write_text("[presence]\npanel_idle_s = -1\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"presence\.panel_idle_s"):
+        load_settings(f)
 
 
 def test_echo_section_refuses_unknown_keys(tmp_path: Path) -> None:

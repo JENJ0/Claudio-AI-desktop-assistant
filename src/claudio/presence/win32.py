@@ -135,6 +135,7 @@ _USER32: _Table = {
     "SetLayeredWindowAttributes": (W.BOOL, (HWND, W.DWORD, W.BYTE, W.DWORD)),
     "SetParent": (HWND, (HWND, HWND)),
     "SetProcessDpiAwarenessContext": (W.BOOL, (_PTR,)),
+    "SetPropW": (W.BOOL, (HWND, W.LPCWSTR, W.HANDLE)),
     "SetWindowDisplayAffinity": (W.BOOL, (HWND, W.DWORD)),
     "SetWindowLongPtrW": (LONG_PTR, (HWND, _INT, LONG_PTR)),
     "SetWindowPos": (W.BOOL, (HWND, HWND, _INT, _INT, _INT, _INT, W.UINT)),

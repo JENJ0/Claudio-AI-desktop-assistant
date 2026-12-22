@@ -12,21 +12,28 @@ import json
 import logging
 import queue
 import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path
 from typing import Any
 
-from claudio.chat.launcher import ChatLauncher
+from claudio.chat.launcher import ChatWindow
 from claudio.presence import link
 from claudio.presence.link import Presence, answers, out_of_photo
 
 log = logging.getLogger(__name__)
 
 BIG = "big"
-RESTING = ("idle", "listening")  # `app.State`: in the others he is busy with a request
+RESTING, ANSWERING = ("idle", "listening"), ("responding", "speaking")  # of `app.State`
 END_WAIT_S = 10.0  # a panel closed while it starts first finishes starting
 
 Answer = dict[str, Any]
+
+
+def panel_command(db: Path, *, color: str, shape: str) -> list[str]:
+    command = [sys.executable, "-m", "claudio.chat.panel", "--db", str(db)]
+    return [*command, "--color", color, "--shape", shape]
 
 
 class PanelProcess:
@@ -116,7 +123,7 @@ class ExtendedBar:
         self,
         presence: Presence,
         start_panel: StartPanel,
-        window: ChatLauncher,
+        window: ChatWindow,
         *,
         idle_s: float,
         loop: asyncio.AbstractEventLoop,
@@ -253,7 +260,7 @@ class ExtendedBar:
                 self._panel.send(do="news")
             if self._command and not self.waiting():
                 self._command_answered()
-        if self._timer and not (was in RESTING and state in RESTING):
+        if self._timer and (was in ANSWERING or state in ANSWERING):  # not for any noise heard
             self._start_minute()
 
     def _said(self, text: str) -> None:

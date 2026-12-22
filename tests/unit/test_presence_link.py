@@ -3,6 +3,7 @@ only a real pipe fills up and stops whoever writes in it."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import subprocess
@@ -16,8 +17,10 @@ import pytest
 
 from claudio.app import State
 from claudio.config import PresenceSettings
+from claudio.presence import extended
 from claudio.presence.__main__ import options
-from claudio.presence.follow import follow, start_presence
+from claudio.presence.extended import panel_command
+from claudio.presence.follow import follow, load_style, save_style, start_presence, wide_bar
 from claudio.presence.link import Presence, graphics_command
 from claudio.presence.link import _popen as real_popen  # conftest.py takes it away from the tests
 from claudio.presence.messages import SIZES, parse
@@ -264,6 +267,82 @@ def followed() -> tuple[FakePresence, FakeAssistant, SystemControl, Any]:
     speaker = type("Speaker", (), {"on_sentence": None})()
     follow(presence, assistant, system, speaker)  # type: ignore[arg-type]
     return presence, assistant, system, speaker
+
+
+def test_the_wide_bar_follows_too() -> None:
+    presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
+    speaker = type("Speaker", (), {"on_sentence": None})()
+    seen: list[str] = []
+    wide = type("Wide", (), {"state": seen.append, "said": seen.append})
+    follow(presence, assistant, system, speaker, wide)  # type: ignore[arg-type]
+    assistant.go(State.RESPONDING)
+    speaker.on_sentence("È sereno.", 0.1)
+    assistant.go(State.LISTENING)
+    assert seen == ["idle", "responding", "È sereno.", "listening"]
+    system.apply(OFF)
+    seen.clear()
+    assistant.go(State.TRANSCRIBING)  # off, he hears the whole room: it is not for him
+    assert seen == ["idle"]
+
+
+# ---------- the style chosen in the panel ----------
+
+
+def test_saved_style_wins_at_startup(tmp_path: Path) -> None:
+    file = tmp_path / "presence.json"
+    ours = PresenceSettings(color="oro", size="small")
+    assert load_style(file, ours) == ours  # never chosen
+    save_style(file, "rubino", "esagoni")
+    save_style(file, "plasma", "esagoni")
+    assert load_style(file, ours) == PresenceSettings(color="plasma", shape="esagoni", size="small")
+    assert [f.name for f in tmp_path.iterdir()] == ["presence.json"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "{", "[]", "{}", '{"color": "oro"}', '{"color": "verde", "shape": "nucleo"}', "\x00"],
+)
+def test_a_broken_style_file_is_ignored(
+    tmp_path: Path, text: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    file = tmp_path / "presence.json"
+    file.write_text(text, "utf-8")
+    assert load_style(file, PresenceSettings(color="oro")) == PresenceSettings(color="oro")
+    assert len(caplog.records) == 1
+
+
+def test_a_style_that_cannot_be_saved_is_only_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    save_style(tmp_path / "missing" / "presence.json", "oro", "nucleo")
+    assert len(caplog.records) == 1
+
+
+async def test_the_wide_bar_starts_its_panel_and_keeps_the_style(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[Any] = []
+
+    class Process:
+        def __init__(self, command: list[str], hear: Any) -> None:
+            started.append((command, hear))
+
+        def send(self, **_message: Any) -> None: ...
+
+        def stop(self) -> None: ...
+
+    monkeypatch.setattr(extended, "PanelProcess", Process)
+    presence = Presence(["nothing"], size="normal")
+    look = PresenceSettings(color="oro", panel_idle_s=0)
+    bar = wide_bar(presence, None, look, tmp_path)  # type: ignore[arg-type]
+    presence._tell({"size": "big"})
+    await asyncio.sleep(0)
+    command, hear = started[0]
+    assert command == panel_command(tmp_path / "claudio.db", color="oro", shape="nucleo")
+    hear({"style": ["rubino", "esagoni"]})
+    await asyncio.sleep(0)
+    assert load_style(tmp_path / "presence.json", look).color == "rubino"
+    assert bar.waiting() is False
 
 
 def test_every_state_of_claudio_has_its_own_on_the_screen(followed: Any) -> None:
