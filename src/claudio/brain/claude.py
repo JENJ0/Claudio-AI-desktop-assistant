@@ -62,6 +62,7 @@ from claudio.safety.confirmation import (
     LEVEL_EXPLICIT,
     LEVEL_SAFE,
     NOT_UNDERSTOOD,
+    SEE_FIRST,
     Answer,
     has_question_mark,
     parse_answer,
@@ -185,6 +186,7 @@ class ClaudeBrain:
         tools: PcTools | None = None,
         pc: PcSettings | None = None,
         on_show: OnShow | None = None,
+        hides_command: Callable[[], bool] | None = None,
         personality: str = "",
         memory: MemoryPrompt | None = None,
     ) -> None:
@@ -207,6 +209,8 @@ class ClaudeBrain:
         self.pc = pc or PcSettings()
         self._action: _Action | None = None  # a level 2-3 tool call waiting for its yes
         self.on_show = on_show  # opens the chat window and gives it the exact command
+        # True while a full-screen window is over that text: then "confermo" is not enough.
+        self.hides_command = hides_command or (lambda: False)
         # How sure Whisper was of the next request: set before every reply, read once.
         self._hearing = Hearing()
         # What the user asked Claudio to remember: a block after the system prompt, cached, and
@@ -635,6 +639,11 @@ class ClaudeBrain:
             self._remember(action.turn)
             yield said
             return
+        if action.level >= LEVEL_EXPLICIT and self.hides_command():
+            log.info("Comando coperto da uno schermo intero: prima va letto")
+            self.last_call["confirm"] = "not_seen"
+            yield self._wait_again(action, SEE_FIRST)
+            return
         log.info("Conferma data (livello %d): eseguo", action.level)
         # The space that ends the question's sentence, or the next words stick to it in the
         # history ("confermo.Chrome", "Confermi?Scritto."). Not the bridge: Haiku would copy it.
@@ -696,6 +705,11 @@ class ClaudeBrain:
             said = f"{what}. {plain}"
         action.asked_again = action.asked_again or second
         action.said_unheard = action.said_unheard or not second
+        log.info("Conferma non sentita: chiedo ancora", extra={"route": "confirm"})
+        return self._wait_again(action, said)
+
+    def _wait_again(self, action: _Action, said: str) -> str:
+        """The action waits for its yes, for a full ACTION_TTL_S from now, after `said`."""
         action.heard = True
         action.asked = self.clock()
         self._action = action
@@ -703,7 +717,6 @@ class ClaudeBrain:
         turn.reply_from = len(turn.parts)
         turn.parts.append(" " + said)
         turn.asked = said
-        log.info("Conferma non sentita: chiedo ancora", extra={"route": "confirm"})
         return said
 
     async def _run_calls(

@@ -404,7 +404,8 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   allora vale come un no, e manda via tutti e due.
   È un processo in più, con circa 300 MB di memoria, tenuto pronto finché CLAUDIO è acceso.
 - Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
-  quella finestra soltanto.
+  quella finestra soltanto. Lì un comando che aspetta "confermo" non parte finché "barra" non lo ha
+  mostrato.
 - Barra e conversazione escono dalle foto dello schermo che guarda Claude; quella che non lo fa
   entro 0,3 s nella foto è coperta di nero. Il cervello ci resta, e Claude sa che è CLAUDIO.
 - È un processo a parte (`python -m claudio.presence`), con priorità sotto il normale: se cade,

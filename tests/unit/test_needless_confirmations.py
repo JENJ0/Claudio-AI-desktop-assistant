@@ -275,7 +275,7 @@ async def test_a_window_that_never_comes_types_nothing(tmp_path: Path) -> None:
 class Conversation:
     """The wide bar, open."""
 
-    is_open, shows_command = True, False
+    is_open, shows_command, hides_command = True, False, False
 
     def close(self) -> bool:
         self.is_open, was = False, self.is_open

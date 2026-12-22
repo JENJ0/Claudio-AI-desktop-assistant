@@ -164,6 +164,9 @@
   of the window; when it does not all fit, it says so. A command with characters that cannot be seen,
   or with empty lines in a row, is refused: it would not look like what it does. For an address the
   page says that "sì" is enough.
+- Over a game, or a film, in full screen, where the bar is not there, "confermo" does not run the command: it
+  is read first. "Barra" shows it over that window, without cancelling it.
+- "Chiuditi" says so when the conversation it closes was behind a window.
 - A file dropped on the conversation does not take its place, and a page that falls comes back by
   itself.
 - Seven colours, a second brain, of hexagons (`[presence] shape`), the width and the height, chosen in it and

@@ -47,6 +47,10 @@ NOT_UNDERSTOOD = "Non ho capito: non lo faccio."
 # (>= 224 ms in M).
 ASK_AGAIN = "{what}?"
 ASK_AGAIN_EXPLICIT = "{what}. Dì confermo per procedere."
+# "Confermo" to a command that a game or a film in full screen hides: it is read first (the user,
+# 22/12). For their echo, as above: no word of a no in them, and a yes word is never the last.
+SEE_FIRST = "Dì barra per leggere il comando, poi dì confermo: adesso sei a schermo intero."
+HERE_IT_IS = "Eccolo. Dì confermo dopo averlo letto."
 
 # Normalised (lowercase, no accents or punctuation). A refusal anywhere, also in the name's
 # lead-in, wins over a yes.

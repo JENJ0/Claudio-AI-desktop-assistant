@@ -44,6 +44,7 @@ from claudio.safety.confirmation import (
     ASK_AGAIN,
     ASK_AGAIN_EXPLICIT,
     CANCELLED,
+    HERE_IT_IS,
     LEVEL_CONFIRM,
     LEVEL_EXPLICIT,
     LEVEL_SAFE,
@@ -604,6 +605,8 @@ class LocalResponder:
         if self._quiet():
             self.cancel_pending()
             return None
+        if (match := self._asks_to_see(text)) is not None:
+            return self._show_command(match)
         if self._pending is not None and not self._pending_open():
             log.info(
                 "Domanda scaduta: %s non eseguito",
@@ -631,6 +634,24 @@ class LocalResponder:
             log.info("Risposta alla conferma di Claude: %r", text, extra={"route": "claude"})
             return self._ask_fallback(text)
         return None
+
+    def _asks_to_see(self, text: str) -> Match | None:
+        """The bar is asked for while a full-screen window hides the command that waits for
+        "confermo": it is to read it, not a new request that would cancel it. With the name or
+        without: nothing runs."""
+        chat = self.actions.chat
+        if chat is None or not self._fallback_waits() or not chat.hides_command:
+            return None
+        match = self.matcher.match(after_wake_word(text) if heard_wake_word(text) else text)
+        if match is None or match.command.action not in ("bar", "chat"):
+            return None
+        return match if match.command.params["do"] in ("show", "open") else None
+
+    async def _show_command(self, match: Match) -> AsyncIterator[str]:
+        assert self.actions.chat is not None
+        self.last_route = {"route": "local", "command": match.command.id}
+        self.actions.chat.open()
+        yield HERE_IT_IS
 
     def _without_name(self, text: str) -> AsyncIterator[str] | None:
         """A phrase without the name while the action needs it. It never confirms: a "no"

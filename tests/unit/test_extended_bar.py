@@ -27,8 +27,15 @@ from claudio.presence.extended import (
 from claudio.presence.link import _popen as real_popen  # conftest.py takes it away from the tests
 from claudio.router.actions import ActionRunner
 from claudio.router.matcher import CommandMatcher
+from claudio.router.normalizer import normalize
 from claudio.router.responder import LocalResponder
-from claudio.safety.confirmation import ACTION_TTL_S
+from claudio.safety.confirmation import (
+    ACTION_TTL_S,
+    HERE_IT_IS,
+    NO_WORDS,
+    SEE_FIRST,
+    YES_WORDS,
+)
 from tests.unit.test_actions import Recorder
 from tests.unit.test_claude_brain import ScriptedClient, say
 from tests.unit.test_cost import PRICES
@@ -205,6 +212,7 @@ def test_open_and_close_like_the_old_window() -> None:
     assert not bar.close()  # nothing open yet
     assert (bar.open(), bar.is_open) == (True, True)
     assert stand.graphics.sent == [{"do": "size", "size": "big"}]
+    stand.graphics.says(panel=PLACE, after=BAR)
     assert not bar.open()  # already open
     assert (bar.close(), bar.is_open) == (True, False)
     assert stand.graphics.size == "normal"
@@ -662,6 +670,7 @@ class Asking:
         self.brain = acting_brain(load_pricing(PRICES), ScriptedClient(*legs), self.tools)
         self.stand = Stand(idle_s=idle_s).opened()
         self.brain.on_show = self.stand.bar.show_command
+        self.brain.hides_command = lambda: self.stand.bar.hides_command
         self.stand.bar.waiting = lambda: self.brain.awaiting
 
     async def says(self, words: str) -> str:
@@ -757,6 +766,87 @@ async def test_after_the_silence_the_amber_waits_for_the_name(
     await says(phrase)
     assert not bar.shows_command and not brain.awaiting
     assert (("command", "Get-Date") in one.desk.done) == ran
+
+
+@pytest.mark.parametrize("phrase", ["barra", "Claudio, barra", "apri la barra", "mostra la barra"])
+async def test_over_a_game_a_command_is_read_before_it_runs(
+    asking: Any, matcher: CommandMatcher, phrase: str
+) -> None:
+    """the user's choice (22/12): the bar is not over a game, so "confermo" runs nothing until he has
+    asked for it, and asking for it does not cancel the command."""
+    one = asking(([], "tool_use", DATE), (["Fatto."], "end_turn", []))
+    brain, bar, graphics = one.brain, one.stand.bar, one.stand.graphics
+    router = LocalResponder(
+        matcher,
+        ActionRunner(Recorder().ctx(), chat=bar),
+        fallback=brain.ask,
+        fallback_awaiting=lambda: brain.awaiting,
+        fallback_cancel=brain.cancel_pending,
+    )
+
+    async def says(words: str) -> str:
+        bar.state("responding")
+        reply = await say(router, words)
+        bar.state("listening")
+        return reply
+
+    await says("che ore sono sul pc, secondo windows?")
+    graphics.says(panel=None)  # the game comes in front
+    assert bar.hides_command
+    for _ in range(3):  # however many times he says it
+        assert await says("confermo") == SEE_FIRST
+    assert one.desk.done == [] and one.amber == SHOWN and router.needs_voice
+    graphics.sent.clear()
+    assert await says(phrase) == HERE_IT_IS
+    assert graphics.sent == [{"do": "size", "size": "big"}]  # not `again`: over the game too
+    graphics.says(panel=PLACE, after=BAR)
+    assert not bar.hides_command
+    await says("confermo")
+    assert ("command", "Get-Date") in one.desk.done
+
+
+@pytest.mark.parametrize("said", [SEE_FIRST, HERE_IT_IS])
+def test_the_echo_of_what_he_says_is_no_answer(said: str) -> None:
+    """Its last word is what may be heard back: never a yes, and nowhere a no."""
+    words = normalize(said, drop_fillers=False).split()
+    assert not NO_WORDS & set(words)
+    assert words[-1] not in YES_WORDS | {"confermo", "barra"}
+
+
+async def test_out_of_the_game_the_yes_is_enough(asking: Any) -> None:
+    one = asking(([], "tool_use", DATE), (["Fatto."], "end_turn", []))
+    await one.says("che ore sono sul pc?")
+    one.stand.graphics.says(panel=None)
+    assert await one.says("confermo") == SEE_FIRST
+    one.stand.graphics.says(panel=PLACE, after=BAR)
+    await one.says("confermo")
+    assert ("command", "Get-Date") in one.desk.done
+
+
+async def test_a_no_over_a_game_is_a_no(asking: Any) -> None:
+    one = asking(([], "tool_use", DATE))
+    await one.says("che ore sono sul pc?")
+    one.stand.graphics.says(panel=None)
+    await one.says("no")
+    assert not one.brain.awaiting and one.desk.done == []
+
+
+async def test_a_bar_he_has_made_small_does_not_hide_the_command(asking: Any) -> None:
+    """He put it away himself, with the command in front of him."""
+    one = asking(([], "tool_use", DATE), (["Fatto."], "end_turn", []))
+    await one.says("che ore sono sul pc?")
+    one.stand.graphics.says(size="normal", panel=None)
+    assert not one.stand.bar.hides_command
+    await one.says("confermo")
+    assert ("command", "Get-Date") in one.desk.done
+
+
+def test_the_bar_over_nothing_is_only_the_bar(matcher: CommandMatcher) -> None:
+    """With no command hidden «barra» is the command it always was."""
+    stand = Stand().opened()
+    assert not stand.bar.hides_command
+    stand.graphics.says(panel=None)
+    assert not stand.bar.hides_command and not stand.bar.in_sight
 
 
 # ---------- what he says ----------

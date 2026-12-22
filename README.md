@@ -555,7 +555,7 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   refused. "Chiudi" is then a no, and sends both away. It is one more process, with about 300 MB of memory, kept ready
   while CLAUDIO is on.
 - In front of a game or a video in full screen the bar is not there; "barra" calls it back over
-  that window only.
+  that window only. A command waiting for "confermo" does not run there until "barra" has shown it.
 - The bar and the conversation step out of the pictures of the screen Claude looks at; one that
   does not in 0.3 s is painted black in the picture. The brain stays in them, and Claude knows it is CLAUDIO.
 - It is a process of its own (`python -m claudio.presence`), below normal priority: if it falls

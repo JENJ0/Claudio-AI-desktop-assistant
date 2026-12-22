@@ -520,6 +520,26 @@ def test_a_repeat_is_as_close_as_the_matcher_asks(
         brain.tools.close()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the PC tools are built only on Windows")
+def test_the_brain_knows_when_the_command_is_hidden(tmp_path: Path) -> None:
+    """Without this line "confermo" would run, over a game, a command nobody has read."""
+    settings = load_settings()
+    settings = settings.model_copy(
+        update={
+            "cost": settings.cost.model_copy(update={"db_file": tmp_path / "spend.db"}),
+            "memory": settings.memory.model_copy(update={"enabled": False}),
+        }
+    )
+    chat = SimpleNamespace(hides_command=False, show_command=lambda *_: None)
+    brain = build_responder(settings, Recorder().ctx(), chat=chat).fallback.__self__  # type: ignore[union-attr, arg-type]
+    try:
+        assert not brain.hides_command()
+        chat.hides_command = True  # asked every time: the game may come later
+        assert brain.hides_command()
+    finally:
+        brain.tools.close()
+
+
 def test_the_clock_reaches_the_brain_through_build_responder(tmp_path: Path) -> None:
     """The replay gate builds through `build_responder`: its clock must arrive at the brain."""
     settings = load_settings()

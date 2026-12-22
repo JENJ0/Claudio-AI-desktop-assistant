@@ -201,12 +201,18 @@ class ExtendedBar(Clickable):
 
     @property
     def in_sight(self) -> bool:
-        return self.is_open and not self._covered
+        wide = self._presence.size == BIG and self._placed and not self._covered
+        return wide or self._window.is_open
 
     @property
     def shows_command(self) -> bool:
-        wide = self._presence.size == BIG and self._placed
-        return bool(self._amber) and wide and not self._covered
+        return bool(self._amber) and self.in_sight
+
+    @property
+    def hides_command(self) -> bool:
+        """It is there to be read, and a game or a film in full screen is over it."""
+        wide = self._presence.size == BIG and not self._presence.given_up
+        return bool(self._amber) and wide and not self.in_sight
 
     def open(self) -> bool:
         """Open, and in front of the other windows. False when it was there already: over a game

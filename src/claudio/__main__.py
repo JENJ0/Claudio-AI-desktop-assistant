@@ -296,6 +296,7 @@ def build_brain(
         clock=clock if clock is not None else time.monotonic,
         personality=personality,
         on_show=chat.show_command if chat is not None else None,  # read before «confermo»
+        hides_command=(lambda: chat.hides_command) if chat is not None else None,
         memory=(
             MemoryPrompt(memory, remember.block_chars, remember.relevant)
             if memory is not None
