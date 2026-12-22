@@ -126,12 +126,15 @@ def test_bar_comes_back_even_if_the_photo_fails(link: Any, heard: Any) -> None:
 
 
 def test_it_starts_again_as_it_was(link: Any, heard: Any) -> None:
-    sizes: list[str] = []
-    one = link(GOOD, on_size=sizes.append)
+    said: list[dict[str, Any]] = []
+    one = link(GOOD)
+    one.subscribe(said.append)
+    one.subscribe(lambda _answer: 1 / 0)  # whoever listens never stops the others
+    one.subscribe(said.append)
     one.send(do="state", state="speak")
     one.send(do="size", step=-1)
-    until(lambda: one.size == "small")
-    assert sizes == ["small"]
+    until(lambda: len(said) == 2)
+    assert (said, one.size) == ([{"size": "small"}] * 2, "small")
     before = len(heard())
     one.send(do="die")
     until(lambda: len(heard()) >= before + 3)
@@ -139,6 +142,7 @@ def test_it_starts_again_as_it_was(link: Any, heard: Any) -> None:
         {"do": "size", "size": "small", "again": True},
         {"do": "state", "state": "speak"},
     ]
+    assert said[2:4] == [{"panel": None}] * 2  # without the bar, the panel has no place
 
 
 def test_a_restarted_graphics_keeps_the_style(link: Any, heard: Any) -> None:
@@ -163,8 +167,12 @@ def test_three_restarts_in_ten_minutes_and_no_more(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
 
-    one = link(DYING, popen=counted)
+    said: list[dict[str, Any]] = []
+    one = link(DYING, popen=counted, size="big")
+    one.subscribe(said.append)
     until(lambda: one.given_up)
+    until(lambda: said[-1:] == [{"size": "hidden"}])  # there is no bar any more
+    assert one.size == "hidden"
     assert len(started) == 4
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
     one.send(do="state", state="listen")  # and nobody minds

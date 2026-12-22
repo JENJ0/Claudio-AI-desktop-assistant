@@ -174,10 +174,13 @@ async def test_chat_and_close_from_the_menu(shown: Any) -> None:
 
 class FakePresence:
     size = "normal"
-    on_size: Callable[[str], None] | None = None
 
     def __init__(self) -> None:
         self.sent: list[dict[str, Any]] = []
+        self.listeners: list[Callable[[dict[str, Any]], None]] = []
+
+    def subscribe(self, listener: Callable[[dict[str, Any]], None]) -> None:
+        self.listeners.append(listener)
 
     def send(self, **message: Any) -> None:
         self.sent.append(message)
@@ -201,8 +204,8 @@ async def test_size_of_the_bar_from_the_menu() -> None:
 
     updates = icon.menu_updates
     presence.size = "hidden"  # the graphics says so, on its own thread
-    assert presence.on_size is not None
-    await asyncio.to_thread(presence.on_size, "hidden")
+    await asyncio.to_thread(presence.listeners[0], {"size": "hidden"})
+    await asyncio.to_thread(presence.listeners[0], {"panel": None})  # nothing for the menu
     await asyncio.sleep(0)
     assert icon.menu_updates == updates + 1  # Windows builds the ticks in advance
     assert sizes["Nascosta"].checked
