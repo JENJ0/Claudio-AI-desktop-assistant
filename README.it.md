@@ -221,7 +221,8 @@ misurata.
 
 Con Claudio acceso (`uv run claudio`) di' **"apri la chat"**, "espandi" o "fammi scrivere", oppure
 premi "+" sulla barra finché è larga: la conversazione si apre lì sotto, in circa 1,2 s, e Claudio
-continua ad ascoltare. La chiudono "chiudi", "−" o Esc. Le frasi sono in `config/commands.toml`
+continua ad ascoltare. La chiudono "chiudi", "−" o Esc; subito dopo una domanda di Claude ("La
+chiudo?") "chiudi" è invece la risposta. Le frasi sono in `config/commands.toml`
 (`open_chat`, `expand_bar`, `close_chat`, `close_panel`), riconosciute in locale a costo zero.
 `uv run claudio --ui` apre la stessa pagina da sola in una finestra con la cornice (solo lettura,
 senza voce); lo fa anche "apri la chat" quando la grafica sullo schermo è spenta.
@@ -333,11 +334,12 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   colori e due cervelli tra cui scegliere; la scelta resta in `data/presence.json`. Non prende mai la
   tastiera finché non ci clicchi. Si chiude da sola dopo un minuto senza clic, tasti o richieste
   (`panel_idle_s`), mai mentre CLAUDIO parla o aspetta un sì. Quando è aperta, "chiuditi" chiude lei e
-  lascia acceso CLAUDIO. È un processo in più, con circa 300 MB di memoria, solo finché è aperta.
+  lascia acceso CLAUDIO. Un comando che aspetta "confermo" si legge lì in ambra, solo finché
+  "confermo" farebbe partire proprio quello. È un processo in più, con circa 300 MB di memoria, solo finché è aperta.
 - Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
   quella finestra soltanto.
-- Barra e conversazione escono dalle foto dello schermo che guarda Claude (se non rispondono entro
-  0,3 s la foto si fa lo stesso). Il cervello ci resta, e Claude sa che è CLAUDIO.
+- Barra e conversazione escono dalle foto dello schermo che guarda Claude; quella che non lo fa
+  entro 0,3 s nella foto è coperta di nero. Il cervello ci resta, e Claude sa che è CLAUDIO.
 - È un processo a parte (`python -m claudio.presence`), con priorità sotto il normale: se cade,
   CLAUDIO continua ad ascoltare e lo riavvia, al massimo tre volte in dieci minuti. Disegna 15
   immagini al secondo a riposo e 30 quando è attivo, e nessuna quando del desktop non si vede

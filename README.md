@@ -301,7 +301,8 @@ out loud ("La voce di Voice non è partita") and the reason is in
 
 With Claudio running (`uv run claudio`), say **"apri la chat"**, "espandi" or "fammi scrivere", or
 press "+" on the bar until it is wide: the conversation opens under it, in about 1.2 s, and
-Claudio keeps listening. "chiudi", "−" or Esc closes it. The phrases are in
+Claudio keeps listening. "chiudi", "−" or Esc closes it; right after a question of Claude's ("La
+chiudo?") "chiudi" is the answer to it instead. The phrases are in
 `config/commands.toml` (`open_chat`, `expand_bar`, `close_chat`, `close_panel`), matched locally at
 no cost. `uv run claudio --ui` opens the same page alone in a framed window (read-only, no voice);
 so does "apri la chat" when the graphics on the screen is off.
@@ -479,11 +480,12 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   brains to choose from; the choice is kept in `data/presence.json`. It never takes the keyboard
   until you click in it. It closes by itself after a minute without clicks, keys or requests
   (`panel_idle_s`), never while CLAUDIO speaks or waits for a yes. With it open "chiuditi" closes it
-  and leaves CLAUDIO on. It is one more process, with about 300 MB of memory, only while it is open.
+  and leaves CLAUDIO on. A command that waits for "confermo" is shown there in amber, only for as
+  long as "confermo" would run that very command. It is one more process, with about 300 MB of memory, only while it is open.
 - In front of a game or a video in full screen the bar is not there; "barra" calls it back over
   that window only.
-- The bar and the conversation step out of the pictures of the screen Claude looks at (unless they
-  do not answer within 0.3 s). The brain stays in them, and Claude knows it is CLAUDIO.
+- The bar and the conversation step out of the pictures of the screen Claude looks at; one that
+  does not in 0.3 s is painted black in the picture. The brain stays in them, and Claude knows it is CLAUDIO.
 - It is a process of its own (`python -m claudio.presence`), below normal priority: if it falls
   CLAUDIO goes on listening and starts it again, at most three times in ten minutes. It draws 15
   pictures a second at rest and 30 when active, and nothing at all when nothing of the desktop is
