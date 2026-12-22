@@ -327,7 +327,7 @@ def count_session_wakes(signal: np.ndarray, gain: float, ins: Instruments) -> li
 
 
 @dataclass(frozen=True)
-class _Closed:
+class Closed:
     """A phrase the speech detector closed, before Whisper has written it."""
 
     start: int
@@ -339,7 +339,7 @@ class _Closed:
 
 def closed_phrases(
     signal: np.ndarray, gain: float, gain_db: float, ins: Instruments, flush: bool = False
-) -> list[_Closed]:
+) -> list[Closed]:
     """The speech detector runs over the whole signal like an open listening session and closes
     its phrases (no Whisper here). Start and end are in samples (the start is the detector's
     START less the speech it needed; the end ignores the silence it trims). With `flush` a
@@ -349,13 +349,13 @@ def closed_phrases(
     detector = ins.endpointer
     detector.reset()
     min_speech = round(detector.settings.min_speech_ms * RATE / 1000)
-    found: list[_Closed] = []
+    found: list[Closed] = []
     voice_start: int | None = None
     size = ins.block_size
 
     def close(end: int, by_flush: bool) -> None:
         level = float(detector.stats()["speech_dbfs"]) - gain_db
-        found.append(_Closed(voice_start or 0, end, np.array(detector.audio()), level, by_flush))
+        found.append(Closed(voice_start or 0, end, np.array(detector.audio()), level, by_flush))
 
     for start in range(0, len(gained), size):
         frame = gained[start : start + size]
@@ -380,7 +380,7 @@ def closed_phrases(
     return found
 
 
-def _written(phrase: _Closed, ins: Instruments) -> HeardPhrase:
+def written(phrase: Closed, ins: Instruments) -> HeardPhrase:
     why = stt_bench.unusable(phrase.audio)
     text = "" if why else ins.transcribe(phrase.audio, ins.variant)
     return HeardPhrase(phrase.start, phrase.end, text, phrase.level_dbfs)
@@ -390,7 +390,7 @@ def scan_session(
     signal: np.ndarray, gain: float, gain_db: float, ins: Instruments, flush: bool = False
 ) -> list[HeardPhrase]:
     """`closed_phrases` with every phrase written by Whisper, as an open session does."""
-    return [_written(p, ins) for p in closed_phrases(signal, gain, gain_db, ins, flush)]
+    return [written(p, ins) for p in closed_phrases(signal, gain, gain_db, ins, flush)]
 
 
 class LiveHearing(NamedTuple):
@@ -412,7 +412,7 @@ def live_hearing(
     first, last = span
     closed = closed_phrases(cleaned, gain, gain_db, ins, flush=True)
     touching = [p for p in closed if p.start < last and p.end > first]
-    texts = [(_written(p, ins).text, p.by_flush) for p in touching]
+    texts = [(written(p, ins).text, p.by_flush) for p in touching]
     kept = [(text, by_flush) for text, by_flush in texts if text.strip()]
     return LiveHearing(" ".join(text for text, _ in kept), sum(by_flush for _, by_flush in kept))
 
