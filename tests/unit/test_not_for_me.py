@@ -421,8 +421,8 @@ async def test_a_silent_reply_does_not_move_the_session_end(
     assert outcomes(assistant) == ["ok", "not_for_me", "timeout"]
     assert room.rows_at[2] - room.rows_at[0] <= 4.2  # the first reply's window
     assert told == [4.0, 0.0]
-    assert beeps == ["wake", "wake"]  # nothing for the phrase said to others
-    assert speaker.beeps == ["wake", "wake", "cancel"]
+    assert beeps == ["wake"]  # nothing for the phrase said to others
+    assert speaker.beeps == ["wake", "cancel"]
     assert [s for s in speaker.spoken if s] == ["Sono le 14 e 5."]
 
 
@@ -448,7 +448,7 @@ async def test_a_session_that_ends_while_claude_decides_closes_as_ever(
     await room.run(room.first_request(), late, room.rows(3))
 
     assert outcomes(assistant) == ["ok", "not_for_me", "timeout"]
-    assert speaker.beeps == ["wake", "wake", "cancel"] and assistant.state is State.IDLE
+    assert speaker.beeps == ["wake", "cancel"] and assistant.state is State.IDLE
 
 
 async def test_a_silent_reply_at_rest_opens_no_session(resting, pricing) -> None:  # noqa: F811

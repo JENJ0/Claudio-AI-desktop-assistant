@@ -70,7 +70,7 @@ def test_the_tail_runs_while_the_next_sound_plays() -> None:
     own = OwnSound(16000, tail_ms=400)
     own.started()
     own.ended()  # the reply: 400 ms of tail
-    own.started()  # the conversation window's beep, right after it
+    own.started()  # the answer window's beep, right after it
     assert all(own.in_frame(FRAME) for _ in range(3))
     own.ended()  # the beep's own 400 ms: longer than what is left of the reply's
     assert [own.in_frame(FRAME) for _ in range(6)] == [True] * 5 + [False]
@@ -678,7 +678,7 @@ async def test_the_low_beep_that_ends_the_session_does_not_wake_claudio(
 
     await play(assistant, steps())
     assert [row["outcome"] for row in assistant.history] == ["ok", "conversation_end", "timeout"]
-    assert speaker.beeps == ["wake", "wake", "cancel"]
+    assert speaker.beeps == ["wake", "cancel"]
     assert wake.loud == 0  # the wake word never heard the beep
 
 
@@ -987,6 +987,52 @@ async def test_the_conversation_window_keeps_the_long_tail(fake_vad, vad_setting
 
     await play(assistant, steps())
     assert "Apro Chrome." not in stt.heard
+
+
+class OneAfterTheOther(FakeSpeaker):
+    """Sounds share the speakers' queue: a beep comes out after the 160 ms left of the reply."""
+
+    async def speak(self, text_stream, on_first_audio=None) -> None:
+        self.queued = 0.16
+        await super().speak(text_stream, on_first_audio)
+
+    async def beep(self, kind: str = "wake") -> None:
+        await super().beep(kind)
+        self.queued = 0.28
+
+
+async def test_the_session_listens_one_tail_after_the_reply(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """With no beep after the reply its own end counts, and one tail is enough for it: on the
+    monitor it is heard up to 226 ms after the 160 still queued and echoes for 100 ms at most
+    (prova M, 16/11), so until 486 ms; the session listens from 560."""
+    stt = EchoStt(["che ore sono", "ripeti"], echo="Sono le 14.")
+    assistant, speaker, _ = assistant_for(
+        fake_vad,
+        vad_settings,
+        matcher,
+        stt,
+        FakeWake({3}),
+        speaker=OneAfterTheOther(),
+        conversation_s=3.0,
+    )
+    deaf: list[bool] = []
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
+            yield f
+        for f in several(ECHO, 7) + several(SILENCE, 3):
+            yield f
+            deaf.append(assistant.own_sound.own_for_answer)  # the same tail: none of its own
+        for f in several(VOICE, 5) + several(SILENCE, 60):
+            yield f
+
+    await play(assistant, steps())
+    assert deaf == [True] * 7 + [False] * 3
+    assert stt.heard == ["che ore sono", "ripeti"]  # never the reply's end
 
 
 def test_the_answer_tail_follows_the_current_tail() -> None:

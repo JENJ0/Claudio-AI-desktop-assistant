@@ -476,6 +476,9 @@ async def talk(
     assert isinstance(clock, AudioClock)
     silence = np.zeros(1280, dtype=np.int16)
 
+    def name_heard() -> bool:  # alone: no row, the request is still to come
+        return assistant._interaction is not None and "relisten" in assistant._interaction.info
+
     async def gen():
         for f in make_frames("silence", 240) + make_frames("speech", 640):
             clock.t += 0.08
@@ -484,7 +487,7 @@ async def talk(
         for n in range(1, requests):
             for _ in range(200):  # until the reply is over and CLAUDIO listens again
                 if (
-                    (len(speaker.beeps) > n or len(assistant.history) >= n)  # a drop is silent
+                    (len(assistant.history) >= n or name_heard())
                     and assistant.state is State.LISTENING
                     and not assistant.own_sound.playing  # beep over; its echo tail may still deafen
                 ):
@@ -516,7 +519,7 @@ async def test_conversation_needs_no_wake_word_then_times_out(
     rows = assistant.history
     assert [r["wake_word"] for r in rows] == ["hey_claudio", *["conversation"] * 3]
     assert [r["outcome"] for r in rows] == ["ok", "ok", "ok", "timeout"]
-    assert speaker.beeps == ["wake", "wake", "wake", "wake", "cancel"]
+    assert speaker.beeps == ["wake", "cancel"]
     assert assistant.state is State.IDLE
 
 
@@ -529,14 +532,14 @@ async def test_a_line_for_others_keeps_the_session(
     await talk(assistant, make_frames, speaker, requests=2, tail_frames=100)
     assert speaker.spoken == ["Sono le 14 e 5."]  # the TV's line gets no "non lo so fare"
     assert [r["outcome"] for r in assistant.history] == ["ok", "conversation_end", "timeout"]
-    assert speaker.beeps == ["wake", "wake", "cancel"] and assistant.state is State.IDLE
+    assert speaker.beeps == ["wake", "cancel"] and assistant.state is State.IDLE
 
 
 async def test_basta_when_silent_closes(fake_vad, vad_settings, make_frames, matcher) -> None:
     assistant, speaker, _, _ = build(fake_vad, vad_settings, matcher, ["che ore sono", "basta"])
     await talk(assistant, make_frames, speaker, requests=2)
     assert [r["outcome"] for r in assistant.history] == ["ok", "stopped"]
-    assert speaker.beeps == ["wake", "wake", "cancel"]  # no third window
+    assert speaker.beeps == ["wake", "cancel"]  # no third window
     assert assistant.state is State.IDLE
 
 
@@ -736,8 +739,7 @@ async def test_the_name_alone_in_the_window_beeps_and_listens(
         fake_vad, vad_settings, matcher, ["che ore sono", "Claudio.", "apri chrome"]
     )
     await talk(assistant, make_frames, speaker, requests=3)
-    # The wake word's, the window's, the name's own, the window's after "apri chrome", its end.
-    assert speaker.beeps == ["wake", "wake", "wake", "wake", "cancel"]
+    assert speaker.beeps == ["wake", "wake", "cancel"]  # the wake word's, the name's own, the end
     assert rec.ran == CHROME
     assert "empty" not in [r["outcome"] for r in assistant.history]
 
@@ -783,33 +785,24 @@ async def test_the_name_alone_over_the_reply_beeps_and_listens(
     assert rec.ran == CHROME
 
 
-class SwitchedAtTheWindow(FakeSpeaker):
-    """The tray switches CLAUDIO off, or pauses it, as the conversation window beeps."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.at_the_window: Callable[[], object] = lambda: None
-
-    async def beep(self, kind: str = "wake") -> None:
-        await super().beep(kind)
-        if self.beeps == ["wake", "wake"]:  # the wake word's, then the window's
-            self.at_the_window()
-
-
 async def test_the_name_alone_in_the_window_while_off_gets_no_beep(
     fake_vad, vad_settings, make_frames, matcher
 ) -> None:
-    speaker = SwitchedAtTheWindow()
-    assistant, _, rec, _ = build(
-        fake_vad,
-        vad_settings,
-        matcher,
-        ["che ore sono", "Claudio.", "apri chrome"],
-        speaker=speaker,
+    """The tray switches CLAUDIO off as the name begins: the session is not closed under it."""
+    assistant, speaker, rec, r = build(
+        fake_vad, vad_settings, matcher, ["che ore sono", "Claudio.", "apri chrome"]
     )
-    speaker.at_the_window = lambda: assistant.system.apply("off")
+    began: list[bool] = []
+
+    def off_as_the_name_begins() -> None:  # the wake word, then the voice in the session
+        began.append(assistant.system.off)
+        if len(began) == 2:
+            assistant.system.apply("off")
+
+    r.prepare = off_as_the_name_begins
     await talk(assistant, make_frames, speaker, requests=3)
-    assert speaker.beeps == ["wake", "wake"]  # no beep for the name
+    assert began[:2] == [False, False] and assistant.system.off
+    assert speaker.beeps == ["wake"]  # no beep for the name
     assert rec.ran == []
 
 
@@ -872,7 +865,7 @@ async def test_the_request_after_the_name_alone_in_the_window_is_heard_whole(
 
     await play(assistant, steps())
     assert assistant.history[1]["relisten"] == "Claudio."
-    assert speaker.beeps[:3] == ["wake", "wake", "wake"]  # the name's own beep played
+    assert speaker.beeps[:2] == ["wake", "wake"]  # the name's own beep played
     assert len(stt.heard[2]) >= sum(map(len, said))  # none of the request was lost
     assert rec.ran == CHROME
 

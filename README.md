@@ -112,9 +112,9 @@ ends with the action read out, which can end in outside text such as a window ti
 ending with a yes word ("Conferma", "OK") whose echo outlasts the answer window's deaf tail could
 count as a yes.
 
-After a reply CLAUDIO keeps listening for 60 seconds without the wake word (a beep says so):
-another command needs no "Hey Claudio", and each one starts the 60 seconds again, as the name
-alone does. What is not a request (the TV, someone else talking, noise) gets no reply and no
+After a reply CLAUDIO keeps listening for 60 seconds without the wake word (the bar on the
+screen says so; only "Confermi?" beeps for its answer): another command needs no "Hey Claudio",
+and each one starts the 60 seconds again, as the name alone does. What is not a request (the TV, someone else talking, noise) gets no reply and no
 sound, and neither ends the session nor extends it. One that sounds like a request but may be for
 somebody else in the room goes to Claude (its text reaches the API) with a note: Claude stays silent
 if it clearly was, and answers in doubt. The session closes on silence, on "ok, grazie",

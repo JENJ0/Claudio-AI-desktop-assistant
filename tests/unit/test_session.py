@@ -122,7 +122,33 @@ async def test_the_session_lasts_its_window_after_the_reply(
 
     assert outcomes(assistant) == ["ok", "timeout"]
     assert WINDOW_S <= room.rows_at[1] - room.rows_at[0] <= WINDOW_S + 0.2
-    assert speaker.beeps == ["wake", "wake", "cancel"] and assistant.state is State.IDLE
+    assert speaker.beeps == ["wake", "cancel"] and assistant.state is State.IDLE
+
+
+@pytest.mark.parametrize(
+    ("said", "beeps"),
+    [
+        ("che ore sono", ["wake"]),
+        ("canzone successiva", ["wake"]),  # done without a word: the song is heard
+        ("chiudi la finestra", ["wake", "wake"]),  # "Confermi?" waits for a yes
+    ],
+)
+async def test_only_a_question_to_confirm_beeps_to_listen_again(
+    fake_vad, vad_settings, make_frames, matcher, said: str, beeps: list[str]
+) -> None:
+    """the user 22/12: after a reply the bar says that CLAUDIO listens, a beep each time is noise."""
+    room, assistant, speaker, _ = setup(fake_vad, vad_settings, make_frames, matcher, [said])
+    seen: list[tuple] = []
+
+    async def note():
+        await asyncio.sleep(0.01)  # a beep is a task
+        seen.append((assistant.state, list(speaker.beeps)))
+        return
+        yield
+
+    await room.run(room.first_request(), note)
+
+    assert seen == [(State.LISTENING, beeps)]
 
 
 class QueuedSpeaker(FakeSpeaker):
@@ -160,8 +186,8 @@ async def test_a_line_for_others_in_the_session_makes_no_sound(
     await room.run(room.first_request(), then_say(room, 0.4, 1), note, room.rows(3))
 
     assert outcomes(assistant) == ["ok", "conversation_end", "timeout"]
-    assert beeps == ["wake", "wake"]  # nothing for the TV's line
-    assert speaker.beeps == ["wake", "wake", "cancel"]  # the end of the session is heard
+    assert beeps == ["wake"]  # nothing for the TV's line
+    assert speaker.beeps == ["wake", "cancel"]  # the end of the session is heard
 
 
 async def test_a_line_for_others_keeps_the_session(
@@ -322,7 +348,7 @@ async def test_a_dropped_answer_beeps_and_the_session_goes_on(
 
     assert outcomes(assistant)[:3] == ["ok", "empty", "ok"] and room.rec.closed == []
     assert seen == [([10.0], False, State.LISTENING)]  # no restart at the noise
-    assert speaker.beeps == ["wake", "wake", "cancel", "wake"]
+    assert speaker.beeps == ["wake", "wake", "cancel"]
 
 
 async def test_a_dropped_answer_with_the_session_off_goes_back_to_rest(
@@ -782,7 +808,7 @@ async def test_a_typed_message_is_answered_at_once_in_the_session(
 
     await room.run(room.first_request(), typed)
 
-    assert seen == [(True, "Sono le 14 e 5.", State.LISTENING, [30.0]), ("wake", "wake")]
+    assert seen == [(True, "Sono le 14 e 5.", State.LISTENING, [30.0]), ("wake",)]
 
 
 @pytest.mark.parametrize("text", ["confermo", "Claudio, confermo", "chiudi"])
@@ -825,7 +851,7 @@ async def test_a_typed_message_does_not_move_the_session_end(
 
     assert outcomes(assistant) == ["ok", "ok", "timeout"]  # no row for the listening set aside
     assert WINDOW_S <= room.rows_at[2] - room.rows_at[0] <= WINDOW_S + 0.2
-    assert told == [WINDOW_S, 0.0] and speaker.beeps == ["wake", "wake", "cancel"]
+    assert told == [WINDOW_S, 0.0] and speaker.beeps == ["wake", "cancel"]
 
 
 async def test_a_typed_message_that_fails_gives_the_session_back(
@@ -896,7 +922,7 @@ async def test_an_announcement_is_said_at_once_in_the_session(
     await room.run(room.first_request(), announced)
 
     assert speaker.spoken[-1] == "Pronto."
-    assert seen == [(True, State.LISTENING, [30.0], 1), ("wake", "wake")]
+    assert seen == [(True, State.LISTENING, [30.0], 1), ("wake",)]
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -993,7 +1019,6 @@ async def test_exit_or_off_from_the_tray_closes_an_open_session_at_once(
     seen: list[tuple] = []
 
     async def from_the_tray():
-        await asyncio.sleep(0.01)  # the reply's beep is a task
         assistant.system.apply(what)  # no frame needed: the microphone may be gone
         state = assistant.state
         await asyncio.sleep(0.01)
@@ -1003,7 +1028,7 @@ async def test_exit_or_off_from_the_tray_closes_an_open_session_at_once(
 
     await room.run(room.first_request(), from_the_tray)
 
-    assert seen == [(State.IDLE, [30.0, 0.0], ["wake", "wake"])]
+    assert seen == [(State.IDLE, [30.0, 0.0], ["wake"])]
 
 
 async def test_exit_while_someone_speaks_hears_the_phrase_first(
@@ -1167,7 +1192,7 @@ async def test_a_closing_phrase_beeps_low_and_rests(
     await room.run(room.first_request(), then_say(room, 0.4, 1))
 
     assert outcomes(assistant) == ["ok", "stopped"]
-    assert speaker.beeps == ["wake", "wake", "cancel"]
+    assert speaker.beeps == ["wake", "cancel"]
     assert responder.last_route["command"] == "end_session"
 
 
@@ -1281,9 +1306,9 @@ async def test_a_stop_word_over_the_reply(
 
     assert speaker.cut and outcomes(assistant)[1] == "interrupted"
     if closes:
-        assert seen == [([WINDOW_S, 0.0], State.IDLE, ["wake", "wake", "cancel"])]
+        assert seen == [([WINDOW_S, 0.0], State.IDLE, ["wake", "cancel"])]
     else:
-        assert seen == [([WINDOW_S, WINDOW_S], State.LISTENING, ["wake", "wake", "wake"])]
+        assert seen == [([WINDOW_S, WINDOW_S], State.LISTENING, ["wake"])]
 
 
 @pytest.mark.parametrize(("said", "closes"), [("Basta.", False), ("Fermati.", True)])
@@ -1329,15 +1354,15 @@ async def test_basta_before_the_first_word_keeps_listening(
         async for f in room.rows(2):
             yield f
         await asyncio.sleep(0.01)  # the beep is a task
-        seen.append((list(told), assistant.state, speaker.beeps[-1], speaker.beeps.count("cancel")))
+        seen.append((list(told), assistant.state, list(speaker.beeps)))
 
     await room.run(room.first_request(), over_the_thinking)
 
     assert outcomes(assistant)[1] == "stopped"
     if closes:
-        assert seen == [([WINDOW_S, 0.0], State.IDLE, "cancel", 1)]
+        assert seen == [([WINDOW_S, 0.0], State.IDLE, ["wake", "cancel"])]
     else:
-        assert seen == [([WINDOW_S, WINDOW_S], State.LISTENING, "wake", 0)]
+        assert seen == [([WINDOW_S, WINDOW_S], State.LISTENING, ["wake"])]
 
 
 @pytest.mark.parametrize("kind", KINDS)

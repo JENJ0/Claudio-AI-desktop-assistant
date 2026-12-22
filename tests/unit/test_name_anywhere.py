@@ -256,7 +256,7 @@ async def test_the_name_at_the_end_is_answered(resting) -> None:
 
     (row,) = it.assistant.history
     assert (row["outcome"], row["command"], row["wake_word"]) == ("ok", "tell_time", ANYWHERE)
-    assert it.speaker.order == ["reply", "wake"]  # no beep before the reply: then the session
+    assert it.speaker.order == ["reply"]  # no beep, before nor after
     assert it.log == [] and it.asked == []
     assert row["vad_wait_ms"] == pytest.approx(400, abs=80)  # latency from the end of the voice
 
@@ -439,7 +439,7 @@ async def test_the_model_waking_on_a_phrase_takes_it(resting) -> None:
     await it.room.run(pause(it.room), it.room.say(), it.room.rows(1))
 
     assert it.whisper.heard == [] and outcomes(it.assistant) == ["ok"]
-    assert it.speaker.order == ["wake", "reply", "wake"]  # the beep at once, as ever
+    assert it.speaker.order == ["wake", "reply"]  # the beep at once, as ever
 
 
 async def test_a_phrase_the_model_woke_on_is_answered_once(resting) -> None:

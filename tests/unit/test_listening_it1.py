@@ -24,6 +24,7 @@ from tests.unit.test_own_sound import (
     SILENCE,
     VOICE,
     EchoStt,
+    asked,
     assistant_for,
     named_gain,
     play,
@@ -358,19 +359,10 @@ def window_assistant(fake_vad, vad_settings, matcher, stt: EchoStt, **kwargs):
     )
 
 
-def listening_again(assistant: Assistant, speaker) -> Callable[[], bool]:
-    # own_sound.ended() runs in the beep task's done callback, a loop turn after the beep
-    return lambda: (
-        assistant.state is State.LISTENING
-        and len(speaker.beeps) >= 2
-        and not assistant.own_sound.playing
-    )
-
-
 async def test_a_phrase_begun_while_the_window_was_deaf_keeps_its_start(
     fake_vad, vad_settings, matcher: CommandMatcher
 ) -> None:
-    """the user starts "apri Chrome" while the window's beep is still in the room: the frames the
+    """the user starts "apri Chrome" while the reply's end is still in the room: the frames the
     window did not listen to are the start of the phrase, not lost."""
     stt = EchoStt(["che ore sono", "apri chrome"], echo="")
     meter: list[int] = []
@@ -381,7 +373,7 @@ async def test_a_phrase_begun_while_the_window_was_deaf_keeps_its_start(
     async def steps() -> AsyncIterator[np.ndarray]:
         for f in several(SILENCE, 3) + several(VOICE, 10):
             yield f
-        async for f in until(assistant, listening_again(assistant, speaker)):
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
             yield f
         for f in several(VOICE, 12) + several(SILENCE, 30):  # 7 of them while still deaf
             yield f
@@ -405,7 +397,7 @@ async def test_the_echo_in_the_deaf_start_never_joins_the_phrase(
     async def steps() -> AsyncIterator[np.ndarray]:
         for f in several(SILENCE, 3) + several(VOICE, 10):
             yield f
-        async for f in until(assistant, listening_again(assistant, speaker)):
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
             yield f
         for f in several(faint_echo, 7) + several(VOICE, 6) + several(SILENCE, 30):
             yield f

@@ -110,9 +110,9 @@ Il livello 2 chiede "Confermi?" e Claudio ascolta subito la risposta, senza wake
 capisce) la annulla. Il livello 3 legge un riepilogo di cosa succederà e solo "confermo" la
 esegue. Ogni domanda e risposta finisce nel log.
 
-Dopo una risposta Claudio resta in ascolto per 60 secondi senza wake word (lo dice un bip): un
-altro comando non richiede "Hey Claudio", e ognuno fa ripartire i 60 secondi, come anche il nome da
-solo. Quello che non è una richiesta (la TV, qualcun altro che parla, un rumore) non ha risposta né
+Dopo una risposta Claudio resta in ascolto per 60 secondi senza wake word (lo dice la barra
+sullo schermo; il bip c'è solo dopo "Confermi?", per la risposta): un altro comando non richiede
+"Hey Claudio", e ognuno fa ripartire i 60 secondi, come anche il nome da solo. Quello che non è una richiesta (la TV, qualcun altro che parla, un rumore) non ha risposta né
 suono, e non chiude né allunga la sessione. Una frase che sembra una richiesta ma forse è per un'altra
 persona nella stanza va a Claude (il suo testo arriva all'API) con una nota: se era chiaramente per
 altri Claude tace, nel dubbio risponde. La sessione si chiude con il silenzio, con "ok,

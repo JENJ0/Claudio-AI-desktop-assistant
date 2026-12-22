@@ -201,8 +201,8 @@ class Session(Core):
         """Listen again at once, no wake word needed: the answer to the question just asked,
         or (`conversation`) another request within conversation_s of the reply. `going`: the
         phrase over the question still going when it ended, heard before the deaf frames.
-        Without `restart` (a phrase was dropped) the session's end stays, there is no beep,
-        and what was heard while Whisper judged it is listened to."""
+        Without `restart` (a phrase was dropped) the session's end stays and what was heard
+        while Whisper judged it is listened to. Only a question beeps."""
         kind = CONVERSATION if conversation else FOLLOW_UP
         if kind == FOLLOW_UP:  # the output and tail the question's own end just set
             log.info(
@@ -221,8 +221,10 @@ class Session(Core):
         if restart:
             self._start_session()
             self._held.clear()  # heard before the reply: too old to listen to later
-        if restart and not self._going:  # the answer already going on gets no beep over it
-            self._beep("wake")  # deaf until it and the reply before it are out of the room
+        # After a reply the bar says it, without a sound (the user 22/12). The answer already going
+        # on gets no beep over it.
+        if kind == FOLLOW_UP and not self._going:
+            self._beep("wake")  # deaf until it and the question before it are out of the room
         self._listened = 0
         self._deaf.clear()
         self._deaf_heard = np.zeros(0, dtype=np.float32)

@@ -42,6 +42,8 @@
 ### Changed: a listening session of 60 seconds
 - After a reply CLAUDIO listens without the wake word for 60 s (it was 6); each request, and
   the name alone, starts the time again (`[conversation] window_s`, now up to 300).
+- No beep after a reply any more: the bar says that CLAUDIO listens, about 0.1 s sooner than with
+  the beep. "Confermi?" keeps its beep, and so does the name said alone.
 - A phrase that is not a request (the TV, noise, an empty transcription) no longer ends it: no
   beep, no new deadline, and what was said while Whisper judged it is still heard.
 - After "Confermi?" the session goes on too. Noise cancels the action, with the beep; after

@@ -67,9 +67,9 @@ class Listening(Core):
     def _on_listen(self, frame: np.ndarray, own: bool = False) -> None:
         """`own`: CLAUDIO's own sound may be in the frame. A window that opened after CLAUDIO
         spoke (the conversation, the answer to "Confermi?") does not hear it: the end of the
-        reply and the beep are still in the room. After a wake word, or the name alone said
-        in the conversation window, the user may already be talking over the beep: that phrase is
-        heard whole."""
+        reply, or the question's beep, is still in the room. After a wake word, or the name
+        alone said in the conversation window, the user may already be talking over the beep: that
+        phrase is heard whole."""
         assert self._interaction is not None
         window = self._interaction.info.get("wake_word")
         if window == FOLLOW_UP:
@@ -117,8 +117,8 @@ class Listening(Core):
             self._task = asyncio.create_task(self._handle_utterance(self.endpointer.audio()))
 
     def _join_deaf(self, inter: Interaction) -> None:
-        """The phrase began while the conversation window was still deaf (the reply's tail,
-        the beep: echo_tail_ms goes mostly on the speakers' delay, 0.17-0.41 s on 30/10).
+        """The phrase began while the conversation window was still deaf (the reply's tail:
+        echo_tail_ms goes mostly on the speakers' delay, 0.17-0.41 s on 30/10).
         When the voice was there as soon as the window listened, the loud end of the deaf
         frames is its start. Only a voice louder than CLAUDIO's echo can be: the reply's end
         never goes to Whisper. Never in the window that answers "Confermi?": that one keeps
