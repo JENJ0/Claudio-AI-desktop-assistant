@@ -599,19 +599,29 @@ async def test_the_amber_stays_while_he_asks_the_same_thing_again(asking: Any) -
 def test_his_words_reach_the_panel_and_the_archive_is_read_at_the_end() -> None:
     stand = Stand().opened()
     stand.bar.state("speaking")
-    stand.bar.said("Domani sole.")
+    stand.bar.word("Domani sole.", 0, "Massima")
+    word = {"do": "word", "text": "Domani sole.", "at": 0, "ahead": "Massima"}
+    assert stand.panel.sent[-1] == word
     stand.bar.state("idle")
-    assert stand.panel.sent[-2:] == [{"do": "say", "text": "Domani sole."}, {"do": "news"}]
+    assert stand.panel.sent[-2:] == [word, {"do": "news"}]
+    stand.bar.word("Domani sole.", 1, "")  # the loudspeaker is late: the answer is over
+    assert stand.panel.sent[-1] == {"do": "news"}
 
 
 def test_opened_in_the_middle_of_an_answer_it_has_it_all() -> None:
     """The bar cuts a long sentence: that is when «+» is pressed."""
     stand = Stand()
     stand.bar.state("speaking")
-    stand.bar.said("Domani sole.")
-    stand.bar.said("Massima nove.")
+    stand.bar.word("Domani sole.", 0, "Massima")
+    stand.bar.word("Domani sole.", 1, "Massima")
+    stand.bar.word("Massima nove.", 0, "")
+    stand.bar.word("Minima due.", 0, "")
+    stand.bar.word("Minima due.", 1, "")
     stand.graphics.says(size="big")
-    assert stand.panel.sent == [{"do": "say", "text": "Domani sole. Massima nove."}]
+    assert stand.panel.sent == [
+        {"do": "say", "text": "Domani sole. Massima nove."},
+        {"do": "word", "text": "Minima due.", "at": 1, "ahead": ""},
+    ]
     stand.bar.state("idle")
     stand.panel.hear({"gone": True})
     stand.graphics.says(size="big")

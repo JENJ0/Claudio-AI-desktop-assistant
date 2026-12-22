@@ -59,6 +59,12 @@
   main p:not(.me) small { position: absolute; top: 100%; left: .8em; font-size: .7em; line-height: 1.1;
                           white-space: nowrap; color: var(--dim); opacity: 0; transition: opacity .15s; }
   main p:not(.me):hover small { opacity: 1; }
+  #now span { transition: opacity .16s, color .16s; }
+  #now .on { color: var(--a); text-shadow: 0 0 .7em color-mix(in srgb, var(--a) 55%, transparent); }
+  #now .next1 { opacity: .49; }  /* like the bar's (caption.py) */
+  #now .next2 { opacity: .36; }
+  #now .next3 { opacity: .23; }
+  #now .later { display: none; }
   main h2 { margin: .3em 0; justify-self: center; font-size: .88em; font-weight: 500; color: var(--dim); }
   main mark { padding: 0 .1em; border-radius: .2em; background: color-mix(in srgb, var(--a) 85%, #fff); color: #03121a; }
   .searching :is(#mine, #now) { display: none; }
@@ -122,6 +128,7 @@ let more = false;                   // there are older ones to load
 let query = "";
 let today = "";
 let over = true;                    // the reply being said has ended: the next words are a new one
+let said = "", sentence = "";       // of that reply: what was said before, and what is being said
 let pending = null;                 // {id, text, since}: written here, waiting for its answer
 let seen = !PANEL;                  // the panel is there all day, away from the screen till it opens
 let answered = "";                  // the last answer in the archive, letters only
@@ -357,12 +364,40 @@ function dress(name, shape) {
   $("shape").value = shape;
 }
 
+const whole = () => `${said} ${sentence}`.trim();
+
 window.claudio = {
-  /** The sentence he is saying: the archive has it only when he has finished. */
+  /** What he has already said of this answer, for a page that opens half way. */
   say(text) {
+    said = text;
+    sentence = "";
     change(() => {
-      $("now").textContent = over ? text : `${$("now").textContent} ${text}`;
+      $("now").textContent = said;
       $("now").hidden = over = false;
+    });
+  },
+  /** The word being heard, among those of its sentence; `ahead` are the first of the next one. The
+      archive has the answer only when he has finished. */
+  word(words, at, ahead) {
+    const now = $("now"), text = words.join(" ");
+    const spans = (list) => list.map((w) => el("span", { textContent: now.textContent ? ` ${w}` : w }));
+    change(() => {
+      if (over || !at || text !== sentence) {
+        said = over ? "" : whole();
+        sentence = text;
+        now.replaceChildren(said);
+        for (const w of words) now.append(...spans([w]));
+      }
+      const after = [...now.children].slice(words.length);
+      if (after.map((e) => e.textContent.trim()).join(" ") !== ahead.join(" ")) {
+        after.forEach((e) => e.remove());
+        now.append(...spans(ahead));
+      }
+      [...now.children].forEach((e, i) => {
+        const kind = i < at ? "" : i === at ? "on" : i <= at + 3 ? `next${i - at}` : "later";
+        if (e.className !== kind) e.className = kind;  // written twice, the change would start again
+      });
+      now.hidden = over = false;
     });
   },
   /** The exact command that waits for «confermo»; "" takes it away. */
@@ -383,6 +418,7 @@ window.claudio = {
   style: dress,
   /** He has finished: read the archive now. */
   news() {
+    if (!over) $("now").textContent = whole();  // no word stays lit
     over = true;
     next(fresh);
   },

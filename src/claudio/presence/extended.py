@@ -15,12 +15,14 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from claudio.chat.launcher import ChatWindow
 from claudio.presence import link
 from claudio.presence.link import RESTARTS, RESTARTS_S, Presence, answers, out_of_photo
+from claudio.presence.messages import Word
 
 log = logging.getLogger(__name__)
 
@@ -173,7 +175,10 @@ class ExtendedBar:
         self._closing = False
         self._timer: asyncio.TimerHandle | None = None
         self._state = "idle"
-        self._saying = ""  # the answer being said: the archive has it only at the end
+        # The answer being said, that the archive has only at the end: the sentences before, and
+        # the word being heard.
+        self._said = ""
+        self._word: Word | None = None
         self._command = ""  # the exact one Claude asked about, until he is at rest again
         self._waits: Callable[[], bool] = lambda: False  # «confermo» would still run that one
         self._amber = ""  # what the panel shows of it
@@ -232,8 +237,9 @@ class ExtendedBar:
     def state(self, state: str) -> None:
         self._soon(self._state_is, state)
 
-    def said(self, text: str) -> None:
-        self._soon(self._said, text)
+    def word(self, text: str, at: int, ahead: str) -> None:
+        """The word being heard: see `messages.Word`."""
+        self._soon(self._word_is, Word(text, at, ahead))
 
     @contextlib.contextmanager
     def photo(self) -> Iterator[None]:
@@ -279,8 +285,10 @@ class ExtendedBar:
 
         self._panel = self._start_panel(hear, *self._style)
         mine.append(self._panel)
-        if self._saying:
-            self._panel.send(do="say", text=self._saying)
+        if self._said:
+            self._panel.send(do="say", text=self._said)
+        if self._word:
+            self._panel.send(do="word", **asdict(self._word))
         if self._amber:
             self._panel.send(do="command", text=self._amber)
 
@@ -328,17 +336,22 @@ class ExtendedBar:
     def _state_is(self, state: str) -> None:
         was, self._state = self._state, state
         if state in RESTING:
-            self._saying = ""
+            self._said, self._word = "", None
             if self._panel:
                 self._panel.send(do="news")
         self._check_command()
         if self._timer and (was in ANSWERING or state in ANSWERING):  # not for any noise heard
             self._start_minute()
 
-    def _said(self, text: str) -> None:
-        self._saying = f"{self._saying} {text}".strip()
+    def _word_is(self, word: Word) -> None:
+        if word.at == 0:
+            before = self._word.text if self._word else ""
+            self._said = f"{self._said} {before}".strip()
+        elif not self._word:  # the loudspeaker is late: the answer is over
+            return
+        self._word = word
         if self._panel:
-            self._panel.send(do="say", text=text)
+            self._panel.send(do="word", **asdict(word))
 
     def _check_command(self) -> None:
         """At every state, and now and then: «confermo» runs what is waiting now, so another

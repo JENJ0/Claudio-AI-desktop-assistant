@@ -46,6 +46,7 @@ _GDIPLUS = w32.typed(
         "GdipFlush": (_I, (_P, _I)),
         "GdipGetImageGraphicsContext": (_I, (_P, _OUT)),
         "GdipGraphicsClear": (_I, (_P, _U)),
+        "GdipMeasureString": (_I, (_P, W.LPCWSTR, _I, _P, _P, _P, _P, _P, _P)),
         "GdipSetPenEndCap": (_I, (_P, _I)),
         "GdipSetPenStartCap": (_I, (_P, _I)),
         "GdipSetSmoothingMode": (_I, (_P, _I)),
@@ -200,9 +201,28 @@ class Sheet:
         _GDIPLUS.GdipDeleteBrush(brush)
         _GDIPLUS.GdipDeletePath(path)
 
-    def text(self, words: str, x: float, width: float, pixels: int, bold: bool, color: int) -> None:
+    def measure(self, words: str, pixels: int, bold: bool) -> float:
+        """The least width at which `text` writes them whole."""
+        room, found = (_F * 4)(0, 0, 1e6, self.height), (_F * 4)()
+        font = _font(pixels, bold)
+        _GDIPLUS.GdipMeasureString(
+            self._pencil, words, -1, font, room, _one_line(), found, None, None
+        )
+        return float(found[2])
+
+    def text(
+        self,
+        words: str,
+        x: float,
+        width: float,
+        pixels: int,
+        bold: bool,
+        color: int,
+        down: float = 0.0,
+    ) -> None:
+        """In the middle of the height, or `down` from there."""
         brush = _made("GdipCreateSolidFill", color)
-        room = (_F * 4)(x, 0, width, self.height)
+        room = (_F * 4)(x, down, width, self.height)
         font = _font(pixels, bold)
         _GDIPLUS.GdipDrawString(self._pencil, words, -1, font, room, _one_line(), brush)
         _GDIPLUS.GdipDeleteBrush(brush)

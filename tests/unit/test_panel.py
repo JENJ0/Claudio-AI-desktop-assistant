@@ -93,6 +93,17 @@ def test_messages_before_ready_wait_in_order() -> None:
     assert len(stand.scripts) == 1
 
 
+def test_the_page_never_splits_a_sentence_by_itself() -> None:
+    """JavaScript and Python do not agree on what a space is, and `at` counts Python's words."""
+    stand = Stand()
+    stand.ready()
+    text = "Domani\x85\ufeffsole."
+    stand.hear({"do": "word", "text": text, "at": 1, "ahead": "Massima nove"})
+    assert stand.scripts == [
+        'claudio.word(["Domani", "\\ufeffsole."], 1, ["Massima", "nove"])',
+    ]
+
+
 def test_the_page_knows_when_it_is_seen() -> None:
     """Away from the screen it reads nothing, for as long as it takes (it is there all day)."""
     stand = Stand()
@@ -246,6 +257,7 @@ def test_out_of_the_photo_and_back() -> None:
         b'{"do": "dance"}',
         b'{"do": "say"}',
         b'{"do": "say", "text": 3}',
+        b'{"do": "word", "text": "ciao", "at": 1, "ahead": ""}',
         b'{"do": "place"}',
         b'{"do": "place", "rect": [1, 2, 3]}',
         b'{"do": "place", "rect": [1, 2, 3, "4"]}',

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from claudio.presence.desktop import View
-from claudio.presence.messages import SIZES, Message, Say, Size, StateIs
+from claudio.presence.messages import SIZES, Message, Say, Size, StateIs, Word
 from claudio.presence.mood import Mood
 
 QUIET = ("rest", "off")  # no bar, and slow: the screen is an OLED
@@ -27,6 +27,7 @@ class Stage:
     def __init__(self, size: str, fps_rest: int, fps_active: int) -> None:
         self.mood = Mood()
         self.state, self.size, self.text = "off", size, ""
+        self.word: Word | None = None  # the one being heard, in place of the text
         self.view = View(False, 0)
         self.fps_rest, self.fps_active = fps_rest, fps_active
         self._called_over = 0  # the full-screen window over which the bar was asked for
@@ -38,11 +39,14 @@ class Stage:
                 self.mood.set(state, now)
                 self.state = state
                 self._session_s, self._session_end = left_s, now + left_s
-                if state not in QUIET:  # at rest the old words stay while the bar fades away
-                    self._write(text or WORDS.get(state, self.text))
+                words = text or WORDS.get(state)
+                if words and state not in QUIET:  # at rest the old ones stay while the bar fades
+                    self.text, self.word = " ".join(words.split()), None
             case Say(text, in_s):
                 self.mood.say(text, in_s, now)
-                self._write(text)
+            case Word():
+                if self.state in ("speak", *QUIET):  # or it is late: he is already listening
+                    self.word = message
             case Size(size, step, again):
                 if step:
                     place = SIZES.index(self.size) + step
@@ -68,6 +72,3 @@ class Stage:
     def left(self, now: float) -> float:
         """The part of the listening session still to go, 0-1; 0 when nobody said how long."""
         return max(0.0, (self._session_end - now) / self._session_s) if self._session_s else 0.0
-
-    def _write(self, text: str) -> None:
-        self.text = " ".join(text.split())

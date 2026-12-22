@@ -89,6 +89,7 @@ class Show:
                 on=plan.bar,
                 size=self._bar_size,
                 text=self.stage.text,
+                word=self.stage.word,
                 ask=self.stage.state == "ask",
                 left=self.stage.left(now),
             )

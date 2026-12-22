@@ -35,6 +35,7 @@ from claudio.presence.messages import (
     as_bool,
     as_style,
     as_text,
+    as_word,
     checked,
     understand,
 )
@@ -73,7 +74,7 @@ class Script:
     code: str
 
 
-def _call(function: str, *arguments: str) -> Script:
+def _call(function: str, *arguments: str | int | list[str]) -> Script:
     return Script(f"claudio.{function}({', '.join(json.dumps(a) for a in arguments)})")
 
 
@@ -85,9 +86,15 @@ def _place(fields: dict[str, Any]) -> Place:
     return Place((left, top, checked(width, width > 0), checked(high, high > 0)))
 
 
+def _word(fields: dict[str, Any]) -> Script:
+    word = as_word(fields)
+    return _call("word", word.text.split(), word.at, word.ahead.split())
+
+
 _MAKERS: dict[str, Callable[[dict[str, Any]], Place | Script | Photo | Stop]] = {
     "place": _place,
     "say": lambda fields: _call("say", as_text(fields["text"])),
+    "word": _word,
     "command": lambda fields: _call("command", as_text(fields["text"])),
     "style": lambda fields: _call("style", *astuple(as_style(fields))),
     "news": lambda _: _call("news"),

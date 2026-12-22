@@ -272,16 +272,18 @@ def followed() -> tuple[FakePresence, FakeAssistant, SystemControl, Any]:
 def test_the_wide_bar_follows_too() -> None:
     presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
     speaker = type("Speaker", (), {"on_sentence": None})()
-    seen: list[str] = []
+    seen: list[Any] = []
     close = staticmethod(lambda: seen.append("closed"))
     ready = staticmethod(lambda: seen.append("get ready"))
-    does = {"state": seen.append, "said": seen.append, "close": close, "get_ready": ready}
+    word = staticmethod(lambda *word: seen.append(word))
+    does = {"state": seen.append, "word": word, "close": close, "get_ready": ready}
     wide = type("Wide", (), does)
     follow(presence, assistant, system, speaker, wide)  # type: ignore[arg-type]
     assistant.go(State.RESPONDING)
-    speaker.on_sentence("È sereno.", 0.1)
+    speaker.on_sentence("È sereno.", 0.1)  # the words come one at a time
+    speaker.on_word("È sereno.", 0, "Fa")
     assistant.go(State.LISTENING)
-    assert seen == ["idle", "get ready", "responding", "È sereno.", "listening"]
+    assert seen == ["idle", "get ready", "responding", ("È sereno.", 0, "Fa"), "listening"]
     seen.clear()
     system.apply(OFF)
     assert seen == ["idle", "closed"]  # nobody left to read or to write to
@@ -381,6 +383,9 @@ def test_words_go_to_the_screen(followed: Any) -> None:
     presence, _, _, speaker = followed
     speaker.on_sentence("È sereno.", 0.1)
     assert presence.sent[-1] == {"do": "say", "text": "È sereno.", "in_s": 0.1}
+    speaker.on_word("È sereno.", 1, "Fa freddo.")
+    word = {"do": "word", "text": "È sereno.", "at": 1, "ahead": "Fa freddo."}
+    assert presence.sent[-1] == word
 
 
 def test_an_announcement_is_shown_as_spoken(followed: Any) -> None:

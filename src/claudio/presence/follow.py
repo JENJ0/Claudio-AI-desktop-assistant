@@ -118,12 +118,15 @@ def follow(
         if not system.off and STATES[assistant.state] != "speak":  # announce(): "Sono pronto."
             presence.send(do="state", state="speak")
         presence.send(do="say", text=text, in_s=in_s)
+
+    def word(text: str, at: int, ahead: str) -> None:
+        presence.send(do="word", text=text, at=at, ahead=ahead)
         if wide:
-            wide.said(text)
+            wide.word(text, at, ahead)
 
     assistant.subscribe(show)
     system.subscribe(switched)
-    speaker.on_sentence = say
+    speaker.on_sentence, speaker.on_word = say, word
     show()
     if wide:
         wide.get_ready()

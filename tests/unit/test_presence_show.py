@@ -22,6 +22,7 @@ from claudio.presence.messages import (
     StateIs,
     Stop,
     Style,
+    Word,
     parse,
     read,
 )
@@ -44,6 +45,10 @@ OPEN, COVERED, GAME, OTHER_GAME = View(True, 0), View(False, 0), View(False, 77)
             StateIs("think", "Che ore sono?", 60),
         ),
         ('{"do": "say", "text": "È qui.", "in_s": 0.12}', Say("È qui.", 0.12)),
+        (
+            '{"do": "word", "text": "È qui.", "at": 1, "ahead": "Poi"}',
+            Word("È qui.", 1, "Poi"),
+        ),
         ('{"do": "size", "size": "small"}', Size("small")),
         ('{"do": "size", "size": "big"}', Size("big")),
         ('{"do": "size", "step": -1}', Size(step=-1)),
@@ -75,6 +80,13 @@ def test_every_message(line: str, message: Message) -> None:
         '{"do": "say", "text": "ciao", "in_s": NaN}',
         '{"do": "say", "text": "ciao", "in_s": -1}',
         '{"do": "say", "text": "ciao", "in_s": true}',
+        '{"do": "word", "text": "È qui.", "at": 1}',
+        '{"do": "word", "text": "È qui.", "at": 2, "ahead": ""}',
+        '{"do": "word", "text": "È qui.", "at": -1, "ahead": ""}',
+        '{"do": "word", "text": "È qui.", "at": true, "ahead": ""}',
+        '{"do": "word", "text": "È qui.", "at": 0.5, "ahead": ""}',
+        '{"do": "word", "text": "", "at": 0, "ahead": ""}',
+        '{"do": "word", "text": "È qui.", "at": 0, "ahead": 3}',
         '{"do": "size"}',
         '{"do": "size", "size": "huge"}',
         '{"do": "size", "step": 2}',
@@ -184,19 +196,27 @@ def test_words_in_the_bar() -> None:
     one.take(StateIs("think"), 1.0)
     assert one.text == "Ci penso…"
     one.take(StateIs("speak"), 2.0)
-    one.take(Say("Domani\n  sole.", 0.1), 2.0)
-    assert one.text == "Domani sole."
+    one.take(Say("Domani sole.", 0.1), 2.0)
+    assert one.text == "Ci penso…" and one.word is None  # until the first word is heard
+    one.take(first := Word("Domani sole.", 0), 2.1)
+    assert one.word == first
+    one.take(StateIs("speak"), 2.2)  # said again: the word stays
     one.take(StateIs("rest"), 3.0)
-    assert one.text == "Domani sole."  # still there while the bar fades away
-    one.take(StateIs("think", "Che ore sono?"), 4.0)
-    assert one.text == "Che ore sono?"
+    assert one.word == first  # still there while the bar fades away
+    one.take(StateIs("think", "Che ore\n  sono?"), 4.0)
+    assert one.text == "Che ore sono?" and one.word is None
 
 
-def test_sentence_that_comes_before_its_state_is_kept() -> None:
-    one = stage("think")
-    one.take(Say("Ecco.", 0.1), 1.0)
-    one.take(StateIs("speak"), 1.05)
-    assert one.text == "Ecco."
+@pytest.mark.parametrize(
+    ("state", "shown"), [("rest", True), ("off", True), ("listen", False), ("ask", False)]
+)
+def test_the_last_word_comes_after_the_reply_has_ended(state: str, shown: bool) -> None:
+    """The loudspeaker is late: by then he may already be listening, and the bar says so."""
+    one = stage("speak")
+    one.take(Word("Domani sole.", 0), 1.0)
+    one.take(StateIs(state), 1.1)
+    one.take(last := Word("Domani sole.", 1), 1.2)
+    assert one.word == (last if shown else None)
 
 
 def test_line_of_the_time_left_runs_out() -> None:

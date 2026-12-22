@@ -17,6 +17,7 @@ import claudio.presence
 from claudio.presence import win32 as w32
 from claudio.presence.bar import PANEL_HIGH, TOP, WIDE, WIDEN_S, Bar
 from claudio.presence.brain import Brain
+from claudio.presence.messages import Word
 from claudio.presence.mood import Look, Mood
 from claudio.presence.palette import AMBER, PALETTES
 from claudio.presence.sheet import Sheet
@@ -170,6 +171,7 @@ def draw(bar: Bar, seconds: float = 0.5, start: float = 100.0, **what: Any) -> n
     """Half a second of the bar, then its picture."""
     look = look_after("listen", 1.0)
     what = {"on": True, "size": "normal", "text": "Ti ascolto", "ask": False, "left": 0.0, **what}
+    what = {"word": None, **what}
     for i in range(int(seconds * 30) + 1):
         bar.draw(look, start + i / 30, **what)
     return pixels(bar.sheet)
@@ -185,6 +187,50 @@ def test_bar_shows_what_he_says(bar: Bar, shown: dict[int, bool]) -> None:
     assert all(shown[h] for h in bar.hwnds)
     assert wide(one) == pytest.approx(SCREEN_W / 4, abs=4)
     assert np.abs(one - other).max() > 100
+
+
+def of_accent(image: np.ndarray) -> np.ndarray:
+    """The columns with the colour of the bar, among the words only."""
+    middle = image[:, image.shape[1] // 2 - 250 : image.shape[1] // 2 + 200]
+    blue, red, alpha = middle[..., 0], middle[..., 2], middle[..., 3]
+    return np.flatnonzero(((blue - red > 90) & (alpha > 200)).any(axis=0))
+
+
+@needs_card
+def test_the_word_being_heard_is_lit_and_moves_on(bar: Bar) -> None:
+    text = "Domani a Milano sole tutto il giorno"
+    assert not of_accent(draw(bar, text=text)).size
+    first, second = (of_accent(draw(bar, word=Word(text, at))) for at in (0, 2))
+    assert first.size and second.size
+    assert first.max() < second.min()
+
+
+@needs_card
+def test_the_words_said_do_not_move(bar: Bar) -> None:
+    text = "Domani a Milano sole tutto il giorno"
+    left = slice(None, bar.sheet.width // 2 - 200)  # «Domani a»: ring and wave are elsewhere
+    one, other = (draw(bar, word=Word(text, at))[:, left] for at in (3, 4))
+    words = slice(int(bar.sheet.width / 2 - SCREEN_W / 8 + bar.sheet.height * 4.7), None)
+    assert np.array_equal(one[:, words], other[:, words])
+
+
+@needs_card
+def test_no_word_is_drawn_over_the_wave(bar: Bar) -> None:
+    long = "precipitevolissimevolmente" * 3
+    wave = int(bar.sheet.width / 2 + SCREEN_W / 8 - bar.sheet.height * 1.7)
+    one, other = (draw(bar, word=Word(t, 0))[:, wave:] for t in (long, "sì"))
+    assert np.array_equal(one, other)
+
+
+@needs_card
+def test_words_are_as_wide_as_they_are_drawn(bar: Bar) -> None:
+    sheet = bar.sheet
+    sheet.clear()
+    sheet.text("Milano", 100, 900, 30, False, 0xFFFFFFFF)
+    drawn = np.flatnonzero(pixels(sheet)[..., 3].any(axis=0))
+    assert drawn.min() >= 100
+    assert 0 <= 100 + sheet.measure("Milano", 30, False) - drawn.max() < 20
+    assert sheet.measure("Milano sole", 30, False) > 1.4 * sheet.measure("Milano", 30, False)
 
 
 @needs_card
@@ -238,7 +284,9 @@ def test_the_line_is_brighter_than_the_bar_and_amber_when_he_asks(bar: Bar) -> N
 
 def at(bar: Bar, now: float, size: str = "big") -> np.ndarray:
     """One picture at that moment."""
-    bar.draw(look_after("listen", 1.0), now, on=True, size=size, text="", ask=False, left=0.0)
+    bar.draw(
+        look_after("listen", 1.0), now, on=True, size=size, text="", word=None, ask=False, left=0.0
+    )
     return pixels(bar.sheet)
 
 

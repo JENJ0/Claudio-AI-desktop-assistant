@@ -7,6 +7,8 @@ import math
 from collections.abc import Callable
 
 from claudio.presence import win32 as w32
+from claudio.presence.caption import Caption
+from claudio.presence.messages import Word
 from claudio.presence.mood import MAX_STEP_S, Look
 from claudio.presence.palette import AMBER
 from claudio.presence.sheet import Sheet
@@ -21,6 +23,8 @@ PEEK_S = 1.5  # when the bar comes, the keys flash for a moment: one learns wher
 IDLE, OFF = 0.34, 0.14  # how much a key shows: not under the mouse; not usable
 INK, DARK = 0xFFE9F1F7, 0xFF03121A
 WAVE_BARS = 22
+LETTERS = 0.40  # of its height
+GLOW, GLOW_RINGS = 0.045, (0.035, 0.07, 0.11)  # around the word heard: faint copies, how far
 ROOM_FOR_WORDS = 8  # times its height: narrower, ring and wave only
 
 
@@ -31,6 +35,8 @@ class Bar:
         self.sheet = Sheet(width, high, clicks=False)
         self.keys = Sheet(2 * int(high * 0.55), high * 3 // 5, clicks=True, on_message=self._mouse)
         self.sheet.move((self._screen - width) // 2, int(self._screen * TOP))
+        self._letters = int(high * LETTERS)
+        self._caption = Caption(lambda words: self.sheet.measure(words, self._letters, False))
         self._size, self._under_mouse = "", 0
         self._width = self._from = 0  # now, and when it started to change
         self._start, self._moved = 0.0, 1.0  # when, and how much of the way is done
@@ -75,9 +81,19 @@ class Bar:
         self.keys.leave_photo(out)
 
     def draw(
-        self, look: Look, now: float, *, on: bool, size: str, text: str, ask: bool, left: float
+        self,
+        look: Look,
+        now: float,
+        *,
+        on: bool,
+        size: str,
+        text: str,
+        word: Word | None,
+        ask: bool,
+        left: float,
     ) -> None:
-        """One picture. `on` False fades it away; `left` is the part of the session to go."""
+        """One picture. `on` False fades it away; `word` is the one being heard, shown with its
+        sentence in place of `text`; `left` is the part of the session to go."""
         passed, self._last = min(MAX_STEP_S, max(0.0, now - self._last)), now
         appears = on and not self._alpha
         if appears:
@@ -97,7 +113,13 @@ class Bar:
         self.sheet.pill(x, width, 0xF20B121B, edge, square_foot=size == "big")
         self._ring(look, x, accent)
         if words:
-            self._words(look, x, width, text, accent)
+            self.sheet.text("CLAUDIO", x + high * 1.15, high * 2.6, self._letters, True, INK)
+            begin, room = x + high * 4.7, width - high * 6.5
+            if word:
+                self._spoken(word, begin, room, passed, accent)
+            else:
+                self.sheet.text(text, begin, room, self._letters, False, 0xFFCFDBE6)
+            self._wave(look, x + width - high * 1.7, high * 1.45, accent)
         else:
             self._wave(look, x + high * 2.4, width - high * 2.75, accent)
         if left:
@@ -133,12 +155,17 @@ class Bar:
         self.sheet.disc(cx, cy, radius * (0.44 + breath), 0x59000000 | accent)
         self.sheet.disc(cx, cy, radius * 0.24, _solid(accent))
 
-    def _words(self, look: Look, x: float, width: float, text: str, accent: int) -> None:
-        high = self.sheet.height
-        pixels = int(high * 0.40)
-        self.sheet.text("CLAUDIO", x + high * 1.15, high * 2.6, pixels, True, INK)
-        self.sheet.text(text, x + high * 4.7, width - high * 6.5, pixels, False, 0xFFCFDBE6)
-        self._wave(look, x + width - high * 1.7, high * 1.45, accent)
+    def _spoken(self, word: Word, begin: float, room: float, passed: float, accent: int) -> None:
+        rings = [(self.sheet.height * far, i * math.pi / 4) for far in GLOW_RINGS for i in range(8)]
+        for one in self._caption.show(word, room, passed):
+            x, left = begin + one.x, room - one.x
+            if one.lit:
+                halo = _faded(accent, GLOW * one.lit)
+                for far, angle in rings:
+                    dx, dy = far * math.cos(angle), far * math.sin(angle)
+                    self.sheet.text(one.word, x + dx, left, self._letters, False, halo, dy)
+            ink = _faded(_mix(accent, INK & 0xFFFFFF, one.lit), one.alpha)
+            self.sheet.text(one.word, x, left, self._letters, False, ink)
 
     def _wave(self, look: Look, x: float, width: float, accent: int) -> None:
         high, step, time = self.sheet.height, width / WAVE_BARS, look.time

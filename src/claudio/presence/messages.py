@@ -36,6 +36,16 @@ class Say:
 
 
 @dataclass(frozen=True)
+class Word:
+    """The word being heard now. It says all there is to know: one that gets lost, or a graphics
+    that starts half way, leaves nothing wrong."""
+
+    text: str  # its sentence
+    at: int  # which one of `text.split()`
+    ahead: str = ""  # the first words of the next sentence
+
+
+@dataclass(frozen=True)
 class Size:
     size: str = ""
     step: int = 0
@@ -58,7 +68,7 @@ class Stop:
     pass
 
 
-Message = StateIs | Say | Size | Style | Photo | Stop
+Message = StateIs | Say | Word | Size | Style | Photo | Stop
 
 
 def checked(value: Any, good: bool) -> Any:
@@ -86,6 +96,13 @@ def _state(fields: dict[str, Any]) -> StateIs:
     return StateIs(checked(state, state in STATES), text, left_s)
 
 
+def as_word(fields: dict[str, Any]) -> Word:
+    text, at = as_text(fields["text"]), fields["at"]
+    number = isinstance(at, int) and not isinstance(at, bool)
+    there = checked(at, number and 0 <= at < len(text.split()))
+    return Word(text, there, as_text(fields["ahead"]))
+
+
 def _size(fields: dict[str, Any]) -> Size:
     again = as_bool(fields.get("again", False))
     if "step" in fields:
@@ -101,6 +118,7 @@ def as_style(fields: dict[str, Any]) -> Style:
 _MAKERS: dict[str, Callable[[dict[str, Any]], Message]] = {
     "state": _state,
     "say": lambda fields: Say(as_text(fields["text"]), _seconds(fields["in_s"])),
+    "word": as_word,
     "size": _size,
     "style": as_style,
     "photo": lambda fields: Photo(as_bool(fields["on"])),
