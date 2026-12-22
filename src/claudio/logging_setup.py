@@ -11,12 +11,20 @@ import logging.handlers
 import os
 import signal
 import sys
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
+from traceback import walk_stack
 from typing import Any, TextIO
 
 _RESERVED = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
 CRASH_LOG = "crash.log"
+TRACE_EVERY_S = 1.0
+TRACE_DEPTH = 40  # the innermost calls of each thread
 _crash_file: TextIO | None = None  # open for the whole run: faulthandler writes into it
 
 
@@ -66,6 +74,47 @@ def enable_crash_log(logs: Path) -> None:
     route_abort_to_crt()
     faulthandler.enable(file, all_threads=True)
     _crash_file = file
+
+
+@contextmanager
+def loading_trace(path: Path) -> Iterator[None]:
+    """While this is open, every second the line where each thread is goes to `path`, with
+    the seconds passed and the processor's time used. Not with
+    faulthandler.dump_traceback_later: it looks without the GIL, and 10 processes of 10 that
+    were importing crashed (22/12/2026).
+    shortcut: here to find why Whisper takes 48 s at the first start after the PC is switched
+    on and 3-5 later (22/12/2026), out once that is known."""
+    try:
+        file = open(path, "w", encoding="utf-8")  # noqa: SIM115 - closed below
+    except OSError as exc:
+        logging.getLogger(__name__).warning("Traccia del caricamento non apribile: %s", exc)
+        yield
+        return
+    done = threading.Event()
+
+    def look() -> None:
+        start = time.perf_counter()
+        while not done.wait(TRACE_EVERY_S):
+            names = {thread.ident: thread.name for thread in threading.enumerate()}
+            file.write(
+                f"--- {time.perf_counter() - start:.1f} s, cpu {time.process_time():.1f} s\n"
+            )
+            for ident, frame in sys._current_frames().items():
+                if ident == threading.get_ident():
+                    continue
+                file.write(f"{names.get(ident, ident)}\n")
+                for where, line in islice(walk_stack(frame), TRACE_DEPTH):  # no source is read
+                    code = where.f_code
+                    file.write(f"  {code.co_filename}:{line} in {code.co_name}\n")
+
+    looker = threading.Thread(target=look, name="loading-trace", daemon=True)
+    with file:
+        looker.start()
+        try:
+            yield
+        finally:
+            done.set()
+            looker.join()
 
 
 class JsonFormatter(logging.Formatter):
