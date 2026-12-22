@@ -9,13 +9,15 @@ import math
 import queue
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from claudio.presence.mood import STATES
 from claudio.presence.palette import PALETTES
 from claudio.presence.shape import SHAPES
 
 log = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 SIZES = ("hidden", "small", "normal", "big")  # of the bar, one step apart
 
@@ -59,57 +61,62 @@ class Stop:
 Message = StateIs | Say | Size | Style | Photo | Stop
 
 
-def _checked(value: Any, good: bool) -> Any:
+def checked(value: Any, good: bool) -> Any:
     if not good:
         raise ValueError("campo non valido")
     return value
 
 
-def _text(value: Any) -> str:
-    return str(_checked(value, isinstance(value, str)))
+def as_text(value: Any) -> str:
+    return str(checked(value, isinstance(value, str)))
 
 
 def _seconds(value: Any) -> float:
     number = isinstance(value, int | float) and not isinstance(value, bool)
-    return float(_checked(value, number and math.isfinite(value) and value >= 0))
+    return float(checked(value, number and math.isfinite(value) and value >= 0))
 
 
-def _yes_or_no(value: Any) -> bool:
-    return bool(_checked(value, isinstance(value, bool)))
+def as_bool(value: Any) -> bool:
+    return bool(checked(value, isinstance(value, bool)))
 
 
 def _state(fields: dict[str, Any]) -> StateIs:
-    state = _text(fields["state"])
-    text, left_s = _text(fields.get("text", "")), _seconds(fields.get("left_s", 0))
-    return StateIs(_checked(state, state in STATES), text, left_s)
+    state = as_text(fields["state"])
+    text, left_s = as_text(fields.get("text", "")), _seconds(fields.get("left_s", 0))
+    return StateIs(checked(state, state in STATES), text, left_s)
 
 
 def _size(fields: dict[str, Any]) -> Size:
-    again = _yes_or_no(fields.get("again", False))
+    again = as_bool(fields.get("again", False))
     if "step" in fields:
-        return Size(step=_checked(fields["step"], fields["step"] in (-1, 1)), again=again)
-    return Size(_checked(fields["size"], fields["size"] in SIZES), again=again)
+        return Size(step=checked(fields["step"], fields["step"] in (-1, 1)), again=again)
+    return Size(checked(fields["size"], fields["size"] in SIZES), again=again)
 
 
-def _style(fields: dict[str, Any]) -> Style:
+def as_style(fields: dict[str, Any]) -> Style:
     color, shape = fields["color"], fields["shape"]
-    return Style(_checked(color, color in PALETTES), _checked(shape, shape in SHAPES))
+    return Style(checked(color, color in PALETTES), checked(shape, shape in SHAPES))
 
 
 _MAKERS: dict[str, Callable[[dict[str, Any]], Message]] = {
     "state": _state,
-    "say": lambda fields: Say(_text(fields["text"]), _seconds(fields["in_s"])),
+    "say": lambda fields: Say(as_text(fields["text"]), _seconds(fields["in_s"])),
     "size": _size,
-    "style": _style,
-    "photo": lambda fields: Photo(_yes_or_no(fields["on"])),
+    "style": as_style,
+    "photo": lambda fields: Photo(as_bool(fields["on"])),
     "stop": lambda _: Stop(),
 }
 
 
 def parse(line: bytes) -> Message | None:
+    return understand(line, _MAKERS)
+
+
+def understand(line: bytes, makers: dict[str, Callable[[dict[str, Any]], T]]) -> T | None:
+    """The message of a line, by the maker its "do" names. The panel (chat/panel.py) has its own."""
     try:
         fields = json.loads(line)
-        return _MAKERS[fields["do"]](fields)
+        return makers[fields["do"]](fields)
     except (ValueError, KeyError, TypeError) as exc:  # never the line: it may hold his words
         log.warning("Messaggio non capito, saltato: %s", type(exc).__name__)
         return None

@@ -391,7 +391,7 @@ addEventListener("keydown", (e) => {
   else tell("close");
 });
 log.addEventListener("scroll", () => { if (more && log.scrollTop < log.clientHeight) next(older); }, { passive: true });
-next(load).then(() => requestAnimationFrame(() => tell("ready")));
+next(load).then(() => setTimeout(() => tell("ready"), 50));  // no animation frame: away from the screen none may come
 setInterval(() => next(fresh), 2000);
 setInterval(() => { if (pending) next(follow).then(() => next(fresh)); }, 500);
 </script>

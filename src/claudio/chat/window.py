@@ -51,7 +51,7 @@ def open_window(db_path: Path) -> None:
     server = serve_in_thread(store, port)
     try:
         window = webview.create_window(
-            "Claudio", f"http://127.0.0.1:{port}/", width=980, height=720
+            "Claudio", f"http://127.0.0.1:{port}/", width=980, height=720, text_select=True
         )
         if window is not None:
             window.events.shown += lambda: bring_to_front(window)

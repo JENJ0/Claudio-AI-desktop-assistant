@@ -30,6 +30,7 @@ HWND_TOPMOST = -1
 SWP_NOSIZE, SWP_NOMOVE = 0x0001, 0x0002
 SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
+SWP_ASYNCWINDOWPOS = 0x4000  # only asks: never waits for the window's own thread
 LWA_ALPHA = 2
 SPI_GETWORKAREA = 0x0030
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
@@ -137,6 +138,7 @@ _USER32: _Table = {
     "SetWindowDisplayAffinity": (W.BOOL, (HWND, W.DWORD)),
     "SetWindowLongPtrW": (LONG_PTR, (HWND, _INT, LONG_PTR)),
     "SetWindowPos": (W.BOOL, (HWND, HWND, _INT, _INT, _INT, _INT, W.UINT)),
+    "SetWindowRgn": (_INT, (HWND, W.HRGN, W.BOOL)),
     "ShowWindow": (W.BOOL, (HWND, _INT)),
     "SystemParametersInfoW": (W.BOOL, (W.UINT, W.UINT, _PTR, W.UINT)),
     "TrackMouseEvent": (W.BOOL, (C.POINTER(TrackMouse),)),
@@ -162,6 +164,7 @@ _GDI32: _Table = {
         _PTR,
         (W.HDC, C.POINTER(BitmapInfo), W.UINT, C.POINTER(_PTR), W.HANDLE, W.DWORD),
     ),
+    "CreateRoundRectRgn": (W.HRGN, (_INT, _INT, _INT, _INT, _INT, _INT)),
     "DeleteDC": (W.BOOL, (W.HDC,)),
     "DeleteObject": (W.BOOL, (_PTR,)),
     "DescribePixelFormat": (_INT, (W.HDC, _INT, W.UINT, C.POINTER(PixelFormat))),
