@@ -62,6 +62,9 @@
 - A phrase said while the end of a reply is still in the room is heard whole, from its first word,
   when it is 10 dB over that reply's echo ("Claudio, stop" of 22/12 was lost there). On the two tapes
   of 21/12: something kept in 16 tails of 91, each with a phrase of his in the log right after.
+- On trial: a short phrase like the reply just said is no longer dropped as CLAUDIO's own voice while
+  the echo is cancelled ("chiudi la barra" after "Ecco la barra.", 22/12). Each one is counted
+  (`like_reply` in `logs/metrics.jsonl`); without the cancellation it is dropped as before.
 - "La barra" is no longer "barra": the verb is lost, and it was "chiudi la barra" both times (22/12).
   Whisper's second opinion hears it again. A stop, "spegniti" and "accenditi" are not touched.
 - 256 ms of voice over a reply are enough for Whisper to hear it (300 before): a lone "stop" often

@@ -488,6 +488,13 @@ class Listening(Core):
         # before the request, a near miss Whisper heard, a check of the wake word).
         named = heard.name_sure or heard.name_heard or heard.second_chance
         echo = self._window_echo(text, decision, heard, info)
+        if echo and self.barge_in is not None and self._echo_cancelled(self.barge_in):
+            # On trial (the user, 22/12): it dropped his "chiudi la barra" after "Ecco la barra.". If
+            # CLAUDIO ever answers himself (like_reply in metrics.jsonl), the second opinion is to
+            # ask "Hai detto: ...?" instead.
+            info["like_reply"] = True
+            log.info("Somiglia alla mia risposta, ma l'eco è cancellata: %r", self._kept(text))
+            echo = False
         if echo and not decision.dropped:
             log.info("La mia voce nel microfono dopo la risposta, la ignoro: %r", self._kept(text))
             return Decision(Kind.NOT_REQUEST, text, "echo")
