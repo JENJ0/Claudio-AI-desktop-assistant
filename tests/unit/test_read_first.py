@@ -251,6 +251,37 @@ async def test_after_a_silence_a_voice_without_the_name_runs_nothing(talk: Talk)
     assert not talk.ran
 
 
+@pytest.mark.parametrize(
+    ("phrase", "level"),
+    [("chat", 3), ("voglio scrivere", 3), ("espandi", 3), ("barra", 2), ("apri la barra", 2)],
+)
+async def test_after_a_silence_only_the_bar_and_only_for_a_command(
+    talk: Talk, phrase: str, level: int
+) -> None:
+    """A video says "chat", then "sì": where a yes is enough, as for a web address, it would have
+    run. With his name every phrase that asks to see is good."""
+    await talk.says(ASK)
+    action = talk.scene.brain._action
+    assert action is not None
+    action.level = level
+    await talk.silence()
+    assert await talk.says(phrase) != HERE_IT_IS
+    assert not talk.scene.brain.awaiting
+    await talk.says("confermo")
+    assert not talk.ran
+
+
+async def test_where_a_yes_is_enough_the_bar_asks_for_the_yes(talk: Talk) -> None:
+    """Nobody makes him read a web address first: "barra" would be one step more."""
+    await talk.says(ASK)
+    action = talk.scene.brain._action
+    assert action is not None
+    action.level = 2
+    await talk.silence()
+    assert talk.bar.hides_command and talk.scene.responder.yes_with_name == "sì"
+    assert await talk.says("Claudio, chat") == HERE_IT_IS
+
+
 async def test_after_a_silence_the_bar_needs_no_name(talk: Talk) -> None:
     """the user, 22/12: showing it runs nothing. Then "confermo" alone is enough, as he is told, for
     as long as after any question."""
