@@ -186,6 +186,7 @@ class Heard:
     below_request_db: float | None = None
     voice_ms: int | None = None  # Silero's voice in the phrase; None: not measured
     prompt: str = ""  # Whisper's prompt for this phrase, the names on the PC included
+    over_question: bool = False  # it began over CLAUDIO's question: part of it may be its echo
 
 
 # Measured: copies of the prompt had 63-384 ms of voice for 5 words, said for real 928-1760 ms.
@@ -352,8 +353,11 @@ class RequestFilter:
     def _answer(self, text: str, heard: Heard) -> Decision:
         """The answer to "Confermi?": one said far from the microphone (the TV's "sì"), one whose
         head was lost while deaf ("no, aspetta" heard from "aspetta") or a yes Whisper is unsure
-        of is passed on as nothing, so the action is not run: Claudio asks once more. A no is a
+        of is passed on as nothing, so the action is not run: Claudio asks once more. So is a "ho
+        detto X" begun over the question: it may be "Hai detto: X?" heard back. A no is a
         no whatever was lost before it, but only the no: the rest may be half a request."""
+        if heard.over_question and after_i_said(text) and parse_answer(text) is not Answer.NO:
+            return Decision(Kind.ANSWER, "", "over_question")
         noise = self.noise
         if noise is None or not noise.enabled:
             return Decision(Kind.ANSWER, text)

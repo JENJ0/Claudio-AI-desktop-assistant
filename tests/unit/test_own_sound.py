@@ -828,50 +828,6 @@ async def test_a_long_phrase_said_over_the_end_of_the_reply_is_never_the_echo(
     assert rows[1]["listened_ms"] <= 300 and rows[1]["voice_ms"] > 1000
 
 
-@pytest.mark.parametrize(
-    ("at_reply", "at_window", "kept"),
-    [
-        pytest.param(1, 1, True, id="cancelled all along"),
-        pytest.param(None, None, False, id="never cancelled"),
-        pytest.param(1, 2, False, id="AEC3 started again after the reply"),
-        pytest.param(1, None, False, id="lost after the reply"),
-    ],
-)
-async def test_a_phrase_like_the_reply_is_kept_while_its_echo_is_cancelled(
-    fake_vad, vad_settings, matcher, at_reply: int | None, at_window: int | None, kept: bool
-) -> None:
-    """22/12 18:32: "chiudi la barra" said at once after "Ecco la barra." was dropped as
-    CLAUDIO's own voice. On trial (the user): with AEC3 at work it is a request, and noted."""
-    stt = EchoStt(["chiudi la chat", "apri la chat"], echo="")
-    assistant, _, _ = assistant_for(
-        fake_vad,
-        vad_settings,
-        matcher,
-        stt,
-        FakeWake({3}),
-        conversation_s=3.0,
-        barge_in=barge_listener(),
-    )
-    assert assistant.barge_in is not None
-    run = {"now": at_reply}
-    assistant.barge_in.cancel_run = lambda: run["now"]
-
-    async def steps() -> AsyncIterator[np.ndarray]:
-        for f in several(SILENCE, 3) + several(VOICE, 10):
-            yield f
-        async for f in until(assistant, lambda: len(assistant.history) == 1):
-            yield f
-        run.update(now=at_window)
-        for f in several(VOICE, 12) + several(SILENCE, 30):
-            yield f
-
-    await play(assistant, steps())
-    row = assistant.history[1]
-    assert row["listened_ms"] <= 300 and row["voice_ms"] <= 1000
-    assert row.get("command") == ("open_chat" if kept else None)
-    assert row.get("like_reply", False) is kept
-
-
 async def test_the_replys_end_written_as_a_command_is_still_its_echo(
     fake_vad, vad_settings, matcher
 ) -> None:
@@ -2584,3 +2540,101 @@ async def test_only_where_no_echo_comes_back_a_voice_taken_for_echo_leaves_the_e
     await heard_over_it(assistant, VOICE_DBFS)
 
     assert (assistant._echo_dbfs is not None) is kept
+
+
+@pytest.mark.parametrize(
+    ("written", "closed"), [("Ho detto: chiudi la finestra.", []), ("sì", [7])], ids=["echo", "yes"]
+)
+async def test_the_echo_of_the_question_still_going_at_its_end_never_confirms(
+    fake_vad, vad_settings, matcher, written: str, closed: list[int]
+) -> None:
+    """What AEC3 leaves of the question (-36), still going when it ends, reaches Whisper as the
+    start of the answer: "Ho detto X" from there is asked again. A "sì" begun there runs."""
+    stt = EchoStt(["chiudi la finestra"], echo=written)
+    deaf = [*raw(-36.0, 3), *several(SILENCE, 4)]
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), MONITOR, WEBCAM_MIC
+    )
+    assert assistant.barge_in is not None
+    assistant.barge_in.cancelled_pairs = (("C270", "Odyssey G80SD"),)
+    assistant.barge_in.cancel_run = lambda: 1
+    question = [*raw(ECHO_DBFS, 10), *raw(-36.0, 10)]
+
+    steps = the_question_then(assistant, speaker, deaf, several(SILENCE, 30), [], question=question)
+    await play(assistant, steps)
+
+    assert stt.heard[1] == written
+    assert rec.closed == closed
+
+
+async def test_an_echo_left_alone_at_the_replys_end_raises_the_floor(
+    fake_vad, vad_settings, matcher
+) -> None:
+    """Else its last word, in the session's deaf start, passes for a new request."""
+    assistant = speaking(
+        fake_vad, vad_settings, matcher, microphone=WEBCAM_MIC, input_gain_db=GAIN_DB
+    )
+    await hear(assistant, [*raw(ECHO_DBFS, 10), *raw(-36.0, 8)])
+    assert floor(assistant) == -40.0
+
+    await assistant._judge_stranded()
+
+    assert floor(assistant) == pytest.approx(-26.0, abs=0.5)  # 10 dB over it
+
+
+@pytest.mark.parametrize(
+    ("microphone", "output", "at_reply", "at_window", "kept"),
+    [
+        pytest.param(WEBCAM_MIC, MONITOR, 1, 1, True, id="cancelled all along"),
+        pytest.param(WEBCAM_MIC, MONITOR, None, None, False, id="never cancelled"),
+        pytest.param(WEBCAM_MIC, MONITOR, 1, 2, False, id="AEC3 started again after the reply"),
+        pytest.param(WEBCAM_MIC, MONITOR, 1, None, False, id="lost after the reply"),
+        pytest.param(HEADSET_MIC, HEADSET_OUT, None, None, True, id="headset, no echo"),
+        pytest.param(WEBCAM_MIC, "Altoparlanti (Realtek)", 1, 1, False, id="never measured"),
+    ],
+)
+async def test_a_phrase_like_the_reply_is_kept_where_its_echo_does_not_come_back(
+    fake_vad,
+    vad_settings,
+    matcher,
+    microphone: str,
+    output: str,
+    at_reply: int | None,
+    at_window: int | None,
+    kept: bool,
+) -> None:
+    """22/12 18:32: "chiudi la barra" said at once after "Ecco la barra." was dropped as
+    CLAUDIO's own voice. On trial (the user): on a measured pair it is a request, and noted."""
+    stt = EchoStt(["chiudi la chat", "apri la chat"], echo="")
+    voice = FakeSpeaker()
+    voice.output_name = output
+    assistant, _, _ = assistant_for(
+        fake_vad,
+        vad_settings,
+        matcher,
+        stt,
+        FakeWake({3}),
+        speaker=voice,
+        level=named_gain(microphone, 0.0),
+        conversation_s=3.0,
+        barge_in=barge_listener(),
+    )
+    assert assistant.barge_in is not None
+    run = {"now": at_reply}
+    assistant.barge_in.cancelled_pairs = (("C270", "Odyssey G80SD"),)
+    assistant.barge_in.cancel_run = lambda: run["now"]
+
+    async def steps() -> AsyncIterator[np.ndarray]:
+        for f in several(SILENCE, 3) + several(VOICE, 10):
+            yield f
+        async for f in until(assistant, lambda: len(assistant.history) == 1):
+            yield f
+        run.update(now=at_window)
+        for f in several(VOICE, 12) + several(SILENCE, 30):
+            yield f
+
+    await play(assistant, steps())
+    row = assistant.history[1]
+    assert row["listened_ms"] <= 300 and row["voice_ms"] <= 1000
+    assert row.get("command") == ("open_chat" if kept else None)
+    assert row.get("like_reply", False) is kept

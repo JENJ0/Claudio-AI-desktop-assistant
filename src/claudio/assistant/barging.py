@@ -248,6 +248,7 @@ class BargingIn(Core):
                 self._take_over(np.concatenate((audio, now)), text, rest=[])
                 self._restart_barge(ep)
             else:
+                self._left_alone(dbfs)
                 log.info("Sentito mentre parlo, non è per me: %r", self._kept(text))
                 # Kept like a phrase judged while the reply played (21:20:12 was not).
                 if text and (saved := self._save_rejected(audio, "barge_ignored")):

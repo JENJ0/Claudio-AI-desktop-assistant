@@ -199,6 +199,8 @@ class Listening(Core):
             lost = [*self._voice_before(heard_before), *lost]
             audio = np.concatenate(lost) if lost else np.zeros(0, dtype=np.int16)
             self._deaf_lost = audio.astype(np.float32) / 32768.0
+        if kept and stretch.start < len(going):
+            inter.info["over_question"] = True
         if kept:
             log.info(
                 "Tengo la frase cominciata mentre non ascoltavo (%d ms, sopra %.0f dBFS)",
@@ -239,6 +241,7 @@ class Listening(Core):
                 self._continue(inter, audio, text)
                 return
             if decision.dropped:
+                inter.info["dropped"] = True  # not for the chat's archive
                 self._log_drop(decision, inter)
                 self._dropped_in_session = self._session_open()
                 if self._dropped_in_session:
@@ -473,6 +476,7 @@ class Listening(Core):
             below_request_db=self._below_request(speech_dbfs),
             voice_ms=voice_ms,
             prompt=inter.whisper_prompt,
+            over_question="over_question" in info,
         )
         if heard.below_request_db is not None:
             info["below_request_db"] = round(heard.below_request_db, 1)
@@ -488,12 +492,13 @@ class Listening(Core):
         # before the request, a near miss Whisper heard, a check of the wake word).
         named = heard.name_sure or heard.name_heard or heard.second_chance
         echo = self._window_echo(text, decision, heard, info)
-        if echo and self.barge_in is not None and self._echo_cancelled(self.barge_in):
-            # On trial (the user, 22/12): it dropped his "chiudi la barra" after "Ecco la barra.". If
-            # CLAUDIO ever answers himself (like_reply in metrics.jsonl), the second opinion is to
-            # ask "Hai detto: ...?" instead.
+        if echo and self._measured_pair(self._sound_output):
+            # On trial (the user, 22/12): it dropped his "chiudi la barra" after "Ecco la barra.".
+            # Where the echo was never measured it stays: "Apro la calcolatrice." opened it again
+            # and again. If CLAUDIO ever answers himself (like_reply in metrics.jsonl), the
+            # second opinion is to ask "Hai detto: ...?" instead.
             info["like_reply"] = True
-            log.info("Somiglia alla mia risposta, ma l'eco è cancellata: %r", self._kept(text))
+            log.info("Somiglia alla mia risposta, ma qui l'eco non torna: %r", self._kept(text))
             echo = False
         if echo and not decision.dropped:
             log.info("La mia voce nel microfono dopo la risposta, la ignoro: %r", self._kept(text))
