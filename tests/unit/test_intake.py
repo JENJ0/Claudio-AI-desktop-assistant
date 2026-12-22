@@ -94,6 +94,23 @@ def test_a_phrase_left_halfway_waits_once() -> None:
     assert not decide("Dimmi...", f=f).dropped
 
 
+@pytest.mark.parametrize("wake_word", ["hey_claudio", CONVERSATION])
+def test_chiudi_left_halfway_waits_for_what(wake_word: str) -> None:
+    """Alone it is a command (the conversation closes), and the start of "chiudi Chrome"."""
+
+    class Closes(Commands):
+        def understands(self, text: str, memory: bool = True) -> bool:
+            return "chiudi" in text.lower() or "volume" in text
+
+    f = RequestFilter(continue_incomplete=True)
+    for text in ("Chiudi...", "Claudio, chiudi…"):
+        assert decide(text, Closes(), f=f, wake_word=wake_word).kind is Kind.CONTINUE
+        waited = decide(text, Closes(), f=f, wake_word=wake_word, continued=True)
+        assert waited.kind is Kind.ANSWER
+    assert decide("Chiudi.", Closes(), f=f, wake_word=wake_word).kind is Kind.ANSWER
+    assert decide("Alza il volume...", Closes(), f=f, wake_word=wake_word).kind is Kind.ANSWER
+
+
 def test_conversation_window_without_claude_keeps_only_commands() -> None:
     f = RequestFilter(claude_min_words=None)
     assert decide("e poi gli ho detto di no", f=f, wake_word=CONVERSATION).kind is Kind.NOT_REQUEST

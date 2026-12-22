@@ -268,7 +268,7 @@ class RequestFilter:
             self.continue_incomplete
             and not heard.continued
             and incomplete(text)
-            and not responder.understands(text)
+            and (normalize(text) in BEGINNINGS or not responder.understands(text))
         ):
             return Decision(Kind.CONTINUE, text, "incomplete")
         return Decision(Kind.ANSWER, text)
@@ -494,6 +494,8 @@ DANGLING_WORDS = frozenset(
     | {"search", "open", "type"}
 )
 TRAILING_DOTS = ("...", "…")
+# Commands that are also how a longer request starts: "Chiudi..." waits for what to close.
+BEGINNINGS = frozenset({"chiudi"})
 
 
 def incomplete(text: str) -> bool:
