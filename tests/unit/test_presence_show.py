@@ -204,6 +204,57 @@ def test_the_normal_bar_held_at_rest_goes_back_after_he_has_worked() -> None:
     assert one.shown(12.0) == "small"
 
 
+def test_normal_from_the_menu_at_rest_is_seen_for_a_minute() -> None:
+    one = stage("rest", size="hidden")
+    one.take(Size("normal"), 10.0)
+    assert one.shown(10.0) == one.shown(9.9 + HELD_S) == "normal"
+    assert one.shown(10.0 + HELD_S) == "small"
+    one.take(Size("normal"), 100.0)
+    one.take(Size("small"), 101.0)
+    assert one.shown(101.0) == "small"
+    one.take(Size("normal", again=True), 102.0)  # nobody has asked for it
+    assert one.shown(102.0) == "small"
+
+
+@pytest.mark.parametrize("size", ["small", "normal"])
+def test_the_keys_at_rest_are_a_look_and_not_a_choice(size: str) -> None:
+    one = stage("think")
+    one.take(Size(size), 1.0)
+    one.take(StateIs("listen"), 1.1)  # in case there is something else
+    one.take(StateIs("rest"), 2.0)
+    seen = []
+    for step in (1, -1, -1, 1, 1, 1, -1):
+        one.take(Size(step=step), 3.0)
+        seen.append(one.shown(3.0))
+    assert seen == ["normal", "small", "hidden", "small", "normal", "big", "normal"]
+    one.take(StateIs("listen"), 4.0)
+    assert one.shown(4.0) == one.size == size
+
+
+def test_the_keys_are_a_choice_while_he_listens() -> None:
+    one = stage("listen", size="small")
+    one.take(Size(step=1), 1.0)
+    one.take(StateIs("rest"), 2.0)
+    one.take(StateIs("listen"), 3.0)
+    assert one.shown(3.0) == "normal"
+
+
+@pytest.mark.parametrize(("before", "after"), [("normal", "small"), ("hidden", "hidden")])
+def test_the_conversation_closed_leaves_the_size_he_chose(before: str, after: str) -> None:
+    """`ExtendedBar` only knows whether there was a bar at all."""
+    one = stage("rest", size="small")
+    one.take(Size("big"), 1.0)
+    one.take(Size(before, again=True), 2.0)
+    assert one.size == after
+
+
+def test_a_graphics_that_starts_again_takes_the_size_there_was() -> None:
+    one = stage("rest", size="small")  # of claudio.toml
+    one.take(Size("normal", again=True), 1.0)
+    one.take(StateIs("listen"), 2.0)
+    assert one.shown(2.0) == "normal"
+
+
 def test_bar_called_over_a_game_leaves_when_told() -> None:
     one = stage("listen", GAME)
     one.take(Size("normal"), 1.0)
@@ -595,6 +646,14 @@ def test_bar_told_to_leave_fades_at_the_size_it_had() -> None:
     stand.inbox.put(Size("hidden"))
     stand.play(0.05)
     assert (stand.bar.drawn[-1]["on"], stand.bar.drawn[-1]["size"]) == (False, "normal")
+
+
+def test_bar_switched_off_at_rest_fades_as_small_as_it_was() -> None:
+    stand = Stand("rest")
+    stand.play(0.2)
+    stand.inbox.put(StateIs("off"))
+    stand.play(0.05)
+    assert (stand.bar.drawn[-1]["on"], stand.bar.drawn[-1]["size"]) == (False, "small")
 
 
 def test_style_changes_the_brain_and_the_bar_without_closing_them_both_dark() -> None:

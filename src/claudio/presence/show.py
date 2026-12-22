@@ -82,7 +82,7 @@ class Show:
         if brain:
             self._brain.draw(look)
         if bar:
-            if self.stage.size != "hidden":  # told to leave, it fades at the size it had
+            if plan.bar:  # told to leave, it fades at the size it had
                 self._bar_size = self.stage.shown(now)
             self._bar.draw(
                 look,

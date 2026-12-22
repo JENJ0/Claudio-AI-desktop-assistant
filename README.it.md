@@ -329,6 +329,8 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
 - La barra compare quando sente il suo nome; quando ha finito resta piccola, scura e ferma. I clic
   la attraversano, tranne sui due tasti piccoli, "−" e "+": a riposo "+" apre la barra normale, con
   l'ultima frase detta, per un minuto, poi la conversazione; "−" torna indietro, fino a toglierla.
+  A riposo è solo uno sguardo: la barra rimpicciolita a voce è di nuovo piccola quando sente il suo
+  nome.
   A voce: "barra" (o "mostra la barra", "apri la barra"), "togli la barra", "rimpicciolisci la
   barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
   da cui si richiama quando è nascosta.

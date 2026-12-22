@@ -475,6 +475,7 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
 - The bar comes when he hears his name; when he is done it stays small, dark and still. Clicks go
   through it, except on its two small keys, "−" and "+": at rest "+" opens the normal bar, with the
   last sentence said, for a minute, then the conversation; "−" goes back, down to no bar at all.
+  At rest they only give a look: a bar made small by voice is small again when he hears his name.
   By voice: "barra" (also "mostra la barra", "apri la barra"), "togli la barra",
   "rimpicciolisci la barra", "ingrandisci la barra"; also from the tray menu ("Barra"), where it
   can be called back when hidden.

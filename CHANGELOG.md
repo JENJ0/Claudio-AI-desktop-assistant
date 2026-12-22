@@ -20,7 +20,8 @@
   bar is wide. CLAUDIO's messages have an outline of their own.
 - At rest the bar does not go away: it is small, dark and still, and its keys can be clicked. "+"
   goes one step at a time: the normal bar, a minute, with the last sentence said, then the
-  conversation. When he hears his name it is as it was. Never over a game, nor while off.
+  conversation. It is only a look: when he hears his name the bar is the one chosen by voice, from
+  the menu or in `claudio.toml`. Never over a game, nor while off.
 - The brain keeps 30 pictures a second at rest too (`[presence] fps_rest`, it was 15: it looked
   jerky). The sound that ends the listening is the quiet brother of the one that opens it.
 - "Apri la barra" is matched locally, like "mostra la barra".

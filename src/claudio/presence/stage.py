@@ -10,6 +10,7 @@ from claudio.presence.mood import Mood
 
 QUIET = ("rest", "off")  # slow, and with a small bar or none: the screen is an OLED
 HELD_S = 60.0  # how long the normal bar stays at rest, when it is asked for with the keys
+ONES_TO_CHOOSE = ("small", "normal")  # the others are a bar put away, and a conversation
 NOTHING_SAID = "Di' «Claudio»"
 WORDS = {
     "boot": "Mi sto avviando…",
@@ -32,6 +33,7 @@ class Stage:
         self.since = 0.0  # when the state began
         self._last = NOTHING_SAID  # the last sentence, whoever said it
         self._held_until = 0.0
+        self._chosen = size if size in ONES_TO_CHOOSE else "normal"  # when he is awake
         self.word: Word | None = None  # the one being heard, in place of the text
         self.view = View(False, 0)
         self.fps_rest, self.fps_active = fps_rest, fps_active
@@ -61,12 +63,8 @@ class Stage:
                     self.word = message
                 elif self.quiet:
                     self.text = self._last
-            case Size(size, step, again):
-                if step:
-                    size = self._step(step, now)
-                self.size = size
-                if not again:
-                    self._called_over = self.view.fullscreen
+            case Size():
+                self._resize(message, now)
 
     def see(self, view: View) -> None:
         self.view = view
@@ -79,17 +77,26 @@ class Stage:
 
     def shown(self, now: float) -> str:
         """The size in sight: at rest the bar is small, unless somebody has just asked for more."""
-        resting = self.state == "rest" and self.size == "normal" and now >= self._held_until
-        return "small" if resting else self.size
+        if self.state != "rest" or self.size not in ONES_TO_CHOOSE:
+            return self.size
+        return "normal" if now < self._held_until else "small"
 
-    def _step(self, step: int, now: float) -> str:
-        """The size one step from the one in sight."""
-        place = SIZES.index(self.shown(now)) + step
-        size = SIZES[max(0, min(len(SIZES) - 1, place))]
-        self._held_until = now + HELD_S if size == "normal" else 0.0
-        if size == "small" and self.state == "rest":
-            return self.size  # only put away: when he hears his name it is as it was
-        return size
+    def _resize(self, asked: Size, now: float) -> None:
+        size = asked.size
+        if asked.step:  # from the one in sight
+            place = SIZES.index(self.shown(now)) + asked.step
+            size = SIZES[max(0, min(len(SIZES) - 1, place))]
+        self._held_until = now + HELD_S if size == "normal" and not asked.again else 0.0
+        if size in ONES_TO_CHOOSE:
+            # The keys at rest only give a look, and a conversation that closes gives back what
+            # was under it: when he hears his name the bar is the one chosen.
+            chooses = not self.quiet if asked.step else not (asked.again and self.size == "big")
+            if chooses:
+                self._chosen = size
+            size = self._chosen
+        self.size = size
+        if not asked.again:
+            self._called_over = self.view.fullscreen
 
     def plan(self, now: float) -> Draw:
         big, game = self.size == "big", self.view.fullscreen  # big, somebody is reading
