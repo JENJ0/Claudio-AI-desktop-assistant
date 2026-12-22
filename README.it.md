@@ -330,6 +330,9 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   tranne sui due tasti piccoli, "−" e "+". A voce: "barra" (o "mostra la barra"), "togli la
   barra", "rimpicciolisci la barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
   da cui si richiama quando è nascosta.
+- Mentre parla, la parola che si sente è accesa e le tre dopo sono più tenui, nella barra e nella
+  conversazione. ElevenLabs dice quando pronuncia ogni parola; con le altre voci, e con le risposte
+  fisse tenute su disco, gli orari si stimano sulla durata dell'audio.
 - La grandezza massima ("espandi") contiene la conversazione (vedi "Finestra con la chat"), con sette
   colori e due cervelli tra cui scegliere; la scelta resta in `data/presence.json`. Non prende mai la
   tastiera finché non ci clicchi. Si chiude da sola dopo un minuto senza clic, tasti o richieste

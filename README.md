@@ -476,6 +476,9 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   its two small keys, "−" and "+". By voice: "barra" (also "mostra la barra"), "togli la barra",
   "rimpicciolisci la barra", "ingrandisci la barra"; also from the tray menu ("Barra"), where it
   can be called back when hidden.
+- While he speaks the word being heard is lit and the next three come up fainter, in the bar and in
+  the conversation. ElevenLabs says when each word is spoken; with the other voices, and with the
+  fixed replies kept on the disk, the times are guessed on the length of the audio.
 - The widest size ("espandi") holds the conversation (see "Chat window"), with seven colours and two
   brains to choose from; the choice is kept in `data/presence.json`. It never takes the keyboard
   until you click in it. It closes by itself after a minute without clicks, keys or requests

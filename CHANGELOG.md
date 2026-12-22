@@ -18,6 +18,10 @@
   command; after the answer the bar goes back as it was, unless somebody is using it.
 - The conversation is kept ready away from the screen (about 300 MB), and is there as soon as the
   bar is wide. CLAUDIO's messages have an outline of their own.
+- While he speaks the word being heard is lit, in the bar and in the conversation, and the next
+  three come up fainter. The online voice says when each word is spoken (same request, same price:
+  126 ms to the first audio against 127, 10 calls); if it stops doing so, or another voice speaks,
+  the times are guessed on the length of the audio.
 - It never takes the keyboard by itself, closes after a minute without touches or requests
   (`[presence] panel_idle_s`), and leaves the pictures of the screen Claude looks at. A window of
   CLAUDIO's still in sight when the picture is taken is painted black in it.
