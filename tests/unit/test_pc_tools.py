@@ -39,7 +39,12 @@ from claudio.pc.terminal import CommandResult
 from claudio.pc.tools import DEFINITIONS, LEVELS, App, PcTools, ToolCall, Window
 from claudio.resume import DrainedStream
 from claudio.router.matcher import CommandMatcher
-from claudio.safety.confirmation import ASK_AGAIN, ASK_AGAIN_EXPLICIT
+from claudio.safety.confirmation import (
+    ASK_AGAIN,
+    ASK_AGAIN_EXPLICIT,
+    ASK_FOR_THE_WORD,
+    NEEDS_THE_WORD,
+)
 from tests.unit.test_claude_brain import (
     API_SAID,
     NETWORK_SAID,
@@ -3485,6 +3490,19 @@ async def test_level_3_asks_again_with_the_explicit_words(
     b = closing_chrome(pricing, tools)
     await ask(b, "chiudi chrome")
     assert await ask(b, "") == ASK_AGAIN_EXPLICIT.format(what=WINDOW_NAMED)
+
+
+async def test_a_plain_yes_at_level_3_is_told_which_word_is_needed(
+    pricing: Pricing, tools: PcTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """22/12 21:53: four «sì» to Enter in a terminal got the same question back and then «Non ho
+    capito», until the user lost his temper: he was understood, the word was the wrong one."""
+    monkeypatch.setattr(tools, "level", lambda c: 3)
+    b = closing_chrome(pricing, tools)
+    await ask(b, "chiudi chrome")
+    assert await ask(b, "Sì.") == ASK_FOR_THE_WORD.format(what=WINDOW_NAMED)
+    assert await ask(b, "Sì, vai.") == NEEDS_THE_WORD
+    assert not b.awaiting
 
 
 async def test_hey_claudio_si_confirms(pricing: Pricing, tools: PcTools) -> None:

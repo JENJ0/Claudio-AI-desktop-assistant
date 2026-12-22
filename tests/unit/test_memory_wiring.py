@@ -22,7 +22,7 @@ from claudio.pc.tools import PcTools
 from claudio.router.actions import ActionRunner
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import LocalResponder
-from claudio.safety.confirmation import ASK_AGAIN_EXPLICIT
+from claudio.safety.confirmation import ASK_AGAIN_EXPLICIT, ASK_FOR_THE_WORD, NEEDS_THE_WORD
 from claudio.system import SystemControl
 from tests.unit.test_actions import Recorder
 from tests.unit.test_claude_brain import FakeClient, Monotonic, ScriptedClient, ask, cached
@@ -275,9 +275,9 @@ async def test_forgetting_everything_needs_confermo(
     )
     assert r.awaiting
     assert await say(r, "sì") == (  # level 3: "sì" is not enough; asked once more
-        ASK_AGAIN_EXPLICIT.format(what="Dimentica tutto")
+        ASK_FOR_THE_WORD.format(what="Dimentica tutto")
     )
-    assert await say(r, "sì") == "Non ho capito: non lo faccio."
+    assert await say(r, "sì") == NEEDS_THE_WORD
     assert len(store) == 1
     await say(r, "dimentica tutto")
     assert await say(r, "confermo") == "Fatto: ho dimenticato tutto."

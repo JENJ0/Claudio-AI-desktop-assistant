@@ -16,6 +16,7 @@ from claudio.config import PresenceSettings
 from claudio.presence import extended
 from claudio.presence.extended import ExtendedBar, panel_command
 from claudio.presence.link import Presence, graphics_command
+from claudio.presence.stage import NOTHING_SAID
 from claudio.system import OFF
 
 if TYPE_CHECKING:
@@ -120,6 +121,8 @@ def follow(
             state = "ask"
         elif state == "listen" and (yes := named()):
             state, more["words"] = "ask", f"Di' «Claudio, {yes}»"
+        elif state == "listen" and assistant.name_only:
+            more["words"] = NOTHING_SAID
         presence.send(do="state", state=state, **more)
         if wide:
             wide.state("idle" if system.off else assistant.state)

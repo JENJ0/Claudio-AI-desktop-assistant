@@ -16,6 +16,7 @@ from claudio.router.responder import LocalResponder
 from claudio.safety.confirmation import (
     ASK_AGAIN,
     ASK_AGAIN_EXPLICIT,
+    ASK_FOR_THE_WORD,
     ASK_LEVEL_2,
     ASK_LEVEL_3,
     LEVEL_CONFIRM,
@@ -466,6 +467,7 @@ def test_the_second_question_has_its_words() -> None:
         (ASK_LEVEL_3, LEVEL_EXPLICIT),
         (ASK_AGAIN.format(what="Xyz"), LEVEL_CONFIRM),
         (ASK_AGAIN_EXPLICIT.format(what="Xyz"), LEVEL_EXPLICIT),
+        (ASK_FOR_THE_WORD.format(what="Xyz"), LEVEL_EXPLICIT),
     ],
 )
 def test_a_question_heard_back_whole_is_never_its_own_answer(question: str, level: int) -> None:
@@ -480,6 +482,7 @@ def test_the_second_question_is_no_local_command(matcher: CommandMatcher) -> Non
     question asked for a repeat."""
     assert matcher.match(ASK_AGAIN.format(what="Xyz")) is None
     assert matcher.match(ASK_AGAIN_EXPLICIT.format(what="Xyz")) is None
+    assert matcher.match(ASK_FOR_THE_WORD.format(what="Xyz")) is None
 
 
 CLOSING_WORDS = [
@@ -494,6 +497,9 @@ CLOSING_WORDS = [
     "Ok ok grazie",
     "Allora ok, grazie.",
     "Ok, grazie davvero.",
+    "Va bene, grazie.",
+    "Va bene, grazie mille.",
+    "Ok, va bene, grazie.",
 ]
 
 
@@ -505,7 +511,7 @@ def test_a_closing_thanks_is_not_a_yes(text: str, level: int) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["ok", "sì, grazie", "va bene, grazie", "ok, procedi, grazie", "ok, vai, grazie"]
+    "text", ["ok", "sì, grazie", "va bene", "ok, procedi, grazie", "ok, vai, grazie"]
 )
 def test_a_yes_with_thanks_stays_a_yes(text: str) -> None:
     assert parse_answer(text) is Answer.YES

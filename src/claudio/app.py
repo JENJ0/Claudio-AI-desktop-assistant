@@ -323,6 +323,7 @@ class Assistant(Waking, Resting, LightOff, Listening, Session, BargingIn, Speaki
         self._session_until: float | None = None
         self._session_listeners: list[Callable[[float], None]] = []
         self._dropped_in_session = False  # the phrase just dropped leaves the session open
+        self._others_talking = False  # Claude met a phrase of this session with silence
         self._listened = 0  # samples the window heard before its phrase began
         # Frames heard since the last phrase went to Whisper: if it was someone talking, they
         # are the rest of the request.

@@ -560,6 +560,18 @@ class BargingIn(Core):
             return None
         return self.reply_echo.floor()
 
+    def _deaf_floor(self, output: str) -> float | None:
+        """`_answer_floor` for a window's deaf start: the reply is over there, so what the
+        cancellation leaves of it is known and quieter (cancelled_tail_level_by_pair). Without
+        this a voice of the user's over the question counted as its echo, and the answers he gave at
+        once were thrown away (22/12 21:53, a floor of -2.7)."""
+        floor, barge = self._answer_floor(output), self.barge_in
+        if floor is None or barge is None or not self._echo_cancelled(barge):
+            return floor
+        tails = barge.cancelled_tail_level_by_pair
+        tail = next((v for mic, out, v in tails if self._pair_in_use(mic, out, output)), floor)
+        return min(floor, tail)
+
     def _output_playing(self) -> str:
         """The output the reply is coming out of now ("": not known)."""
         try:

@@ -171,6 +171,7 @@ def test_claude_defaults_match_committed_toml(field: str) -> None:
         "no_echo_outputs",
         "measured_pairs",
         "echo_level_by_pair",
+        "tail_level_by_pair",
         "reference_delay_ms",
     ],
 )

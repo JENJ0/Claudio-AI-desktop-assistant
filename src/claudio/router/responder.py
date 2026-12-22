@@ -43,11 +43,13 @@ from claudio.safety.confirmation import (
     ACTION_TTL_S,
     ASK_AGAIN,
     ASK_AGAIN_EXPLICIT,
+    ASK_FOR_THE_WORD,
     CANCELLED,
     HERE_IT_IS,
     LEVEL_CONFIRM,
     LEVEL_EXPLICIT,
     LEVEL_SAFE,
+    NEEDS_THE_WORD,
     NO_WORDS,
     NOT_UNDERSTOOD,
     YES_WORDS,
@@ -57,6 +59,7 @@ from claudio.safety.confirmation import (
     parse_answer,
     question,
     says_ok_grazie,
+    wrong_word,
 )
 from claudio.system import HIDDEN, ON
 from claudio.tts.sentence_splitter import joined_reply
@@ -281,8 +284,9 @@ class LocalResponder:
 
     def confirms(self, text: str) -> bool:
         """`text`, said without the name, could be taken for the yes of the waiting action:
-        a yes word first, a clear yes, or its command said again. What closes the session
-        never does ("ok, grazie" starts with a yes word)."""
+        a yes word first, a clear yes, or Claude's command said again (a local one is asked
+        about again: _without_name). What closes the session never does ("ok, grazie" starts
+        with a yes word)."""
         answer = parse_answer(text)
         if answer is Answer.NO or self.closes_session(text):
             return False
@@ -290,8 +294,7 @@ class LocalResponder:
         if not words or words[0] in YES_WORDS or answer is Answer.YES or self._said_again(text):
             return True
         if self._pending is not None:
-            match = self.matcher.match(text)
-            return match is not None and _same_command(match, self._pending.match)
+            return False
         return self.fallback_repeats is not None and self.fallback_repeats(text)
 
     @property
@@ -670,8 +673,16 @@ class LocalResponder:
 
     def _without_name(self, text: str) -> AsyncIterator[str] | None:
         """A phrase without the name while the action needs it. It never confirms: a "no"
-        cancels, a would-be yes is ignored, any other request cancels and is answered."""
+        cancels, a would-be yes is ignored, the same command is asked about again, any other
+        request cancels and is answered."""
         refusal = parse_answer(text) is Answer.NO
+        if self._pending is not None and not refusal:
+            match = self.matcher.match(after_i_said(text) or text)
+            if match is not None and _same_command(match, self._pending.match):
+                # As a new request: about the window in front now (22/12: three times ignored).
+                log.info("Ripetuto senza il nome: chiedo di nuovo (%s)", match.command.id)
+                self._pending, self._name_needed = None, False
+                return self._run_command(match, confirmed=False)
         if self.confirms(text):
             self.last_route = {"route": "name_needed"}
             log.info("Senza il nome non confermo: l'azione resta in attesa")
@@ -866,7 +877,7 @@ class LocalResponder:
                 "asked_again": True,
             }
             log.info("Conferma non sentita: chiedo ancora (%s)", match.command.id)
-            yield self._ask_again(match, level)
+            yield self._ask_again(match, level, wrong_word(text, level))
             return
         self.last_route = {
             "route": "confirmed" if answer is Answer.YES else "refused",
@@ -886,7 +897,7 @@ class LocalResponder:
             yield CANCELLED
         else:
             log.info("Conferma non chiara (livello %d): %s non eseguito", level, match.command.id)
-            yield NOT_UNDERSTOOD
+            yield NEEDS_THE_WORD if wrong_word(text, level) else NOT_UNDERSTOOD
 
     def _name_over_question(self, text: str, named: bool = False) -> bool:
         """Not a yes or no at level 2, with the name (in the words, or in the wake audio:
@@ -960,13 +971,14 @@ class LocalResponder:
                 yield chunk
             self.last_route["cancelled_by_name"] = True  # the new request's route replaced it
 
-    def _ask_again(self, match: Match, level: int) -> str:
+    def _ask_again(self, match: Match, level: int, wrong: bool = False) -> str:
         """The second question: the command's own phrase as a question ("Chiudi la
-        finestra?"), or at level 3 followed by "Dì confermo per procedere."."""
+        finestra?"), or at level 3 followed by "Dì confermo per procedere.". `wrong`: after a
+        plain yes there."""
         phrases = match.command.phrases
         what = phrases[0][:1].upper() + phrases[0][1:]
-        ask = ASK_AGAIN_EXPLICIT if level >= LEVEL_EXPLICIT else ASK_AGAIN
-        return ask.format(what=what)
+        explicit = ASK_FOR_THE_WORD if wrong else ASK_AGAIN_EXPLICIT
+        return (explicit if level >= LEVEL_EXPLICIT else ASK_AGAIN).format(what=what)
 
     async def _execute(self, match: Match, target: Target | None = None) -> AsyncIterator[str]:
         try:

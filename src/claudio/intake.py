@@ -91,7 +91,8 @@ class Decision:
 # to Claudio, noise Whisper was unsure of. Never the echo of Claudio's own voice, a voice far
 # from the microphone ("quiet"), silence or Whisper's own prompt: not the user talking to Claudio.
 GUESSED_DROPS = frozenset({Kind.FALSE_WAKE, Kind.NOT_REQUEST, Kind.NOISE})
-NEVER_GUESSED = frozenset({"echo", "quiet", "prompt_copy"})
+# "others_talking": while a video plays its phrases are not worth a guess each.
+NEVER_GUESSED = frozenset({"echo", "quiet", "prompt_copy", "others_talking"})
 
 
 @dataclass(frozen=True)
@@ -187,6 +188,7 @@ class Heard:
     voice_ms: int | None = None  # Silero's voice in the phrase; None: not measured
     prompt: str = ""  # Whisper's prompt for this phrase, the names on the PC included
     over_question: bool = False  # it began over CLAUDIO's question: part of it may be its echo
+    others_talking: bool = False  # in this session Claude has just met a phrase with silence
 
 
 # Measured: copies of the prompt had 63-384 ms of voice for 5 words, said for real 928-1760 ms.
@@ -208,9 +210,7 @@ def prompt_copy(text: str, heard: Heard) -> bool:
         and said in sentences
         and heard.voice_ms is not None
         and not (
-            PROMPT_COPY_MS_PER_WORD
-            <= heard.voice_ms / words(text)
-            <= PROMPT_COPY_SLOW_MS_PER_WORD
+            PROMPT_COPY_MS_PER_WORD <= heard.voice_ms / words(text) <= PROMPT_COPY_SLOW_MS_PER_WORD
         )
     )
 
@@ -301,6 +301,8 @@ class RequestFilter:
             return Decision(Kind.FALSE_WAKE, text, "name_not_heard")
         if responder.awaiting:
             return self._answer(text, heard)
+        if self._for_others(text, heard, responder):
+            return Decision(Kind.NOT_REQUEST, text, "others_talking")
         if heard.wake_word == CONVERSATION and not self.is_request(text, responder):
             return Decision(Kind.NOT_REQUEST, text, "not_a_request")
         if (cause := self.noise_cause(text, heard)) and not responder.understands(text):
@@ -322,6 +324,18 @@ class RequestFilter:
             responder.name_needed
             and (heard.relistened or heard.wake_word in (CONVERSATION, BARGE_IN, FOLLOW_UP))
             and not (heard.name_heard or heard.second_chance or heard_wake_word(text))
+        )
+
+    @staticmethod
+    def _for_others(text: str, heard: Heard, responder: Responder) -> bool:
+        """Somebody else is talking in the room (the user, 22/12: Claude answered 10 phrases of a
+        video out of 25): until the session ends only the name, or a command, is for him."""
+        return (
+            heard.others_talking
+            and heard.wake_word == CONVERSATION
+            and not heard.relistened
+            and not heard_wake_word(text)
+            and not responder.understands(text)
         )
 
     @staticmethod

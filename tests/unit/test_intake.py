@@ -126,6 +126,17 @@ def test_conversation_window_with_claude() -> None:
     assert decide("dimmi di più sul meteo", f=f, wake_word=CONVERSATION).kind is Kind.ANSWER
 
 
+def test_while_others_talk_only_the_name_or_a_command_is_for_him() -> None:
+    f = RequestFilter(claude_min_words=3, only_addressed=False, noise=NOISE)
+    others = {"f": f, "wake_word": CONVERSATION, "others_talking": True}
+    video = decide("Io come le scoppio la Sparky", **others)
+    assert video == Decision(Kind.NOT_REQUEST, "Io come le scoppio la Sparky", "others_talking")
+    assert decide("Claudio, che tempo fa domani?", **others).kind is Kind.ANSWER
+    assert decide("apri chrome", **others).kind is Kind.ANSWER
+    assert decide("che tempo fa domani", relistened=True, **others).kind is Kind.ANSWER
+    assert "others_talking" in NEVER_GUESSED  # neither Whisper again nor Haiku for a video
+
+
 def test_a_lone_request_verb_is_a_request_but_a_lone_question_word_is_not() -> None:
     f = RequestFilter(claude_min_words=3, only_addressed=False)
     assert decide("Scrivi.", f=f, wake_word=CONVERSATION).kind is Kind.ANSWER

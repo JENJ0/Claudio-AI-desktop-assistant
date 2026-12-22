@@ -400,6 +400,57 @@ async def test_no_note_after_the_name_alone_at_rest(resting, pricing) -> None:  
     assert client.noted == [False]
 
 
+async def test_after_a_phrase_for_others_claude_needs_the_name(
+    fake_vad, vad_settings, make_frames, matcher, pricing
+) -> None:
+    """the user's card, 22/12: with a video on, 25 phrases of it went to Claude, who answered 10 of
+    them, and each answer opened the session again. After the first one met with silence only the
+    name, or a command he knows, is heard; the name puts things back."""
+    texts = [
+        "che ore sono",
+        FOR_OTHERS,  # Claude: not for me
+        "cosa facciamo adesso noi due?",  # the video goes on: not even asked
+        "alza il volume",
+        "Claudio, cosa mangiamo?",
+        "e per dolce cosa prendiamo?",
+    ]
+    stt, client = FakeStt(texts), Gated(SILENCE, *says("Pasta.", "Torta."))
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, [], stt=stt, window_s=30.0
+    )
+    with_claude(assistant, client, pricing)
+    name_only: list[bool] = []
+
+    async def note():
+        name_only.append(assistant.name_only)
+        return
+        yield
+
+    await room.run(
+        pause(room, 240), room.say, room.rows(1), note,
+        then_say(room, 0.4, 1), note, then_say(room, 0.4, 2), then_say(room, 0.4, 3), note,
+        then_say(room, 0.4, 4), note, then_say(room, 0.4, 5),
+    )  # fmt: skip
+
+    assert outcomes(assistant) == ["ok", "not_for_me", "conversation_end", "ok", "ok", "ok"]
+    assert [row.get("reply") for row in list(assistant.history)[4:6]] == ["Pasta.", "Torta."]
+    assert len(client.noted) == 3  # the first for others, and the two after the name
+    assert name_only == [False, True, True, False]
+
+
+async def test_the_name_is_needed_only_until_the_session_ends(
+    fake_vad, vad_settings, make_frames, matcher, pricing
+) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", FOR_OTHERS], window_s=4.0
+    )
+    with_claude(assistant, Gated(SILENCE), pricing)
+
+    await room.run(room.first_request(), then_say(room, 1.0, 1), room.rows(3))
+
+    assert outcomes(assistant)[-1] == "timeout" and not assistant.name_only
+
+
 async def test_a_silent_reply_does_not_move_the_session_end(
     fake_vad, vad_settings, make_frames, matcher, pricing
 ) -> None:

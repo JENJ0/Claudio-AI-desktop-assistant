@@ -34,11 +34,13 @@ class ConfigError(Exception):
     """Configuration file missing or invalid, with a readable message."""
 
 
-def _echo_levels(value: list[tuple[str, str, float]]) -> list[tuple[str, str, float]]:
+def _echo_levels(
+    value: list[tuple[str, str, float]], info: ValidationInfo
+) -> list[tuple[str, str, float]]:
     if any(not mic.strip() or not out.strip() for mic, out, _ in value):
-        raise ValueError("echo_level_by_pair: un nome vuoto varrebbe per ogni microfono o uscita")
+        raise ValueError(f"{info.field_name}: un nome vuoto varrebbe per ogni microfono o uscita")
     if any(not -60 <= level <= 0 for _, _, level in value):
-        raise ValueError("echo_level_by_pair: il livello va da -60 a 0 dBFS")
+        raise ValueError(f"{info.field_name}: il livello va da -60 a 0 dBFS")
     return value
 
 
@@ -726,6 +728,8 @@ class EchoSettings(BaseModel):
     # [microphone, output, dBFS before the gain]: what AEC3 leaves of the reply's echo, in place
     # of [conversation] echo_level_by_pair while it is at work.
     echo_level_by_pair: EchoLevels = [("C270", "Odyssey G80SD", -30.0)]
+    # The same, once the reply is over: a voice this loud right after it is the user's.
+    tail_level_by_pair: EchoLevels = [("C270", "Odyssey G80SD", -36.0)]
     # Delay hint for AEC3, in ms: the loopback runs ahead of what the microphone hears.
     reference_delay_ms: int = Field(default=63, ge=0, le=500)
 

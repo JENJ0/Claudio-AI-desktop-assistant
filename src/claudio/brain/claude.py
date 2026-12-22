@@ -56,16 +56,19 @@ from claudio.safety.confirmation import (
     ACTION_TTL_S,
     ASK_AGAIN,
     ASK_AGAIN_EXPLICIT,
+    ASK_FOR_THE_WORD,
     ASK_LEVEL_2,
     ASK_LEVEL_3,
     CANCELLED,
     LEVEL_EXPLICIT,
     LEVEL_SAFE,
+    NEEDS_THE_WORD,
     NOT_UNDERSTOOD,
     SEE_FIRST,
     Answer,
     has_question_mark,
     parse_answer,
+    wrong_word,
 )
 from claudio.tts.sentence_splitter import joined_reply
 
@@ -625,12 +628,13 @@ class ClaudeBrain:
             yield await self._ask_again(action, second=False)
             return
         if answer is Answer.UNCLEAR and not action.asked_again and not unheard:
-            yield await self._ask_again(action)
+            yield await self._ask_again(action, wrong=wrong_word(text, action.level))
             return
         if unheard and answer is Answer.YES:
             answer = Answer.UNCLEAR  # nobody heard the question, even said again: never a yes
         if answer is not Answer.YES:
-            reply = CANCELLED if answer is Answer.NO else NOT_UNDERSTOOD
+            wrong = NEEDS_THE_WORD if wrong_word(text, action.level) else NOT_UNDERSTOOD
+            reply = CANCELLED if answer is Answer.NO else wrong
             log.info("Conferma %s: azione non eseguita", answer.value, extra={"route": "tool"})
             self._note_tools(action.calls, "refused")
             said = reply
@@ -679,11 +683,11 @@ class ClaudeBrain:
         turn.heard = None
         turn.reply_from = len(turn.parts)
 
-    async def _ask_again(self, action: _Action, second: bool = True) -> str:
+    async def _ask_again(self, action: _Action, second: bool = True, wrong: bool = False) -> str:
         """The answer was not heard: the question is asked once more, for a full ACTION_TTL_S,
         with the action read out (the first one may have been the brief "Confermi?").
         `second` False: the question itself was not heard, so this is still the first one and
-        a real second question may follow."""
+        a real second question may follow. `wrong`: the answer was a plain yes at level 3."""
         assert self.tools is not None
         if second:
             self.last_call.update(confirm="asked_again", asked_again=True)
@@ -699,7 +703,8 @@ class ClaudeBrain:
         if not what:
             said = plain
         elif second:
-            again = ASK_AGAIN_EXPLICIT if action.level >= LEVEL_EXPLICIT else ASK_AGAIN
+            explicit = ASK_FOR_THE_WORD if wrong else ASK_AGAIN_EXPLICIT
+            again = explicit if action.level >= LEVEL_EXPLICIT else ASK_AGAIN
             said = again.format(what=what)
         else:  # a clear answer to a question nobody heard: the question itself
             said = f"{what}. {plain}"

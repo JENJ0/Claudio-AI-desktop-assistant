@@ -265,6 +265,7 @@ class FakePresence:
 
 class FakeAssistant:
     state = State.IDLE
+    name_only = False
 
     def __init__(self) -> None:
         self.listeners: list[Callable[[State], None]] = []
@@ -363,6 +364,15 @@ def test_an_action_that_wants_the_name_is_written_in_the_bar() -> None:
     assert presence.sent[-1] == {"do": "state", "state": "think"}
     system.apply(OFF)
     assert presence.sent[-1] == {"do": "state", "state": "off"}
+
+
+def test_while_others_talk_the_bar_says_to_call_him(followed: Any) -> None:
+    presence, assistant, _, _ = followed
+    assistant.name_only = True
+    assistant.go(State.LISTENING)
+    assert presence.sent[-1] == {"do": "state", "state": "listen", "words": "Di' «Claudio»"}
+    assistant.go(State.TRANSCRIBING)
+    assert presence.sent[-1] == {"do": "state", "state": "think"}
 
 
 def test_the_time_left_is_told_when_it_starts_and_when_it_ends(followed: Any) -> None:

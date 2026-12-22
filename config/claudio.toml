@@ -408,6 +408,10 @@ measured_pairs = [["C270", "Odyssey G80SD"]]
 # -47, at most -30 over 63 replies; of his 30 voices over a reply 10 lower the volume at -24, 29
 # at -30.
 echo_level_by_pair = [["C270", "Odyssey G80SD", -30.0]]
+# The same, in the moment after a reply (the deaf start of the windows): a voice there is the user's
+# from this level up. 22/12, on 147 such starts without a voice: 95 frames in 100 at -42 or less;
+# his answers begun there -21 to -33. Measure it again with a new microphone.
+tail_level_by_pair = [["C270", "Odyssey G80SD", -36.0]]
 # AEC3's delay hint: how late the microphone hears the reference. Measured live on 20/12 on a
 # tape (C270 RAW, monitor): 60.7-62.8 ms over a 46 s reply. AEC3 took out the same 10 dB with
 # any hint from 0 to 100 ms: it finds the delay on its own, this is only a starting point.

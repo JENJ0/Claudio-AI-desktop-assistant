@@ -303,6 +303,8 @@ def test_build_barge_in_passes_the_barge_in_settings(
     assert barge.echo_level_by_pair == tuple(c.echo_level_by_pair) != ()
     cancelled = tuple(settings.echo.echo_level_by_pair)
     assert barge.cancelled_echo_level_by_pair == cancelled != ()
+    tail = tuple(settings.echo.tail_level_by_pair)
+    assert barge.cancelled_tail_level_by_pair == tail != ()
 
 
 def test_build_assistant_passes_the_name_fit(settings: Settings) -> None:

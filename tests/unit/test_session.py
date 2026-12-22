@@ -17,6 +17,7 @@ from claudio.app import Assistant, State
 from claudio.assistant.kinds import TYPED_CANCELS_QUESTION
 from claudio.intake import Hearing, NoiseSettings, Segment
 from claudio.metrics import Interaction
+from claudio.router.actions import Target
 from claudio.safety.confirmation import Answer, parse_answer
 from claudio.system import OFF, SHUTDOWN
 from tests.unit.test_actions import Recorder
@@ -761,7 +762,47 @@ async def test_another_request_without_the_name_drops_the_waiting_action(
     assert ran() == 0 and not assistant.responder.needs_voice
 
 
-@pytest.mark.parametrize("phrase", ["sì", "confermo", "chiudi la finestra"])
+async def test_the_command_said_again_after_the_silence_is_asked_about_again(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """22/12 21:49: «Chiudi la finestra» was ignored three times in silence, while the question
+    about another window waited for the name. Said again it never closes anything: it asks."""
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, "router", ["Chiudi la finestra.", "sì"]
+    )
+    before_the_yes: list[int] = []
+
+    async def then_yes():
+        before_the_yes.append(ran())
+        async for f in then_say(room, 0.1, 3)():
+            yield f
+
+    await room.run(room.first_request(), room.rows(2), then_say(room, 0.4, 2), then_yes)
+
+    assert assistant.history[2]["reply"] == "Chiudo Blocco note. Confermi?"
+    assert (before_the_yes, ran()) == ([0], 1)
+
+
+@pytest.mark.parametrize("again", ["chiudi la finestra", "Ho detto chiudi la finestra."])
+async def test_the_command_said_again_names_the_window_in_front_now(matcher, again: str) -> None:
+    rec = Recorder()
+    r = responder(matcher, rec)
+
+    async def say(text: str, addressed: bool = False) -> str:
+        r.heard(Hearing(addressed=addressed))
+        return "".join([chunk async for chunk in r.respond(text)])
+
+    await say("chiudi la finestra", True)
+    r.cancel_pending(silence=True)
+    rec.front = Target(8, "Spotify")
+
+    assert await say(again) == "Chiudo Spotify. Confermi?"
+    assert rec.closed == [] and r.needs_voice and not r.name_needed
+    assert await say("sì") == "Fatto."
+    assert rec.closed == [8]
+
+
+@pytest.mark.parametrize("phrase", ["sì", "confermo"])
 async def test_the_responder_itself_never_confirms_without_the_name(matcher, phrase: str) -> None:
     """The last check before the action, whatever the listening let through."""
     rec = Recorder()
@@ -1150,6 +1191,7 @@ async def test_the_microphone_can_change_in_the_session(
         "Ok, grazie.",
         "Ah, okay, grazie mille Claudio.",
         "Ok, grazie, Claudio.",
+        "Va bene, grazie.",
         "Claudio, ok grazie.",
         "Abbiamo finito.",
         "Ho finito.",

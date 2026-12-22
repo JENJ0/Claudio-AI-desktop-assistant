@@ -121,6 +121,7 @@ class Core:
     _session_until: float | None
     _session_listeners: list[Callable[[float], None]]
     _dropped_in_session: bool
+    _others_talking: bool
     _listened: int
     _since_check: deque[np.ndarray]
     _checking: bool
@@ -197,6 +198,8 @@ class Core:
         def _echo_level(self, barge: BargeIn | None, output: str) -> float | None: ...
 
         def _answer_floor(self, output: str) -> float | None: ...
+
+        def _deaf_floor(self, output: str) -> float | None: ...
 
         def _played_and_asked(self) -> list[str]: ...
 

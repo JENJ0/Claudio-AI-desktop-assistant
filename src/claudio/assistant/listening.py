@@ -174,7 +174,7 @@ class Listening(Core):
         and after the stretch is lost (deaf_answer: a «no» after a «sì» counts), with the
         voice heard before that phrase. Nothing ([]) without a measured echo, on a microphone
         and output pair whose echo the 17/11 measurement never covered, or off."""
-        floor = self._answer_floor(self._sound_output)  # the question's, as its answer tail
+        floor = self._deaf_floor(self._sound_output)  # the question's, as its answer tail
         going, self._going = self._going, []
         heard_before, self._going_before = self._going_before, []
         # shortcut: _deaf keeps only the last DEAF_FRAMES (0.96 s): a longer deaf start would
@@ -441,6 +441,8 @@ class Listening(Core):
         decision = await self._decide_phrase(audio, text, inter, segments)
         if not awaiting:
             self._request_level = self._level_of_request(decision, inter.info)
+        if not decision.dropped and heard_wake_word(text):
+            self._others_talking = False  # called by name: the user is talking to him again
         return decision
 
     async def _decide_phrase(
@@ -477,6 +479,7 @@ class Listening(Core):
             voice_ms=voice_ms,
             prompt=inter.whisper_prompt,
             over_question="over_question" in info,
+            others_talking=self._others_talking,
         )
         if heard.below_request_db is not None:
             info["below_request_db"] = round(heard.below_request_db, 1)
@@ -695,7 +698,7 @@ class Listening(Core):
             log.info("Wake word non confermata da Whisper, ignoro: %r", text)
         elif decision.kind is Kind.NOT_REQUEST:
             # Heard without the wake word: the TV or someone else talking, not a request.
-            log.info("Non è una richiesta, fine della conversazione: %r", text)
+            log.info("Non è una richiesta (%s), la lascio cadere: %r", decision.reason, text)
         elif decision.kind is Kind.NOISE:
             inter.info["drop_reason"] = "noise"
             inter.info["noise"] = decision.reason

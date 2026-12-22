@@ -20,7 +20,13 @@ from claudio.memory.voice import MemoryVoice
 from claudio.router.actions import NO_WINDOW, ActionRunner, Target
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import LocalResponder
-from claudio.safety.confirmation import ACTION_TTL_S, ASK_AGAIN, ASK_AGAIN_EXPLICIT
+from claudio.safety.confirmation import (
+    ACTION_TTL_S,
+    ASK_AGAIN,
+    ASK_AGAIN_EXPLICIT,
+    ASK_FOR_THE_WORD,
+    NEEDS_THE_WORD,
+)
 from tests.unit.test_actions import Recorder
 from tests.unit.test_app import AudioClock, FakeSpeaker, FakeStt, FakeWake
 from tests.unit.test_claude_brain import FakeClient, Monotonic
@@ -469,8 +475,10 @@ async def test_claudio_si_at_level_3_asks_again_instead_of_cancelling(
 ) -> None:
     r = local(matcher, Recorder(), Monotonic())
     await say(r, "dimentica tutto")
-    assert await say(r, "Claudio, sì") == WIPE_AGAIN
+    assert await say(r, "Claudio, sì") == ASK_FOR_THE_WORD.format(what="Dimentica tutto")
     assert r.awaiting and r.last_route.get("asked_again") is True
+    assert await say(r, "sì") == NEEDS_THE_WORD
+    assert not r.awaiting
 
 
 async def test_the_row_keeps_the_name_cancel_when_words_follow(matcher: CommandMatcher) -> None:

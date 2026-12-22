@@ -105,6 +105,9 @@ class BargeIn:
     # The same, for what the cancellation leaves of that echo: these come first, under the same
     # condition as cancelled_pairs.
     cancelled_echo_level_by_pair: tuple[tuple[str, str, float], ...] = ()
+    # And for what is left of it once the reply is over: a voice in a window's deaf start never has
+    # to be louder than this, however loud the voices over the reply were.
+    cancelled_tail_level_by_pair: tuple[tuple[str, str, float], ...] = ()
     # A phrase taken for echo sets the echo level only if it is at most this many dB over the
     # echo ReplyEcho measured in this reply (None: no cap, as before 26/11: a loud "Confermo."
     # taken for echo kept the level up for the whole session).

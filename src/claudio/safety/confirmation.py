@@ -47,6 +47,10 @@ NOT_UNDERSTOOD = "Non ho capito: non lo faccio."
 # (>= 224 ms in M).
 ASK_AGAIN = "{what}?"
 ASK_AGAIN_EXPLICIT = "{what}. Dì confermo per procedere."
+# After a plain yes at level 3: he was heard, the word was the wrong one (22/12: four "sì" got the
+# same question back, then "Non ho capito"). For its echo, as above.
+ASK_FOR_THE_WORD = "{what}. Serve la parola confermo, per procedere."
+NEEDS_THE_WORD = "Senza la parola confermo non lo faccio."  # nothing waits after it
 # "Confermo" to a command never seen, as over a game in full screen: it is read first (the user,
 # 22/12). For their echo, as above: no word of a no in them, and a yes word is never the last.
 # Short: "barra" said over the first one is taken for its echo.
@@ -84,8 +88,10 @@ YES_COURTESY_WORDS = frozenset(
 # Words that may open a yes ("ma sì", "allora sì"); after it they start something else ("sì ma").
 YES_OPENERS = frozenset({"ma", "allora"})
 EXPLICIT_PHRASES = ("si confermo",)
-# "Ok, grazie" is how the user closes the listening session (21/12): after "Confermi?" it is no
-# answer, however it is said ("ah, ok, grazie mille Claudio"). A yes needs one more word.
+# "Ok, grazie" and "va bene, grazie" are how the user closes the listening session (21 and 22/12):
+# after "Confermi?" they are no answer, however they are said ("ah, ok, grazie mille Claudio"). A
+# yes needs one more word.
+_VA_BENE = re.compile(r"\bva bene\b")
 CLOSING_WORDS = frozenset({"ok", "okay", "grazie", "mille"})
 # What may stand around it: not the words that say to go on ("ok, vai, grazie" is a yes).
 _AROUND_CLOSING = (YES_COURTESY_WORDS | YES_OPENERS) - CLOSING_WORDS
@@ -141,21 +147,31 @@ def parse_answer(text: str, level: int = LEVEL_CONFIRM) -> Answer:
     return Answer.YES if said_yes and _only_yes(words) else Answer.UNCLEAR
 
 
+def _ok_for_va_bene(words: list[str]) -> list[str]:
+    return _VA_BENE.sub("ok", " ".join(words)).split()
+
+
+def wrong_word(text: str, level: int) -> bool:
+    """A plain yes to a question that only "confermo" answers."""
+    return level >= LEVEL_EXPLICIT and parse_answer(text) is Answer.YES
+
+
 def _closes(words: list[str]) -> bool:
     """`says_thanks` on the normalised words."""
+    words = _ok_for_va_bene(words)
     said = {w for w in words if w not in _AROUND_CLOSING and not is_wake_word(w)}
     return "grazie" in said and said <= CLOSING_WORDS
 
 
 def says_thanks(text: str) -> bool:
-    """Only "grazie" or "ok, grazie", with any opener, courtesy word or name around it."""
+    """Only "grazie", "ok, grazie" or "va bene, grazie", with any opener, courtesy word or name."""
     return not has_question_mark(text) and _closes(normalize(text, drop_fillers=False).split())
 
 
 def says_ok_grazie(text: str) -> bool:
-    """ "Ok, grazie" closes the listening session. The "ok" is required: Whisper makes up a lone
-    "Grazie." or "Ok." on noise."""
-    heard = normalize(text, drop_fillers=False).split()
+    """ "Ok, grazie" (or "va bene, grazie") closes the listening session. The "ok" is required:
+    Whisper makes up a lone "Grazie." or "Ok." on noise."""
+    heard = _ok_for_va_bene(normalize(text, drop_fillers=False).split())
     return says_thanks(text) and not {"ok", "okay"}.isdisjoint(heard)
 
 

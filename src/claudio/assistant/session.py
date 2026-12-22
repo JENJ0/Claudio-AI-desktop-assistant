@@ -47,6 +47,8 @@ class Session(Core):
             self.responder.cancel_pending(
                 silence=silence, cut=cut, takeover=self._takeover is not None
             )
+        if outcome == NOT_FOR_ME and self._session_until is not None:
+            self._others_talking = True
         self._finish(outcome)
         if self._takeover is not None:
             self._listen_to_takeover()
@@ -71,6 +73,12 @@ class Session(Core):
             return not self._stop_closes
         dropped = self._dropped_in_session or outcome == NOT_FOR_ME
         return outcome == "ok" or (dropped and self._session_until is not None)
+
+    @property
+    def name_only(self) -> bool:
+        """Somebody else is talking: Claude hears only what is said with the name (or right after
+        it), until the session ends or the name is said. The commands need no name."""
+        return self._others_talking
 
     @property
     def free(self) -> bool:
@@ -125,6 +133,8 @@ class Session(Core):
     def _set_session(self, seconds: float) -> None:
         """The only writer of the session's end: `seconds` from now, 0 or less to close it.
         The listeners are told each start, and each end once."""
+        if seconds <= 0:
+            self._others_talking = False
         if seconds <= 0 and self._session_until is None:
             return
         self._session_until = self.clock() + seconds if seconds > 0 else None
