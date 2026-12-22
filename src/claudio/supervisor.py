@@ -16,7 +16,10 @@ What CLAUDIO's exit code means here:
   `--config`, `.env` and environment; a `logs_dir` changed while the supervisor runs splits
   them until it restarts (then a close may be restarted, never a crash missed).
 
-The arguments are passed to CLAUDIO as they are (`--config other.toml`)."""
+The arguments are passed to CLAUDIO as they are (`--config other.toml`).
+
+A click on his icon runs this too, and most of the times only to call the CLAUDIO that is there:
+settings and log are imported where they are used, or each click waits 0.14 s for them."""
 
 from __future__ import annotations
 
@@ -29,8 +32,6 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from claudio.config import PROJECT_ROOT, ConfigError, load_settings
-from claudio.logging_setup import setup_logging
 from claudio.single_instance import EXIT_ALREADY_RUNNING, already_there
 from claudio.system import SHUTDOWN
 
@@ -153,6 +154,8 @@ def supervise(
 def logs_dir(config: Path | None) -> Path:
     """The configured log folder; the default one when the configuration does not load
     (CLAUDIO reports that error itself, with exit code 2)."""
+    from claudio.config import PROJECT_ROOT, ConfigError, load_settings
+
     try:
         settings = load_settings(config)
     except ConfigError:
@@ -163,6 +166,8 @@ def logs_dir(config: Path | None) -> Path:
 def main(argv: list[str] | None = None) -> int:
     if already_there():  # a click on his icon: he has been told, and opens the conversation
         return EXIT_ALREADY_RUNNING
+    from claudio.logging_setup import setup_logging
+
     args = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--config", type=Path)
