@@ -448,8 +448,11 @@ uv run python -m claudio.autostart uninstall
 
 It starts at once and at normal priority (Task Scheduler's own default is 7, background work):
 65-67 s from the login to "Sono pronto" instead of 88-123 (measured on twelve logins, 22/12/2026).
-Most of it is still the loading, about 50 s right after the login against 3-8 when started later by
-hand; why is not known yet. What is not there yet is waited for while the rest loads: the audio
+Most of it is still the loading, about 50 s at the first start after the PC is switched on against
+3-8 later: Windows Defender looks at each of some 5,400 files the first time it is opened, 3.6 ms
+each. So Claude's library, 3,650 of them, is imported from one archive, `data/bundle`: CLAUDIO makes
+it by himself in 3 s once he is ready, and again when the library changes. What it saves at the login
+is not measured yet. What is not there yet is waited for while the rest loads: the audio
 output (about 20 s at most), the network (10), the microphone (for ever). If you installed the task
 before v0.5.0, run `install` again.
 

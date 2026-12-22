@@ -304,8 +304,11 @@ uv run python -m claudio.autostart uninstall
 
 Parte subito e a priorità normale (quella predefinita dell'Utilità di pianificazione è 7, lavoro in
 secondo piano): dall'accesso a "Sono pronto" 65-67 s invece di 88-123 (misurato su dodici accessi,
-22/12/2026). Il grosso resta il caricamento, circa 50 s appena dopo l'accesso contro 3-8 quando si
-avvia più tardi a mano; il perché non si sa ancora. Quello che ancora manca si aspetta mentre il
+22/12/2026). Il grosso resta il caricamento, circa 50 s al primo avvio dopo l'accensione contro 3-8
+più tardi: Windows Defender esamina ognuno di circa 5.400 file la prima volta che si apre, 3,6 ms
+l'uno. Per questo la libreria di Claude, 3.650 file, si importa da un archivio solo, `data/bundle`:
+CLAUDIO lo crea da sé in 3 s quando è pronto, e di nuovo quando la libreria cambia. Quanto fa
+risparmiare all'accesso non è ancora misurato. Quello che ancora manca si aspetta mentre il
 resto carica: l'uscita audio (circa 20 s al massimo), la rete (10), il microfono (sempre). Se hai
 registrato il task prima della v0.5.0, rilancia `install`.
 

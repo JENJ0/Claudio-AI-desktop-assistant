@@ -13,6 +13,7 @@ from typing import ClassVar
 import numpy as np
 import pytest
 
+from claudio import bundle
 from claudio.__main__ import (
     answer_click,
     jack_needed_now,
@@ -163,11 +164,12 @@ async def test_the_screen_comes_alive_before_the_models_and_goes_with_claudio(
     monkeypatch.setattr(entry, "load_all", fake_load_all)
     monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
     monkeypatch.setattr(entry, "start_presence", fake_start)
+    monkeypatch.setattr(bundle, "use", lambda folder: events.append(folder.name))
     base = _with_engine("kokoro")
     settings = base.model_copy(update={"startup": base.startup.model_copy(update={"tray": False})})
     with pytest.raises(Stop):
         await entry.run_assistant(settings, tmp_path)
-    assert events == ["screen", "models", "closed"]
+    assert events == ["screen", "bundle", "models", "closed"]  # the library, before it is needed
 
 
 @pytest.mark.parametrize("with_window", [False, True])

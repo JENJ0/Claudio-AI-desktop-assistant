@@ -1085,6 +1085,7 @@ async def _run_assistant(
     calls: Calls | None,
     cleanup: contextlib.ExitStack,
 ) -> None:
+    from claudio import bundle
     from claudio.audio.devices import resolve_device
     from claudio.audio.level import AutoGain
     from claudio.audio.recorder import UtteranceRecorder
@@ -1133,6 +1134,9 @@ async def _run_assistant(
         # Told to close, he is no longer there: a click starts a new one.
         system.subscribe(lambda what: calls.close() if what == SHUTDOWN else None)
     tracker = build_tracker(settings)  # SQLite: opened on the thread that uses it
+    library = data / "bundle"
+    if bundle.use(library):
+        log.info("Libreria di Claude: da un file solo")
     loaded = load_all(
         {
             "whisper": lambda: WhisperTranscriber(settings.stt, models / "whisper"),
@@ -1282,6 +1286,7 @@ async def _run_assistant(
             tape_on=tape is not None,
         )
     )
+    bundle.make_later(library)
     if sys.platform == "win32":  # Windows' own effects on every microphone the capture opens
         from claudio.audio.effects import EffectsGuard
 

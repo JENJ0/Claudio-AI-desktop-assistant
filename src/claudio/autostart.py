@@ -24,7 +24,7 @@ from claudio.config import PROJECT_ROOT
 TASK_NAME = "Claudio"
 # 4-6 are for what one interacts with, on a scale of 10. Without a number Windows takes 7: work
 # for the background, with processor, disk and memory after everybody else's. It is not what makes
-# the login slow: loading took 60-73 s like that, 51-53 s now, 3-8 s by hand (measured 22/12).
+# the login slow: loading took 60-73 s like that, 51-53 s now, 3-8 s by hand (22/12: bundle.py).
 PRIORITY = 4
 # Task Scheduler retries only a start that failed (pythonw.exe missing for a moment): a
 # crash of CLAUDIO is handled by claudio.supervisor.
