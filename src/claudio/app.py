@@ -431,6 +431,8 @@ class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Record
             self._held.append(frame)  # the request itself, if the phrase was only the wake word
             self._on_thinking_frame(frame, own)
         elif self.state == State.RESPONDING:
+            if self._interaction is not None:  # a spoken phrase, on which Claude may stay silent:
+                self._held.append(frame)  # what is said meanwhile is listened to after it
             self._on_thinking_frame(frame, own)
         elif self.state == State.SPEAKING and self.barge_in is not None:
             self._on_barge_frame(frame, self.barge_in)

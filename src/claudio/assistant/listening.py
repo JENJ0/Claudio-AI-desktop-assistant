@@ -17,6 +17,7 @@ from claudio.assistant.kinds import (
     ECHO_GRACE_MS,
     ECHO_MARGIN_DB,
     ECHO_VOICE_MS,
+    NOT_FOR_ME,
     OTHER_HEARINGS,
     BargeIn,
     CutReply,
@@ -411,6 +412,8 @@ class Listening(Core):
             return "off"  # only "accenditi" is answered, without a sound otherwise
         if route.get("command") in ("stop", "end_session") or self._stop_before_reply:
             return "stopped"  # "basta" to a silent Claudio, or before the first word
+        if route.get("silent"):
+            return NOT_FOR_ME
         return "interrupted" if self._interrupted else outcome
 
     async def _decide(
@@ -747,7 +750,8 @@ class Listening(Core):
         "apri la cartella Tesi", and the second opinion's proposal; with `alternatives` = 0 only the
         note); a local command or a yes/no never pays the extra pass.
         Also whether it was said to Claudio: in the conversation window, as an answer or over
-        the reply, without the name, it may be the TV (the memory then asks first)."""
+        the reply, without the name, it may be the TV (the memory then asks first). And whether
+        it may be for somebody else in the room: Claude may then stay silent."""
         if self.on_heard is None:
             return
         # As transcribed too: a doubtful "Claudio, confermo" gets here as "".
@@ -757,7 +761,15 @@ class Listening(Core):
             # A lone greeting woke it: not the name.
             and not (self.responder.name_needed and "relisten" in inter.info)
         )
-        hearing = Hearing(addressed=addressed)
+        maybe_others = (
+            (inter.info.get("wake_word") == CONVERSATION and not name)
+            or inter.info.get("wake_word") == ANYWHERE
+        ) and not (
+            "relisten" in inter.info  # the request after the name alone
+            or self.responder.awaiting
+            or self.responder.answer_expected
+        )
+        hearing = Hearing(addressed=addressed, maybe_others=maybe_others)
         if (
             self.unsure_logprob is not None
             and text
@@ -768,7 +780,7 @@ class Listening(Core):
             alternatives = await self._alternatives(audio, text, inter)
             if self.alternatives > 0:
                 alternatives += _second_opinion(text, alternatives, inter.info.get("recovery"))
-            hearing = Hearing(True, alternatives, addressed)
+            hearing = hearing._replace(unsure=True, alternatives=alternatives)
             inter.info["stt_unsure"] = True
             if hearing.alternatives:
                 inter.info["stt_alternatives"] = list(hearing.alternatives)

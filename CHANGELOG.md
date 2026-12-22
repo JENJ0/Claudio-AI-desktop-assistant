@@ -13,6 +13,15 @@
   audio nowhere. Nothing while off, nor when Whisper runs on the processor
   (`[wakeword] name_anywhere`, `[logging] rest_days`).
 
+### Added: silence for what is not for CLAUDIO
+- A phrase of the session without the name, or one at rest with the name in it, goes to Claude with
+  a note in its tag: said clearly to somebody else, Claude answers `[silenzio]` and CLAUDIO makes no
+  sound, runs no tool and does not extend the session; in doubt it answers. No note after the name
+  alone, for an answer to CLAUDIO's question or while an action waits.
+- The system prompt keeps its bytes, so the cache is still read. A silenced phrase stays out of
+  Claude's history and of the chat; its cost is counted (`silent` in `logs/metrics.jsonl`).
+- What is said while Claude decides is listened to after a silence, from its first word.
+
 ### Changed: a listening session of 60 seconds
 - After a reply CLAUDIO listens without the wake word for 60 s (it was 6); each request, and
   the name alone, starts the time again (`[conversation] window_s`, now up to 300).

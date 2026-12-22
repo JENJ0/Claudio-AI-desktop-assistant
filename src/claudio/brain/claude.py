@@ -38,10 +38,12 @@ from claudio.brain.prompts import (
     BUDGET_BLOCKED,
     BUDGET_WARNING,
     CUT_AT_LIMIT,
+    MAYBE_OTHERS,
     NETWORK_ERROR,
     NO_KEY,
     NOT_RUN_CUT,
     REFUSED,
+    SILENT_MARK,
     system_prompt,
 )
 from claudio.config import ClaudeSettings, PcSettings
@@ -111,6 +113,7 @@ _NOTE_OPENINGS = tuple(
     note[: note.index(":") + 1].lower()
     for note in (ACTIONS_NOTE, NOT_RUN_NOTE, CUT_NOTE, CUT_BEFORE_NOTE, LOCAL_NOTE)
 )
+_HELD_OPENINGS = (*_NOTE_OPENINGS, SILENT_MARK)  # a "[" that may become one of these waits
 # Haiku says what it is about to do, then calls the tool, then says what it did (live test of
 # 07/11): the first sentences wait until the call is known. Not model facts: not in config.
 HOLD_SENTENCES = 2  # held until a sentence after these begins
@@ -435,9 +438,14 @@ class ClaudeBrain:
                 last = round_no >= self.pc.max_rounds - 1
                 params = self._params(messages, last_round=last)
                 leg = streaming = _Leg(turn)
+                # Only a phrase that went with the note, and before anything was done or said.
+                leg.may_be_silent = round_no == 0 and MAYBE_OTHERS in turn.question
                 async with contextlib.aclosing(self._stream(params, start, leg)) as reply:
                     async for chunk in reply:
-                        yield chunk
+                        if not leg.notes.silent:  # nor a closing sentence after the mark
+                            yield chunk
+                if self._chose_silence(leg):
+                    return
                 said_here = said_here or bool("".join(leg.parts).strip())
                 turn.parts.extend(leg.parts)
                 streaming = None
@@ -492,9 +500,19 @@ class ClaudeBrain:
                 round_no += 1
         except (GeneratorExit, asyncio.CancelledError):
             if streaming is not None:
+                if self._chose_silence(streaming):
+                    raise
                 turn.parts.extend(streaming.parts)
             self._remember_cut(turn)  # "continua la storia" must know what was cut
             raise
+
+    def _chose_silence(self, leg: _Leg) -> bool:
+        """The phrase was for somebody else: no call runs, the history never sees the turn, and
+        the request's row says so."""
+        if leg.notes.silent:
+            self.last_call["silent"] = True
+            log.info("Non è per me: taccio", extra={"route": "claude"})
+        return leg.notes.silent
 
     def _end_not_run(self, turn: _Turn) -> str:
         """A call was cut at the token limit: say so, keep the note and end the reply."""
@@ -850,7 +868,8 @@ class ClaudeBrain:
     def _tag(self, hearing: Hearing | None = None) -> str:
         """[Fri 2026-10-23 17:15] with the time: after the cached prefix, so the time changes
         nothing that is cached. When Whisper was unsure: [... | unsure: "apri la cartella
-        Tesi" / "apri la cartella tesi?"] (~10-25 tokens, only then). No field, no tag: ""."""
+        Tesi" / "apri la cartella tesi?"] (~10-25 tokens, only then). A phrase that may be for
+        somebody else carries MAYBE_OTHERS (~30 tokens). No field, no tag: ""."""
         fields: list[str] = []
         if self.settings.tell_time:
             now = self.wall()
@@ -858,6 +877,8 @@ class ClaudeBrain:
         if hearing is not None and hearing.unsure:
             others = " / ".join(f'"{_quoted(a)}"' for a in hearing.alternatives)
             fields.append(f"unsure: {others}" if others else "unsure")
+        if hearing is not None and hearing.maybe_others:
+            fields.append(MAYBE_OTHERS)
         return f"[{' | '.join(fields)}]" if fields else ""
 
     def _common(
@@ -932,6 +953,7 @@ class ClaudeBrain:
                 heard = joined_reply([*leg.parts, CUT_SHORT])
                 leg.parts[:] = [heard + " "] if heard else []
             before = len(leg.parts)
+            leg.notes = _NoteFilter(leg.may_be_silent and not before)
             hold = _Hold() if offered else None  # a broken attempt's held words are dropped
             leg.held = ""
             stream: Any = None
@@ -946,7 +968,9 @@ class ClaudeBrain:
                 async with client.messages.stream(**params) as stream:
                     timing["ttft_ms"] = _ms_since(sent, self.clock())
                     # aclosing: a "basta" at the yield closes this first, then the API stream.
-                    async with contextlib.aclosing(_said_text(stream.text_stream)) as words:
+                    async with contextlib.aclosing(
+                        _said_text(stream.text_stream, leg.notes)
+                    ) as words:
                         async for clean in words:
                             if hold is not None:
                                 clean = hold.feed(clean)
@@ -978,7 +1002,7 @@ class ClaudeBrain:
                 httpx2.DecodingError,
                 OSError,
             ) as exc:
-                if self._retry_broken(exc, stream, attempt, leg.turn.stopped):
+                if self._retry_broken(exc, stream, attempt, leg):
                     yield CUT_SHORT
                     continue
                 log.error("Claude non raggiungibile: %s", exc)
@@ -1005,7 +1029,7 @@ class ClaudeBrain:
                 return
             # JSONDecodeError, UnicodeDecodeError and jiter's errors are ValueErrors.
             except ValueError as exc:
-                if self._retry_broken(exc, stream, attempt, leg.turn.stopped):
+                if self._retry_broken(exc, stream, attempt, leg):
                     yield CUT_SHORT
                     continue
                 log.exception("Claude: evento illeggibile nello stream: %s", exc)
@@ -1062,11 +1086,11 @@ class ClaudeBrain:
         if "claude_first_ms" not in self.last_call:
             self.last_call["claude_first_ms"] = round((self.clock() - start) * 1000)
 
-    def _retry_broken(self, exc: BaseException, stream: Any, attempt: int, stopped: bool) -> bool:
+    def _retry_broken(self, exc: BaseException, stream: Any, attempt: int, leg: _Leg) -> bool:
         """07/11: ~2% of calls broke mid-reply ([SSL] record layer failure) and the request was
         lost. Retry once, only if the reply had begun (before it the SDK retried already) and
         nothing says to stop: the call of a broken round never started, so nothing runs twice."""
-        if stream is None or attempt > 1 or stopped:
+        if stream is None or attempt > 1 or leg.turn.stopped or leg.notes.silent:
             return False
         log.warning("Claude: stream interrotto, riprovo una volta: %s", exc)
         self.last_call["stream_retry"] = True
@@ -1144,6 +1168,8 @@ class _Leg:
         self.end = StreamEnd.DONE
         self.held = ""  # words not said yet: a call may follow (`_Hold`)
         self.cut_tools: list[str] = []  # tool_use blocks cut at max_tokens (CUT_CALL), in order
+        self.may_be_silent = False  # Claude may answer this call with SILENT_MARK
+        self.notes = _NoteFilter()  # reads the call's text: `silent` once the mark came
 
     def read(self, final: Any) -> None:
         """Calls are kept only when the reply stopped to call them: a reply cut by max_tokens
@@ -1261,16 +1287,20 @@ class _Hold:
 class _NoteFilter:
     """Takes out of the model's text the notes only the code may write, chunk by chunk: feed()
     returns what may be said now, flush() what is left at the end. Text flows through at once;
-    only a "[" that can still become a note's opening waits."""
+    only a "[" that can still become a note's opening waits.
+    SILENT_MARK goes too: with `may_be_silent`, as the first thing written, it silences all the
+    rest."""
 
-    def __init__(self) -> None:
+    def __init__(self, may_be_silent: bool = False) -> None:
+        self._may_be_silent = may_be_silent  # until the first word
+        self.silent = False
         self._held = ""  # from that "[" on
         self._in_note = False  # the opening matched: dropped up to its end
 
     def feed(self, chunk: str) -> str:
         said = ""
         rest, self._held = self._held + chunk, ""
-        while rest:
+        while rest and not self.silent:
             if self._in_note:
                 end = _NOTE_END.search(rest)
                 self._in_note = end is None
@@ -1282,12 +1312,16 @@ class _NoteFilter:
             lowered = rest.lower()
             if lowered.startswith(_NOTE_OPENINGS):
                 self._in_note = True
-            elif bracket and any(opening.startswith(lowered) for opening in _NOTE_OPENINGS):
+            elif lowered.startswith(SILENT_MARK):
+                self.silent = self._may_be_silent and not said.strip()
+                rest = rest[len(SILENT_MARK) :]
+            elif bracket and any(opening.startswith(lowered) for opening in _HELD_OPENINGS):
                 self._held = rest
                 break
             else:  # no "[", or not a note after all: "[1]", "[nota]"
                 said += bracket
                 rest = after
+        self._may_be_silent = self._may_be_silent and not said.strip()
         return said
 
     def flush(self) -> str:
@@ -1296,10 +1330,9 @@ class _NoteFilter:
         return self._held
 
 
-async def _said_text(chunks: AsyncIterable[str]) -> AsyncGenerator[str, None]:
+async def _said_text(chunks: AsyncIterable[str], notes: _NoteFilter) -> AsyncGenerator[str, None]:
     """The model's text as the voice and the history get it: no markdown, no note. Compared
     without markdown, as it would be said ("[**Claudio ran**: ..."). Never an empty chunk."""
-    notes = _NoteFilter()
     async for chunk in chunks:
         if said := notes.feed(_MARKDOWN.sub("", chunk)):
             yield said

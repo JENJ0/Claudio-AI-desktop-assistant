@@ -114,6 +114,14 @@ def system_prompt(tools: bool, personality: str = "") -> str:
     )
 
 
+# A phrase that may be for somebody else carries this in its tag (not in the system prompt: the
+# cached prefix keeps its bytes). Claude's silence is the mark, written before anything else.
+SILENT_MARK = "[silenzio]"
+MAYBE_OTHERS = (
+    "maybe not for you: only if the user is clearly talking to someone else, write just "
+    f"{SILENT_MARK}; in doubt, answer"
+)
+
 # Said at once before a slow action (search, reading a window, a screenshot, a command).
 BRIDGE = "Ci guardo."
 BRIDGE_RUN = "Eseguo."  # after "confermo", before the command

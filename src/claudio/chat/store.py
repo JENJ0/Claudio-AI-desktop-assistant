@@ -78,8 +78,10 @@ class ChatStore:
 
     def add(self, row: dict[str, Any]) -> None:
         """A finished request (a metrics row): what was heard and what Claudio answered.
-        Near misses and timeouts have neither and are skipped. Never raises: the chat must not
-        break a conversation."""
+        Near misses and timeouts have neither and are skipped, and so is a phrase Claude took as
+        said to somebody else. Never raises: the chat must not break a conversation."""
+        if row.get("silent"):
+            return
         text, reply = (row.get("text") or "").strip(), (row.get("reply") or "").strip()
         if reply and row.get("shown"):  # the exact command waiting for "confermo" (v0.3.2)
             reply = f"{reply}\n{row['shown']}"

@@ -42,11 +42,13 @@ class Hearing(NamedTuple):
     """How sure Whisper was of a request that goes to Claude: Claude is told when it was
     unsure, with the other transcriptions it considered, to work out what the user said.
     `addressed`: said with the wake word or the name (or typed), not just heard in the
-    conversation window or as an answer: the memory asks before keeping a rule then."""
+    conversation window or as an answer: the memory asks before keeping a rule then.
+    `maybe_others`: it may be for somebody else in the room, and Claude may stay silent."""
 
     unsure: bool = False
     alternatives: tuple[str, ...] = ()
     addressed: bool = True
+    maybe_others: bool = False
 
 
 def unsure(segments: Sequence[Segment], below_logprob: float) -> bool:

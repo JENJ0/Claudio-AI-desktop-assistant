@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from claudio.assistant.core import Core
-from claudio.assistant.kinds import Going, State
+from claudio.assistant.kinds import NOT_FOR_ME, Going, State
 from claudio.intake import CONVERSATION, FOLLOW_UP
 from claudio.metrics import Interaction
 from claudio.system import OFF, SHUTDOWN
@@ -61,14 +61,16 @@ class Session(Core):
             self._set_session(0.0)
 
     def _keeps_conversation(self, outcome: str) -> bool:
-        """After a reply the session is open. A phrase dropped inside it (the TV, noise) is
-        listened past, until the session's end. A stop word heard over the request decides."""
+        """After a reply the session is open. A phrase dropped inside it (the TV, noise, one
+        Claude met with silence) is listened past, until the session's end. A stop word heard
+        over the request decides."""
         system = self.system
         if self.conversation_s <= 0 or system.off or system.stopping:
             return False
         if self._stop_closes is not None:
             return not self._stop_closes
-        return outcome == "ok" or (self._dropped_in_session and self._session_until is not None)
+        dropped = self._dropped_in_session or outcome == NOT_FOR_ME
+        return outcome == "ok" or (dropped and self._session_until is not None)
 
     @property
     def free(self) -> bool:

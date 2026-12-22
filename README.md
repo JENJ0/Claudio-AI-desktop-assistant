@@ -113,7 +113,9 @@ count as a yes.
 After a reply CLAUDIO keeps listening for 60 seconds without the wake word (a beep says so):
 another command needs no "Hey Claudio", and each one starts the 60 seconds again, as the name
 alone does. What is not a request (the TV, someone else talking, noise) gets no reply and no
-sound, and neither ends the session nor extends it. The session closes on silence, on "ok, grazie",
+sound, and neither ends the session nor extends it. One that sounds like a request but may be for
+somebody else in the room goes to Claude (its text reaches the API) with a note: Claude stays silent
+if it clearly was, and answers in doubt. The session closes on silence, on "ok, grazie",
 "abbiamo finito", "ho finito", "fermati" or "spegniti", with a low beep. The other stop words
 ("basta", "stop", "zitto", "silenzio"...) close it only when CLAUDIO is silent: said over a
 reply, they stop it and the 60 seconds start again. At a "Confermi?", "ok, grazie" is no yes:
