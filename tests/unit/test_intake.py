@@ -473,6 +473,39 @@ def test_a_prompt_sentence_for_a_voice_far_too_long_is_noise() -> None:
     assert decide(WHAT_TIME, voice_ms=12832, prompt=PROMPT).kind is Kind.ANSWER
 
 
+INVENTED = "Ehi Claudio, che cosa stai facendo?"  # no sentence of the prompt
+
+
+@pytest.mark.parametrize(
+    ("wake_word", "voice_ms", "segment"),
+    [
+        (CONVERSATION, 11520, Segment(0.354, -0.895)),  # 23/12 00:31:21, over a video
+        ("hey_claudio", 4864, Segment(0.144, -0.897)),  # 02/12 01:21:21
+    ],
+)
+def test_a_phrase_whisper_doubts_with_far_too_much_voice_is_noise(
+    wake_word: str, voice_ms: int, segment: Segment
+) -> None:
+    """The audio said something else, for much longer than those words take: he answered it."""
+    f = RequestFilter(noise=NOISE, claude_min_words=3, only_addressed=False)
+    said = {"f": f, "wake_word": wake_word, "segments": [segment], "prompt": PROMPT}
+    decision = decide(INVENTED, voice_ms=voice_ms, **said)
+    assert decision == Decision(Kind.NOISE, INVENTED, "too_much_voice")
+    assert decision.reason in NEVER_GUESSED  # its words would read as a sure request
+
+
+def test_a_slow_phrase_is_a_request_when_whisper_is_sure_or_the_voice_fits() -> None:
+    f = RequestFilter(noise=NOISE, claude_min_words=3, only_addressed=False)
+    session = {"f": f, "wake_word": CONVERSATION}
+    # 22/12 22:01:36, the user's own words, 1,014 ms each
+    slow = "Sto vedendo se sta sentendo, se ascolta e riesce a capire la voce."
+    sure = decide(slow, voice_ms=13184, segments=[Segment(0.066, -0.177)], **session)
+    assert sure.kind is Kind.ANSWER
+    # his slowest long request took 561 ms a word: at that pace the doubt alone drops nothing
+    fits = decide(INVENTED, voice_ms=561 * 6, segments=[Segment(0.354, -0.895)], **session)
+    assert fits.kind is Kind.ANSWER
+
+
 def test_a_video_does_not_cancel_an_action_that_waits_for_the_name() -> None:
     waiting = Commands()
     waiting.awaiting = waiting.name_needed = True

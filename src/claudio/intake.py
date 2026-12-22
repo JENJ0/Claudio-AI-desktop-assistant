@@ -92,7 +92,7 @@ class Decision:
 # from the microphone ("quiet"), silence or Whisper's own prompt: not the user talking to Claudio.
 GUESSED_DROPS = frozenset({Kind.FALSE_WAKE, Kind.NOT_REQUEST, Kind.NOISE})
 # "others_talking": while a video plays its phrases are not worth a guess each.
-NEVER_GUESSED = frozenset({"echo", "quiet", "prompt_copy", "others_talking"})
+NEVER_GUESSED = frozenset({"echo", "quiet", "prompt_copy", "too_much_voice", "others_talking"})
 
 
 @dataclass(frozen=True)
@@ -193,9 +193,10 @@ class Heard:
 
 # Measured: copies of the prompt had 63-384 ms of voice for 5 words, said for real 928-1760 ms.
 PROMPT_COPY_MS_PER_WORD = 120
-# ... or far too much, in the session: 2,566 ms a word on a video (22/12). the user's slowest sure
-# request: 608 (one at 811 Whisper doubted, and it is no sentence of the prompt).
-PROMPT_COPY_SLOW_MS_PER_WORD = 800
+# Far too much voice for the words: 811-2,566 ms each where Whisper invented them (02, 22 and
+# 23/12, a video). the user's requests of five words or more: 561 at most, and one at 1,014 that
+# Whisper was sure of.
+SLOW_MS_PER_WORD = 700
 
 
 def prompt_copy(text: str, heard: Heard) -> bool:
@@ -209,7 +210,7 @@ def prompt_copy(text: str, heard: Heard) -> bool:
     if not said or only_wake_words(text) or said not in sentences or heard.voice_ms is None:
         return False
     ms_per_word = heard.voice_ms / words(text)
-    too_long = heard.wake_word == CONVERSATION and ms_per_word > PROMPT_COPY_SLOW_MS_PER_WORD
+    too_long = heard.wake_word == CONVERSATION and ms_per_word > SLOW_MS_PER_WORD
     return ms_per_word < PROMPT_COPY_MS_PER_WORD or too_long
 
 
@@ -371,7 +372,8 @@ class RequestFilter:
 
     def noise_cause(self, text: str, heard: Heard) -> str:
         """ "quiet" (nobody near the microphone), "unsure" (a short phrase Whisper was unsure
-        of from start to end) or "" (speech). Without figures nothing is judged."""
+        of from start to end), "too_much_voice" (a longer one, on audio that lasts far more
+        than its words) or "" (speech). Without figures nothing is judged."""
         noise = self.noise
         if noise is None or not noise.enabled:
             return ""
@@ -381,9 +383,12 @@ class RequestFilter:
             s.no_speech_prob > noise.no_speech_prob or s.avg_logprob < noise.avg_logprob
             for s in heard.segments
         )
-        if unsure and words(text) <= noise.max_words and not surely_called(text, heard):
+        if not unsure or surely_called(text, heard):
+            return ""
+        if words(text) <= noise.max_words:
             return "unsure"
-        return ""
+        slow = heard.voice_ms is not None and heard.voice_ms / words(text) > SLOW_MS_PER_WORD
+        return "too_much_voice" if slow else ""
 
     def _answer(self, text: str, heard: Heard) -> Decision:
         """The answer to "Confermi?": one said far from the microphone (the TV's "sì"), one whose
