@@ -43,7 +43,8 @@
 - A text with a new line is only pasted: where the paste fails nothing is typed, as key by key it
   would be an Enter. Into a terminal it never goes: there it runs, and commands are level 3.
 - A yes given before Claude writes is for one window: the one the question named, else the first he
-  writes in. It ends as soon as text from outside comes in, an opened program included.
+  writes in. It ends as soon as text from outside comes in, an opened program included, and does not
+  count if the conversation already held some.
 - Keys that can send, asked on their own after a writing: Alt with a letter and Space too. A text with
   a tab is only pasted, like one with a new line.
 - "Ho detto X" begun over "Hai detto: X?" is asked again: it may be the question's own echo.

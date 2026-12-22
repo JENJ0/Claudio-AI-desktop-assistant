@@ -588,9 +588,9 @@ class PcTools:
         """A new request from the user (not the answer to "Confermi?"). `outside_text`: the
         conversation it continues already read a window, the screen, files or a command
         (Claude's earlier words may repeat that text). `said`: the user's words. `confirmed`: he
-        already said yes to them."""
+        already said yes to them; after outside text it is asked once more all the same."""
         self._outside_text = outside_text
-        self._said_yes = confirmed
+        self._said_yes = confirmed and not outside_text
         asked = (e.window.handle for e in self._named.values() if e.window is not None)
         self._yes_window = next(asked, None) if confirmed else None
         self._said = said

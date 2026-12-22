@@ -585,3 +585,17 @@ def test_i_said_it_begun_over_the_question_may_be_its_echo(
     decision = RequestFilter(noise=NoiseSettings()).decide(answer, heard, room.r)
 
     assert (decision.text, decision.reason) == (passed_on, reason)
+
+
+async def test_a_yes_asks_once_more_when_the_conversation_read_text_from_outside(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """the user's card, 22/12: what a page said a minute ago may still choose the words."""
+    read = ([], "tool_use", [use("read_window", window="chrome")])
+    b = acting_brain(load_pricing(PRICES), ScriptedClient(read, DONE, TYPE_IT), tools)
+    async for _ in b.ask("cosa c'è su Chrome?"):
+        pass
+
+    assert "".join([c async for c in b.ask(WRITE, confirmed=True)]).endswith("Confermi?")
+
+    assert not typed(desk)
