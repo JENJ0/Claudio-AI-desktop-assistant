@@ -146,58 +146,6 @@ async def test_answer_expected_lasts_only_a_while(matcher: CommandMatcher) -> No
     assert r.asked_question and not r.answer_expected
 
 
-# --- "chiudi" alone: the answer to Claude, or the conversation on the screen --------------------
-
-
-class Conversation:
-    """The wide bar, open."""
-
-    is_open = True
-
-    def close(self) -> bool:
-        self.is_open, was = False, self.is_open
-        return was
-
-
-async def test_chiudi_after_a_question_of_claudes_is_its_answer(matcher: CommandMatcher) -> None:
-    replies = ("Chrome è ancora aperto: lo chiudo?", "Fatto.", "Che altro?")
-    client = ScriptedClient(*(([reply], "end_turn", []) for reply in replies))
-    r = hybrid(matcher, brain(load_pricing(PRICES), client))
-    r.actions.chat = screen = Conversation()
-    r.clock = clock = Monotonic()
-    await say(r, "chrome è aperto?")
-    assert await say(r, "chiudi") == "Fatto."
-    assert screen.is_open
-    assert await say(r, "chiudi") == ""  # no question any more: it is the conversation
-    assert not screen.is_open
-    await say(r, "raccontami qualcosa")
-    screen.is_open = True
-    clock.t += ANSWER_WINDOW_S + 1  # an old question
-    assert await say(r, "chiudi") == ""
-    assert not screen.is_open
-
-
-async def test_chiudi_over_confermi_never_cancels_it(
-    matcher: CommandMatcher, tools: PcTools
-) -> None:
-    client = ScriptedClient(([], "tool_use", [use("close_window", window="Word")]))
-    b = acting_brain(load_pricing(PRICES), client, tools)
-    r = LocalResponder(
-        matcher,
-        ActionRunner(Recorder().ctx()),
-        fallback=b.ask,
-        fallback_awaiting=lambda: b.awaiting,
-        fallback_cancel=b.cancel_pending,
-    )
-    r.actions.chat = screen = Conversation()
-    await say(r, "chiudi word")
-    assert b.awaiting
-    said = await say(r, "chiudi")
-    assert b.awaiting  # not a yes and not a no: he asks once more
-    assert "Cosa devo chiudere" not in said and CANCELLED not in said
-    assert screen.is_open
-
-
 # --- the conversation window outlives one empty phrase while a question waits -----------------
 
 
@@ -326,3 +274,55 @@ async def test_a_window_that_never_comes_types_nothing(tmp_path: Path) -> None:
     )
     assert not any(d[0] in ("keys", "paste") for d in desk.done)  # not into the editor in front
     assert clock.t - start <= 3.5  # waited about WINDOW_WAIT_S, not forever
+
+
+# --- "chiudi" alone: the answer to Claude, or the conversation on the screen --------------------
+
+
+class Conversation:
+    """The wide bar, open."""
+
+    is_open = True
+
+    def close(self) -> bool:
+        self.is_open, was = False, self.is_open
+        return was
+
+
+async def test_chiudi_after_a_question_of_claudes_is_its_answer(matcher: CommandMatcher) -> None:
+    replies = ("Chrome è ancora aperto: lo chiudo?", "Fatto.", "Che altro?")
+    client = ScriptedClient(*(([reply], "end_turn", []) for reply in replies))
+    r = hybrid(matcher, brain(load_pricing(PRICES), client))
+    r.actions.chat = screen = Conversation()
+    r.clock = clock = Monotonic()
+    await say(r, "chrome è aperto?")
+    assert await say(r, "chiudi") == "Fatto."
+    assert screen.is_open
+    assert await say(r, "chiudi") == ""  # no question any more: it is the conversation
+    assert not screen.is_open
+    await say(r, "raccontami qualcosa")
+    screen.is_open = True
+    clock.t += ANSWER_WINDOW_S + 1  # an old question
+    assert await say(r, "chiudi") == ""
+    assert not screen.is_open
+
+
+async def test_chiudi_over_confermi_never_cancels_it(
+    matcher: CommandMatcher, tools: PcTools
+) -> None:
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="Word")]))
+    b = acting_brain(load_pricing(PRICES), client, tools)
+    r = LocalResponder(
+        matcher,
+        ActionRunner(Recorder().ctx()),
+        fallback=b.ask,
+        fallback_awaiting=lambda: b.awaiting,
+        fallback_cancel=b.cancel_pending,
+    )
+    r.actions.chat = screen = Conversation()
+    await say(r, "chiudi word")
+    assert b.awaiting
+    said = await say(r, "chiudi")
+    assert b.awaiting  # not a yes and not a no: he asks once more
+    assert "Cosa devo chiudere" not in said and CANCELLED not in said
+    assert screen.is_open

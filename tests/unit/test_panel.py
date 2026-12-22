@@ -112,6 +112,31 @@ def test_the_box_can_take_the_keyboard_after_ready() -> None:
     assert stand.page.focus is True
 
 
+@pytest.mark.parametrize(
+    ("pointer", "given_back"), [((500, 400), False), ((9, 400), True), ((1010, 400), True)]
+)
+def test_in_front_without_a_click_it_gives_the_keyboard_back(
+    pointer: tuple[int, int], given_back: bool
+) -> None:
+    """He used the panel, went to another window and closed it: Windows goes back to the last
+    one used, whatever its style (measured on the screen, 22/12). Only a click may do that."""
+
+    class Windows(FakeWindows):
+        def GetCursorPos(self, point: Any) -> int:
+            point._obj.x, point._obj.y = pointer
+            return 1
+
+        def GetWindowRect(self, _hwnd: int, rect: Any) -> int:
+            found = rect._obj
+            found.left, found.top, found.right, found.bottom = 10, 20, 1010, 820
+            return 1
+
+    windows = Windows()
+    PanelWindow(HWND, windows, windows).in_front()
+    hidden_and_back = [("ShowWindow", HWND, w32.SW_HIDE), ("ShowWindow", HWND, w32.SW_SHOWNA)]
+    assert windows.asked == (hidden_and_back if given_back else [])
+
+
 def test_it_is_born_away_from_the_screen_and_off_the_taskbar() -> None:
     windows = FakeWindows()
     PanelWindow(HWND, windows, windows).prepare((1459, 1209))
@@ -289,25 +314,44 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
     made: dict[str, Any] = {}
 
     class Hook:
-        def __iadd__(self, _listener: Any) -> Hook:
+        def __iadd__(self, listener: Any) -> Hook:
+            self.fire = listener
             return self
+
+    native: Any = FakeForm(None)
+    native.Handle, native.Activated = SimpleNamespace(ToInt64=lambda: HWND), Hook()
+    events = SimpleNamespace(before_show=Hook())
 
     def create_window(*_: Any, **options: Any) -> Any:
         order.append("window")
         made.update(options)
-        return SimpleNamespace(events=SimpleNamespace(before_show=Hook()))
+        return SimpleNamespace(events=events, native=native)
+
+    class Window:
+        def __init__(self, _hwnd: int) -> None:
+            self.prepare = lambda _size: order.append("prepared")
+            self.in_front = lambda: order.append("in front")
 
     webview = SimpleNamespace(create_window=create_window, start=lambda **_: order.append("start"))
     monkeypatch.setitem(panel_module.sys.modules, "webview", webview)
+    monkeypatch.setitem(panel_module.sys.modules, "System", SimpleNamespace(Action=lambda f: f))
+    monkeypatch.setattr(panel_module, "PanelWindow", Window)
     monkeypatch.setattr(panel_module, "_quiet_form", lambda: order.append("quiet"))
     monkeypatch.setattr(panel_module, "serve_in_thread", lambda *_, **__: None)
     monkeypatch.setattr(panel_module, "_listen", lambda *_: None)
     monkeypatch.setattr(panel_module.w32.user32, "SetProcessDpiAwarenessContext", lambda _: 1)
     monkeypatch.setattr(panel_module.sys, "argv", ["panel", "--db", str(tmp_path / "c.db")])
+    monkeypatch.setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
     panel_module.main()
+    assert os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] == "--no-proxy-server"
     assert order == ["quiet", "window", "start"]
     asked = {name: made[name] for name in ("focus", "min_size", "x", "y")}
     assert asked == {"focus": False, "min_size": (0, 0), "x": AWAY, "y": AWAY}
+    events.before_show.fire()
+    native.Activated.fire(None, None)
+    assert order[3:] == ["prepared"]  # in the middle of an activation Windows would not hear
+    native.later.pop()()
+    assert order[3:] == ["prepared", "in front"]
 
 
 def test_the_panel_ends_with_claudio() -> None:

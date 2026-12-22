@@ -4,13 +4,14 @@ JSON object a line on its standard input; it answers the same way. It ends with 
 goes, in any way, the standard input closes.
 
 It must never take the keyboard away from what the user is writing. So it is born far from the
-screen, without ever coming to the front (`_quiet_form`), and it is shown and hidden only by
-moving it: `show()` of pywebview would activate it."""
+screen, without ever coming to the front (`_quiet_form`), it is shown and hidden only by moving
+it (`show()` of pywebview would activate it), and only a click keeps it in front (`in_front`)."""
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes as C
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ import sys
 import threading
 import urllib.parse
 from collections.abc import Callable, Iterable
+from ctypes import wintypes as W
 from dataclasses import astuple, dataclass
 from pathlib import Path
 from typing import Any
@@ -129,6 +131,19 @@ class PanelWindow:
         """From now on a click in the box gives it the keyboard, like any window."""
         extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)
         self._user32.SetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE, extra & ~w32.WS_EX_NOACTIVATE)
+
+    def in_front(self) -> None:
+        """Not by a click: the window in front has closed, and Windows goes back to the last one
+        used, even with WS_EX_NOACTIVATE. It refuses to be told another; hidden for a moment
+        (6 ms), it chooses the next one by itself.
+        shortcut: a finger may not move the pointer, check it if CLAUDIO gets a touch screen."""
+        pointer, box = W.POINT(), W.RECT()
+        self._user32.GetCursorPos(C.byref(pointer))
+        self._user32.GetWindowRect(self._hwnd, C.byref(box))
+        if box.left <= pointer.x < box.right and box.top <= pointer.y < box.bottom:
+            return
+        self._user32.ShowWindow(self._hwnd, w32.SW_HIDE)
+        self._user32.ShowWindow(self._hwnd, w32.SW_SHOWNA)
 
     def leave_photo(self, out: bool) -> None:
         how = w32.WDA_EXCLUDEFROMCAPTURE if out else w32.WDA_NONE
@@ -287,6 +302,9 @@ def main() -> None:
     chosen = options()
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
     w32.user32.SetProcessDpiAwarenessContext(w32.DPI_PER_MONITOR_V2)  # the bar's own pixels
+    # The page is on this PC: looking for the network's proxy held it back by a second, 6 times
+    # out of 9 (22/12).
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--no-proxy-server"
     import webview  # Windows only, and slow to load
 
     _quiet_form()
@@ -315,6 +333,7 @@ def main() -> None:
         window = PanelWindow(int(native.Handle.ToInt64()))
         width, high = (w32.user32.GetSystemMetrics(i) for i in (0, 1))
         window.prepare((int(width * WIDE["big"]), int(high * PANEL_HIGH)))
+        native.Activated += lambda *_: native.BeginInvoke(Action(window.in_front))
         panel.meet(page, window, script_runner(native, Action))
 
     page.events.before_show += born

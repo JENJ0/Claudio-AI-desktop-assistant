@@ -93,7 +93,7 @@ class PanelProcess:
         _later(self._end_wait_s, self._kill)
 
     def _give_up(self) -> None:
-        if not self._ready:
+        if self.alive and not self._ready:
             log.warning("Pannello: non è pronto dopo %.0f s, lo chiudo", self._ready_wait_s)
             self._hear({"gone": True})
             self.stop()

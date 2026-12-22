@@ -681,3 +681,13 @@ def test_a_panel_never_ready_is_gone(process: Any) -> None:
     until(lambda: {"ready": True} in heard)
     time.sleep(0.5)
     assert one.alive
+
+
+def test_a_panel_already_ended_is_not_given_up_later(
+    process: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, heard = process("", ready_wait_s=0.6)
+    until(lambda: {"gone": True} in heard)
+    time.sleep(0.8)
+    assert heard == [{"gone": True}]
+    assert "non è pronto" not in caplog.text

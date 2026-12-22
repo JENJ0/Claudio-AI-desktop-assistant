@@ -113,6 +113,7 @@ _USER32: _Table = {
     "FindWindowExW": (HWND, (HWND, HWND, W.LPCWSTR, W.LPCWSTR)),
     "FindWindowW": (HWND, (W.LPCWSTR, W.LPCWSTR)),
     "GetClassNameW": (_INT, (HWND, W.LPWSTR, _INT)),
+    "GetCursorPos": (W.BOOL, (C.POINTER(W.POINT),)),
     "GetDC": (W.HDC, (HWND,)),
     "GetForegroundWindow": (HWND, ()),
     "GetSystemMetrics": (_INT, (_INT,)),
