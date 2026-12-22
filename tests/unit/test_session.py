@@ -13,6 +13,7 @@ import pytest
 
 from claudio.__main__ import free_to_switch
 from claudio.app import Assistant, State
+from claudio.assistant.kinds import TYPED_CANCELS_QUESTION
 from claudio.intake import Hearing, NoiseSettings, Segment
 from claudio.safety.confirmation import Answer, parse_answer
 from claudio.system import OFF, SHUTDOWN
@@ -449,6 +450,7 @@ async def test_a_request_over_the_reply_starts_the_session(
 # --- confirmations after the silence: only with the name ------------------------------
 
 CLOSE_REPLY = "Fatto."
+NO_COMMAND = "chiudi quello"
 KINDS = ["router", "claude"]
 
 
@@ -480,10 +482,15 @@ class FakeAction:
 def asking(fake_vad, vad_settings, make_frames, matcher, kind: str, texts: list[str], **kwargs):
     """A session whose first request leaves a question of `kind` waiting. Returns the room,
     the assistant and how many times the action ran."""
-    first = {"router": "chiudi la finestra", "proposal": "chiudi", "claude": "chiudi quello"}
+    first = {"router": "chiudi la finestra"}  # the others match no command
     kwargs.setdefault("window_s", 30.0)
     room, assistant, _, responder = setup(
-        fake_vad, vad_settings, make_frames, matcher, [first[kind], *texts], **kwargs
+        fake_vad,
+        vad_settings,
+        make_frames,
+        matcher,
+        [first.get(kind, NO_COMMAND), *texts],
+        **kwargs,
     )
     assistant.on_heard = responder.heard  # as in __main__
     closed = room.rec.closed  # what WM_CLOSE got
@@ -494,7 +501,7 @@ def asking(fake_vad, vad_settings, make_frames, matcher, kind: str, texts: list[
         original = responder.respond
 
         async def propose_first(text: str, named: bool = False) -> AsyncIterator[str]:
-            if text == "chiudi":
+            if text == NO_COMMAND:
                 yield responder.propose("chiudi la finestra")
                 return
             async for chunk in original(text, named=named):
@@ -692,12 +699,13 @@ async def test_the_name_alone_with_a_waiting_action_listens_for_the_short_time(
     assert ran() == (0 if late else 1)
 
 
+@pytest.mark.parametrize("phrase", ["no", "chiudi"])  # "chiudi" is also a command (the wide bar)
 @pytest.mark.parametrize("kind", KINDS)
 async def test_a_no_without_the_name_after_the_silence_cancels_it(
-    fake_vad, vad_settings, make_frames, matcher, kind: str
+    fake_vad, vad_settings, make_frames, matcher, kind: str, phrase: str
 ) -> None:
     room, assistant, ran = asking(
-        fake_vad, vad_settings, make_frames, matcher, kind, ["no", "Claudio, confermo"]
+        fake_vad, vad_settings, make_frames, matcher, kind, [phrase, "Claudio, confermo"]
     )
 
     await room.run(
@@ -771,6 +779,27 @@ async def test_a_typed_message_is_answered_at_once_in_the_session(
     await room.run(room.first_request(), typed)
 
     assert seen == [(True, "Sono le 14 e 5.", State.LISTENING, [30.0]), ("wake", "wake")]
+
+
+@pytest.mark.parametrize("text", ["confermo", "Claudio, confermo", "chiudi"])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_what_is_typed_after_the_silence_never_runs_the_action(
+    fake_vad, vad_settings, make_frames, matcher, kind: str, text: str
+) -> None:
+    """The wide bar shows the command with a box to write in: only the voice confirms it."""
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, ["Claudio, confermo"]
+    )
+
+    async def typed():
+        assert assistant.responder.name_needed and assistant.free
+        async for f in meanwhile(room, asyncio.create_task(assistant.handle_typed(text))):
+            yield f
+        assert assistant.state is State.LISTENING and not assistant.responder.needs_voice
+
+    await room.run(room.first_request(), room.rows(2), typed, then_say(room, 0.4, 3))
+
+    assert ran() == 0 and assistant.history[2]["reply"].startswith(TYPED_CANCELS_QUESTION)
 
 
 async def test_a_typed_message_does_not_move_the_session_end(

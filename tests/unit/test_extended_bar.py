@@ -16,11 +16,16 @@ import pytest
 
 from claudio.config import PcSettings
 from claudio.cost.pricing import load_pricing
+from claudio.intake import Hearing
 from claudio.pc.tools import PcTools
 from claudio.presence.extended import ExtendedBar, PanelProcess
 from claudio.presence.link import _popen as real_popen  # conftest.py takes it away from the tests
+from claudio.router.actions import ActionRunner
+from claudio.router.matcher import CommandMatcher
+from claudio.router.responder import LocalResponder
 from claudio.safety.confirmation import ACTION_TTL_S
-from tests.unit.test_claude_brain import ScriptedClient
+from tests.unit.test_actions import Recorder
+from tests.unit.test_claude_brain import ScriptedClient, say
 from tests.unit.test_cost import PRICES
 from tests.unit.test_pc_tools import FakeDesktop, acting_brain, ask, use
 
@@ -526,6 +531,40 @@ async def test_the_amber_stays_while_he_asks_the_same_thing_again(asking: Any) -
     assert one.amber == SHOWN
     one.stand.loop.play(5)
     assert one.amber == SHOWN
+
+
+@pytest.mark.parametrize(
+    ("phrase", "ran"), [("Claudio, confermo", True), ("no", False), ("chiudi", False)]
+)
+async def test_after_the_silence_the_amber_waits_for_the_name(
+    asking: Any, matcher: CommandMatcher, phrase: str, ran: bool
+) -> None:
+    """The listening session goes on: a yes without the name (the TV's) does nothing, and the
+    command stays in sight for the one with it."""
+    one = asking(([], "tool_use", DATE), (["Fatto."], "end_turn", []))
+    brain, bar = one.brain, one.stand.bar
+    router = LocalResponder(
+        matcher,
+        ActionRunner(Recorder().ctx(), chat=bar),
+        fallback=brain.ask,
+        fallback_awaiting=lambda: brain.awaiting,
+        fallback_cancel=brain.cancel_pending,
+    )
+
+    async def says(words: str) -> None:
+        router.heard(Hearing(addressed=False))  # in the session: no wake word before it
+        bar.state("responding")
+        await say(router, words)
+        bar.state("listening")
+
+    await says("che ore sono sul pc, secondo windows?")
+    router.cancel_pending(silence=True)
+    await says("confermo")
+    one.stand.loop.play(5)
+    assert (one.amber, one.stand.graphics.size, one.desk.done) == (SHOWN, "big", [])
+    await says(phrase)
+    assert not bar.shows_command and not brain.awaiting
+    assert (("command", "Get-Date") in one.desk.done) == ran
 
 
 # ---------- what he says ----------

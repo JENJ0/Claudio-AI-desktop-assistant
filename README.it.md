@@ -341,8 +341,9 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   colori e due cervelli tra cui scegliere; la scelta resta in `data/presence.json`. Non prende mai la
   tastiera finché non ci clicchi. Si chiude da sola dopo un minuto senza clic, tasti o richieste
   (`panel_idle_s`), mai mentre CLAUDIO parla o aspetta un sì. Quando è aperta, "chiuditi" chiude lei e
-  lascia acceso CLAUDIO. Un comando che aspetta "confermo" si legge lì in ambra, solo finché
-  "confermo" farebbe partire proprio quello; "chiudi" allora vale come un no, e manda via tutti e due.
+  lascia acceso CLAUDIO. Un comando che aspetta "confermo" ("Claudio, confermo" dopo un
+  silenzio) si legge lì in ambra, solo finché quella parola farebbe partire proprio quello; "chiudi"
+  allora vale come un no, e manda via tutti e due.
   È un processo in più, con circa 300 MB di memoria, solo finché è aperta.
 - Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
   quella finestra soltanto.
