@@ -29,7 +29,7 @@ from claudio.brain.claude import (
     ClaudeBrain,
     _Turn,
 )
-from claudio.brain.prompts import NOT_RUN_CUT, SYSTEM_PROMPT_TOOLS
+from claudio.brain.prompts import NOT_RUN_CUT, SOMETHING_FAILED, SYSTEM_PROMPT_TOOLS
 from claudio.config import DEFAULT_CONFIG, ClaudeSettings, PcSettings, load_settings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.pc.files import Found
@@ -570,9 +570,10 @@ async def test_errors_go_back_to_haiku(pricing: Pricing, tools: PcTools) -> None
         ([], "tool_use", [use("open_path", path="C:/Windows/System32")]),
         (["Non posso aprire quella cartella."], "end_turn", []),
     )
-    await ask(acting_brain(pricing, client, tools), "apri system32")
+    said = await ask(acting_brain(pricing, client, tools), "apri system32")
     result = client.calls[1]["messages"][-1]["content"][0]
     assert result["is_error"] is True
+    assert said == "Non posso aprire quella cartella."  # Claude said it: nothing is added
 
 
 async def test_rounds_are_limited(pricing: Pricing, tools: PcTools) -> None:
@@ -3630,6 +3631,58 @@ async def test_a_yes_with_the_same_window_in_front_types(
     await ask(b, "scrivi ciao")
     assert await ask(b, "sì") == "Fatto."
     assert len(typed(desk)) == 1
+
+
+SILENCE = ([], "end_turn", [])  # Claude ends the reply with no word at all
+
+
+async def test_a_failed_action_is_never_followed_by_silence(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """23/12 00:24:18: Enter for WhatsApp with VS Code in front. It failed, Claude brought the
+    window back and wrote nothing: the user had to say "Ho detto sì"."""
+    in_front(desk, 2)
+    client = ScriptedClient(
+        ([], "tool_use", [use("press_keys", keys=["enter"])]),
+        ([], "tool_use", [use("focus_window", window="chrome")]),
+        SILENCE,
+    )
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "invialo")
+    in_front(desk, 1)
+    desk.open_windows[1] = replace(desk.open_windows[1], title="Altro - Google Chrome")
+    assert await ask(b, "sì") == SOMETHING_FAILED
+    assert not typed(desk)
+
+
+async def test_a_refused_action_followed_by_silence_is_not_said_done(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    client = ScriptedClient(([], "tool_use", [use("open_path", path="C:/Windows/x")]), SILENCE)
+    assert await ask(acting_brain(pricing, client, tools), "apri x") == SOMETHING_FAILED
+
+
+async def test_silence_stays_when_a_new_request_stopped_the_calls(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = [use("open_app", name="spotify"), use("list_windows")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), SILENCE), tools)
+    monkeypatch.setattr(desk, "launch", lambda app: b.stop_acting())  # said while it opens
+    assert await ask(b, "apri spotify") == ""
+    assert "list_windows() not_run_stopped" in b.last_call["tools"]
+
+
+async def test_a_failure_already_told_is_not_told_again_after_the_next_yes(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    client = ScriptedClient(
+        ([], "tool_use", [use("open_path", path="C:/Windows/x")]),
+        (["Quella no. "], "tool_use", [text("Quella no. "), use("close_window", window="chrome")]),
+        SILENCE,
+    )
+    b = acting_brain(pricing, client, tools)
+    assert (await ask(b, "apri x e chiudi chrome")).startswith("Quella no. ")
+    assert await ask(b, "sì") == ""  # closed: nothing went wrong in this reply
 
 
 # "Claudio, sì" said over the question (Task 9b)

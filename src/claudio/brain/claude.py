@@ -44,6 +44,7 @@ from claudio.brain.prompts import (
     NOT_RUN_CUT,
     REFUSED,
     SILENT_MARK,
+    SOMETHING_FAILED,
     system_prompt,
 )
 from claudio.config import ClaudeSettings, PcSettings
@@ -448,6 +449,7 @@ class ClaudeBrain:
         this_reply = turn.reply_from = len(
             turn.parts
         )  # after a yes the turn holds the question already asked
+        first = len(messages) - 1  # from here on, the tool results of this reply
         streaming: _Leg | None = None  # the leg whose words are not in `turn` yet
         try:
             while True:
@@ -476,6 +478,10 @@ class ClaudeBrain:
                         yield said
                     return
                 if not leg.complete or not leg.calls or self.tools is None:
+                    unsaid = not "".join(turn.parts[this_reply:]).strip()
+                    if leg.complete and unsaid and not turn.stopped and _failed(messages[first:]):
+                        yield self._end_with(turn, SOMETHING_FAILED, new_reply=True)
+                        return
                     turn.complete = leg.complete
                     self._remember(turn)
                     return
@@ -1405,6 +1411,12 @@ def _reaches_a_window(call: ToolCall) -> bool:
     """A call that brings a window up or sends keys to one: when it fails, the keys after it
     (with no window of their own) would go to a window nobody named."""
     return call.name in ("focus_window", "open_app", "type_text", "press_keys")
+
+
+def _failed(messages: list[dict[str, Any]]) -> bool:
+    """One of the tool results in `messages` is an error: it failed, was refused or never ran."""
+    blocks = [b for m in messages if isinstance(m["content"], list) for b in m["content"]]
+    return any(b.get("is_error") for b in blocks)
 
 
 def _failed_result(call: ToolCall, why: str) -> dict[str, Any]:

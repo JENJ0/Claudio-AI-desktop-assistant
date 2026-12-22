@@ -140,6 +140,8 @@ REFUSED = "Su questo non posso aiutarti."
 CUT_AT_LIMIT = "Mi fermo qui: se vuoi, continuo."
 # Said when a tool call was cut at the token limit and its retry did not give a whole call.
 NOT_RUN_CUT = "Non l'ho fatto: il testo era troppo lungo. Se vuoi, ne scrivo uno più corto."
+# Said when a tool call failed and Claude ended the reply without a word (23/12).
+SOMETHING_FAILED = "Qualcosa non è riuscito: controlla."
 
 
 # The guess (brain/guess.py): a phrase Claudio was about to drop sounds like a command. Frozen
