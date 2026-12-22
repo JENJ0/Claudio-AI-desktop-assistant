@@ -113,8 +113,6 @@ POSITIVE = [
     ("Mostra la barra", "show_bar"),
     ("Claudio, mostra la barra.", "show_bar"),
     ("Mostra la barra per favore", "show_bar"),
-    ("Claudio, apri la barra.", "show_bar"),
-    ("Claudio, apri barra.", "show_bar"),
     ("Togli la barra", "hide_bar"),
     ("Claudio, togli la barra.", "hide_bar"),
     ("Rimuovi la barra", "hide_bar"),
@@ -147,6 +145,13 @@ POSITIVE = [
     ("Espandi la barra", "expand_bar"),
     ("Claudio, espandi la barra.", "expand_bar"),
     ("Espandi la barra, per favore", "expand_bar"),
+    ("Claudio, apri la barra.", "expand_bar"),  # the user 22/12: the conversation, like the icon
+    ("Claudio, apri barra.", "expand_bar"),
+    ("Claudio, chiudi la barra.", "close_bar"),
+    ("Chiudi la barra", "close_bar"),
+    ("Chiudi barra", "close_bar"),
+    ("Chiudi la barra per favore", "close_bar"),
+    ("Hey Claudio, chiudi la barra", "close_bar"),
 ]
 
 NEGATIVE = [

@@ -144,14 +144,23 @@ params = { do = "close", already = "La chat non è aperta.", unavailable = "Qui 
 reply = "Chiudo la chat."
 
 # The same, said to the bar: it widens, with the conversation under it. "chiudi" alone closes
-# that and nothing else; "chiudi Chrome" is not this command.
+# that and nothing else; "chiudi Chrome" is not this command. Claude knows a command by its first
+# phrase: "apri la barra" misheard ("crea barra", 22/12) must find this one, not show_bar.
 [[command]]
 id = "expand_bar"
-phrases = ["espandi", "espandi la barra"]
+phrases = ["apri la barra", "apri barra", "espandi", "espandi la barra"]
 exact = true
 action = "chat"
 params = { do = "open", bar = true, already = "È già aperta.", unavailable = "Qui la barra non c'è." }
-reply = "Barra estesa."
+reply = "Ecco la barra."
+
+[[command]]
+id = "close_bar"
+phrases = ["chiudi la barra", "chiudi barra"]
+exact = true
+action = "chat"
+params = { do = "close", bar = true, already = "La barra è già chiusa.", unavailable = "Qui la barra non c'è." }
+reply = ""
 
 [[command]]
 id = "close_panel"
@@ -165,7 +174,7 @@ reply = ""
 # laterale" is about another program. "show" also calls it back over a game or a video.
 [[command]]
 id = "show_bar"
-phrases = ["barra", "mostra la barra", "apri la barra", "apri barra"]
+phrases = ["barra", "mostra la barra"]
 exact = true
 action = "bar"
 params = { do = "show", unavailable = "Qui la barra non c'è." }
