@@ -89,7 +89,7 @@ non si scrive niente. `[wakeword] name_anywhere = false` lo toglie.
 | "che ore sono", "che giorno è oggi" | risponde a voce |
 | "vai in pausa", "vai a dormire" | pausa: finché non dici "svegliati" non risponde ad altro |
 | "svegliati" | esce dalla pausa |
-| "spegniti" | spento: niente beep né risposte, niente Claude; ascolta solo la wake word, più severa (`[wakeword] off_threshold`), per "Claudio, accenditi"; dopo 30 s Whisper lascia la scheda video (circa 4 GB liberi). Di quello che dici da spento resta su disco solo la riaccensione e l'audio, senza le parole, di una frase con il nome che non ha acceso niente (`logs/audio/rejected/`, `off_name`) |
+| "spegniti" | spento: niente beep né risposte, niente Claude; ascolta solo la wake word, più severa (`[wakeword] off_threshold`), per "Claudio, accenditi"; dopo 30 s Whisper lascia la scheda video (circa 4 GB liberi). Di quello che dici da spento resta su disco solo la riaccensione e l'audio, senza le parole, di una frase con il nome che non ha acceso niente (`logs/audio/rejected/`, `off_name`); se Whisper aveva lasciato la scheda, tutte e due le registrazioni cominciano 2,5 s prima della chiamata |
 | "accenditi" | si riaccende; se Whisper ha lasciato la scheda servono circa 3 s dal nome, e quello che dici intanto viene sentito. «Accendi» dalla tray lo richiama subito |
 | "chiuditi" | chiude CLAUDIO |
 | "quanto ho speso oggi" | la spesa di oggi per Claude e la quota del budget giornaliero |
