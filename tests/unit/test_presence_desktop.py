@@ -62,7 +62,7 @@ class FakeWindows:
         self.unseen: set[int] = set()  # layered before SetParent: never shown, and no error
         self.marked: set[int] = set()  # with our mark: the panel, of another process
         self.button = 0  # what GetAsyncKeyState says of the left one
-        self.pointed = 0  # the window under the pointer
+        self.pointed, self.pointer = 0, (500, 400)  # the window under the pointer, and where
         self.moved: list[tuple[int, ...]] = []
 
     def GetSystemMetrics(self, what: int) -> int:
@@ -108,7 +108,8 @@ class FakeWindows:
         assert key == 1
         return self.button
 
-    def GetCursorPos(self, _point: Any) -> int:
+    def GetCursorPos(self, point: Any) -> int:
+        point._obj.x, point._obj.y = self.pointer
         return 1
 
     def WindowFromPoint(self, _point: Any) -> int:
@@ -354,82 +355,91 @@ def test_its_own_panel_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> 
     assert not desktop.covered(BAR, PLACE, False)
 
 
-@pytest.mark.parametrize("button", [-32768, 1], ids=["down", "since the last time"])
+# ---------- the wide bar among the other windows ----------
+
+DOWN, PRESSED = -32768, 1  # GetAsyncKeyState: down now, pressed since somebody asked
+
+
+@pytest.mark.parametrize("button", [DOWN, PRESSED], ids=["down", "since the last time"])
 def test_a_click_in_the_window_in_front(desktop: Desktop, win: FakeWindows, button: int) -> None:
     add(win, (0, 0, 3840, 2088))
     win.front = win.pointed = OTHER
-    assert desktop.clicked() == 0
+    assert desktop.turn(1.0) is None
     win.button = button
-    assert desktop.clicked() == OTHER
+    assert desktop.turn(1.1) == OTHER
 
 
 def test_a_button_held_down_is_one_click(desktop: Desktop, win: FakeWindows) -> None:
     """He is selecting some text in there when he is asked something: he has not just clicked."""
     add(win, (0, 0, 3840, 2088))
     win.front = win.pointed = OTHER
-    assert desktop.clicked() == 0
-    win.button = -32767  # pressed just now, and down
-    assert desktop.clicked() == OTHER
-    win.button = -32768
-    assert desktop.clicked() == 0
-    win.button = 0
-    assert desktop.clicked() == 0
-    win.button = -32768
-    assert desktop.clicked() == OTHER
+    said = []
+    for button in (0, DOWN | PRESSED, DOWN, 0, DOWN):
+        win.button = button
+        said.append(desktop.turn(1.0))
+    assert said == [None, OTHER, None, None, OTHER]
 
 
-@pytest.mark.parametrize("what", ["another", "panel", "desktop", "on top"])
+@pytest.mark.parametrize("what", ["another", "panel", "desktop", "start", "on top"])
 def test_a_click_that_must_not_send_the_wide_bar_behind(
     desktop: Desktop, win: FakeWindows, what: str
 ) -> None:
     add(win, (0, 0, 3840, 2088), ex=WS_EX_TOPMOST if what == "on top" else 0)
-    win.button, win.front, win.pointed = 1, OTHER, OTHER
+    win.front = win.pointed = OTHER
     if what == "another":  # Windows brings it up by itself, a moment later
         win.front = PROGMAN
     elif what == "panel":
         win.marked.add(OTHER)
     elif what == "desktop":  # behind it nothing is seen any more
         win.front = win.pointed = PROGMAN
-    assert desktop.clicked() == 0
+    elif what == "start":
+        win.wins[OTHER].cls = "Windows.UI.Core.CoreWindow"
+    assert desktop.turn(1.0) is None
+    win.button = PRESSED
+    assert desktop.turn(1.1) is None
 
 
 def test_a_click_that_changes_window_is_left_to_windows(desktop: Desktop, win: FakeWindows) -> None:
     """It is «in front» some milliseconds before it is over the others: right behind it, then, was
     the bottom of the pile (the user, 22/12: «la porta sempre per ultima»)."""
     add(win, (0, 0, 3840, 2088))
-    win.wins[OTHER + 1] = Win("Notepad", (100, 100, 900, 900))
-    win.front = OTHER + 1
-    assert desktop.clicked() == 0
-    win.button, win.front, win.pointed = -32767, OTHER, OTHER
-    assert desktop.clicked() == 0
-    win.button = 1  # again, now that it is the one in use
-    assert desktop.clicked() == OTHER
+    win.wins[TASKBAR] = Win("Shell_TrayWnd", (0, 2076, 3840, 2160), WS_POPUP, WS_EX_TOPMOST)
+    win.front = OTHER
+    assert desktop.turn(1.0) is None
+    win.front = TASKBAR  # his icon: the conversation opens
+    assert desktop.turn(9.0) is None
+    win.button, win.front, win.pointed = DOWN | PRESSED, OTHER, OTHER
+    assert desktop.turn(9.1) is None  # the last one used, but not in front any more
+    win.button = PRESSED  # again, now that it is
+    assert desktop.turn(9.2) == OTHER
 
 
 # ---------- the window in front goes away: whose turn is it? ----------
 
-FIRST, SECOND = 50, 51  # behind the wide bar, in this order
+FIRST, SECOND, TASKBAR, PANEL = 50, 51, 60, 40
 
 
 def in_line(desktop: Desktop, win: FakeWindows) -> None:
     """OTHER in front, then the wide bar, then FIRST and SECOND."""
-    add(win, (0, 0, 3840, 2088))
+    add(win, (0, 0, 1000, 800))
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    win.wins[PANEL] = Win("WindowsForms", PLACE, ex=WS_EX_TOOLWINDOW)
+    win.marked.add(PANEL)
     for hwnd in (FIRST, SECOND):
         win.wins[hwnd] = Win("Notepad", (100, 100, 900, 900))
+    win.wins[TASKBAR] = Win("Shell_TrayWnd", (0, 2076, 3840, 2160), WS_POPUP, WS_EX_TOPMOST)
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
     win.front = OTHER
-    desktop.clicked()
+    assert desktop.turn(1.0) is None
     desktop.covered(BAR, PLACE, False)
 
 
 @pytest.mark.parametrize("how", ["minimized", "closed", "cloaked"])
-def test_the_next_window_has_taken_the_turn_of_the_wide_bar(
+def test_the_wide_bar_was_the_next_and_not_the_one_windows_says(
     desktop: Desktop, win: FakeWindows, how: str
 ) -> None:
     """Windows never counts those without a button on the taskbar, like ours."""
     in_line(desktop, win)
-    assert not desktop.skipped()
     if how == "minimized":
         win.wins[OTHER].iconic = True
     elif how == "closed":
@@ -437,50 +447,122 @@ def test_the_next_window_has_taken_the_turn_of_the_wide_bar(
     else:
         win.wins[OTHER].cloaked = True
     win.front, win.wins = FIRST, {FIRST: win.wins.pop(FIRST), **win.wins}
-    desktop.covered(BAR, PLACE, False)  # looked at in between: the line is the one of before
-    assert desktop.skipped()
-    desktop.clicked()
-    assert not desktop.skipped()  # once
+    desktop.covered(BAR, PLACE, False)  # looked at in between: the next is the one of before
+    assert desktop.turn(1.1) == 0
+    assert desktop.turn(1.2) is None  # once
 
 
 def test_between_the_two_nobody_is_in_front(desktop: Desktop, win: FakeWindows) -> None:
     in_line(desktop, win)
-    win.wins[OTHER].iconic, win.front = True, 0
-    assert not desktop.skipped()
-    desktop.clicked()
-    win.front = win_taskbar(win)  # it is there that he has clicked to minimize it
-    assert not desktop.skipped()
-    desktop.clicked()
+    win.wins[OTHER].iconic = True
+    for at, front in ((1.1, 0), (1.2, TASKBAR), (1.3, 0)):  # there he has clicked to minimize it
+        win.front = front
+        assert desktop.turn(at) is None
     win.front = FIRST
-    assert desktop.skipped()
+    assert desktop.turn(1.4) == 0
 
 
-def win_taskbar(win: FakeWindows) -> int:
-    win.wins[60] = Win("Shell_TrayWnd", (0, 2076, 3840, 2160), WS_POPUP, WS_EX_TOPMOST)
-    return 60
+def test_with_nobody_in_front_and_nobody_in_line_nothing_moves(
+    desktop: Desktop, win: FakeWindows
+) -> None:
+    """It was its turn at every look, ten times a second (review, 22/12)."""
+    in_line(desktop, win)
+    for hwnd in (FIRST, SECOND):
+        win.wins[hwnd].iconic = True
+    desktop.covered(BAR, PLACE, False)
+    win.wins[OTHER].visible, win.front = False, 0
+    assert desktop.turn(1.1) is None
 
 
-@pytest.mark.parametrize("what", ["still there", "not the next", "new", "over it", "clicked"])
+@pytest.mark.parametrize("ours", [True, False], ids=["writing to him", "nobody in front"])
+def test_a_window_chosen_later_stays_over_the_wide_bar(
+    desktop: Desktop, win: FakeWindows, ours: bool
+) -> None:
+    """From the taskbar, seconds after the other one has gone (review, 22/12)."""
+    in_line(desktop, win)
+    if ours:
+        win.front = PANEL
+        assert desktop.turn(1.1) is None
+    win.wins[OTHER].visible = False
+    win.front = PANEL if ours else TASKBAR
+    assert desktop.turn(1.2) is None
+    win.front = FIRST
+    assert desktop.turn(1.3 if ours else 6.0) is None
+
+
+def test_a_window_open_again_was_not_in_line(desktop: Desktop, win: FakeWindows) -> None:
+    in_line(desktop, win)
+    win.wins[FIRST].iconic = win.wins[SECOND].iconic = True
+    desktop.covered(BAR, PLACE, False)
+    win.wins[OTHER].iconic, win.wins[FIRST].iconic, win.front = True, False, FIRST
+    assert desktop.turn(1.1) is None
+
+
+@pytest.mark.parametrize("what", ["still there", "not the next", "new", "over it"])
 def test_a_window_he_has_chosen_stays_over_the_wide_bar(
     desktop: Desktop, win: FakeWindows, what: str
 ) -> None:
     in_line(desktop, win)
-    win.wins[OTHER].visible = what == "still there"  # else gone: a menu that closes, a launcher
+    win.wins[OTHER].visible = what == "still there"  # else gone: a launcher, for example
     win.front = FIRST
     if what == "not the next":
         win.front = SECOND
     elif what == "new":
         win.wins[70] = Win("Notepad", (100, 100, 900, 900))
         win.front = 70
-    elif what == "over it":  # it was already: only two in front of us
+    elif what == "over it":  # there were already two in front of us
         win.wins[OTHER].visible = True
         win.wins = {OTHER: win.wins.pop(OTHER), FIRST: win.wins.pop(FIRST), **win.wins}
         win.front = OTHER
         desktop.covered(BAR, PLACE, False)
         win.wins[OTHER].visible, win.front = False, FIRST
-    elif what == "clicked":  # a window closes when the button is let go: it is still down
-        win.button = -32768
-    assert not desktop.skipped()
+    assert desktop.turn(1.1) is None
+
+
+@pytest.mark.parametrize("seen", ["before", "with it", "down"])
+def test_a_box_that_goes_at_the_click_in_another_window(
+    desktop: Desktop, win: FakeWindows, seen: str
+) -> None:
+    """The hidden icons, a launcher: the click was in the window under it, or next to it."""
+    in_line(desktop, win)
+    win.pointer, win.pointed = (1500, 500), FIRST
+    win.button = DOWN if seen == "down" else PRESSED
+    if seen == "before":  # a quick one, and the box takes its time to go
+        assert desktop.turn(1.1) is None
+        win.button = 0
+    win.wins[OTHER].visible, win.front = False, FIRST
+    assert desktop.turn(1.2) is None
+
+
+def test_closed_by_its_own_button_the_click_was_not_in_the_next(
+    desktop: Desktop, win: FakeWindows
+) -> None:
+    """The pointer has not moved, and it is over the one that was behind."""
+    in_line(desktop, win)
+    win.pointer, win.pointed, win.button = (990, 10), FIRST, PRESSED
+    win.wins[OTHER].visible, win.front = False, FIRST
+    assert desktop.turn(1.1) == 0
+
+
+def test_an_old_click_does_not_count(desktop: Desktop, win: FakeWindows) -> None:
+    """He clicked in it before the conversation came over it, and another window over both."""
+    in_line(desktop, win)
+    win.pointed, win.button = FIRST, PRESSED
+    assert desktop.turn(1.1) is None
+    win.button = 0
+    assert desktop.turn(5.0) is None
+    win.wins[OTHER].visible, win.front = False, FIRST
+    assert desktop.turn(5.1) == 0
+
+
+def test_a_window_never_seen_does_not_count(desktop: Desktop, win: FakeWindows) -> None:
+    """The menu of his icon puts a hidden one in front, that is never «there»."""
+    in_line(desktop, win)
+    win.wins[80] = Win("SystemTrayIcon", visible=False)
+    win.front = 80
+    assert desktop.turn(1.1) is None
+    win.front = FIRST
+    assert desktop.turn(1.2) is None
 
 
 @pytest.mark.parametrize("ex", [WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_TOPMOST])
@@ -488,14 +570,12 @@ def test_windows_that_never_get_a_turn_are_not_in_the_line(
     desktop: Desktop, win: FakeWindows, ex: int
 ) -> None:
     """NVIDIA's overlay, as large as the screen, is always among the others."""
-    add(win, (0, 0, 3840, 2160), ex=ex)
-    overlay = win.wins.pop(OTHER)
     in_line(desktop, win)
     rest = {hwnd: win.wins.pop(hwnd) for hwnd in (FIRST, SECOND, PROGMAN)}
-    win.wins |= {80: overlay, **rest}
+    win.wins |= {80: Win("CEF-OSC-WIDGET", (0, 0, 3840, 2160), ex=ex), **rest}
     desktop.covered(BAR, PLACE, False)
     win.wins[OTHER].iconic, win.front = True, FIRST
-    assert desktop.skipped()
+    assert desktop.turn(1.1) == 0
 
 
 def test_the_wide_bar_goes_right_behind_a_window(desktop: Desktop, win: FakeWindows) -> None:

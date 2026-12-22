@@ -79,7 +79,7 @@
 
   #foot { position: absolute; inset: auto 0 0; height: .55em; cursor: ns-resize; touch-action: none; outline: 0; }
   #foot::before { content: ""; position: absolute; left: calc(50% - 1.6em); bottom: .2em; width: 3.2em; height: .2em;
-                  border-radius: 99px; background: var(--edge); transition: background .15s; }
+                  border-radius: 99px; background: #566879; transition: background .15s; }
   #foot:is(:hover, :focus-visible)::before { background: var(--a); }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
@@ -113,7 +113,8 @@
   <input id="msg" autocomplete="off" maxlength="1000" aria-label="Scrivi a Claudio" placeholder="Scrivi a Claudio">
   <button>Invia</button>
 </form>
-<div id="foot" role="separator" aria-orientation="horizontal" aria-label="Altezza della finestra" tabindex="0" hidden></div>
+<div id="foot" role="separator" aria-orientation="horizontal" aria-label="Altezza della finestra"
+     aria-valuemin="25" aria-valuemax="88" tabindex="0" hidden></div>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -428,6 +429,7 @@ window.claudio = {
     seen = on;
     if (back) toEnd();
     if (on) return;
+    below = null;                   // closed while he drags its edge: it is as if he had not
     find(false);
     document.activeElement.blur();
     if (rows.childElementCount > 3 * PAGE) next(load);  // open for days, it would grow for ever
@@ -446,39 +448,40 @@ window.claudio = {
 function choose(name, shape) {
   const wide = Number($("wide").value);
   dress(name, shape, wide, high);
-  tell("style", { color: name, shape, wide, high });
+  return tell("style", { color: name, shape, wide, high });
 }
 
-/** The window follows the mouse by itself, one step at a time: the last one counts. */
-let stretching = null;
-function stretch(tall) {
+/** The window follows the mouse by itself, one step at a time: the last one counts, and `keep`
+    makes Claudio remember it. */
+let stretching = false, kept = true;
+async function stretch(tall, keep) {
   high = Math.min(HEIGHTS[1], Math.max(HEIGHTS[0], Math.round(tall * 10) / 10));
-  stretching ??= (async () => {
-    let told;
-    while (told !== high) {
-      told = high;
-      await tell("stretch", { high: told });
-    }
-    stretching = null;
-  })();
-  return stretching;
+  if (keep) kept = false;
+  if (stretching) return;
+  stretching = true;
+  for (let told; told !== high || !kept;) {
+    told = high;
+    if (kept) await tell("stretch", { high });
+    else { kept = true; await choose(color, $("shape").value); }
+  }
+  stretching = false;
 }
 
-/** Its lower edge, like any window's; with the arrows too. Kept when he lets go. */
+/** Its lower edge, like any window's; with the arrows too. */
+let below = null;                   // from the mouse to the edge, while he drags it
 function letStretch(foot) {
-  const keep = (tall) => stretch(tall).then(() => choose(color, $("shape").value));
-  let below = null;                 // from the mouse to the edge, while he drags it
   foot.hidden = false;
+  foot.onmousedown = (e) => e.preventDefault();  // what he was writing in keeps the keyboard
   foot.onpointerdown = (e) => {
     if (e.button) return;
     foot.setPointerCapture(e.pointerId);
     below = innerHeight - e.clientY;
   };
   foot.onpointermove = (e) => { if (below !== null) stretch((e.clientY + below) / screen.height * 100); };
-  foot.onlostpointercapture = () => { below = null; keep(high); };
+  foot.onlostpointercapture = () => { if (below !== null) { below = null; stretch(high, true); } };
   foot.onkeydown = (e) => {
     const step = { ArrowDown: 2, ArrowUp: -2 }[e.key];
-    if (step) keep(high + step);
+    if (step) stretch(high + step, true);
   };
 }
 

@@ -123,7 +123,7 @@ class PanelWindow:
     def __init__(self, hwnd: int, user32: Any = w32.user32, gdi32: Any = w32.gdi32) -> None:
         self._hwnd, self._user32, self._gdi32 = hwnd, user32, gdi32
         self._after = 0  # the bar's window: it is she who goes over the others, or under
-        self._width = 0
+        self._width = 0  # away from the screen
         self._dragged = 0  # the height he is giving it with the mouse, that no place undoes
 
     def prepare(self, size: tuple[int, int]) -> None:
@@ -142,7 +142,7 @@ class PanelWindow:
         """Under the bar, and among the other windows right behind hers, `after`: on top of
         everything if she is. None: away, and without the keyboard if it had it."""
         if rect is None:
-            self._dragged = 0
+            self._width = self._dragged = 0
             self._set(None, (AWAY, AWAY, 0, 0), w32.SWP_NOSIZE | w32.SWP_NOZORDER)
             if self.has_keyboard:
                 self.leave_front()
@@ -155,6 +155,8 @@ class PanelWindow:
     def stretch(self, percent: float) -> None:
         """He is dragging its foot, to this much of the screen's height. At once and by itself: the
         bar hears it when he lets go."""
+        if not self._width:  # closed meanwhile
+            return
         self._dragged = int(self._user32.GetSystemMetrics(1) * percent / 100)
         self._round_foot(self._width, self._dragged)
         size = (0, 0, self._width, self._dragged)

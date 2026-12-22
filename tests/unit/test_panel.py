@@ -359,7 +359,11 @@ def test_closed_while_he_drags_its_foot_it_opens_as_the_bar_says() -> None:
     place = {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR}
     stand.hear(place)
     stand.panel.from_page({"stretch": 40.5})
-    stand.hear(AWAY_NOW, place)
+    stand.hear(AWAY_NOW)
+    before = len(stand.windows.asked)
+    stand.panel.from_page({"stretch": 50})  # it was already on its way
+    assert len(stand.windows.asked) == before
+    stand.hear(place)
     assert stand.windows.places()[-1] == (BAR, 1190, 110, 1459, 1209, QUIET)
 
 
@@ -572,7 +576,7 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
 
     class Window:
         def __init__(self, _hwnd: int) -> None:
-            self.prepare = lambda _size: order.append("prepared")
+            self.prepare = lambda size: made.update(size=size) or order.append("prepared")
             self.pressed = lambda: order.append("asked who clicked") or True
             self.pointed = lambda: True
             self.leave_front = lambda: order.append("keyboard given back")
@@ -595,6 +599,7 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] == "--no-proxy-server"
     assert order == ["quiet", "window", "start"]
     assert "wide=45&high=40.5" in made["url"]
+    screen = [panel_module.w32.user32.GetSystemMetrics(i) for i in (0, 1)]
     asked = {name: made[name] for name in ("focus", "min_size", "x", "y")}
     assert asked == {"focus": False, "min_size": (0, 0), "x": AWAY, "y": AWAY}
     events.before_show.fire()
@@ -602,6 +607,7 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert order[3:] == ["prepared"]  # in the middle of an activation Windows would not hear
     native.later.pop()()
     assert order[3:] == ["prepared", "asked who clicked"]
+    assert made["size"] == (screen[0] * 45 // 100, int(screen[1] * 40.5 / 100))
     native.Deactivate.fire(None, None)
 
 

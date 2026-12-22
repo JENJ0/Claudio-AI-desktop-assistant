@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 LOOK_S = 0.25  # how often it looks at what covers the desktop: a game hides the bar within this
 CLICK_S = 0.1  # the same, for the window in use while the wide bar is there
-RAISE_S = 0.02  # Windows brings a window over the others some milliseconds after it is in front
+RAISE_S = 0.08  # Windows brings a window over the others some milliseconds after it is in front
 CHECK_S = 1.0  # how often the windows themselves are checked
 SETTLE_S = 1.5  # at rest, ring and wave have stopped by then: a bar alone is hardly drawn
 AGAIN_S = 60.0  # how long after a graphics error the brain is tried again
@@ -53,6 +53,7 @@ class Show:
         self._covered = False  # the wide bar or its panel, by a window of others: as told
         self._attached = self._told_error = False
         self._try_brain = float("-inf")
+        self._second = float("inf")  # when to come in front once more
         self._looked = self._checked = self._next = float("-inf")
 
     def run(self) -> None:
@@ -73,7 +74,7 @@ class Show:
         if not self._read(now):
             return False
         if self.stage.size == "big" and not self._hold:
-            self._keep_its_turn()
+            self._keep_its_turn(now)
         if now - self._looked >= LOOK_S:
             self._looked = now
             own = {*self._bar.hwnds, *((self._brain.hwnd,) if self._brain else ())}
@@ -150,13 +151,16 @@ class Show:
         if isinstance(message, Size) or (called and self.stage.size == "big"):
             self._to_front()
 
-    def _keep_its_turn(self) -> None:
+    def _keep_its_turn(self, now: float) -> None:
         """Among the other windows, in the order he has used them."""
-        if self._desktop.skipped():
-            self.sleep(RAISE_S)
+        under = self._desktop.turn(now)
+        if under:
+            self._second = float("inf")
+            if self._panel and not self._covered:
+                self._desktop.go_under(under, self._bar.hwnds)
+        elif under == 0 or now >= self._second:  # twice: the other may be late in coming up
+            self._second = now + RAISE_S if under == 0 else float("inf")
             self._to_front()
-        elif (front := self._desktop.clicked()) and self._panel and not self._covered:
-            self._desktop.go_under(front, self._bar.hwnds)
 
     def _to_front(self) -> None:
         """The wide bar is a window like the others: in front when it is asked for or he is
@@ -168,7 +172,7 @@ class Show:
         self._bar.to_top(stay=self._hold or not wide)
         if wide:
             self._again = True
-            self._desktop.clicked()  # what he clicked before does not count
+            self._desktop.turn(self.clock())  # what he clicked before does not count
 
     def _tell_panel(self) -> None:
         """Here only the bar is moved among the others: the panel goes right behind it."""

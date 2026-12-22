@@ -371,13 +371,10 @@ class FakeDesktop:
         self.under: list[Any] = []
         self.turn_lost = False  # the window in front has gone, and the next one is over us too
 
-    def clicked(self) -> int:
-        self.pressed, was = 0, self.pressed
-        self.turn_lost = False
-        return was
-
-    def skipped(self) -> bool:
-        return self.turn_lost
+    def turn(self, _now: float) -> int | None:
+        self.pressed, clicked = 0, self.pressed
+        self.turn_lost, lost = False, self.turn_lost
+        return 0 if lost else clicked or None
 
     def go_under(self, front: int, own: Any) -> None:
         self.under.append((front, own))
@@ -645,14 +642,30 @@ def test_the_wide_bar_keeps_its_turn_when_the_window_in_front_goes(covered: bool
     stand.desktop.over = covered  # behind a window as large as the screen, or next to it
     stand.play(1)
     before = stand.bar.done.count("front")
-    stand.desktop.turn_lost = True
-    start = stand.now
-    while stand.bar.done.count("front") == before and stand.now < start + 1:
+    stand.desktop.turn_lost, start = True, stand.now
+    times: list[float] = []
+    while stand.now < start + 1:
         assert stand.show.turn()
-    assert 0.01 <= stand.now - start <= 0.15  # when Windows has finished; and he hardly sees it
-    stand.play(0.5)
-    assert stand.bar.done.count("front") == before + 1
+        if stand.bar.done.count("front") > before + len(times):
+            times.append(stand.now - start)
+    first, second = times  # at once; then for a window that takes its time to come up
+    assert first <= 0.15 and 0.06 <= second - first <= 0.25
     assert panels(stand)[-1] == [0, 100, 3840, 2161]  # and the panel behind it
+
+
+def test_a_click_right_after_its_turn_counts_more() -> None:
+    stand = Stand("rest")
+    stand.desktop.view = COVERED
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    before = stand.bar.done.count("front")
+    stand.desktop.turn_lost = True
+    while stand.bar.done.count("front") == before:
+        assert stand.show.turn()
+    stand.desktop.pressed = 77
+    stand.play(1)
+    assert stand.desktop.under == [(77, (8, 9))]
+    assert stand.bar.done.count("front") == before + 1
 
 
 def test_after_a_game_the_wide_bar_has_its_turn_again() -> None:
@@ -665,7 +678,7 @@ def test_after_a_game_the_wide_bar_has_its_turn_again() -> None:
     before = stand.bar.done.count("front")
     stand.desktop.view, stand.desktop.turn_lost = COVERED, True
     stand.play(1)
-    assert stand.bar.done.count("front") == before + 1
+    assert stand.bar.done.count("front") > before
 
 
 def test_the_small_bar_has_no_turn_to_keep() -> None:
@@ -673,7 +686,7 @@ def test_the_small_bar_has_no_turn_to_keep() -> None:
     stand.play(1)
     stand.desktop.turn_lost = True
     stand.play(1)
-    assert "front" not in stand.bar.done
+    assert stand.desktop.turn_lost  # nobody has asked
 
 
 def test_the_exact_command_stays_on_top_until_it_is_answered() -> None:
@@ -694,6 +707,7 @@ def test_the_exact_command_stays_on_top_until_it_is_answered() -> None:
     stand.inbox.put(Hold(False))
     stand.play(1.5)
     assert stand.bar.done[-1] == "front"  # a window like the others again
+    assert stand.desktop.under == []  # and what he clicked meanwhile does not count
     assert len(panels(stand)) == before + 1  # and the panel takes it from the bar
 
 

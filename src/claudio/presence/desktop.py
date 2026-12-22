@@ -18,6 +18,7 @@ DESKTOP = ("Progman", "WorkerW")
 # In front, over the whole screen, but not a game nor a video: desktop, taskbar, Alt+Tab.
 SHELL = (*DESKTOP, "Shell_TrayWnd", "XamlExplorerHostIslandWindow")
 START = "Windows.UI.Core.CoreWindow"  # the Start menu and the search: they go at the first click
+GONE_S = 0.5  # after a window has gone, or a click, for what follows to be its doing
 
 
 class View(NamedTuple):
@@ -28,9 +29,13 @@ class View(NamedTuple):
 class Desktop:
     def __init__(self, api: Any = w32.user32, dwm: Any = w32.dwmapi) -> None:
         self._api, self._dwm = api, dwm
-        self._held = False  # the left button, when it was last asked about
-        self._front = 0  # the window in use then: none of ours, nor of Windows itself
-        self._line: list[int] = []  # those behind the wide bar while it was, from the top
+        # For `turn`, from one time to the next.
+        self._held = False  # the left button
+        self._before = 0  # the window in front
+        self._front, self._seen = 0, 0.0  # the last one of a program, and when it was still there
+        self._place: Rect = (0, 0, 0, 0)  # where
+        self._next = 0  # whose turn it is after it, for Windows, if that is behind the wide bar
+        self._chosen, self._chosen_at = 0, 0.0  # the last one he has clicked in
 
     def size(self) -> tuple[int, int]:
         """The brain's window: one pixel taller than the screen, or Windows takes it for a
@@ -101,7 +106,7 @@ class Desktop:
 
         self._api.EnumWindows(w32.EnumProc(visit), 0)
         if self._api.GetForegroundWindow() == self._front:  # else the order has just changed
-            self._line = others[above:]
+            self._next = next(filter(self._has_turns, others[above:]), 0)
         return any(self._is_over(other, place, by_any) for other in others[:above])
 
     def _is_over(self, hwnd: int, place: Rect, by_any: bool) -> bool:
@@ -112,41 +117,52 @@ class Desktop:
             return False
         return self._covers(hwnd) and cut([place], self._frame(hwnd)) != [place]
 
-    def clicked(self) -> int:
-        """The window in front, if it was already when he clicked in it, since the last time this
-        was asked; or 0. Only one that comes in front does Windows bring over the others, and by
-        itself: for some milliseconds it is in front and still behind them all, and who goes under
-        it then ends at the bottom."""
+    def turn(self, now: float) -> int | None:
+        """What the wide bar has to do to stay in the order he uses the windows in, since the last
+        time this was asked. To go right behind a window, the one given: he has clicked in it, and
+        it was in use already, so Windows does not bring it over the others. 0, to come over the
+        others: the window in front has gone, and the bar was the next. None, nothing.
+
+        A window that was not in use comes up by itself, but for some milliseconds it is in front
+        and still behind them all: who goes under it then ends at the bottom.
+        shortcut: a launcher that opens with the keyboard the window just behind the bar looks like
+        a window that has gone; follow Windows' own events if it happens often."""
+        front, before = int(self._api.GetForegroundWindow() or 0), self._before
+        if hit := self._hit():
+            self._chosen, self._chosen_at = hit, now
+        chosen = front == self._chosen and now - self._chosen_at <= GONE_S
+        gone = self._front and not self._there(self._front) and now - self._seen <= GONE_S
+        its_turn = gone and front and front == self._next and not chosen
+        self._before = front
+        self._remember(front, now)
+        if its_turn:
+            return 0
+        if not hit or not hit == front == before == self._front:
+            return None
+        always_over = self._api.GetWindowLongPtrW(hit, w32.GWL_EXSTYLE) & w32.WS_EX_TOPMOST
+        return None if always_over else hit
+
+    def _hit(self) -> int:
+        """The window in which he has pressed the left button since the last time, or 0."""
         api = self._api
-        front, before = api.GetForegroundWindow(), self._front
-        ours = api.GetPropW(front, WINDOW_CLASS)
-        if front and not ours and self._class(front) not in (*SHELL, START):
-            self._front = front
         button = api.GetAsyncKeyState(w32.VK_LBUTTON)
         was, self._held = self._held, button < 0
-        if not (button & 1 or (self._held and not was)):  # pressed since the last call, or now
+        if not (button & 1 or (self._held and not was)):
             return 0
-        pointer = W.POINT()
+        pointer, (left, top, right, bottom) = W.POINT(), self._place
         api.GetCursorPos(C.byref(pointer))
-        window = api.GetAncestor(api.WindowFromPoint(pointer), w32.GA_ROOT)
-        if not window or ours or not window == front == before:
-            return 0
-        always_over = api.GetWindowLongPtrW(window, w32.GWL_EXSTYLE) & w32.WS_EX_TOPMOST
-        return 0 if always_over or self._class(window) in SHELL else int(window)
+        inside = left <= pointer.x < right and top <= pointer.y < bottom
+        if inside and self._front and not self._there(self._front):
+            return self._front  # closed by its own button: the pointer is over what was behind
+        return int(api.GetAncestor(api.WindowFromPoint(pointer), w32.GA_ROOT) or 0)
 
-    def skipped(self) -> bool:
-        """The window in front has been closed or minimized, and Windows has put the next in line
-        over the others, the wide bar too: it does not count windows without a button on the
-        taskbar. To be asked before `clicked`.
-        shortcut: a launcher that closes on the window just behind the bar looks the same; a click
-        in it is enough, follow Windows' own events if it happens often."""
-        api, front = self._api, self._api.GetForegroundWindow()
-        if not self._front or front == self._front or self._there(self._front):
-            return False
-        if front != next(filter(self._has_turns, self._line), 0):
-            return False
-        # A window closes when the button is let go: with it down, he has clicked in this one.
-        return bool(api.GetAsyncKeyState(w32.VK_LBUTTON) >= 0)
+    def _remember(self, front: int, now: float) -> None:
+        if front and self._api.GetPropW(front, WINDOW_CLASS):
+            self._front = 0  # he is using the panel: nobody is over us
+        elif front and self._there(front) and self._class(front) not in (*SHELL, START):
+            self._front = front
+        if self._front and self._there(self._front):
+            self._seen, self._place = now, self._frame(self._front)
 
     def _has_turns(self, hwnd: int) -> bool:
         never = w32.WS_EX_TOOLWINDOW | w32.WS_EX_NOACTIVATE | w32.WS_EX_TOPMOST
