@@ -131,7 +131,7 @@ def test_ask_cannot_be_above_act() -> None:
 def test_catalog_has_every_command_with_a_few_phrases(matcher: CommandMatcher) -> None:
     commands = _commands(matcher)
     text = catalog(commands)
-    assert text.count("\n") == len(commands) - 1
+    assert text.count("\n") + 1 == len(commands) - 1  # but "segna errore": the router's alone
     assert "- volume_up: alza il volume / " in text
     assert "- off: spegniti / spengiti / spegniti pure" in text
     assert "puoi spegnerti" not in text  # three phrases each: the prompt stays short

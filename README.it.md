@@ -72,8 +72,8 @@ Il nome vale anche in mezzo o in fondo ("che ore sono, Claudio?", "domani piove.
 volume"): a riposo Whisper scrive ogni frase detta vicino al microfono, solo con la scheda video, e la
 parola esatta "claudio" ne fa una richiesta. In quel caso non c'è bip: arriva subito la risposta. Delle
 frasi senza il nome resta solo il testo in `logs/a-riposo.jsonl` per 7 giorni (`[logging] rest_days`):
-niente audio, niente a Claude; da spento non si sente e non si scrive niente. `[wakeword]
-name_anywhere = false` lo toglie.
+niente audio (solo "segna errore" tiene quello dell'ultima), niente a Claude; da spento non si sente e
+non si scrive niente. `[wakeword] name_anywhere = false` lo toglie.
 
 | Comando (esempi) | Cosa fa |
 |---|---|
@@ -97,6 +97,7 @@ name_anywhere = false` lo toglie.
 | "metti in pausa la musica", "canzone successiva", "canzone precedente" | tasti media: play/pausa, successivo, precedente (Spotify, YouTube...) |
 | "ripeti", "non ho capito" | ripete l'ultima risposta |
 | "basta", "stop" | chiude la sessione d'ascolto; detto mentre Claudio parla, lo interrompe soltanto (resta in ascolto) |
+| "segna errore" | copia l'ultima frase (audio, testo, risposta, suggerimento di Whisper) in `samples/errori/`, fuori da Git e mai cancellata, per riguardare uno sbaglio; anche quella detta dopo, a riposo e senza il nome, dalla memoria |
 | "ok, grazie", "abbiamo finito", "ho finito", "fermati" | chiude la sessione d'ascolto, anche mentre Claudio parla ("grazie" o "ok" da soli no) |
 
 Le frasi stanno in [config/commands.toml](config/commands.toml): aggiungerne non richiede codice.

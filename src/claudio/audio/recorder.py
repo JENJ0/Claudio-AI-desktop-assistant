@@ -14,6 +14,12 @@ import numpy as np
 DEAF_SUFFIX = ".deaf.wav"  # beside a request's WAV: what its window heard while deaf
 
 
+def write_wav(path: Path, audio: np.ndarray, sample_rate: int = 16000) -> None:
+    import soundfile as sf
+
+    sf.write(path, (np.clip(audio, -1, 1) * 32767).astype(np.int16), sample_rate)
+
+
 class UtteranceRecorder:
     def __init__(self, directory: Path, keep: int = 50, sample_rate: int = 16000) -> None:
         self.directory = directory
@@ -25,7 +31,7 @@ class UtteranceRecorder:
         if audio.size == 0:
             return None
         name = f"{datetime.now():%Y%m%d-%H%M%S-%f}"[:-3] + f"_{outcome}.wav"
-        self._write(self.directory / name, audio)
+        write_wav(self.directory / name, audio, self.sample_rate)
         wavs = sorted(self.directory.glob("*.wav"))
         requests = [wav for wav in wavs if not wav.name.endswith(DEAF_SUFFIX)]
         for old in requests[: -self.keep]:
@@ -40,10 +46,4 @@ class UtteranceRecorder:
 
     def save_deaf(self, name: str, audio: np.ndarray) -> None:
         """What the window heard while deaf before the phrase saved as `name`, beside it."""
-        self._write((self.directory / name).with_suffix(DEAF_SUFFIX), audio)
-
-    def _write(self, path: Path, audio: np.ndarray) -> None:
-        import soundfile as sf
-
-        pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
-        sf.write(path, pcm, self.sample_rate)
+        write_wav((self.directory / name).with_suffix(DEAF_SUFFIX), audio, self.sample_rate)

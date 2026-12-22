@@ -8,6 +8,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any, TypeVar
 
 import numpy as np
@@ -130,6 +131,7 @@ class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Record
         room: Endpointer | None = None,
         hear_at_rest: Callable[[np.ndarray], str | None] | None = None,
         room_log: Callable[[str], None] | None = None,
+        errors_dir: Path | None = None,
     ) -> None:
         self.wake = wake
         self.endpointer = endpointer
@@ -168,6 +170,7 @@ class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Record
         self.hear_at_rest = hear_at_rest
         self.room_log = room_log
         self._unnamed: tuple[float, str, np.ndarray] | None = None
+        self.errors_dir = errors_dir  # where "segna errore" copies the last phrase heard
         self._room_run = 0  # changes each time CLAUDIO leaves the rest
         self._room_checks: set[asyncio.Task[None]] = set()
         self._known_text: str | None = None  # the request, when that pass already wrote it
@@ -299,6 +302,7 @@ class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Record
         # new request goes back to it instead (13/11: the time asked twice).
         self._carried: CutReply | None = None
         responder.can_resume = self._can_resume
+        responder.mark_error = self._mark_error
         self.system.subscribe(self._forget_rest_when_off)  # also from the tray menu
         self.system.subscribe(self._end_questions_when_silenced)
         self.system.subscribe(self._drop_deaf_when_switched)

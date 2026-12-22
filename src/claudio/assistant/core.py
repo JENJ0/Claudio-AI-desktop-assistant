@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
@@ -106,6 +107,7 @@ class Core:
     hear_at_rest: Callable[[np.ndarray], str | None] | None
     room_log: Callable[[str], None] | None
     _unnamed: tuple[float, str, np.ndarray] | None
+    errors_dir: Path | None
     _room_run: int
     _room_checks: set[asyncio.Task[None]]
     _known_text: str | None
@@ -246,6 +248,8 @@ class Core:
         def _silenced(self) -> bool: ...
 
         def _can_resume(self) -> bool: ...
+
+        def _mark_error(self) -> bool: ...
 
         async def _say_dropped(self, inter: Interaction) -> None: ...
 

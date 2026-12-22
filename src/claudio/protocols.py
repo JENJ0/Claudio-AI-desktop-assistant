@@ -51,6 +51,7 @@ class Responder(Protocol):
     last_route: dict[str, Any]  # how the last request was handled ("route", "command"...)
     claude_replied: bool  # the reply being streamed (or the last one) came from Claude
     can_resume: Callable[[], bool] | None  # set by the Assistant: "continua" has a rest to say
+    mark_error: Callable[[], bool] | None  # set by the Assistant: "segna errore"
 
     @property
     def awaiting(self) -> bool:

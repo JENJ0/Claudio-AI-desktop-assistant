@@ -13,6 +13,11 @@
   audio nowhere. Nothing while off, nor when Whisper runs on the processor
   (`[wakeword] name_anywhere`, `[logging] rest_days`).
 
+### Added: "Claudio, segna errore"
+- The last phrase heard, its recording included, is copied into `samples/errori/`, where nothing
+  deletes it. A phrase said at rest without the name after it is copied too: its audio was only in
+  memory, and reaches the disk for this alone. Only the router knows the command.
+
 ### Added: silence for what is not for CLAUDIO
 - A phrase of the session without the name, or one at rest with the name in it, goes to Claude with
   a note in its tag: said clearly to somebody else, Claude answers `[silenzio]` and CLAUDIO makes no

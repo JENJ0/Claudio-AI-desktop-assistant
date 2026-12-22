@@ -86,8 +86,8 @@ def without_name(text: str) -> str:
 
 def recoverable(command: Command) -> bool:
     """A command worth proposing while Claudio is on and awake. Never what closes the session:
-    on noise Whisper copies its prompt."""
-    if command.id == "end_session":
+    on noise Whisper copies its prompt. Nor "segna errore": it marks what was heard wrong."""
+    if command.id in ("end_session", "mark_error"):
         return False
     return not (command.action == "system" and command.params.get("do") in IDLE_WHEN_AWAKE)
 

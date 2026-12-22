@@ -6,17 +6,25 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from claudio.assistant.core import Core
 from claudio.assistant.kinds import LEVEL_OUTCOMES, QUIET_SPEECH_DBFS, State
+from claudio.error_samples import save_error
 from claudio.intake import BARGE_IN, CONVERSATION, FOLLOW_UP
 from claudio.metrics import Interaction
 from claudio.system import HIDDEN
 
 log = logging.getLogger("claudio.app")
+
+
+def _named_by(ts: float) -> str:
+    """A file name for a phrase with no recording of its own, like the recorder's."""
+    return f"{datetime.fromtimestamp(ts):%Y%m%d-%H%M%S}"
 
 
 class Records(Core):
@@ -100,6 +108,28 @@ class Records(Core):
             log.exception("Impossibile salvare l'audio sordo accanto al WAV %s", name)
             return None
         return round(len(deaf) * 1000 / self.endpointer.sample_rate)
+
+    def _mark_error(self) -> bool:
+        """ "Segna errore": copies the last phrase with a text, and the one said at rest without
+        the name after it, from memory (it may be the TV, or the mistake). False: there is none."""
+        if self.errors_dir is None:
+            return False
+        said = (r for r in reversed(self.history) if r.get("text"))
+        row = next((r for r in said if r.get("command") != "mark_error"), None)
+        if row is not None:
+            file = row.get("audio_file")
+            name = Path(file).stem if file else _named_by(row["ts"])
+            folder = getattr(self.audio_sink, "directory", None)
+            wav = folder / file if folder is not None and file else None
+            save_error(self.errors_dir, name, row, wav)
+        unnamed = self._unnamed
+        if unnamed is not None and row is not None and unnamed[0] <= row["ts"]:
+            unnamed = None  # said before that phrase
+        if unnamed is not None:
+            at, text, audio = unnamed
+            name = f"{_named_by(at)}_unnamed"
+            save_error(self.errors_dir, name, {"ts": at, "text": text}, audio=audio)
+        return row is not None or unnamed is not None
 
     def _note_wav(self, sink: object, name: str | None, **meta: Any) -> None:
         """A note beside a saved WAV, if the sink writes them. Never stops the request."""

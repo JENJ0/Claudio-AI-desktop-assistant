@@ -135,6 +135,8 @@ class LocalResponder:
         self.fallback_dropped = fallback_dropped  # that cut reply's action was stopped
         # "continua" has something to say again (set by the Assistant): else it goes to Claude.
         self.can_resume: Callable[[], bool] | None = None
+        # "segna errore" copies the last phrase heard (set by the Assistant): False, there is none.
+        self.mark_error: Callable[[], bool] | None = None
         self.claude_replied = False  # the reply being spoken came from Claude
         self.fallback_heard = fallback_heard  # how sure Whisper was, for Claude's next request
         # A phrase about to be dropped that sounds like a command: Claude guesses what the user
@@ -615,6 +617,9 @@ class LocalResponder:
         if match.command.action == "stop":
             log.info("Basta: fine della conversazione", extra={"route": "local"})
             return  # nothing to say: the assistant beeps and stops listening
+        if match.command.action == "mark_error":
+            yield self._mark(match)
+            return
         if match.command.action == "resume":
             log.info("Continua: ridico il testo mancante", extra={"route": "local"})
             return  # nothing to say here: the assistant says the rest, with "Dicevo"
@@ -681,6 +686,15 @@ class LocalResponder:
         finally:
             if self.fallback_info is not None:
                 self.last_route.update(self.fallback_info())
+
+    def _mark(self, match: Match) -> str:
+        try:
+            marked = self.mark_error is not None and self.mark_error()
+        except Exception:
+            log.exception("Frase non segnata")
+            self.last_route["error"] = True
+            return self.error_reply
+        return match.command.reply if marked else str(match.command.params.get("empty") or "")
 
     async def _repeat(self, match: Match) -> AsyncIterator[str]:
         if self._last_reply is None:

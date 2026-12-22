@@ -71,7 +71,8 @@ The name also works in the middle or at the end ("che ore sono, Claudio?", "doma
 alza il volume"): at rest Whisper writes every phrase said near the microphone, on the graphics card
 only, and the exact word "claudio" makes it a request. There is no beep then: the reply comes next.
 What does not say the name leaves its text alone in `logs/a-riposo.jsonl` for 7 days
-(`[logging] rest_days`), no audio, nothing to Claude; while off nothing is heard or written.
+(`[logging] rest_days`), no audio ("segna errore" alone keeps the last one's), nothing to Claude;
+while off nothing is heard or written.
 `[wakeword] name_anywhere = false` turns it off.
 
 | Command (examples) | What it does |
@@ -94,6 +95,7 @@ What does not say the name leaves its text alone in `logs/a-riposo.jsonl` for 7 
 | "metti in pausa la musica", "canzone successiva", "canzone precedente" | media keys: play/pause, next, previous (Spotify, YouTube...) |
 | "ripeti", "non ho capito" | says the last reply again |
 | "basta", "stop", "non parlare" | closes the listening session; said while CLAUDIO speaks, only cuts it short (it keeps listening); also at the end of a phrase that names Claudio ("No, Claudio, non parlare. Claudio, stop."), with no API call |
+| "segna errore" | copies the last phrase (audio, text, reply, Whisper's prompt) into `samples/errori/`, out of Git and never deleted, to look at a mistake later; a phrase said at rest without the name after it too, from memory |
 | "ok, grazie", "abbiamo finito", "ho finito", "fermati" | closes the listening session, also said while CLAUDIO speaks ("grazie" or "ok" alone do not) |
 
 The phrases live in [config/commands.toml](config/commands.toml): adding more needs no code.

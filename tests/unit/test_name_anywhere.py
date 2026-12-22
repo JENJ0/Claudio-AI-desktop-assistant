@@ -558,6 +558,7 @@ def test_the_startup_wires_the_rest(matcher, monkeypatch, anywhere: bool) -> Non
         system=SystemControl(),
         room_log=log.append,
     )
+    assert assistant.errors_dir.parts[-2:] == ("samples", "errori")  # out of Git: .gitignore
     if not anywhere:
         assert assistant.room is None and assistant.hear_at_rest is None
         return

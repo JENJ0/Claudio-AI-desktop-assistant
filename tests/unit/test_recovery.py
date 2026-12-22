@@ -66,9 +66,10 @@ def test_the_prompt_has_the_first_phrase_of_every_command_worth_proposing() -> N
     prompt = command_prompt(commands)
     assert prompt.startswith("Claudio, Apri chrome. Apri la cartella download.")
     assert "Chiudi la chat." in prompt and "Spegniti." in prompt and prompt.endswith("Chiuditi.")
-    # Awake and on, "accenditi" changes nothing: never proposed. Nor what closes the session.
+    # Awake and on, "accenditi" changes nothing: never proposed. Nor what closes the session,
+    # nor "segna errore".
     assert "Accenditi." not in prompt
-    assert prompt.count(".") == len(commands) - 2
+    assert prompt.count(".") == len(commands) - 3
 
 
 @pytest.mark.parametrize(

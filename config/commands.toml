@@ -4,7 +4,7 @@
 # spoken reply, all in Italian. keywords: words a fuzzy match must contain.
 # Adding a command here needs no Python change if the action already exists.
 # Actions: open_app, open_folder, media_key, tell_time, tell_date, tell_spend, close_window, system,
-# chat, bar, memory, repeat, resume, stop.
+# chat, bar, memory, mark_error, repeat, resume, stop.
 
 [[command]]
 id = "open_chrome"
@@ -250,6 +250,16 @@ phrases = ["abbiamo finito", "ho finito", "fermati"]
 action = "stop"
 exact = true
 reply = ""
+
+# The last phrase heard, copied into samples/errori/ to be looked at later. Only the router knows
+# it: neither Claude nor Whisper's second opinion may take another phrase for it.
+[[command]]
+id = "mark_error"
+phrases = ["segna errore", "segna l errore", "segna un errore", "segna questo errore"]
+action = "mark_error"
+exact = true
+params = { empty = "Non ho niente da segnare." }
+reply = "Segnato."
 
 # System commands. "already" is said when there is nothing to change (switching off while off).
 # Off: no beeps and no replies until "accenditi" (only the wake word listens, a bit stricter).

@@ -927,6 +927,7 @@ def build_assistant(
         room=room,
         hear_at_rest=transcriber.hear_at_rest if room is not None else None,
         room_log=room_log,
+        errors_dir=settings.resolve(Path("samples") / "errori"),
         **({} if clock is None else {"clock": clock}),
     )
 

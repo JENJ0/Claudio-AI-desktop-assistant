@@ -60,9 +60,12 @@ REASONS = {
 
 
 def catalog(commands: Sequence[Command]) -> str:
-    """One line per command: "- volume_up: alza il volume / volume su / aumenta il volume"."""
+    """One line per command: "- volume_up: alza il volume / volume su / aumenta il volume".
+    Not "segna errore", which only the router knows."""
     lines = []
     for cmd in commands:
+        if cmd.id == "mark_error":
+            continue
         phrases = cmd.phrases[:PHRASES_SHOWN]
         lines.append(f"- {cmd.id}: {' / '.join(phrases)}")
     return "\n".join(lines)
