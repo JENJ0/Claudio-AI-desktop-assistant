@@ -17,7 +17,13 @@ from dataclasses import dataclass
 
 from claudio.router.actions import Target
 from claudio.router.matcher import Match
-from claudio.router.normalizer import GREETINGS, is_wake_word, normalize, strip_wake_words
+from claudio.router.normalizer import (
+    GREETINGS,
+    after_i_said,
+    is_wake_word,
+    normalize,
+    strip_wake_words,
+)
 from claudio.safety.private_words import has_private_word
 
 LEVEL_SAFE, LEVEL_CONFIRM, LEVEL_EXPLICIT = 1, 2, 3
@@ -109,7 +115,9 @@ class Answer(enum.Enum):
 def parse_answer(text: str, level: int = LEVEL_CONFIRM) -> Answer:
     """What the person said to "do you confirm?". At level 3 only an explicit confirmation is a
     yes; an ordinary yes is unclear (the action is not run). At both levels a yes word is not
-    enough: every word must be one a yes may hold."""
+    enough: every word must be one a yes may hold. "Ho detto sì" is "sì", not at level 3."""
+    if level < LEVEL_EXPLICIT:
+        text = after_i_said(text) or text
     heard = normalize(text, drop_fillers=False).split()
     if NO_WORDS.intersection(heard):  # before the name is stripped: "no Claudio" is a no
         return Answer.NO

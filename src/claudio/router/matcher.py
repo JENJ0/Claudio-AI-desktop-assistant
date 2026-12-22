@@ -17,7 +17,13 @@ from typing import Any
 
 from rapidfuzz import fuzz, process
 
-from claudio.router.normalizer import RULES, extract_number, last_clauses, normalize
+from claudio.router.normalizer import (
+    RULES,
+    after_i_said,
+    extract_number,
+    last_clauses,
+    normalize,
+)
 from claudio.router.phonetic import sound_key, spell_capitals
 
 ARTICLES = RULES.articles
@@ -137,6 +143,10 @@ class CommandMatcher:
         return None
 
     def match(self, text: str) -> Match | None:
+        if said := after_i_said(text):
+            found = self.match(said)
+            asks = said.endswith("?") and found is not None and found.command.action == "stop"
+            return None if asks else found  # "ti ho detto, stop?" stops nothing
         # A stop goes before the fuzzy match: "apri la calcolatrice, stop" is close to a command.
         found = self._exact(text) or self._stop_at_end(text)
         if found is not None:

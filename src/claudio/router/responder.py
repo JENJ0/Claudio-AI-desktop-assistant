@@ -30,6 +30,7 @@ from claudio.intake import (
 from claudio.router.actions import NO_WINDOW, ActionRunner, Target
 from claudio.router.matcher import Command, CommandMatcher, Match, Near
 from claudio.router.normalizer import (
+    after_i_said,
     after_wake_word,
     extract_number,
     heard_wake_word,
@@ -87,6 +88,17 @@ class Proposal:
 
     text: str
     question: str  # as said: its echo is not an answer
+
+
+@dataclass(frozen=True)
+class Asked:
+    """The last question about an action. "Ho detto X" about the same one is its yes, also when
+    the yes itself was lost and the question is over (the user, 22/12)."""
+
+    match: Match
+    target: Target | None  # the window it was about
+    at: float
+    name_needed: bool = False  # silence followed: from then on only with the name
 
 
 class LocalResponder:
@@ -147,6 +159,7 @@ class LocalResponder:
         self._proposal: Proposal | None = None  # "Hai detto: ...?" waiting for its yes
         self.last_route: dict[str, Any] = {}
         self._pending: Pending | None = None  # a level 2-3 action waiting for its yes
+        self._last_asked: Asked | None = None
         self._last_reply: str | None = None  # for "ripeti"
         self.clock = clock
         self._last_reply_at = -float("inf")
@@ -251,7 +264,7 @@ class LocalResponder:
         if answer is Answer.NO or self.closes_session(text):
             return False
         words = strip_wake_words(normalize(text, drop_fillers=False).split())
-        if not words or words[0] in YES_WORDS or answer is Answer.YES:
+        if not words or words[0] in YES_WORDS or answer is Answer.YES or self._said_again(text):
             return True
         if self._pending is not None:
             match = self.matcher.match(text)
@@ -268,6 +281,35 @@ class LocalResponder:
         if self._fallback_waits() and self.fallback_question is not None:
             return self.fallback_question()
         return None
+
+    def _note_asked(self, match: Match | None, target: Target | None = None) -> None:
+        """A question about `match` is being asked. None: about nothing the router knows."""
+        self._last_asked = Asked(match, target, self.clock()) if match is not None else None
+
+    def _said_again(self, text: str) -> bool:
+        """`text` is "ho detto X" and X is what the last question was about: a yes to it. Never at
+        level 3, nor once the question is old."""
+        asked, said = self._last_asked, after_i_said(text)
+        if (
+            asked is None
+            or not said
+            or has_question_mark(text)
+            or asked.match.command.level >= LEVEL_EXPLICIT
+            or self.clock() - asked.at >= ACTION_TTL_S
+        ):
+            return False
+        match = self.matcher.match(said)
+        return match is not None and _same_command(match, asked.match)
+
+    def _yes_after_all(self, text: str, named: bool) -> bool:
+        """`text` says again what a question now over was about, and nothing changed since: the
+        same window, and the name when silence followed the question."""
+        asked = self._last_asked
+        if asked is None or not self._said_again(text):
+            return False
+        now = self.actions.target(asked.match)
+        same = (now and now.handle) == (asked.target and asked.target.handle)
+        return same and (not asked.name_needed or self._addressed or named or heard_wake_word(text))
 
     def _pending_open(self) -> bool:
         """A local question was asked less than ACTION_TTL_S ago: it still waits for its yes."""
@@ -402,6 +444,8 @@ class LocalResponder:
         question = DID_YOU_SAY.format(text=quoted(text))
         self.claude_replied = False  # a reply of its own, which never goes through respond()
         self._proposal = Proposal(text, question)
+        match = self.matcher.match(text)
+        self._note_asked(match, self.actions.target(match) if match is not None else None)
         self._name_needed = False  # just asked: an earlier silence is not about it
         self.last_route = {"route": "guess", "guess": text}
         log.info("Chiedo conferma della richiesta dedotta: %r", text, extra={"route": "guess"})
@@ -417,6 +461,10 @@ class LocalResponder:
         question next: it stays (either kind)."""
         if silence:
             self._name_needed = True
+            if self._last_asked is not None:
+                self._last_asked = replace(self._last_asked, name_needed=True)
+        if cut:
+            self._last_asked = None
         if self._pending is not None and not silence and not takeover:
             log.info(
                 "Conferma scaduta: %s non eseguito",
@@ -499,6 +547,8 @@ class LocalResponder:
             async for chunk in answer:
                 yield chunk
             return
+        confirmed = confirmed or self._yes_after_all(text, named)
+        self._last_asked = None  # answered here, or the talk moved on
         match = self.matcher.match(text) or self._stop_match(text)  # also "basta, basta"
         if match and match.command.action == "resume" and not self._has_rest():
             match = None  # nothing to say again: "continua" is a request like any other
@@ -632,6 +682,7 @@ class LocalResponder:
                 yield NO_WINDOW
                 return
             self._pending = Pending(match, self.clock(), target=target)
+            self._note_asked(match, target)
             self.last_route.update(route="confirm", level=match.command.level)
             log.info(
                 "Conferma richiesta (livello %d): %s%s",
@@ -652,8 +703,10 @@ class LocalResponder:
         proposal, self._proposal = self._proposal, None
         assert proposal is not None
         words = strip_wake_words(normalize(text, drop_fillers=False).split())
-        repeated = _yes_then_guess(text, words, proposal.text)
+        repeated = _yes_then_guess(text, words, proposal.text) or self._said_again(text)
         answer = Answer.YES if repeated else parse_answer(text)
+        if answer is not Answer.UNCLEAR:
+            self._last_asked = None
         if answer is Answer.UNCLEAR and word_share(text, proposal.question) >= WORD_SHARE:
             # The question's own echo ("...detto spegniti"), never a yes: the user says "sì".
             self.last_route = {"route": "guess_echo", "guess": proposal.text}
@@ -707,10 +760,10 @@ class LocalResponder:
         pending, self._pending = self._pending, None
         assert pending is not None
         match, level = pending.match, pending.level
-        answer = parse_answer(text, level)
-        if self._name_over_question(
-            text, named
-        ):  # level 2 on purpose: "Claudio, sì" at level 3 asks again
+        again = self._said_again(text)
+        answer = Answer.YES if again else parse_answer(text, level)
+        # level 2 on purpose: "Claudio, sì" at level 3 asks again
+        if not again and self._name_over_question(text, named):
             async for chunk in self._cancel_by_name(text, match.command.id, pending):
                 yield chunk
             return
@@ -718,6 +771,7 @@ class LocalResponder:
         if unheard and not pending.said_unheard and answer is not Answer.UNCLEAR:
             # The voice never got to the question: it is said again, once.
             self._pending = replace(pending, heard=True, said_unheard=True, asked=self.clock())
+            self._note_asked(match, pending.target)
             self.last_route = {
                 "route": "confirm",
                 "command": match.command.id,
@@ -731,6 +785,7 @@ class LocalResponder:
             answer = Answer.UNCLEAR  # nobody heard the question, even said again: never a yes
         if answer is Answer.UNCLEAR and not pending.asked_again:
             self._pending = replace(pending, asked_again=True, asked=self.clock())
+            self._note_asked(match, pending.target)
             self.last_route = {
                 "route": "confirm",
                 "command": match.command.id,
@@ -746,6 +801,8 @@ class LocalResponder:
             "level": level,
             "answer": answer.value,
         }
+        if answer is not Answer.UNCLEAR:
+            self._last_asked = None
         if answer is Answer.YES:
             log.info("Conferma data (livello %d): eseguo %s", level, match.command.id)
             async for chunk in self._execute(match, pending.target):

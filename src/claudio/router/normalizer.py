@@ -229,6 +229,22 @@ def split_at_wake_word(text: str) -> tuple[str, str]:
     return "", text
 
 
+# Not "ho detto a Claudio di aprire Chrome": that tells somebody else what was said.
+_I_SAID = re.compile(
+    r"\W*(?:ti\s+)?ho\s+detto\b(?!\s+(?:a|al|alla)\b)[\s,:]*(?:di\s+)?", re.IGNORECASE
+)
+
+
+def after_i_said(text: str) -> str:
+    """What is said again ("Ho detto: chiuditi", "Claudio, ti ho detto di chiudere la finestra"),
+    as written; "" when the phrase does not begin so, but for the name."""
+    said = _I_SAID.match(text)
+    if said is None and not split_at_wake_word(text)[0]:
+        text = after_wake_word(text)
+        said = _I_SAID.match(text)
+    return text[said.end() :].strip(" ,.;:!-") if said else ""
+
+
 def last_clauses(text: str) -> list[str]:
     """How the end of a phrase said to Claudio may read, whatever punctuation Whisper wrote ("No,
     Claudio, non parlare. Claudio, stop.", "no claudio non parlare claudio stop"): what follows

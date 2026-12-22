@@ -17,7 +17,12 @@ from typing import Any, NamedTuple
 
 from claudio.config import NoiseSettings
 from claudio.protocols import Responder
-from claudio.router.normalizer import heard_wake_word, normalize, only_wake_words
+from claudio.router.normalizer import (
+    after_i_said,
+    heard_wake_word,
+    normalize,
+    only_wake_words,
+)
 from claudio.safety.confirmation import Answer, parse_answer, says_ok_grazie
 from claudio.wakeword.verifier import unclear, wake_confirmed
 
@@ -360,7 +365,8 @@ class RequestFilter:
             return Decision(Kind.ANSWER, "", "deaf_answer")
         weakest = min((s.avg_logprob for s in heard.segments), default=0.0)
         floor = noise.answer_min_logprob
-        if floor is not None and weakest < floor and parse_answer(text) is Answer.YES:
+        yes = parse_answer(text) is Answer.YES or bool(after_i_said(text))
+        if floor is not None and weakest < floor and yes:
             return Decision(Kind.ANSWER, "", "unsure_yes")  # a no, even weak, is a no
         return Decision(Kind.ANSWER, text)
 
