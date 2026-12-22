@@ -124,13 +124,15 @@ class PanelWindow:
         self.place((AWAY, AWAY, *size))
 
     def place(self, rect: Rect | None) -> None:
-        """None: away from the screen, and without the keyboard if it had it."""
+        """In front of the other windows, until one of them is clicked (like `Sheet.to_top`).
+        None: away from the screen, and without the keyboard if it had it."""
         flags = w32.SWP_NOACTIVATE | w32.SWP_ASYNCWINDOWPOS
         if rect is None:
             rect, flags = (AWAY, AWAY, 0, 0), flags | w32.SWP_NOSIZE
         else:
             self._round_foot(rect[2], rect[3])
-        self._user32.SetWindowPos(self._hwnd, w32.HWND_TOPMOST, *rect, flags)
+        for where in (w32.HWND_TOPMOST, w32.HWND_NOTOPMOST):
+            self._user32.SetWindowPos(self._hwnd, where, *rect, flags)
         if flags & w32.SWP_NOSIZE and self._user32.GetForegroundWindow() == self._hwnd:
             self._leave_front()
 
@@ -143,16 +145,17 @@ class PanelWindow:
         extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)
         self._user32.SetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE, extra & ~w32.WS_EX_NOACTIVATE)
 
-    def in_front(self) -> None:
-        """Not by a click: the window in front has closed, and Windows goes back to the last one
-        used, even with WS_EX_NOACTIVATE.
+    def in_front(self) -> bool:
+        """True after a click. Else the window in front has closed, and Windows goes back to the
+        last one used, even with WS_EX_NOACTIVATE.
         shortcut: a finger may not move the pointer, check it if CLAUDIO gets a touch screen."""
         pointer, box = W.POINT(), W.RECT()
         self._user32.GetCursorPos(C.byref(pointer))
         self._user32.GetWindowRect(self._hwnd, C.byref(box))
         if box.left <= pointer.x < box.right and box.top <= pointer.y < box.bottom:
-            return
+            return True
         self._leave_front()
+        return False
 
     def _leave_front(self) -> None:
         """Windows refuses to be told who comes next; hidden for a moment (6 ms), it chooses."""
@@ -211,6 +214,12 @@ class Panel:
                         self._waiting = [m for m in self._waiting if not isinstance(m, Place)]
                     self._waiting.append(message)
         return True
+
+    def activated(self) -> None:
+        """Windows has put it in front of the others: the bar over it has to follow."""
+        assert self._window
+        if self._window.in_front():
+            self._tell({"front": True})
 
     def from_page(self, said: dict[str, Any]) -> None:
         if "ready" in said:
@@ -350,7 +359,7 @@ def main() -> None:
         window = PanelWindow(int(native.Handle.ToInt64()))
         width, high = (w32.user32.GetSystemMetrics(i) for i in (0, 1))
         window.prepare((int(width * WIDE["big"]), int(high * PANEL_HIGH)))
-        native.Activated += lambda *_: native.BeginInvoke(Action(window.in_front))
+        native.Activated += lambda *_: native.BeginInvoke(Action(panel.activated))
         panel.meet(page, window, script_runner(native, Action))
 
     page.events.before_show += born

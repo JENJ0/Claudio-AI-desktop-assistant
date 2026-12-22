@@ -7,6 +7,7 @@ from collections.abc import Collection
 from ctypes import wintypes as W
 from typing import Any, NamedTuple
 
+from claudio.presence import WINDOW_CLASS
 from claudio.presence import win32 as w32
 
 Rect = tuple[int, int, int, int]  # left, top, right, bottom
@@ -78,6 +79,50 @@ class Desktop:
 
         self._api.EnumWindows(w32.EnumProc(visit), 0)
         return View(bool(left), 0)
+
+    def covered(self, hwnd: int, place: Rect) -> bool:
+        """Is a window of others over `hwnd`, somewhere in `place`? Windows lists them from the
+        top. The panel, of another process, has our mark."""
+        found = False
+
+        def visit(other: int, _: int) -> bool:
+            nonlocal found
+            if other == hwnd:
+                return False
+            if self._covers(other) and not self._api.GetPropW(other, WINDOW_CLASS):
+                found = cut([place], self._frame(other)) != [place]
+            return not found
+
+        self._api.EnumWindows(w32.EnumProc(visit), 0)
+        return found
+
+    def clicked(self) -> int:
+        """The window in front, if he has clicked in it since the last time this was asked; or 0.
+        Only when it comes in front does Windows bring a window over the others."""
+        api = self._api
+        if not api.GetAsyncKeyState(w32.VK_LBUTTON):  # down now, or pressed since the last call
+            return 0
+        pointer = W.POINT()
+        api.GetCursorPos(C.byref(pointer))
+        window = api.GetAncestor(api.WindowFromPoint(pointer), w32.GA_ROOT)
+        if not window or window != api.GetForegroundWindow() or api.GetPropW(window, WINDOW_CLASS):
+            return 0
+        always_over = api.GetWindowLongPtrW(window, w32.GWL_EXSTYLE) & w32.WS_EX_TOPMOST
+        return 0 if always_over or self._class(window) in SHELL else int(window)
+
+    def go_under(self, front: int, own: Collection[int]) -> None:
+        """Put the wide bar (`own`) and its panel right behind the window `front`."""
+        ours: list[int] = []
+
+        def visit(hwnd: int, _: int) -> bool:
+            if hwnd in own or self._api.GetPropW(hwnd, WINDOW_CLASS):
+                ours.append(hwnd)
+            return True
+
+        self._api.EnumWindows(w32.EnumProc(visit), 0)
+        flags = w32.SWP_NOSIZE | w32.SWP_NOMOVE | w32.SWP_NOACTIVATE | w32.SWP_ASYNCWINDOWPOS
+        for hwnd in reversed(ours):  # each goes right behind it: the last one stays the highest
+            self._api.SetWindowPos(hwnd, front, 0, 0, 0, 0, flags)
 
     def _screen(self) -> tuple[int, int]:
         return self._api.GetSystemMetrics(0), self._api.GetSystemMetrics(1)

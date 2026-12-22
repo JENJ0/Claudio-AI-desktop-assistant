@@ -85,7 +85,7 @@ def test_messages_before_ready_wait_in_order() -> None:
         "claudio.seen(true)",
         "claudio.news()",
     ]
-    assert len(stand.windows.places()) == 1
+    assert {place[1:5] for place in stand.windows.places()} == {(1190, 110, 1459, 1209)}
     assert stand.told == [{"ready": True}]
     stand.scripts.clear()
     stand.hear({"do": "style", "color": "oro", "shape": "esagoni"})  # from now on, at once
@@ -122,7 +122,7 @@ def test_only_the_last_place_counts_when_it_becomes_ready() -> None:
         {"do": "place", "rect": None},
     )
     stand.ready()
-    assert [place[1:3] for place in stand.windows.places()] == [(AWAY, AWAY)]
+    assert {place[1:3] for place in stand.windows.places()} == {(AWAY, AWAY)}
     assert 'claudio.say("ciao")' in stand.scripts
 
 
@@ -140,9 +140,21 @@ def test_place_never_activates() -> None:
     stand = Stand()
     stand.ready()
     stand.hear({"do": "place", "rect": [1190, 110, 1459, 1209]}, {"do": "place", "rect": None})
-    assert stand.windows.places() == [
-        (w32.HWND_TOPMOST, 1190, 110, 1459, 1209, QUIET),
-        (w32.HWND_TOPMOST, AWAY, AWAY, 0, 0, QUIET | w32.SWP_NOSIZE),
+    assert {place[-1] for place in stand.windows.places()} == {QUIET, QUIET | w32.SWP_NOSIZE}
+
+
+def test_placed_it_is_in_front_and_lets_others_over_it() -> None:
+    """On top of all for a moment, the only way up for a program behind; then a window like any
+    other, that the next one clicked may cover (the user, 22/12)."""
+    windows = FakeWindows()
+    PanelWindow(HWND, windows, windows).place((1190, 110, 1459, 1209))
+    PanelWindow(HWND, windows, windows).place(None)
+    here, away = (1190, 110, 1459, 1209, QUIET), (AWAY, AWAY, 0, 0, QUIET | w32.SWP_NOSIZE)
+    assert windows.places() == [
+        (w32.HWND_TOPMOST, *here),
+        (w32.HWND_NOTOPMOST, *here),
+        (w32.HWND_TOPMOST, *away),
+        (w32.HWND_NOTOPMOST, *away),
     ]
 
 
@@ -176,8 +188,11 @@ def test_in_front_without_a_click_it_gives_the_keyboard_back(
             found.left, found.top, found.right, found.bottom = 10, 20, 1010, 820
             return 1
 
-    windows = Windows()
-    PanelWindow(HWND, windows, windows).in_front()
+    windows, told = Windows(), []
+    panel = Panel(told.append)
+    panel.meet(None, PanelWindow(HWND, windows, windows), lambda _code: None)
+    panel.activated()
+    assert told == ([] if given_back else [{"front": True}])  # the bar must follow it
     hidden_and_back = [
         ("ShowWindowAsync", HWND, w32.SW_HIDE),
         ("ShowWindowAsync", HWND, w32.SW_SHOWNA),
@@ -192,7 +207,7 @@ def test_it_is_born_away_from_the_screen_and_off_the_taskbar() -> None:
     assert windows.extra & w32.WS_EX_TOOLWINDOW
     assert not windows.extra & w32.WS_EX_APPWINDOW
     assert windows.extra & w32.WS_EX_NOACTIVATE
-    assert windows.places() == [(w32.HWND_TOPMOST, AWAY, AWAY, 1459, 1209, QUIET)]
+    assert {place[1:] for place in windows.places()} == {(AWAY, AWAY, 1459, 1209, QUIET)}
     assert ("SetPropW", HWND, WINDOW_CLASS, 1) in windows.asked  # how the pictures know it
 
 
@@ -282,7 +297,7 @@ def test_a_page_that_fails_does_not_deafen_the_panel(caplog: pytest.LogCaptureFi
     stand.ready()
     stand.meet(lambda _script: 1 / 0)
     stand.hear({"do": "say", "text": "segreto"}, {"do": "place", "rect": None})
-    assert len(stand.windows.places()) == 1
+    assert stand.windows.places()
     assert caplog.records
     assert "segreto" not in caplog.text
 

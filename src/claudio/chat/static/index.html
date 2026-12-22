@@ -407,10 +407,13 @@ window.claudio = {
     $("command").hidden = !text;
     if (text) toEnd();
   },
-  /** On the screen, or away from it: there it reads nothing by itself. */
+  /** On the screen, or away from it: there it reads nothing by itself. Said again every time the
+      panel comes in front: only from away does it go to the end, he may be reading higher up. */
   seen(on) {
+    const back = on && !seen;
     seen = on;
-    if (on) return toEnd();
+    if (back) toEnd();
+    if (on) return;
     find(false);
     document.activeElement.blur();
     if (rows.childElementCount > 3 * PAGE) next(load);  // open for days, it would grow for ever

@@ -173,6 +173,36 @@ def test_open_and_close_like_the_old_window() -> None:
     assert stand.window.calls == 0
 
 
+def test_under_another_window_it_is_asked_for_and_comes_back() -> None:
+    stand = Stand().opened()
+    assert stand.bar.in_sight
+    stand.graphics.says(covered=True)
+    assert (stand.bar.is_open, stand.bar.in_sight) == (True, False)
+    assert stand.bar.open()  # not «è già aperta»: he does not see it
+    assert stand.graphics.sent[-1] == {"do": "size", "size": "big"}
+    stand.graphics.says(covered=False)
+    assert stand.bar.in_sight
+    assert not stand.bar.open()
+
+
+def test_covered_when_it_closed_or_fell_it_opens_in_sight() -> None:
+    stand = Stand().opened()
+    stand.graphics.says(covered=True)
+    stand.bar.close()  # a graphics that falls here never says that nothing covers it
+    stand.bar.open()
+    assert stand.bar.in_sight
+
+
+def test_a_click_in_the_panel_brings_the_bar_too() -> None:
+    stand = Stand().opened()
+    stand.panel.hear({"front": True})
+    assert stand.graphics.sent[-1] == {"do": "size", "size": "big", "again": True}
+    stand.bar.close()
+    before = len(stand.graphics.sent)
+    stand.panel.hear({"front": True})  # late: it must not open it again
+    assert len(stand.graphics.sent) == before
+
+
 def test_the_panel_is_ready_before_anybody_asks_for_it() -> None:
     """Starting it takes a second, and the bar was wide long before (the user, 22/12)."""
     stand = Stand()
@@ -419,6 +449,10 @@ def test_it_shows_a_command_only_while_it_waits_in_a_wide_bar() -> None:
     assert not stand.bar.shows_command
     stand.graphics.says(size="big")
     assert stand.bar.shows_command
+    stand.graphics.says(covered=True)
+    assert not stand.bar.shows_command
+    stand.graphics.says(covered=False)
+    assert stand.bar.shows_command
     stand.bar.waiting = lambda: False
     stand.bar.state("responding")
     assert not stand.bar.shows_command
@@ -428,6 +462,7 @@ def test_the_command_in_a_bar_already_wide_leaves_it_wide() -> None:
     stand = Stand().opened()
     stand.bar.state("responding")
     show(stand)
+    assert stand.graphics.sent[-1] == {"do": "size", "size": "big", "again": True}  # in front
     assert stand.panel.last("command")["text"] == "del *.tmp"
     answer(stand)
     assert stand.panel.last("command")["text"] == ""

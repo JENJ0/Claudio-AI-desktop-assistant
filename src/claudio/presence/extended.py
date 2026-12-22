@@ -185,6 +185,7 @@ class ExtendedBar:
         self._check: asyncio.TimerHandle | None = None
         self._before = "normal"  # the size to go back to
         self._lent = False  # widened by a command, for its answer only: nobody uses it
+        self._covered = False  # open, but behind another window
         presence.subscribe(lambda answer: self._soon(self._graphics_said, answer))
 
     # ---------- like the chat window (any thread) ----------
@@ -194,14 +195,19 @@ class ExtendedBar:
         return self._presence.size == BIG or self._window.is_open
 
     @property
+    def in_sight(self) -> bool:
+        return self.is_open and not self._covered
+
+    @property
     def shows_command(self) -> bool:
-        return bool(self._amber) and self._presence.size == BIG
+        return bool(self._amber) and self._presence.size == BIG and not self._covered
 
     def open(self) -> bool:
-        """False when it was already open: over a game it is called back all the same."""
+        """Open, and in front of the other windows. False when it was there already: over a game
+        it is called back all the same."""
         if self._presence.given_up:
             return self._window.open()
-        was = self.is_open
+        was = self.in_sight
         self._presence.send(do="size", size=BIG)
         return not was
 
@@ -257,6 +263,8 @@ class ExtendedBar:
     def _graphics_said(self, answer: Answer) -> None:
         if "panel" in answer and self._panel:
             self._panel.send(do="place", rect=answer["panel"])
+        if "covered" in answer:
+            self._covered = answer["covered"]
         if "size" in answer:
             if answer["size"] == BIG:
                 self._widened()
@@ -264,6 +272,7 @@ class ExtendedBar:
                 self._shrunk()
 
     def _widened(self) -> None:
+        self._covered = False  # a graphics that fell while it was never says so
         self._start_minute()
         self._start()
 
@@ -305,6 +314,9 @@ class ExtendedBar:
         if "touched" in answer:
             self._lent = False  # it must not go away under his fingers
             self._start_minute()
+        elif "front" in answer:  # clicked, over the window that covered both: the bar follows
+            if self._presence.size == BIG:
+                self._presence.send(do="size", size=BIG, again=True)
         elif "style" in answer:
             color, shape = self._style = tuple(answer["style"])
             self._presence.send(do="style", color=color, shape=shape)
@@ -331,7 +343,10 @@ class ExtendedBar:
         self._check_command()
         if self._presence.size != BIG:
             self._before, self._lent = self._presence.size, True
-            self._presence.send(do="size", size=BIG, again=True)  # not over a game: nobody asked
+        elif not self._panel:  # just fallen: the bar is on its way back
+            return
+        # In front of the other windows, to be read; not over a game: nobody asked for it.
+        self._presence.send(do="size", size=BIG, again=True)
 
     def _state_is(self, state: str) -> None:
         was, self._state = self._state, state

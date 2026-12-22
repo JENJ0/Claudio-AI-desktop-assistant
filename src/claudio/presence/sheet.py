@@ -1,4 +1,4 @@
-"""A see-through window with its own picture, always on top, drawn with GDI+ (part of Windows)."""
+"""A see-through window with its own picture, born on top, drawn with GDI+ (part of Windows)."""
 
 from __future__ import annotations
 
@@ -128,12 +128,17 @@ class Sheet:
             w32.user32.ShowWindow(self.hwnd, w32.SW_SHOWNA if on else w32.SW_HIDE)
 
     def move(self, x: int, y: int) -> None:
-        flags = w32.SWP_NOSIZE | w32.SWP_NOACTIVATE
-        w32.user32.SetWindowPos(self.hwnd, w32.HWND_TOPMOST, x, y, 0, 0, flags)
+        flags = w32.SWP_NOSIZE | w32.SWP_NOZORDER | w32.SWP_NOACTIVATE
+        w32.user32.SetWindowPos(self.hwnd, None, x, y, 0, 0, flags)
 
-    def to_top(self) -> None:
+    def to_top(self, stay: bool) -> None:
+        """Over every other window; `stay` False: until another one is clicked. Always both
+        orders, the one that counts last: TOPMOST alone is at times ignored, and going through
+        it is the only way up for a program that is not the one in use."""
         flags = w32.SWP_NOSIZE | w32.SWP_NOMOVE | w32.SWP_NOACTIVATE
-        w32.user32.SetWindowPos(self.hwnd, w32.HWND_TOPMOST, 0, 0, 0, 0, flags)
+        orders = (w32.HWND_TOPMOST, w32.HWND_NOTOPMOST)
+        for where in reversed(orders) if stay else orders:
+            w32.user32.SetWindowPos(self.hwnd, where, 0, 0, 0, 0, flags)
 
     def leave_photo(self, out: bool) -> None:
         how = w32.WDA_EXCLUDEFROMCAPTURE if out else w32.WDA_NONE

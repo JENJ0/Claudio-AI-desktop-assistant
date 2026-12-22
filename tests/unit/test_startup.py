@@ -189,6 +189,7 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
     wide = SimpleNamespace(
         stop=lambda: ended.append("panel"),
         open=lambda: ended.append("opened"),
+        in_sight=False,
         photo=object(),
         waiting=None,
     )
@@ -840,22 +841,35 @@ def test_tape_probes_read_the_live_objects() -> None:
     assert probes.output() == "Speakers (Windows WASAPI)"
 
 
+class IconWindow:
+    def __init__(self, in_sight: bool = False) -> None:
+        self.in_sight = in_sight
+        self.done: list[str] = []
+        self.open = lambda: self.done.append("open")
+        self.close = lambda: self.done.append("close")
+
+
+@pytest.mark.parametrize("off", [True, False])
+def test_the_second_click_on_his_icon_closes_the_conversation(off: bool) -> None:
+    """the user, 22/12. Off, the click is to have him back, not to send him away."""
+    from claudio.system import OFF, SystemControl
+
+    system, window = SystemControl(), IconWindow(in_sight=True)
+    if off:
+        system.apply(OFF)
+    answer_click(system, window)
+    assert (system.off, window.done) == (False, ["open" if off else "close"])
+
+
 @pytest.mark.parametrize("off", [True, False])
 def test_a_click_on_his_icon_wakes_him_and_opens_the_conversation(off: bool) -> None:
     from claudio.system import OFF, SystemControl
 
-    class Window:
-        opened = 0
-
-        def open(self) -> bool:
-            self.opened += 1
-            return True
-
-    system, window, changes = SystemControl(), Window(), []
+    system, window, changes = SystemControl(), IconWindow(), []
     if off:
         system.apply(OFF)
     system.subscribe(changes.append)
     answer_click(system, window)
-    assert (system.off, window.opened) == (False, 1)
+    assert (system.off, window.done) == (False, ["open"])
     assert changes == (["on"] if off else [])  # already on, nobody is told
     answer_click(system, None)  # without the chat

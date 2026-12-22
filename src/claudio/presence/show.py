@@ -15,6 +15,7 @@ from claudio.presence.stage import Stage
 log = logging.getLogger(__name__)
 
 LOOK_S = 0.25  # how often it looks at what covers the desktop: a game hides the bar within this
+CLICK_S = 0.1  # the same, for a click in the window behind the wide bar
 CHECK_S = 1.0  # how often the windows themselves are checked
 SETTLE_S = 1.5  # at rest, ring and wave have stopped by then: a bar alone is hardly drawn
 AGAIN_S = 60.0  # how long after a graphics error the brain is tried again
@@ -45,6 +46,7 @@ class Show:
         self._brain: Any = None
         self._bar: Any = None
         self._panel: list[int] | None = None  # the place under the bar, as told to Claudio
+        self._covered = False  # the wide bar or its panel, by a window of others: as told
         self._attached = self._told_error = False
         self._try_brain = float("-inf")
         self._looked = self._checked = self._next = float("-inf")
@@ -70,6 +72,10 @@ class Show:
             self._looked = now
             own = {*self._bar.hwnds, *((self._brain.hwnd,) if self._brain else ())}
             self.stage.see(self._desktop.look(own))
+            self._tell_covered()
+        in_sight = self._panel and not self._covered
+        if in_sight and (front := self._desktop.clicked()):
+            self._desktop.go_under(front, self._bar.hwnds)
         plan = self.stage.plan(now)
         if self.stage.view.fullscreen and not plan.bar and self._bar.visible:
             self._bar.hide()  # over a game it does not fade: it goes
@@ -98,7 +104,7 @@ class Show:
         self._tell_panel()
         settled = self.stage.quiet and now - self.stage.since >= SETTLE_S
         if settled and not brain and self._bar.still:
-            self.idle(LOOK_S)  # the mouse over a key ends it
+            self.idle(CLICK_S if in_sight else LOOK_S)  # the mouse over a key ends it
             return True
         fps = self.stage.fps_active if bar and not self._bar.still else plan.fps
         self._next = max(self._next + 1 / fps, now)  # after a pause: no burst to catch up
@@ -129,10 +135,20 @@ class Show:
             self._brain.dress(palette, style.shape)
 
     def _take(self, message: Message, now: float) -> None:
-        before = self.stage.size
+        before, quiet = self.stage.size, self.stage.quiet
         self.stage.take(message, now)
         if self.stage.size != before:  # Claudio does not know where a step, or a click, leads
             self._tell({"size": self.stage.size})
+        # The wide bar is a window like the others: in front when it is asked for or he is called,
+        # then the one clicked last covers it. The small and the normal one are always in sight.
+        # shortcut: a full-screen window that is itself always on top stays over the wide bar,
+        # keep the bar on top there if one turns up.
+        wide = self.stage.size == "big"
+        if isinstance(message, Size) or (wide and quiet and not self.stage.quiet):
+            self._bar.to_top(stay=not wide)
+            if wide:
+                self._panel = None  # told again, the panel comes in front too
+                self._desktop.clicked()  # what he clicked before does not count
 
     def _tell_panel(self) -> None:
         under = self._bar.under()
@@ -140,6 +156,16 @@ class Show:
         if place != self._panel:
             self._panel = place
             self._tell({"panel": place})
+
+    def _tell_covered(self) -> None:
+        covered = False
+        if self._panel:
+            left, top, width, high = self._panel
+            place = (left, top, left + width, top + high)
+            covered = self._desktop.covered(self._bar.hwnds[0], place)
+        if covered != self._covered:
+            self._covered = covered
+            self._tell({"covered": covered})
 
     def _check_windows(self, now: float) -> None:
         size = self._desktop.size()
@@ -166,8 +192,8 @@ class Show:
                 self._drop_brain()
         if self._brain and not self._attached:
             self._attached = self._desktop.attach(self._brain.hwnd)
-        if self.stage.plan(now).bar:
-            self._bar.to_top()
+        if self.stage.plan(now).bar and self.stage.size != "big":
+            self._bar.to_top(stay=True)
 
     def _drop_brain(self) -> None:
         if self._brain:

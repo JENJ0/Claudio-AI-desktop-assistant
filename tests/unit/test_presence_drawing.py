@@ -429,10 +429,24 @@ def test_both_windows_leave_the_photo_and_come_back(bar: Bar) -> None:
 def test_going_on_top_never_takes_the_focus(bar: Bar, monkeypatch: pytest.MonkeyPatch) -> None:
     flags: list[int] = []
     monkeypatch.setattr(w32.user32, "SetWindowPos", lambda *a: flags.append(a[-1]) or 1)
-    bar.to_top()
+    bar.to_top(stay=False)
     draw(bar, size="small")  # moves the keys
-    assert len(flags) >= 3
+    assert len(flags) >= 5
     assert all(flag & w32.SWP_NOACTIVATE for flag in flags)
+
+
+@needs_card
+@pytest.mark.parametrize("stay", [True, False])
+def test_both_orders_are_given_and_the_last_one_counts(
+    bar: Bar, monkeypatch: pytest.MonkeyPatch, stay: bool
+) -> None:
+    """After some clicks around the wide bar, Windows answered «done» to TOPMOST alone and did
+    nothing (seen on the screen, 22/12): the small bar stayed under the other windows."""
+    asked: list[tuple[int, int]] = []
+    monkeypatch.setattr(w32.user32, "SetWindowPos", lambda h, w, *_: asked.append((h, w)) or 1)
+    bar.to_top(stay)
+    order = [w32.HWND_TOPMOST, w32.HWND_NOTOPMOST][:: -1 if stay else 1]
+    assert asked == [(hwnd, where) for hwnd in bar.hwnds for where in order]
 
 
 def send(hwnd: int, message: int, x: int = 0) -> int:

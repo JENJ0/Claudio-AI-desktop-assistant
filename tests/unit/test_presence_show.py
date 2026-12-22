@@ -344,6 +344,17 @@ class FakeDesktop:
     def __init__(self) -> None:
         self.view, self.screen, self.ready = OPEN, (3840, 2161), True
         self.own: Any = None
+        self.over = False  # a window of others over the wide bar or its panel
+        self.asked_over: list[Any] = []
+        self.pressed = 0  # the window in front, clicked since the last time it was asked
+        self.under: list[Any] = []
+
+    def clicked(self) -> int:
+        self.pressed, was = 0, self.pressed
+        return was
+
+    def go_under(self, front: int, own: Any) -> None:
+        self.under.append((front, own))
 
     def size(self) -> tuple[int, int]:
         return self.screen
@@ -351,6 +362,10 @@ class FakeDesktop:
     def look(self, own: Any) -> View:
         self.own = own
         return self.view
+
+    def covered(self, hwnd: int, place: Any) -> bool:
+        self.asked_over.append((hwnd, place))
+        return self.over
 
     def attach(self, _hwnd: int) -> bool:
         return self.ready
@@ -400,8 +415,8 @@ class FakeBar:
         self.visible = False
         self.done.append("hide")
 
-    def to_top(self) -> None:
-        self.done.append("top")
+    def to_top(self, stay: bool) -> None:
+        self.done.append("top" if stay else "front")
 
     def leave_photo(self, out: bool) -> None:
         self.done.append(("photo", out))
@@ -546,6 +561,82 @@ def test_bar_on_top_again_every_second() -> None:
     before = stand.bar.done.count("top")
     stand.play(3)
     assert stand.bar.done.count("top") == before
+
+
+def test_the_wide_bar_comes_in_front_when_called_and_then_lets_others_over_it() -> None:
+    """the user, 22/12: the window clicked last is the one he is looking at."""
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(3)
+    assert stand.bar.done[-1] == "front"
+    assert stand.bar.done.count("front") == 1  # once, not every second
+    for state in ("listen", "think", "speak", "rest"):  # his name brings it back, once
+        stand.inbox.put(StateIs(state))
+        stand.play(1.5)
+    assert stand.bar.done.count("front") == 2
+    stand.inbox.put(Size("big"))  # the icon, or "apri la chat"
+    stand.play(1.5)
+    assert stand.bar.done.count("front") == 3
+    assert panels(stand) == [[0, 100, 3840, 2161]] * 3  # and every time the panel with it
+    stand.inbox.put(Size("normal"))
+    assert stand.show.turn()
+    assert stand.bar.done[-1] == "top"  # small and normal are always in sight, from now
+
+
+def test_a_click_in_the_window_already_in_front_covers_the_wide_bar() -> None:
+    """Windows brings up a window when it changes to it: the one he was writing in, with the
+    conversation over it, stayed behind (seen on the screen, 22/12)."""
+    stand = Stand("rest")
+    stand.desktop.view = COVERED
+    stand.desktop.pressed = 77  # long before, and only now asked about
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    assert stand.desktop.under == []
+    stand.desktop.pressed = 77
+    stand.play(0.11)  # he must not wait for it
+    assert stand.desktop.under == [(77, (8, 9))]
+    stand.desktop.over = True
+    stand.play(0.5)
+    stand.desktop.pressed = 77  # behind already
+    stand.play(0.5)
+    assert len(stand.desktop.under) == 1
+
+
+def test_a_click_never_sends_the_small_bar_behind() -> None:
+    stand = Stand("speak")
+    for _ in range(3):
+        stand.desktop.pressed = 77
+        stand.play(0.5)
+    assert stand.desktop.under == []
+
+
+def test_claudio_knows_when_a_window_is_over_the_wide_bar() -> None:
+    stand = Stand("rest")
+    stand.desktop.over = True
+    stand.play(1)
+    assert stand.desktop.asked_over == []  # the small one is always on top
+    stand.desktop.over = False
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    assert set(stand.desktop.asked_over) == {(8, (0, 100, 3840, 2261))}
+    stand.desktop.over = True
+    stand.play(1)
+    stand.desktop.over = False
+    stand.play(1)
+    assert [told for told in stand.told if "covered" in told] == [
+        {"covered": True},
+        {"covered": False},
+    ]
+
+
+def test_closed_while_covered_it_is_not_covered_any_more() -> None:
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.desktop.over = True
+    stand.play(1)
+    stand.inbox.put(Size("small"))
+    stand.play(1)
+    assert stand.told[-1] == {"covered": False}
 
 
 def test_own_windows_are_not_what_covers_the_desktop() -> None:
@@ -696,6 +787,11 @@ def test_big_bar_stays_at_rest_and_is_hardly_drawn() -> None:
     stand.desktop.view = COVERED
     stand.inbox.put(Size("big"))
     stand.play(2)
+    before = len(stand.bar.drawn)
+    stand.play(2)
+    assert len(stand.bar.drawn) - before == pytest.approx(20, abs=1)  # it looks for a click
+    stand.desktop.over = True
+    stand.play(1)
     before = len(stand.bar.drawn)
     stand.play(2)
     assert len(stand.bar.drawn) - before == pytest.approx(8, abs=1)

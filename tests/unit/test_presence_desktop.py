@@ -9,10 +9,15 @@ import pytest
 
 from claudio.presence.desktop import Desktop, cut
 from claudio.presence.win32 import (
+    SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE,
+    SWP_NOMOVE,
+    SWP_NOSIZE,
     WS_CAPTION,
     WS_CHILD,
     WS_EX_LAYERED,
     WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOPMOST,
     WS_EX_TRANSPARENT,
     WS_POPUP,
 )
@@ -53,6 +58,10 @@ class FakeWindows:
             BRAIN: Win("ClaudioPresence", style=WS_POPUP),
         }
         self.unseen: set[int] = set()  # layered before SetParent: never shown, and no error
+        self.marked: set[int] = set()  # with our mark: the panel, of another process
+        self.button = 0  # what GetAsyncKeyState says of the left one
+        self.pointed = 0  # the window under the pointer
+        self.moved: list[tuple[int, ...]] = []
 
     def GetSystemMetrics(self, what: int) -> int:
         return self.screen[what]
@@ -93,7 +102,22 @@ class FakeWindows:
         point._obj.x, point._obj.y = self.origin
         return 1
 
+    def GetAsyncKeyState(self, key: int) -> int:
+        assert key == 1
+        return self.button
+
+    def GetCursorPos(self, _point: Any) -> int:
+        return 1
+
+    def WindowFromPoint(self, _point: Any) -> int:
+        return self.pointed + 1000  # a button or a page inside it
+
+    def GetAncestor(self, hwnd: int, which: int) -> int:
+        assert which == 2
+        return hwnd - 1000
+
     def SetWindowPos(self, hwnd: int, after: int, *place: int) -> int:
+        self.moved.append((hwnd, after, place[-1]))
         self.wins[hwnd].place = (after, *place[:4])
         return 1
 
@@ -108,6 +132,10 @@ class FakeWindows:
         r = rect._obj
         r.left, r.top, r.right, r.bottom = self.wins[hwnd].rect
         return 1
+
+    def GetPropW(self, hwnd: int, name: str) -> int:
+        assert name == "ClaudioPresence"
+        return int(hwnd in self.marked)
 
     def IsWindowVisible(self, hwnd: int) -> bool:
         return self.wins[hwnd].visible
@@ -253,6 +281,75 @@ def test_desktop_in_front_is_not_fullscreen(desktop: Desktop, win: FakeWindows) 
     win.wins[PROGMAN].style = WS_POPUP
     win.front = PROGMAN
     assert desktop.look() == (True, 0)
+
+
+BAR, PLACE = 30, (1190, 110, 2650, 1320)
+
+
+@pytest.mark.parametrize(
+    ("rect", "covered"),
+    [
+        ((0, 0, 3840, 2088), True),
+        ((2600, 1300, 3800, 2000), True),  # a corner is enough
+        ((2650, 110, 3840, 1320), False),  # next to it
+        ((0, 1320, 3840, 2088), False),  # under it, on the screen
+    ],
+)
+def test_a_window_over_the_wide_bar(
+    desktop: Desktop, win: FakeWindows, rect: tuple[int, int, int, int], covered: bool
+) -> None:
+    add(win, rect)
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)  # Windows lists them from the top
+    assert desktop.covered(BAR, PLACE) is covered
+
+
+def test_what_is_behind_the_wide_bar_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> None:
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    add(win, (0, 0, 3840, 2088))
+    assert not desktop.covered(BAR, PLACE)
+
+
+def test_its_own_panel_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> None:
+    add(win, PLACE)
+    win.marked.add(OTHER)
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    assert not desktop.covered(BAR, PLACE)
+
+
+@pytest.mark.parametrize("button", [-32768, 1], ids=["down", "since the last time"])
+def test_a_click_in_the_window_in_front(desktop: Desktop, win: FakeWindows, button: int) -> None:
+    add(win, (0, 0, 3840, 2088))
+    win.front = win.pointed = OTHER
+    assert desktop.clicked() == 0
+    win.button = button
+    assert desktop.clicked() == OTHER
+
+
+@pytest.mark.parametrize("what", ["another", "panel", "desktop", "on top"])
+def test_a_click_that_must_not_send_the_wide_bar_behind(
+    desktop: Desktop, win: FakeWindows, what: str
+) -> None:
+    add(win, (0, 0, 3840, 2088), ex=WS_EX_TOPMOST if what == "on top" else 0)
+    win.button, win.front, win.pointed = 1, OTHER, OTHER
+    if what == "another":  # Windows brings it up by itself, a moment later
+        win.front = PROGMAN
+    elif what == "panel":
+        win.marked.add(OTHER)
+    elif what == "desktop":  # behind it nothing is seen any more
+        win.front = win.pointed = PROGMAN
+    assert desktop.clicked() == 0
+
+
+def test_the_wide_bar_goes_right_behind_a_window(desktop: Desktop, win: FakeWindows) -> None:
+    """In the order they had: the keys over the bar."""
+    panel, keys, sheet = 40, 31, BAR
+    for hwnd in (panel, keys, sheet):
+        win.wins[hwnd] = Win("whatever", PLACE)
+    add(win, (0, 0, 3840, 2088))
+    win.marked.add(panel)
+    desktop.go_under(OTHER, (sheet, keys))
+    flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+    assert win.moved == [(hwnd, OTHER, flags) for hwnd in (sheet, keys, panel)]
 
 
 def test_cut_leaves_the_four_sides_around_a_hole() -> None:

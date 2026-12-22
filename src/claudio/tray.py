@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import Any
 
 from claudio import __version__
+from claudio.chat.launcher import icon_clicked
 from claudio.system import OFF, ON, SHUTDOWN, SystemControl
 
 log = logging.getLogger(__name__)
@@ -175,7 +176,7 @@ class Tray:
             item(lambda _: "Accendi" if self.system.off else "Spegni", self._on_off),
         ]
         if self.chat is not None:
-            items.append(item("Apri la chat", self._open_chat, default=True))
+            items.append(item("Apri o chiudi la chat", self._click_chat, default=True))
         if self.presence is not None:
             sizes = (
                 ("Estesa", "big"),
@@ -196,9 +197,9 @@ class Tray:
     def _on_off(self) -> None:
         self._later(self.system.apply, ON if self.system.off else OFF)
 
-    def _open_chat(self) -> None:
+    def _click_chat(self) -> None:
         if self.chat is not None:
-            self._later(self.chat.open)
+            self._later(icon_clicked, self.chat)
 
     def _close(self) -> None:
         log.info("Chiusura chiesta dall'icona nella system tray")

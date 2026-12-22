@@ -79,9 +79,9 @@ class Bar:
         self._alpha = 0.0
         self._show(False)
 
-    def to_top(self) -> None:
-        self.sheet.to_top()
-        self.keys.to_top()
+    def to_top(self, stay: bool) -> None:
+        self.sheet.to_top(stay)
+        self.keys.to_top(stay)
 
     def leave_photo(self, out: bool) -> None:
         self.sheet.leave_photo(out)

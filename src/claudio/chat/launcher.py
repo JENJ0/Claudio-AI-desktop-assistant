@@ -23,10 +23,20 @@ class ChatWindow(Protocol):
     @property
     def is_open(self) -> bool: ...
     @property
+    def in_sight(self) -> bool: ...  # open, and not behind another window
+    @property
     def shows_command(self) -> bool: ...  # the one waiting for «confermo», in sight now
     def open(self) -> bool: ...
     def close(self) -> bool: ...
     def show_command(self, command: str, waits: Callable[[], bool]) -> None: ...
+
+
+def icon_clicked(chat: ChatWindow) -> None:
+    """Closed when it is there to be seen; else opened, or brought back in front."""
+    if chat.in_sight:
+        chat.close()
+    else:
+        chat.open()
 
 
 def window_command(config: Path | None = None) -> list[str]:
@@ -62,6 +72,8 @@ class ChatLauncher:
     @property
     def is_open(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    in_sight = is_open
 
     def open(self) -> bool:
         """Open the window; False when it is already open (the user closed it: reopened)."""
