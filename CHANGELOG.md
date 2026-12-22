@@ -70,6 +70,16 @@
 - "Va bene, grazie" closes the session, as "ok, grazie" does; at a "Confermi?" it is no yes any more.
 - A web address with characters that cannot be seen is refused, as a command with them is.
 
+### Fixed: what the short retry of 23/12 showed
+- 11.5 s of a video were written as "Ehi Claudio, che cosa stai facendo?", and he answered. A phrase
+  of five words or more that Whisper doubts, on more than 700 ms of voice a word, is noise: 2 phrases
+  of 647 measured, both invented. A slow phrase that Whisper is sure of is still a request.
+- A yes to keys or text while another window is in front brings back the very window the question
+  named, then presses: before, nothing was pressed and the question came again. Closed, private or
+  with another title, that window gets nothing.
+- When an action fails and Claude ends the reply without a word, CLAUDIO says that something did not
+  work.
+
 ### Added: silence for what is not for CLAUDIO
 - A phrase of the session without the name, or one at rest with the name in it, goes to Claude with
   a note in its tag: said clearly to somebody else, Claude answers `[silenzio]` and CLAUDIO makes no

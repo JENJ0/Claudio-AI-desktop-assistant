@@ -3603,10 +3603,74 @@ async def test_the_tab_title_in_front_is_what_is_heard_before_a_retry(
     assert asked.endswith('Scrivo "ciao" in "Blocco note online - Chrome". Confermi?')
 
 
+PRESS_ENTER = use("press_keys", keys=["enter"])
+NOTHING_DONE = (["Non l'ho fatto."], "end_turn", [text("Non l'ho fatto.")])
+
+
+@pytest.mark.parametrize("keys", [PRESS_ENTER, TYPE_CIAO], ids=["press", "type"])
+async def test_a_yes_said_from_another_window_brings_the_named_one_back(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, keys: Any
+) -> None:
+    """23/12 00:24:18: Enter for WhatsApp, his yes said while he read the guide in VS Code. It
+    was refused, and he had to say yes again (his choice, 23/12)."""
+    in_front(desk, 2)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [keys]), WRITTEN), tools)
+    assert 'in "YouTube - Google Chrome". Confermi?' in await ask(b, "vai")
+    in_front(desk, 1)
+    assert await ask(b, "sì") == "Scritto."
+    [focus, keys_sent] = [d for d in desk.done if d[0] in ("focus", "keys")]
+    assert focus == ("focus", "YouTube - Google Chrome") and keys_sent[0] == "keys"
+
+
+def closed_meanwhile(desk: FakeDesktop) -> None:
+    desk.open_windows = [w for w in desk.open_windows if w.handle != 2]
+
+
+def on_another_page(desk: FakeDesktop) -> None:
+    desk.open_windows[1] = replace(desk.open_windows[1], title="Posta - Google Chrome")
+
+
+def made_private(desk: FakeDesktop) -> None:
+    desk.open_windows[1] = replace(desk.open_windows[1], process="keepassxc.exe")
+
+
+@pytest.mark.parametrize("change", [closed_meanwhile, on_another_page, made_private])
+async def test_a_window_that_is_not_the_named_one_any_more_gets_no_keys(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, change: Any
+) -> None:
+    in_front(desk, 2)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [PRESS_ENTER]), NOTHING_DONE), tools)
+    await ask(b, "invialo")
+    in_front(desk, 1)
+    change(desk)
+    await ask(b, "sì")
+    assert not typed(desk)
+
+
+async def test_a_window_our_own_keys_opened_is_not_left_for_the_named_one(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control N opened a new window: what follows was never meant for the old one."""
+    in_front(desk, 2)
+    calls = [use("press_keys", keys=["ctrl+n"]), TYPE_CIAO]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), NOTHING_DONE), tools)
+    await ask(b, "apri una finestra nuova e scrivi ciao")
+    press = desk.send_keys
+
+    def opens_a_window(sequence: str) -> None:
+        press(sequence)
+        in_front(desk, 1)
+
+    monkeypatch.setattr(desk, "send_keys", opens_a_window)
+    await ask(b, "sì")
+    assert len(typed(desk)) == 1 and not [d for d in desk.done if d[0] == "focus"]
+
+
 async def test_a_yes_after_the_front_changed_types_nothing_and_names_the_new_window(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     in_front(desk, 2)
+    desk.focus_works = False  # Windows refuses to bring the named one back
     client = ScriptedClient(
         ([], "tool_use", [TYPE_CIAO]),
         (["Non ho scritto."], "end_turn", [text("Non ho scritto.")]),
@@ -4074,6 +4138,7 @@ async def test_no_window_in_front_at_the_yes_types_nothing(
     b = acting_brain(pricing, client, tools)
     await ask(b, "scrivi ciao")
     in_front(desk, 0)
+    desk.focus_works = False  # Windows refuses to bring the named one back
     await ask(b, "sì")
     assert not typed(desk) and last_results(client)[0]["is_error"]
 
@@ -4216,6 +4281,7 @@ async def test_two_windows_with_one_title_are_not_named_twice(
     desk.open_windows = [replace(w, active=False) for w in desk.open_windows] + [
         Window(9, "YouTube - Google Chrome", "chrome.exe", active=True)
     ]
+    desk.focus_works = False  # Windows refuses to bring the named one back
     await ask(b, "sì")
     [result] = last_results(client)
     assert result["content"].count("YouTube - Google Chrome") == 1 and not typed(desk)

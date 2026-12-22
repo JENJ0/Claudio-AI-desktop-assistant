@@ -985,9 +985,8 @@ class PcTools:
             return f'"{self._shown(window)}" is now in front.'
         if call.name == "press_keys":
             combos = keys.parse_combos(list(a.get("keys") or []))
-            front = self._active_or_none()
-            if call.id in self._named:
-                self._check_named(call.id, front)
+            front = self._agreed_in_front(call.id)
+            self._check_named(call.id, front)
             in_terminal = front is not None and _is_terminal(front.process)
             if in_terminal and call.id not in self._runs and _presses(call, keys.runs_a_line):
                 raise ToolFailed(KEYS_RUN)  # nobody said "confermo" for it
@@ -1424,7 +1423,7 @@ class PcTools:
                 f"Not typed: the text has {len(text)} characters and the limit is {limit}. "
                 "Write a shorter one."
             )
-        window = self._typing_target(query)
+        window = self._typing_target(query, call_id)
         self._check_named(call_id, window)
         if window is not None and _is_terminal(window.process) and _has_new_line(text):
             raise ToolFailed(NEW_LINE_RUNS)
@@ -1492,7 +1491,24 @@ class PcTools:
     def _active_or_none(self) -> Window | None:
         return next((w for w in self.desktop.windows() if w.active), None)
 
-    def _typing_target(self, query: str) -> Window | None:
+    def _agreed_in_front(self, call_id: str) -> Window | None:
+        """The window in front now. the user said yes while looking at another one: the window the
+        question named is brought back first (the user, 23/12), unless it is private now or our own
+        keys already ran in this reply: they may have opened the one in front."""
+        front = self._active_or_none()
+        named = self._named.get(call_id)
+        if named is None or named.window is None or self._ran_into:
+            return front
+        handle = named.window.handle
+        if front is not None and front.handle == handle:
+            return front
+        behind = next((w for w in self.desktop.windows() if w.handle == handle), None)
+        if behind is None or self._private(behind):
+            return front
+        self._brought_to_front(behind)
+        return self._active_or_none()  # `_check_named` judges it, its title too
+
+    def _typing_target(self, query: str, call_id: str = "") -> Window | None:
         """The window the keys will go to, in front. The window Claude named, or the app just
         started, must come to the front or nothing is typed; with neither, the front window now
         (None when there is none)."""
@@ -1510,7 +1526,7 @@ class PcTools:
                     "If it is open under another title, call list_windows."
                 ) from exc
         else:
-            return next((w for w in self.desktop.windows() if w.active), None)
+            return self._agreed_in_front(call_id)
         if not self._brought_to_front(window):
             raise ToolFailed("Not typed: the window did not come to the front.")
         return window
