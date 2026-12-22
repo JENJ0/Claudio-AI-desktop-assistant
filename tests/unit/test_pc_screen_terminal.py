@@ -123,6 +123,9 @@ def test_deny_list_blocks(cmd: str) -> None:
         "Remove-Item foto\u2800.txt",
         "Remove-Item foto\ufe0f.txt",
         "Remove-Item foto\U000e0101.txt",
+        "Remove-Item foto\u2065.txt",  # not given to any letter yet: nothing drawn either
+        "Remove-Item foto\ufff0.txt",
+        "Remove-Item foto\U000e0fff.txt",
         "Remove-Item a.txt\r\n  \r\n\t\r\nGet-Date",
     ],
 )
