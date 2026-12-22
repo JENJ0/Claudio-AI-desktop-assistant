@@ -550,8 +550,9 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   conversation while a command in it waits for "confermo". It closes by itself after a minute without clicks, keys or requests
   (`panel_idle_s`), never while CLAUDIO speaks or waits for a yes. With it open "chiuditi" closes it
   and leaves CLAUDIO on. A command that waits for "confermo" ("Claudio, confermo" after a
-  silence) is shown there in amber, only for as long as it would run that very command; "chiudi" is
-  then a no, and sends both away. It is one more process, with about 300 MB of memory, kept ready
+  silence) is shown there in amber, from its beginning, only for as long as it would run that very
+  command; if it does not all fit, it says so, and one with characters that cannot be seen is
+  refused. "Chiudi" is then a no, and sends both away. It is one more process, with about 300 MB of memory, kept ready
   while CLAUDIO is on.
 - In front of a game or a video in full screen the bar is not there; "barra" calls it back over
   that window only.

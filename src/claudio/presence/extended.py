@@ -190,6 +190,7 @@ class ExtendedBar(Clickable):
         self._before = "normal"  # the size to go back to
         self._lent = False  # widened by a command, for its answer only: nobody uses it
         self._covered = False  # open, but behind another window
+        self._placed = False  # the panel is under the bar; not over a game, that hides both
         presence.subscribe(lambda answer: self._soon(self._graphics_said, answer))
 
     # ---------- like the chat window (any thread) ----------
@@ -204,7 +205,8 @@ class ExtendedBar(Clickable):
 
     @property
     def shows_command(self) -> bool:
-        return bool(self._amber) and self._presence.size == BIG and not self._covered
+        wide = self._presence.size == BIG and self._placed
+        return bool(self._amber) and wide and not self._covered
 
     def open(self) -> bool:
         """Open, and in front of the other windows. False when it was there already: over a game
@@ -270,6 +272,7 @@ class ExtendedBar(Clickable):
 
     def _graphics_said(self, answer: Answer) -> None:
         if "panel" in answer:
+            self._placed = answer["panel"] is not None
             place = {k: answer[k] for k in ("after",) if k in answer}
             if self._panel:
                 self._panel.send(do="place", rect=answer["panel"], **place)

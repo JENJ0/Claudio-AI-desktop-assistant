@@ -68,9 +68,16 @@
   main h2 { margin: .3em 0; justify-self: center; font-size: .88em; font-weight: 500; color: var(--dim); }
   main mark { padding: 0 .1em; border-radius: .2em; background: color-mix(in srgb, var(--a) 85%, #fff); color: #03121a; }
   .searching :is(#mine, #now) { display: none; }
-  #command { padding: .7em .9em; border: 1px solid #ffc14d; border-radius: .6em; background: #1d1607; color: #ffe2a8; }
-  #command code { display: block; margin: .35em 0; font: 500 1em/1.5 Consolas, "Cascadia Mono", monospace;
+  /* Not among the messages: it does not scroll away with them, and has the room before they do. */
+  #command { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; margin: 0 .8em; padding: .6em .9em;
+             border: 1px solid #ffc14d; border-radius: .6em; background: #1d1607; color: #ffe2a8; }
+  #command :is(span, small) { flex: none; }
+  #command small { font-size: .85em; }
+  #command code { flex: 0 1 auto; min-height: 1.5em; overflow-y: auto; margin: .35em 0; scrollbar-width: thin;
+                  scrollbar-color: #8a6a2c transparent; font: 500 1em/1.5 Consolas, "Cascadia Mono", monospace;
                   color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .asking #looks { display: none; }
+  .asking main { padding-block: 0; }
 
   #send { display: flex; gap: .6em; padding: .7em .8em; border-top: 1px solid var(--line); }
   #send input { flex: 1; padding: .5em .8em; border: 1px solid #1d2836; border-radius: .6em; background: #0c131d; }
@@ -107,8 +114,8 @@
   <div id="rows"></div>
   <p id="mine" class="me" hidden><span></span><small></small></p>
   <p id="now" aria-live="polite" hidden></p>
-  <div id="command" role="alert" hidden>Comando esatto<code></code>Parte solo se dici «confermo»; dopo un silenzio, «Claudio, confermo». Scriverlo non vale.</div>
 </main>
+<div id="command" role="alert" hidden><span></span><code tabindex="0"></code><small hidden>Non ci sta tutto: scorri per leggerlo.</small></div>
 <form id="send">
   <input id="msg" autocomplete="off" maxlength="1000" aria-label="Scrivi a Claudio" placeholder="Scrivi a Claudio">
   <button>Invia</button>
@@ -389,6 +396,13 @@ function dress(name, shape, wide, tall) {
 
 const whole = () => `${said} ${sentence}`.trim();
 
+/** Does he see all of the command? Else it is said, under it. */
+function fits() {
+  const [, code, more] = $("command").children;
+  more.hidden = true;               // it takes room too
+  more.hidden = code.scrollHeight <= code.clientHeight + 1;
+}
+
 window.claudio = {
   /** What he has already said of this answer, for a page that opens half way. */
   say(text) {
@@ -434,12 +448,20 @@ window.claudio = {
       now.hidden = over = false;
     });
   },
-  /** The exact command that waits for «confermo»; "" takes it away. */
+  /** The exact command that waits for «confermo», or the address that waits for a yes; "" takes
+      it away. */
   command(text) {
     if (text) find(false);
-    $("command").querySelector("code").textContent = text;
-    $("command").hidden = !text;
-    if (text) toEnd();
+    const word = /^PS> /m.test(text) ? "confermo" : "sì", [says, code] = $("command").children;
+    says.textContent = `${word === "sì" ? "Indirizzo" : "Comando"} esatto. Parte solo se dici «${word}»; `
+      + `dopo un silenzio, «Claudio, ${word}». Scriverlo non vale.`;
+    change(() => {
+      code.textContent = text;
+      $("command").hidden = !text;
+      document.body.classList.toggle("asking", Boolean(text));
+    });
+    code.scrollTop = 0;             // from its beginning, always
+    fits();
   },
   /** On the screen, or away from it: there it reads nothing by itself. Said again every time the
       panel comes in front: only from away does it go to the end, he may be reading higher up. */
@@ -510,6 +532,7 @@ function letStretch(foot) {
 function fit() {
   document.documentElement.style.fontSize = `${screen.width * 0.0081}px`;
   if (atEnd) toEnd();
+  fits();
 }
 
 if (PANEL) {

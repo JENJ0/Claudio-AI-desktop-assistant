@@ -21,12 +21,15 @@ import signal
 import subprocess
 import sys
 import time
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+NOT_SEEN = ("Cc", "Cf", "Zl", "Zp")  # kinds of characters: controls, direction, zero width...
+_EMPTY_LINES = re.compile(r"\n[^\S\n]*\n[^\S\n]*\n")
 MAX_COMMAND_CHARS = 1000  # a voice request never needs a longer script
 
 # Where the name of a command can stand. An alias is also an Italian word ("relazione del
@@ -244,6 +247,13 @@ def check(command: str) -> None:
         raise CommandRefused("empty command")
     if len(command) > MAX_COMMAND_CHARS:
         raise CommandRefused(f"too long: at most {MAX_COMMAND_CHARS} characters")
+    # the user reads it on the screen before "confermo": it must look like what it does. PowerShell
+    # also takes a lone \r for a new line, and the page does not.
+    lines = command.replace("\r\n", "\n")
+    if any(unicodedata.category(c) in NOT_SEEN and c not in "\n\t" for c in lines):
+        raise CommandRefused("characters that cannot be seen: write it again without them")
+    if _EMPTY_LINES.search(lines):
+        raise CommandRefused("empty lines in a row hide what follows: write it again without them")
     norm = normalise(command)
     for pattern, why in DENY:
         if pattern.search(norm):

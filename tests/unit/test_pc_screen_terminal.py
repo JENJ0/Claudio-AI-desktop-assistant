@@ -110,6 +110,28 @@ def test_deny_list_blocks(cmd: str) -> None:
         terminal.check(cmd)
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "Get-Date \u202egpj.exe",  # read from the right: another order from the one that runs
+        "Get-Da\u200bte",
+        "Get-Date\x07",
+        "Get-Date # solo l'ora\rRemove-Item a.txt",  # a new line for PowerShell, not for the page
+        "Get-Date # solo l'ora\u2028Remove-Item a.txt",
+        "Remove-Item a.txt" + "\n" * 60 + "Get-Date",
+        "Remove-Item a.txt\r\n  \r\n\t\r\nGet-Date",
+    ],
+)
+def test_a_command_that_would_not_look_like_what_it_does_is_refused(cmd: str) -> None:
+    """On the screen the user reads it before "confermo": what he sees must be what runs."""
+    with pytest.raises(CommandRefused, match="write it again"):
+        terminal.check(cmd)
+
+
+def test_a_script_of_more_lines_passes() -> None:
+    terminal.check("$a = 'è già qui'\r\n\r\nif ($a) {\n\tGet-Date\n}\n")
+
+
 @pytest.mark.parametrize("cmd", ALLOWED)
 def test_ordinary_commands_pass(cmd: str) -> None:
     terminal.check(cmd)

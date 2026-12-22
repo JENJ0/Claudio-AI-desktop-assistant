@@ -541,6 +541,10 @@ def test_it_shows_a_command_only_while_it_waits_in_a_wide_bar() -> None:
     assert not stand.bar.shows_command
     stand.graphics.says(covered=False)
     assert stand.bar.shows_command
+    stand.graphics.says(panel=None)  # a game: the bar is still the wide one, but away
+    assert not stand.bar.shows_command
+    stand.graphics.says(panel=PLACE)
+    assert stand.bar.shows_command
     stand.bar.waiting = lambda: False
     stand.bar.state("responding")
     assert not stand.bar.shows_command

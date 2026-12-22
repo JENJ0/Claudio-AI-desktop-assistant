@@ -399,7 +399,8 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   conversazione finché un comando aspetta "confermo". Si chiude da sola dopo un minuto senza clic, tasti o richieste
   (`panel_idle_s`), mai mentre CLAUDIO parla o aspetta un sì. Quando è aperta, "chiuditi" chiude lei e
   lascia acceso CLAUDIO. Un comando che aspetta "confermo" ("Claudio, confermo" dopo un
-  silenzio) si legge lì in ambra, solo finché quella parola farebbe partire proprio quello; "chiudi"
+  silenzio) si legge lì in ambra, dall'inizio, solo finché quella parola farebbe partire proprio
+  quello; se non ci sta tutto lo dice, e uno con caratteri che non si vedono viene rifiutato. "Chiudi"
   allora vale come un no, e manda via tutti e due.
   È un processo in più, con circa 300 MB di memoria, tenuto pronto finché CLAUDIO è acceso.
 - Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
