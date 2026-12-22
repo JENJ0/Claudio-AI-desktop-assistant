@@ -41,6 +41,20 @@ class SpeechProbability(Protocol):
 class Transcriber(Protocol):
     # True while no transcribed word may be logged (CLAUDIO is off); the Assistant sets it.
     hides_text: Callable[[], bool] | None
+    device: str  # "cuda", or "cpu" when the graphics card is not there
+
+    @property
+    def loaded(self) -> bool:
+        """The model is in memory: False after unload(), until something is heard again."""
+        ...
+
+    def load(self) -> None:
+        """Bring the model back (on a worker thread, as unload())."""
+        ...
+
+    def unload(self) -> None:
+        """Free the graphics card."""
+        ...
 
     def transcribe(self, audio: np.ndarray) -> str:
         """Transcribe 16 kHz float32 mono audio; returns "" when nothing was said."""

@@ -138,6 +138,8 @@ class CommandRecovery:
         """Worth a try: a short phrase (a question too) that no command understands."""
         return (
             self.settings.enabled
+            # after a return on the processor (assistant/light_off.py): as at the start
+            and getattr(self.whisper, "device", "cuda") == "cuda"
             and bool(text.strip())
             and not only_wake_words(text)
             and words(text) <= self.settings.max_words

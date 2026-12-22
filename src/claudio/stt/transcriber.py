@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import gc
 import logging
 import os
 import re
@@ -59,6 +60,7 @@ _PIECES = re.compile(r"[.,;:!?\u2026]+")
 MIN_RMS = 1e-3  # about -60 dBFS: below this there is nothing to transcribe
 MAX_NEW_TOKENS = 80  # an 8 s request is about 50 tokens; a repetition loop stops here
 QUICK_NEW_TOKENS = 24  # the second chance listens to 2.5 s: "hey claudio che ore sono" is ~12
+QUICK_S = 2.5  # a longer check (all that was said while Whisper came back) is written whole
 CANDIDATES = 5  # the closed list: how many transcriptions Whisper proposes
 FAST_MIN_WORDS = 5  # shorter real answers go over the limit (11 of 81 takes of 3 words, 21/12)
 LOOP_RATIO = 2.4  # gzip ratio above which a text is a loop ("Ciao, ciao, ciao..."), as in Whisper
@@ -85,6 +87,7 @@ def frees_on_error(method: Callable[P, R]) -> Callable[P, R]:
     return wrapper
 
 
+@functools.cache  # once: each time PATH grows, and Whisper may load many times (unload())
 def register_cuda_dlls() -> None:
     """Make the pip-installed CUDA libraries (nvidia-cublas/cudnn-cu12) loadable on Windows."""
     if sys.platform != "win32":
@@ -173,6 +176,21 @@ class WhisperTranscriber:
         self._reused = 0  # encoder passes saved, for the tests
         self._model = self._load()
 
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
+    def load(self) -> None:
+        """Bring the model back if unload() took it away. Every pass calls it, so none finds
+        Whisper missing; on a worker thread, as they are."""
+        if self._model is None:
+            self._model = self._load()
+
+    def unload(self) -> None:
+        """Free the graphics card. Only on a worker thread: see in_ram()."""
+        self._model = self._encoded = None
+        gc.collect()
+
     def _open(self, name: str, **kwargs: Any) -> Any:
         from faster_whisper import WhisperModel
 
@@ -254,6 +272,7 @@ class WhisperTranscriber:
         if not audible(audio):
             self.last_segments, self.last_prompt = [], ""
             return ""  # silence: Whisper would invent something ("Buon appetito!")
+        self.load()
         audio = audio.astype(np.float32, copy=False)
         text, self.last_segments, self.last_prompt = self._heard(audio, self.prompt(), quick=False)
         return text
@@ -263,6 +282,7 @@ class WhisperTranscriber:
         """A phrase said while CLAUDIO rests, to look for the name in it: the prompt has no name,
         no word is logged, the request's own figures stay as they are. None on the processor,
         where every phrase in the room would cost seconds."""
+        self.load()
         if self.device != "cuda":
             return None
         if not audible(audio):
@@ -363,6 +383,7 @@ class WhisperTranscriber:
 
         if audio.size == 0 or float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) < MIN_RMS:
             return []
+        self.load()
         audio = audio.astype(np.float32, copy=False)
         model = self._model
         prompt_text = self.prompt()
@@ -398,6 +419,7 @@ class WhisperTranscriber:
         for a piece of the prompt: its phrases are what may have been said."""
         if not audible(audio):
             return SecondHearing("", lambda texts: [NO_FIT] * len(texts))
+        self.load()
         audio = audio.astype(np.float32, copy=False)
         window = self._window(audio)
         encoded = type(self._model).encode(self._model, window)
@@ -415,10 +437,12 @@ class WhisperTranscriber:
         encoder pass."""
         if not audible(audio):
             return SecondHearing("", lambda texts: [NO_FIT] * len(texts))
+        self.load()
         audio = audio.astype(np.float32, copy=False)
         window = self._window(audio)
         encoded = type(self._model).encode(self._model, window)
-        text, _, _ = self._heard(audio, self.settings.initial_prompt, True, (window, encoded))
+        quick = audio.size <= QUICK_S * 16000
+        text, _, _ = self._heard(audio, self.settings.initial_prompt, quick, (window, encoded))
         return SecondHearing(text, functools.partial(self._fit, in_ram(encoded)))
 
     def _window(self, audio: np.ndarray) -> np.ndarray:
@@ -435,6 +459,7 @@ class WhisperTranscriber:
         """How likely Whisper finds each text on the encoded audio with no prompt."""
         from faster_whisper.tokenizer import Tokenizer
 
+        self.load()
         model = self._model
         tokenizer = Tokenizer(
             model.hf_tokenizer,

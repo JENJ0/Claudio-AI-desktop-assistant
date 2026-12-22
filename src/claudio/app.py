@@ -51,6 +51,7 @@ from claudio.assistant.kinds import (  # noqa: F401
     ends_question,
     question_sentences,
 )
+from claudio.assistant.light_off import LightOff
 from claudio.assistant.listening import Listening
 from claudio.assistant.records import Records
 from claudio.assistant.resting import Resting
@@ -86,7 +87,7 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
-class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Records):
+class Assistant(Waking, Resting, LightOff, Listening, Session, BargingIn, Speaking, Records):
     def __init__(
         self,
         wake: WakeWordDetector,
@@ -132,6 +133,7 @@ class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Record
         hear_at_rest: Callable[[np.ndarray], str | None] | None = None,
         room_log: Callable[[str], None] | None = None,
         errors_dir: Path | None = None,
+        light_off: bool = False,
     ) -> None:
         self.wake = wake
         self.endpointer = endpointer
@@ -171,6 +173,14 @@ class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Record
         self.room_log = room_log
         self._unnamed: tuple[float, str, np.ndarray] | None = None
         self.errors_dir = errors_dir  # where "segna errore" copies the last phrase heard
+        # Off, Whisper leaves the graphics card (assistant/light_off.py); `_whisper_used`: when he
+        # last had something to do there.
+        self.light_off = light_off
+        self._whisper_used = 0.0
+        self._whisper_leaving = self._whisper_returning = False
+        self._wait_whole = False  # the wake word's check hears all that was kept, not its end
+        self._after_clip: list[np.ndarray] = []  # and what came while it did
+        self._slow_note: asyncio.Task[None] | None = None
         self._room_run = 0  # changes each time CLAUDIO leaves the rest
         self._room_checks: set[asyncio.Task[None]] = set()
         self._known_text: str | None = None  # the request, when that pass already wrote it
@@ -308,6 +318,7 @@ class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Record
         self.system.subscribe(self._drop_deaf_when_switched)
         self.system.subscribe(self._end_session_when_silenced)
         self.system.subscribe(self._forget_room_when_off)
+        self.system.subscribe(self._on_light_switch)
         # When the listening session ends (self.clock()); None at rest and while off.
         self._session_until: float | None = None
         self._session_listeners: list[Callable[[float], None]] = []
@@ -428,6 +439,7 @@ class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Record
             self._on_idle_frame(frame, own)
             if self.state is State.IDLE:
                 self._on_room_frame(frame, own)
+                self._leave_card_when_off()
         elif self.state == State.LISTENING:
             self._on_listen(frame, own)
             self._end_expired_session()

@@ -42,11 +42,11 @@ Si avvia da solo all'accesso e resta nella system tray finché non lo chiudo. Te
 
 ## Comandi vocali di sistema
 
-- "Claudio, spegniti": si spegne senza chiudersi: niente bip, risposte né Claude; ascolta solo "Claudio, accenditi", in locale e a costo zero.
+- "Claudio, spegniti": si spegne senza chiudersi: niente bip, risposte né Claude; ascolta solo "Claudio, accenditi", in locale e a costo zero. Dopo 30 s Whisper lascia la scheda video (`assistant/light_off.py`, 22/12): lo richiama la parola d'attivazione, da 0,6 in su (`[wakeword] off_threshold`), in circa 2 s, e l'audio detto intanto si tiene in RAM e si ascolta tutto insieme. Di una frase con il nome che non accende resta solo l'audio (`off_name`).
 - "Claudio, accenditi": si riaccende.
 - "Claudio, chiuditi": chiude il programma in modo pulito.
 
-Deciso il 21/12: con il lavoro «sessione d'ascolto» la finestra di 6 s diventa una sessione di 60 s che riparte con le frasi per Claudio o con il suo nome. La chiudono «ok, grazie», «abbiamo finito», «fermati», «spegniti» o il silenzio; «stop» e «basta» interrompono la risposta e, detti quando è zitto, chiudono. Lo spento diventa leggero (Whisper fuori dalla GPU) se la misura dice che torna in meno di 2 s, altrimenti esce.
+Deciso il 21/12: con il lavoro «sessione d'ascolto» la finestra di 6 s diventa una sessione di 60 s che riparte con le frasi per Claudio o con il suo nome. La chiudono «ok, grazie», «abbiamo finito», «fermati», «spegniti» o il silenzio; «stop» e «basta» interrompono la risposta e, detti quando è zitto, chiudono. Lo spento è leggero: Whisper esce dalla GPU e torna dal disco in 2,15 s (the user li ha accettati il 22/12, sopra i 2 s che si era dato).
 
 ## Regole per i costi
 

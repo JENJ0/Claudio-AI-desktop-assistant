@@ -108,6 +108,13 @@ class Core:
     room_log: Callable[[str], None] | None
     _unnamed: tuple[float, str, np.ndarray] | None
     errors_dir: Path | None
+    light_off: bool
+    _whisper_used: float
+    _whisper_leaving: bool
+    _whisper_returning: bool
+    _wait_whole: bool
+    _after_clip: list[np.ndarray]
+    _slow_note: asyncio.Task[None] | None
     _room_run: int
     _room_checks: set[asyncio.Task[None]]
     _known_text: str | None
@@ -250,6 +257,15 @@ class Core:
         def _can_resume(self) -> bool: ...
 
         def _mark_error(self) -> bool: ...
+
+        async def announce(self, text: str) -> None: ...
+
+        @property
+        def _whisper_away(self) -> bool: ...
+
+        def _bring_whisper_back(self) -> None: ...
+
+        def _hear_all_since_the_call(self, heard: np.ndarray, command: str | None) -> None: ...
 
         async def _say_dropped(self, inter: Interaction) -> None: ...
 

@@ -10,7 +10,13 @@ from typing import Any
 import numpy as np
 
 from claudio.assistant.core import Core
-from claudio.assistant.kinds import LEAD_IN_S, PREWAKE_S, WAKE_CHECK_DELAY_S, State
+from claudio.assistant.kinds import (
+    LEAD_IN_S,
+    PREWAKE_S,
+    REST_MAX_S,
+    WAKE_CHECK_DELAY_S,
+    State,
+)
 from claudio.metrics import Interaction
 from claudio.protocols import StrictWake
 from claudio.router.normalizer import heard_wake_word, only_wake_words
@@ -151,32 +157,39 @@ class Waking(Core):
         heard = self._recent.get()
         if self._checking and (short_voice_ms is not None or self._weak(name, score)):
             return  # the same phrase fires for many frames: Whisper is already listening to it
-        if self.second_chance is None or self._checking:
-            self._log_near_miss(name, score, heard)
+        if self.second_chance is None or self._checking or (self.system.off and not detected):
+            self._log_near_miss(name, score, heard)  # off, a weak score is not worth Whisper
             return
         self._checking = True  # from now on: no second check, the microphone stays
         self._check_detected, self._check_short_ms, self._late = detected, short_voice_ms, []
         delay = int(self.endpointer.sample_rate * WAKE_CHECK_DELAY_S)
         self._waiting = (name, score, self.system.off)  # the state when it was heard
         self._wait_audio, self._wait_keep, self._wait_left = [heard], len(heard) + delay, delay
+        self._wait_whole, self._after_clip = self._whisper_away, []
+        if self._wait_whole:  # all that is said until he is back
+            self._wait_keep = int(REST_MAX_S * self.endpointer.sample_rate)
+            self._bring_whisper_back()
 
     def _wait_for_check(self, heard_now: np.ndarray) -> None:
         if self._waiting is None:
+            if self._checking and self._wait_whole:
+                self._after_clip.append(heard_now)  # said while Whisper hears what was kept
             return
         self._wait_audio.append(heard_now)
         self._wait_left -= len(heard_now)
-        if self._wait_left <= 0:
+        if self._wait_left <= 0 and not self._whisper_returning:
             self._start_check()
 
     def _start_check(self) -> None:
         """Whisper listens to the 2.5 s that end WAKE_CHECK_DELAY_S after the detection (a
-        block may bring more than that: the excess is cut)."""
+        block may bring more than that: the excess is cut), or to all that was kept while he
+        came back to the card."""
         assert self._waiting is not None
         name, score, off = self._waiting
         self._waiting = None
         audio = np.concatenate(self._wait_audio)[: self._wait_keep]
         self._wait_audio = []
-        clip = audio[-self._recent.capacity :]
+        clip = audio if self._wait_whole else audio[-self._recent.capacity :]
         task = asyncio.create_task(self._second_chance(name, score, clip, off))
         self._checks.add(task)
         task.add_done_callback(self._checks.discard)
@@ -188,6 +201,7 @@ class Waking(Core):
             await self._hear_second_chance(name, score, heard, off)
         finally:
             self._checking = False
+            self._whisper_used = self.clock()
 
     async def _hear_name(
         self, heard: np.ndarray
@@ -247,16 +261,16 @@ class Waking(Core):
         if heard_wake_word(text) or weak:
             log.info("%s sentito %r (%s): attivo", *self._check_words(name, score, text, info))
             self._on_wake(name, score, second_chance=self._kept(text), **info)
-            if (
-                not self.endpointer.started
-                and not only_wake_words(text)
-                and self.responder.understands(text)
-            ):
+            assert self._interaction is not None
+            self._interaction.named = heard_wake_word(text)
+            whole = not only_wake_words(text) and self.responder.understands(text)
+            if self._wait_whole:
+                self._hear_all_since_the_call(heard, text if whole else None)
+            elif not self.endpointer.started and whole:
                 # A command said whole before the wake word fired, too long ago for the
                 # lead-in ("Claudio, accenditi." heard here, then a timeout): what the second
                 # chance heard is the request; it ends with the usual pause.
                 self.endpointer.resume(heard)
-                assert self._interaction is not None
                 self._interaction.mark("speech_start")
             return
         if self._unsure_wake(name, score, text, voiced=bool(voice)):
@@ -279,6 +293,8 @@ class Waking(Core):
                 info["name_fit"],
             )
             self._on_wake(name, score, name_scored=info["name_fit"], **info)
+            if self._wait_whole:
+                self._hear_all_since_the_call(heard, None)
             return
         log.info("%s sentito %r (%s): niente da fare", *self._check_words(name, score, text, info))
         self._log_near_miss(name, score, heard, second_chance=text, rejected="no_name", **info)

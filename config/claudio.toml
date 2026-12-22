@@ -43,7 +43,8 @@ confirm_below = 0.9        # a wake scoring below this beeps only if Whisper hea
 second_chance = true       # after one, Whisper listens to 2.5 s ending 200 ms after the detection (~130 ms with turbo) and wakes CLAUDIO if it hears the name
 unclear_min = 1.0          # 1 = off. A "claudio" this strong heard by Whisper as nothing or "Grazie." wakes, then the request needs the name or a command.
                            # Off since the second chance has the prompt (30/10: 12 of 12 names heard; the one "Grazie." wake was a false one)
-off_threshold_boost = 0.1  # while off ("spegniti") every wake threshold is this much higher; Whisper must hear the name (or "accenditi")
+off_threshold = 0.6        # while off ("spegniti") every model must score at least this, and Whisper must hear the name (or "accenditi"): a call brings him back to the graphics card.
+                           # 23/11-22/12: false calls 10 an hour at the old 0.35-0.40, 6 at 0.6, 3 at 0.8; the 5 turn-ons by voice peaked at 0.897 or more
 min_voice_ms = 96          # a second chance needs this much voice (Silero) before Whisper listens: clicks and the headset's gate are dropped for free
 # 26/11: this rule stopped the 2 empty beeps of hey_claudio (128 and 288 ms of voice; in the log history 19 false free wakes of 40, and 2 true ones of 11 sent to the check).
 # Off (the user, 30/11): at 300 it breaks 2 requests and the replay gate and loses 13 true wakes of 226. The replay gate's clip "chiuditi" said in one breath (20261106-125735-924_ok.wav) breaks when it goes through the check (heard as "Claudio, chi ho diti?", sent to Claude).

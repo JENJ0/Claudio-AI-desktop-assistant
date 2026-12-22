@@ -30,7 +30,7 @@ from claudio.session_log import CONSOLE_FORMAT, ConversationLog
 from claudio.stt.recovery import NO_FIT, SecondHearing
 from claudio.stt.transcriber import QUICK_NEW_TOKENS, WhisperTranscriber
 from claudio.system import SystemControl
-from claudio.wakeword.detector import best_detection, raised
+from claudio.wakeword.detector import at_least, best_detection
 from tests.unit.test_actions import Recorder
 from tests.unit.test_app import (
     AudioClock,
@@ -155,19 +155,12 @@ async def test_while_off_only_accenditi_is_answered(matcher: CommandMatcher) -> 
 # --- the wake word threshold --------------------------------------------------------------
 
 
-def test_strict_thresholds_are_a_little_higher() -> None:
+def test_a_score_good_enough_while_on_is_too_weak_while_off() -> None:
     thresholds = {"hey_claudio": 0.3, "claudio": 0.95}
-    strict = raised(thresholds, WakeWordSettings().off_threshold_boost)
-    assert strict == pytest.approx({"hey_claudio": 0.4, "claudio": 0.99})
-    assert best_detection({"hey_claudio": 0.35}, thresholds) is not None
-    assert best_detection({"hey_claudio": 0.35}, strict) is None  # too weak while off
-
-
-def test_boost_is_validated() -> None:
-    with pytest.raises(ValueError):
-        WakeWordSettings(off_threshold_boost=-0.1)
-    with pytest.raises(ValueError):
-        WakeWordSettings(off_threshold_boost=0.6)
+    strict = at_least(thresholds, WakeWordSettings().off_threshold)
+    assert best_detection({"hey_claudio": 0.55}, thresholds) is not None
+    assert best_detection({"hey_claudio": 0.55}, strict) is None
+    assert best_detection({"hey_claudio": 0.65, "claudio": 0.9}, strict) == ("hey_claudio", 0.65)
 
 
 # --- the whole assistant ------------------------------------------------------------------
@@ -637,10 +630,13 @@ def on_disk(
     )
 
 
-async def the_whole_story(assistant: Assistant, make_frames, disk: Path, while_off: int) -> None:
+async def the_whole_story(
+    assistant: Assistant, make_frames, disk: Path, while_off: int, names: int = 0
+) -> None:
     """ "Spegniti" said while on: kept. `while_off` requests: nothing of them stays, in any
-    file. "Accenditi": its text and its audio stay, and Claudio is on. What is said after it
-    is in every file that keeps words: the walk does see them."""
+    file, but the audio of the `names` Whisper's check heard, apart and with no note.
+    "Accenditi": its text and its audio stay, and Claudio is on. What is said after it is in
+    every file that keeps words: the walk does see them."""
     system = assistant.system
     await run_requests(assistant, make_frames, 1)
     assert system.off
@@ -651,7 +647,8 @@ async def the_whole_story(assistant: Assistant, make_frames, disk: Path, while_o
     await run_requests(assistant, make_frames, while_off)
     assert system.off
     assert holding(WORD, disk) == set()
-    assert wavs(disk) == kept  # no *_off.wav, no *_timeout.wav, no near miss
+    off_names = wavs(disk) - kept  # no *_off.wav, no *_timeout.wav, no near miss
+    assert len(off_names) == names and all(n.endswith("_off_name.wav") for n in off_names)
     assert notes(disk) == {Path(name).stem for name in kept}  # and no note of what was said
     for row in rows(disk)[1:]:
         assert not SAID_FIELDS & set(row), row
@@ -660,14 +657,15 @@ async def the_whole_story(assistant: Assistant, make_frames, disk: Path, while_o
     await run_requests(assistant, make_frames, 1)
     assert not system.off
     assert rows(disk)[-1]["text"] == "Claudio, accenditi."
-    assert len(wavs(disk)) == 2 and any(name.endswith("_ok.wav") for name in wavs(disk) - kept)
+    requests = wavs(disk) - off_names
+    assert len(requests) == 2 and any(name.endswith("_ok.wav") for name in requests - kept)
     assert "'Claudio, accenditi.'" in in_the_console(disk)
-    assert notes(disk) == {Path(name).stem for name in wavs(disk)}  # the turn-on's is kept
+    assert notes(disk) == {Path(name).stem for name in requests}  # the turn-on's is kept
     assert holding(WORD, disk) == set()
 
     await run_requests(assistant, make_frames, 1)
     assert holding(SAID_ON, disk) == EVERY_FILE_WITH_WORDS
-    assert len(wavs(disk)) == 3
+    assert len(wavs(disk) - off_names) == 3
 
 
 TURNS_OFF, TURNS_ON = "Claudio, spegniti.", "Claudio, accenditi."
@@ -729,6 +727,7 @@ async def test_the_closed_list_while_off_leaves_nothing_on_disk(
     ("names", "phrases", "guesses"),
     [
         pytest.param([f"Lo {WORD} è finito."], [], [[f"Il {WORD}."]], id="no name, no accenditi"),
+        # The audio of a name with no turn-on after it is kept (the user, 22/12): its words are not.
         pytest.param([f"Claudio, lo {WORD}"], [f"Claudio, lo {WORD}."], [], id="the name"),
         pytest.param([seg(WORD, ratio=3.0)], [], [], id="whisper: a repetition"),
         pytest.param(
@@ -751,7 +750,9 @@ async def test_the_second_chance_while_off_leaves_nothing_on_disk(
         [*names, TURNS_ON],
         closed_list=Guesses(*guesses),
     )
-    await the_whole_story(assistant, make_frames, disk, 1)
+    await the_whole_story(
+        assistant, make_frames, disk, 1, names=int(names == [f"Claudio, lo {WORD}"])
+    )
 
 
 async def test_what_the_turn_on_was_first_heard_as_does_not_stay(

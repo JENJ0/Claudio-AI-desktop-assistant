@@ -118,9 +118,9 @@ class WakeWordSettings(BaseModel):
     # "Grazie." (its guess on a lone word) still wakes, and the request is verified: it needs
     # the name or a local command. 1 = off.
     unclear_min: float = Field(default=0.6, gt=0, le=1)
-    # While off ("spegniti") every threshold is raised by this much: a wake word on the TV or
-    # in a conversation should not make CLAUDIO transcribe what follows. 0 = same threshold.
-    off_threshold_boost: float = Field(default=0.1, ge=0, lt=0.5)
+    # While off ("spegniti") every model must score at least this: each call brings Whisper back
+    # to the graphics card. 0 = the usual thresholds.
+    off_threshold: float = Field(default=0.6, ge=0, lt=1)
     # A second chance needs this much voice (Silero, in the audio it hears) before Whisper
     # listens: a click, a key or the headset's gate opening is rejected for free. 0 = off.
     # 30/10: every name Whisper heard had 128 ms or more, the misfires on silence 0.

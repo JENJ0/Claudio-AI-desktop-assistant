@@ -69,6 +69,8 @@ class Records(Core):
                     log.exception("Impossibile salvare l'audio della richiesta")
                 else:
                     self._note_request_wav(inter, deaf)
+            elif inter.off and (inter.named or "name_scored" in inter.info):
+                self._keep_name_heard_off()
             row = self.metrics.write(inter) if self.metrics else inter.summary()
             self.history.append(row)
         self._interaction = None
@@ -76,6 +78,17 @@ class Records(Core):
         self._stop_before_reply = False
         self.wake.reset()
         self._set_state(State.IDLE)
+
+    def _keep_name_heard_off(self) -> None:
+        """Off, the name was heard and no turn-on followed: the audio alone is kept, among the
+        rejected ones, to hear what went wrong (the user, 22/12). Neither row nor log quotes it."""
+        if self.rejected_sink is None:
+            return
+        try:
+            heard = np.concatenate((self._prewake, self.endpointer.listened()))
+            log.info("Nome sentito da spento: audio in %s", self.rejected_sink(heard, "off_name"))
+        except Exception:
+            log.exception("Impossibile salvare l'audio del nome sentito da spento")
 
     def _note_request_wav(self, inter: Interaction, deaf: np.ndarray) -> None:
         """Beside the request's WAV: Whisper's prompt and the gain it was captured with (read

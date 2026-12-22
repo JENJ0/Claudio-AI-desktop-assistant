@@ -68,7 +68,7 @@ class OpenWakeWordDetector:
         self.thresholds = {p.stem: m.threshold for p, m in zip(paths, settings.models, strict=True)}
         # While CLAUDIO is off ("spegniti") the assistant sets `strict`: higher thresholds.
         self._strict = False
-        self.strict_thresholds = raised(self.thresholds, settings.off_threshold_boost)
+        self.strict_thresholds = at_least(self.thresholds, settings.off_threshold)
         self.names = [m.name.replace("_", " ") for m in settings.models]
         # One fixed hiss, a different slice for each flushed frame (reset())
         self._hiss = room_hiss(frame_size * FLUSH_FRAMES, seed=FLUSH_SEED).reshape(
@@ -184,6 +184,6 @@ def best_detection(
     return best
 
 
-def raised(thresholds: dict[str, float], boost: float) -> dict[str, float]:
-    """Every threshold `boost` higher, never above 0.99 (a score of 1 is rare but possible)."""
-    return {name: min(value + boost, 0.99) for name, value in thresholds.items()}
+def at_least(thresholds: dict[str, float], floor: float) -> dict[str, float]:
+    """No threshold under `floor`."""
+    return {name: max(value, floor) for name, value in thresholds.items()}

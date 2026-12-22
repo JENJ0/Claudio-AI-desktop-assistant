@@ -205,7 +205,7 @@ def test_the_log_says_which_thresholds_are_in_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """30/10: off, a 0.31 was logged "under the threshold 0.30" while the threshold in use
-    was 0.40."""
+    was 0.40 (0.60 since 22/12)."""
     monkeypatch.setattr(ScriptedModel, "scores", [0.0, 0.31, 0.0])
     detector = fake_detector(tmp_path, monkeypatch, ScriptedModel)
     caplog.clear()  # not the thresholds it starts with
@@ -218,8 +218,8 @@ def test_the_log_says_which_thresholds_are_in_use(
         detector.strict = False
     lines = [r.getMessage() for r in caplog.records]
     assert lines == [
-        "Wake word, soglie da spento: hey_claudio 0.40, claudio 0.35",
-        "Wake word sotto soglia: hey_claudio 0.31 (soglia 0.40)",
+        "Wake word, soglie da spento: hey_claudio 0.60, claudio 0.60",
+        "Wake word sotto soglia: hey_claudio 0.31 (soglia 0.60)",
         "Wake word, soglie normali: hey_claudio 0.30, claudio 0.25",
     ]
 

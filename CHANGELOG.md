@@ -13,6 +13,18 @@
   audio nowhere. Nothing while off, nor when Whisper runs on the processor
   (`[wakeword] name_anywhere`, `[logging] rest_days`).
 
+### Changed: off is light
+- 30 s after "spegniti" Whisper leaves the graphics card (4,110 MB down to about 280). The wake word
+  brings him back from the disk in about 2 s; what is said from 2.5 s before the call until he is
+  back (8 s at most, in memory) is heard whole, so "Claudio, accenditi" in one breath works.
+  "Accendi" in the tray calls him at once. A false call sends him away again after 30 s.
+- While off every wake model must score `[wakeword] off_threshold` (0.6), in place of
+  `off_threshold_boost`; a weaker score no longer reaches Whisper.
+- Back on the processor, because the card is taken, CLAUDIO says so once he is on, and Whisper's
+  second opinion stays out until the card is back.
+- Off, the audio of a phrase with the name but no "accenditi" is kept among the rejected ones
+  (`off_name`), its words nowhere.
+
 ### Added: "Claudio, segna errore"
 - The last phrase heard, its recording included, is copied into `samples/errori/`, where nothing
   deletes it. A phrase said at rest without the name after it is copied too: its audio was only in
