@@ -10,7 +10,7 @@
   models load.
 - `python -m claudio.shortcuts install` puts CLAUDIO on the desktop and in the Start menu. Clicked
   while he is running, the icon turns him on if he was off and opens the conversation; clicked
-  again it closes it. The tray icon does the same.
+  again it closes it. The tray icon opens and closes it too.
 
 ### Changed: Sonnet 5.6 is the main model
 - `claude-sonnet-5-6` takes the place of `claude-sonnet-5-5`, at the same prices, still with
@@ -36,7 +36,8 @@
   jerky). The sound that ends the listening is the quiet brother of the one that opens it.
 - "Chiudi la barra" closes the conversation, and the bar is small again; both are matched locally.
 - The wide bar is a window like the others: the one clicked last is over it. It comes back in front
-  when it is clicked, asked for, or CLAUDIO is called. It has no button of its own on the taskbar.
+  when it is clicked, asked for, or CLAUDIO is called, and stays over all of them while a command in
+  it waits for "confermo". It has no button of its own on the taskbar.
 - While he speaks the word being heard is lit, in the bar and in the conversation, and the next
   three come up fainter. The online voice says when each word is spoken (same request, same price:
   126 ms to the first audio against 127, 10 calls); if it stops doing so, or another voice speaks,

@@ -19,7 +19,6 @@ from collections.abc import Callable
 from typing import Any
 
 from claudio import __version__
-from claudio.chat.launcher import icon_clicked
 from claudio.system import OFF, ON, SHUTDOWN, SystemControl
 
 log = logging.getLogger(__name__)
@@ -199,7 +198,7 @@ class Tray:
 
     def _click_chat(self) -> None:
         if self.chat is not None:
-            self._later(icon_clicked, self.chat)
+            self._later(self.chat.click)
 
     def _close(self) -> None:
         log.info("Chiusura chiesta dall'icona nella system tray")

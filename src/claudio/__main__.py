@@ -1326,16 +1326,11 @@ async def _run_assistant(
 def answer_click(system: SystemControl, chat_window: ChatWindow | None) -> None:
     """His icon was clicked while he is there: on again if he was off, and the conversation, that
     a second click closes."""
-    from claudio.chat.launcher import icon_clicked
     from claudio.system import ON
 
     woken = system.apply(ON)
-    if chat_window is None:
-        return
-    if woken:
-        chat_window.open()
-    else:
-        icon_clicked(chat_window)
+    if chat_window is not None:
+        chat_window.click(only_open=woken)
 
 
 async def close_when_idle(assistant: Any, system: SystemControl, run: asyncio.Task[None]) -> None:

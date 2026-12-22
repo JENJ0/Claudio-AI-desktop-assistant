@@ -464,6 +464,8 @@ if (PANEL) {
       if (Date.now() - told > 1000) { told = Date.now(); tell("touched"); }
     }, { passive: true, capture: true });
   }
+  // Every one, and at once: it is how the keyboard given to the panel is known to be wanted.
+  addEventListener("pointerdown", () => tell("clicked"), { passive: true, capture: true });
 }
 dress(ASKED.get("color") ?? color, ASKED.get("shape") ?? "nucleo", ASKED.get("wide") ?? 38);
 addEventListener("keydown", (e) => {

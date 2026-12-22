@@ -143,9 +143,22 @@ def test_brain_knows_when_its_window_is_gone(brain: Brain) -> None:
 def shown(monkeypatch: pytest.MonkeyPatch) -> dict[int, bool]:
     """Which windows would be on the screen: the real call is never made."""
     windows: dict[int, bool] = {}
-    monkeypatch.setattr(
-        w32.user32, "ShowWindow", lambda h, how: windows.__setitem__(h, how != 0), raising=False
-    )
+    really = w32.user32.SetWindowPos
+
+    def place(hwnd: int, after: Any, x: int, y: int, wide: int, high: int, flags: int) -> int:
+        if flags & w32.SWP_SHOWWINDOW:  # ShowWindow would bring it over the others (22/12)
+            assert flags & w32.SWP_NOZORDER
+            windows[hwnd] = True
+            return 1
+        return really(hwnd, after, x, y, wide, high, flags)
+
+    def hide(hwnd: int, how: int) -> int:
+        assert how == w32.SW_HIDE
+        windows[hwnd] = False
+        return 1
+
+    monkeypatch.setattr(w32.user32, "SetWindowPos", place)
+    monkeypatch.setattr(w32.user32, "ShowWindow", hide)
     return windows
 
 
@@ -446,44 +459,83 @@ def test_going_on_top_never_takes_the_focus(bar: Bar, monkeypatch: pytest.Monkey
     monkeypatch.setattr(w32.user32, "SetWindowPos", lambda *a: flags.append(a[-1]) or 1)
     bar.to_top(stay=False)
     draw(bar, size="small")  # moves the keys
-    assert len(flags) >= 5
+    assert len(flags) >= 4
     assert all(flag & w32.SWP_NOACTIVATE for flag in flags)
 
 
-@needs_card
-@pytest.mark.parametrize("ignored", [0, 1])
-@pytest.mark.parametrize("stay", [True, False])
-def test_on_top_or_not_even_when_windows_ignores_the_first_order(
-    bar: Bar, monkeypatch: pytest.MonkeyPatch, stay: bool, ignored: int
-) -> None:
-    """After a click in another program Windows answers «done» to the first TOPMOST and does
-    nothing; without a NOTOPMOST before it, it ignores all the next ones too. The small bar stayed
-    under the other windows (every call written down on the real screen, 22/12)."""
-    sheet, keys = bar.hwnds
-    top = dict.fromkeys(bar.hwnds, not stay)
-    before: list[int] = []  # the orders to the sheet
-    left = ignored
+class DeafWindows:
+    """What was seen on the real screen on 22/12, after a click in another program: Windows
+    answers «done» to a TOPMOST and does nothing, once or twice, and to every other one until
+    there is a NOTOPMOST. NOTOPMOST does nothing to a window that is not on top."""
 
-    def order(hwnd: int, where: int, *_: Any) -> int:
-        nonlocal left
+    def __init__(self, hwnds: tuple[int, int], top: bool, ignored: int) -> None:
+        self.order = [77, *hwnds]  # from the highest: a window of others covers both
+        self.top, self.ignored = dict.fromkeys(hwnds, top), dict.fromkeys(hwnds, ignored)
+        self.asked: list[int] = []
+        self.deaf: set[int] = set()
+
+    def SetWindowPos(self, hwnd: int, where: int, *_: Any) -> int:
+        self.asked.append(hwnd)
         if where == w32.HWND_NOTOPMOST:
-            top[hwnd] = False
-        elif hwnd == sheet and left and stay:
-            left -= 1
-        elif hwnd != sheet or not stay or before[-1:] == [w32.HWND_NOTOPMOST]:
-            top[hwnd] = True
-        if hwnd == sheet:
-            before.append(where)
+            self.deaf.discard(hwnd)
+            self.top[hwnd] = False
+        elif hwnd in self.deaf or self.ignored[hwnd]:
+            self.ignored[hwnd] = max(0, self.ignored[hwnd] - 1)
+            self.deaf.add(hwnd)
+        else:
+            self.top[hwnd] = True
+            self.order.remove(hwnd)
+            self.order.insert(0, hwnd)
         return 1
 
-    monkeypatch.setattr(w32.user32, "SetWindowPos", order)
-    monkeypatch.setattr(
-        w32.user32, "GetWindowLongPtrW", lambda hwnd, _: w32.WS_EX_TOPMOST if top[hwnd] else 0
-    )
+    def GetWindowLongPtrW(self, hwnd: int, _which: int) -> int:
+        return w32.WS_EX_TOPMOST if self.top[hwnd] else 0
+
+
+@needs_card
+@pytest.mark.parametrize("ignored", [0, 1, 2])
+@pytest.mark.parametrize("stay", [True, False])
+def test_it_comes_over_the_others_even_when_windows_does_not_listen(
+    bar: Bar, monkeypatch: pytest.MonkeyPatch, stay: bool, ignored: int
+) -> None:
+    sheet, keys = bar.hwnds
+    windows = DeafWindows(bar.hwnds, False, ignored)
+    monkeypatch.setattr(w32.user32, "SetWindowPos", windows.SetWindowPos)
+    monkeypatch.setattr(w32.user32, "GetWindowLongPtrW", windows.GetWindowLongPtrW)
     bar.to_top(stay)
-    assert top == {sheet: stay, keys: stay}
-    assert len(before) == (4 if ignored and stay else 2)  # again only when it was ignored
-    assert before[-1] == (w32.HWND_TOPMOST if stay else w32.HWND_NOTOPMOST)
+    assert windows.order == [keys, sheet, 77]
+    assert windows.top == {sheet: stay, keys: stay}
+
+
+@needs_card
+def test_a_window_that_moves_stays_where_it_is_among_the_others(
+    bar: Bar, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The keys follow the bar while it widens: they must not go back on top of everything."""
+    flags: list[int] = []
+    monkeypatch.setattr(w32.user32, "SetWindowPos", lambda *a: flags.append(a[-1]) or 1)
+    bar.keys.move(3, 4)
+    assert all(flag & w32.SWP_NOZORDER for flag in flags) and flags
+
+
+@needs_card
+def test_the_wide_bar_takes_the_clicks_and_never_the_focus(bar: Bar, clicks: list[int]) -> None:
+    """It looks like the title of the conversation: through it, a click would go to the window
+    behind, and send the conversation under it (review, 22/12)."""
+
+    def lets_through() -> bool:
+        extra = w32.user32.GetWindowLongPtrW(bar.sheet.hwnd, w32.GWL_EXSTYLE)
+        return bool(extra & w32.WS_EX_TRANSPARENT)
+
+    draw(bar)
+    assert lets_through()
+    at(bar, 102.0)
+    assert not lets_through()
+    assert send(bar.sheet.hwnd, WM_MOUSEACTIVATE) == 3  # MA_NOACTIVATE
+    send(bar.sheet.hwnd, WM_LBUTTONDOWN)
+    assert clicks == [0]
+    at(bar, 103.0, "normal")
+    assert lets_through()
 
 
 def send(hwnd: int, message: int, x: int = 0) -> int:

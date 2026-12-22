@@ -5,7 +5,8 @@ goes, in any way, the standard input closes.
 
 It must never take the keyboard away from what the user is writing. So it is born far from the
 screen, without ever coming to the front (`_quiet_form`), it is shown and hidden only by moving
-it (`show()` of pywebview would activate it), and only a click keeps it in front (`in_front`)."""
+it (`show()` of pywebview would activate it), and only a click keeps it in front
+(`Panel.activated`)."""
 
 from __future__ import annotations
 
@@ -14,9 +15,11 @@ import contextlib
 import ctypes as C
 import json
 import logging
+import math
 import os
 import sys
 import threading
+import time
 import urllib.parse
 from collections.abc import Callable, Iterable
 from ctypes import wintypes as W
@@ -50,6 +53,7 @@ Rect = tuple[int, int, int, int]  # left, top, width, height, in real pixels
 AWAY = -20_000  # far from any screen
 ROUND = 0.0237  # of its width: the round corners of the foot, like the page's border
 END_WAIT_S = 5.0
+CLICK_WAIT_S = 0.3  # from a click in the page to the word of it, 5-20 ms with the PC at rest
 
 
 def options(arguments: list[str] | None = None) -> argparse.Namespace:
@@ -67,6 +71,7 @@ def options(arguments: list[str] | None = None) -> argparse.Namespace:
 @dataclass(frozen=True)
 class Place:
     rect: Rect | None  # None: away from the screen
+    after: int = 0  # the bar's window, to be right behind
 
 
 @dataclass(frozen=True)
@@ -85,7 +90,8 @@ def _place(fields: dict[str, Any]) -> Place:
     if rect is None:
         return Place(None)
     left, top, width, high = (checked(n, isinstance(n, int)) for n in rect)
-    return Place((left, top, checked(width, width > 0), checked(high, high > 0)))
+    after = checked(fields["after"], type(fields["after"]) is int)
+    return Place((left, top, checked(width, width > 0), checked(high, high > 0)), after)
 
 
 def _word(fields: dict[str, Any]) -> Script:
@@ -113,6 +119,7 @@ class PanelWindow:
 
     def __init__(self, hwnd: int, user32: Any = w32.user32, gdi32: Any = w32.gdi32) -> None:
         self._hwnd, self._user32, self._gdi32 = hwnd, user32, gdi32
+        self._after = 0  # the bar's window: it is she who goes over the others, or under
 
     def prepare(self, size: tuple[int, int]) -> None:
         """Before it is shown: no button on the taskbar, and its real size, away. Marked as
@@ -123,20 +130,24 @@ class PanelWindow:
         extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)
         extra = extra & ~w32.WS_EX_APPWINDOW | w32.WS_EX_TOOLWINDOW
         self._user32.SetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE, extra)
-        self.place((AWAY, AWAY, *size))
+        self._round_foot(*size)
+        self._set(None, (AWAY, AWAY, *size), w32.SWP_NOZORDER)
 
-    def place(self, rect: Rect | None) -> None:
-        """In front of the other windows, until one of them is clicked (like `Sheet.to_top`).
-        None: away from the screen, and without the keyboard if it had it."""
-        flags = w32.SWP_NOACTIVATE | w32.SWP_ASYNCWINDOWPOS
+    def place(self, rect: Rect | None, after: int = 0) -> None:
+        """Under the bar, and among the other windows right behind hers, `after`: on top of
+        everything if she is. None: away, and without the keyboard if it had it."""
         if rect is None:
-            rect, flags = (AWAY, AWAY, 0, 0), flags | w32.SWP_NOSIZE
-        else:
-            self._round_foot(rect[2], rect[3])
-        for where in (w32.HWND_TOPMOST, w32.HWND_NOTOPMOST):
-            self._user32.SetWindowPos(self._hwnd, where, *rect, flags)
-        if flags & w32.SWP_NOSIZE and self._user32.GetForegroundWindow() == self._hwnd:
-            self._leave_front()
+            self._set(None, (AWAY, AWAY, 0, 0), w32.SWP_NOSIZE | w32.SWP_NOZORDER)
+            if self.has_keyboard:
+                self.leave_front()
+            return
+        self._after = after
+        self._round_foot(rect[2], rect[3])
+        self._set(after, rect)
+
+    def _set(self, after: int | None, rect: Rect, flags: int = 0) -> None:
+        flags |= w32.SWP_NOACTIVATE | w32.SWP_ASYNCWINDOWPOS
+        self._user32.SetWindowPos(self._hwnd, after, *rect, flags)
 
     def hide(self) -> None:
         """For good. If it had the keyboard, Windows gives it back to the window of before."""
@@ -147,22 +158,26 @@ class PanelWindow:
         extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)
         self._user32.SetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE, extra & ~w32.WS_EX_NOACTIVATE)
 
-    def in_front(self) -> bool:
-        """True after a click. Else the window in front has closed, and Windows goes back to the
-        last one used, even with WS_EX_NOACTIVATE.
+    @property
+    def has_keyboard(self) -> bool:
+        return bool(self._user32.GetForegroundWindow() == self._hwnd)
+
+    def pointed(self) -> bool:
+        """Is the pointer over its place?
         shortcut: a finger may not move the pointer, check it if CLAUDIO gets a touch screen."""
         pointer, box = W.POINT(), W.RECT()
         self._user32.GetCursorPos(C.byref(pointer))
         self._user32.GetWindowRect(self._hwnd, C.byref(box))
-        if box.left <= pointer.x < box.right and box.top <= pointer.y < box.bottom:
-            return True
-        self._leave_front()
-        return False
+        inside = box.left <= pointer.x < box.right and box.top <= pointer.y < box.bottom
+        return bool(inside)
 
-    def _leave_front(self) -> None:
-        """Windows refuses to be told who comes next; hidden for a moment (6 ms), it chooses."""
+    def leave_front(self) -> None:
+        """Windows refuses to be told who comes next; hidden for a moment (6 ms), it chooses.
+        Shown again it is over every other window: back behind the bar."""
         self._user32.ShowWindowAsync(self._hwnd, w32.SW_HIDE)
         self._user32.ShowWindowAsync(self._hwnd, w32.SW_SHOWNA)
+        if self._after:
+            self._set(self._after, (0, 0, 0, 0), w32.SWP_NOSIZE | w32.SWP_NOMOVE)
 
     def leave_photo(self, out: bool) -> None:
         how = w32.WDA_EXCLUDEFROMCAPTURE if out else w32.WDA_NONE
@@ -176,11 +191,23 @@ class PanelWindow:
         self._user32.SetWindowRgn(self._hwnd, region, True)  # from here the region is Windows'
 
 
+def _later(seconds: float, action: Callable[[], None]) -> None:
+    timer = threading.Timer(seconds, action)
+    timer.daemon = True
+    timer.start()
+
+
 class Panel:
     """Between Claudio's lines and the page. What comes before the page is ready waits."""
 
-    def __init__(self, tell: Callable[[dict[str, Any]], None]) -> None:
-        self._tell = tell
+    def __init__(
+        self,
+        tell: Callable[[dict[str, Any]], None],
+        clock: Callable[[], float] = time.monotonic,
+        later: Callable[[float, Callable[[], None]], None] = _later,
+    ) -> None:
+        self._tell, self._clock, self._later = tell, clock, later
+        self._clicked = -math.inf  # when the page was, the last time
         self._page: Any = None  # the pywebview window
         self._window: PanelWindow | None = None
         self._run: Callable[[str], None] = lambda _code: None
@@ -218,12 +245,26 @@ class Panel:
         return True
 
     def activated(self) -> None:
-        """Windows has put it in front of the others: the bar over it has to follow."""
+        """Windows has given it the keyboard. By a click, and the page is about to say so; or the
+        window in front has closed, and Windows goes back to the last one used, even with
+        WS_EX_NOACTIVATE: then what he writes must not end up in the box."""
         assert self._window
-        if self._window.in_front():
-            self._tell({"front": True})
+        if self._window.pointed():
+            began = self._clock()
+            self._later(CLICK_WAIT_S, lambda: self._unless_clicked(began - CLICK_WAIT_S))
+        else:
+            self._window.leave_front()
+
+    def _unless_clicked(self, since: float) -> None:
+        assert self._window
+        if self._clicked < since and self._window.has_keyboard:
+            self._window.leave_front()
 
     def from_page(self, said: dict[str, Any]) -> None:
+        if "clicked" in said:
+            self._clicked = self._clock()
+            self._tell({"front": True})  # the bar has to follow it over the others
+            return
         if "ready" in said:
             with self._lock:
                 if not self.ready.is_set():
@@ -242,9 +283,9 @@ class Panel:
     def _do(self, message: Place | Script | Photo) -> None:
         assert self._window
         match message:
-            case Place(rect):
+            case Place(rect, after):
                 self._do(Script(f"claudio.seen({json.dumps(rect is not None)})"))
-                self._window.place(rect)
+                self._window.place(rect, after)
             case Photo(on):
                 self._window.leave_photo(on)
                 if on:

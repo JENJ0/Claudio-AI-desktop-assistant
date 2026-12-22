@@ -27,6 +27,7 @@ class View(NamedTuple):
 class Desktop:
     def __init__(self, api: Any = w32.user32, dwm: Any = w32.dwmapi) -> None:
         self._api, self._dwm = api, dwm
+        self._held = False  # the left button, when it was last asked about
 
     def size(self) -> tuple[int, int]:
         """The brain's window: one pixel taller than the screen, or Windows takes it for a
@@ -81,26 +82,36 @@ class Desktop:
         return View(bool(left), 0)
 
     def covered(self, hwnd: int, place: Rect) -> bool:
-        """Is a window of others over `hwnd`, somewhere in `place`? Windows lists them from the
-        top. The panel, of another process, has our mark."""
-        found = False
+        """Is a window of others over the bar `hwnd` or over its panel, which has our mark,
+        somewhere in `place`? One that is always on top does not count: nothing would uncover it."""
+        others: list[int] = []  # Windows lists them from the top
+        above = 0  # how many of them come before the last of ours
 
         def visit(other: int, _: int) -> bool:
-            nonlocal found
-            if other == hwnd:
-                return False
-            if self._covers(other) and not self._api.GetPropW(other, WINDOW_CLASS):
-                found = cut([place], self._frame(other)) != [place]
-            return not found
+            nonlocal above
+            if other == hwnd or self._api.GetPropW(other, WINDOW_CLASS):
+                above = len(others)
+            else:
+                others.append(other)
+            return True
 
         self._api.EnumWindows(w32.EnumProc(visit), 0)
-        return found
+        return any(self._is_over(other, place) for other in others[:above])
+
+    def _is_over(self, hwnd: int, place: Rect) -> bool:
+        if self._class(hwnd) in DESKTOP:  # Win+D: over the windows, that are all still there
+            return bool(self._api.IsWindowVisible(hwnd))
+        if self._api.GetWindowLongPtrW(hwnd, w32.GWL_EXSTYLE) & w32.WS_EX_TOPMOST:
+            return False
+        return self._covers(hwnd) and cut([place], self._frame(hwnd)) != [place]
 
     def clicked(self) -> int:
         """The window in front, if he has clicked in it since the last time this was asked; or 0.
         Only when it comes in front does Windows bring a window over the others."""
         api = self._api
-        if not api.GetAsyncKeyState(w32.VK_LBUTTON):  # down now, or pressed since the last call
+        button = api.GetAsyncKeyState(w32.VK_LBUTTON)
+        was, self._held = self._held, button < 0
+        if not (button & 1 or (self._held and not was)):  # pressed since the last call, or now
             return 0
         pointer = W.POINT()
         api.GetCursorPos(C.byref(pointer))

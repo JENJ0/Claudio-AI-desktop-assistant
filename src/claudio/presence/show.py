@@ -8,9 +8,9 @@ from collections.abc import Callable
 from typing import Any
 
 from claudio.presence.brain import GraphicsError
-from claudio.presence.messages import Message, Photo, Size, Stop, Style
+from claudio.presence.messages import Hold, Message, Photo, Size, Stop, Style
 from claudio.presence.palette import PALETTES
-from claudio.presence.stage import Stage
+from claudio.presence.stage import QUIET, Stage
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +45,9 @@ class Show:
         self._size, self._bar_size = (0, 0), "normal"
         self._brain: Any = None
         self._bar: Any = None
-        self._panel: list[int] | None = None  # the place under the bar, as told to Claudio
+        # The place under the bar and the bar's window, as told to Claudio.
+        self._panel: tuple[int, ...] | None = None
+        self._hold = False  # the exact command is in the panel: over every other window
         self._covered = False  # the wide bar or its panel, by a window of others: as told
         self._attached = self._told_error = False
         self._try_brain = float("-inf")
@@ -74,7 +76,7 @@ class Show:
             self.stage.see(self._desktop.look(own))
             self._tell_covered()
         in_sight = self._panel and not self._covered
-        if in_sight and (front := self._desktop.clicked()):
+        if in_sight and not self._hold and (front := self._desktop.clicked()):
             self._desktop.go_under(front, self._bar.hwnds)
         plan = self.stage.plan(now)
         if self.stage.view.fullscreen and not plan.bar and self._bar.visible:
@@ -125,6 +127,10 @@ class Show:
                     self._tell({"done": "photo"})
             elif isinstance(message, Style):
                 self._dress(message)
+            elif isinstance(message, Hold):
+                self._hold = message.on
+                if self.stage.size == "big":
+                    self._to_front()
             else:
                 self._take(message, now)
 
@@ -139,28 +145,39 @@ class Show:
         self.stage.take(message, now)
         if self.stage.size != before:  # Claudio does not know where a step, or a click, leads
             self._tell({"size": self.stage.size})
-        # The wide bar is a window like the others: in front when it is asked for or he is called,
-        # then the one clicked last covers it. The small and the normal one are always in sight.
-        # shortcut: a full-screen window that is itself always on top stays over the wide bar,
-        # keep the bar on top there if one turns up.
+        called = quiet and self.stage.state not in (*QUIET, "speak")  # an announcement is not
+        if isinstance(message, Size) or (called and self.stage.size == "big"):
+            self._to_front()
+
+    def _to_front(self) -> None:
+        """The wide bar is a window like the others: in front when it is asked for or he is
+        called, then the one clicked last covers it. The small and the normal one are always in
+        sight, and so is the wide one while it shows the exact command.
+        shortcut: a full-screen window that is itself always on top stays over the wide bar, keep
+        the bar on top there if one turns up."""
         wide = self.stage.size == "big"
-        if isinstance(message, Size) or (wide and quiet and not self.stage.quiet):
-            self._bar.to_top(stay=not wide)
-            if wide:
-                self._panel = None  # told again, the panel comes in front too
-                self._desktop.clicked()  # what he clicked before does not count
+        self._bar.to_top(stay=self._hold or not wide)
+        if wide:
+            self._panel = None  # told again, it comes behind the bar, wherever that is now
+            self._desktop.clicked()  # what he clicked before does not count
 
     def _tell_panel(self) -> None:
+        """Here only the bar is moved among the others: the panel goes right behind it."""
         under = self._bar.under()
-        place = list(under) if under else None
+        place = (*under, self._bar.hwnds[0]) if under else None
         if place != self._panel:
             self._panel = place
-            self._tell({"panel": place})
+            behind = {"after": place[4]} if place else {}
+            self._tell({"panel": list(place[:4]) if place else None, **behind})
+
+    def _key(self, key: int) -> None:
+        """«−», «+», or 0: a click on the wide bar, that comes in front like any window."""
+        self._take(Size(step=key) if key else Size("big", again=True), self.clock())
 
     def _tell_covered(self) -> None:
         covered = False
         if self._panel:
-            left, top, width, high = self._panel
+            left, top, width, high, _ = self._panel
             place = (left, top, left + width, top + high)
             covered = self._desktop.covered(self._bar.hwnds[0], place)
         if covered != self._covered:
@@ -174,9 +191,9 @@ class Show:
             self._drop_brain()
             if self._bar:
                 self._bar.close()
-            self._bar = self._new_bar(
-                size, self._style, lambda key: self._take(Size(step=key), self.clock())
-            )
+            self._bar = self._new_bar(size, self._style, self._key)
+            if self.stage.size == "big":
+                self._to_front()  # it is born on top of everything
         if self._brain and not self._brain.alive():
             log.info("Finestra del cervello chiusa da Windows (Esplora risorse): la rifaccio")
             self._drop_brain()
@@ -192,7 +209,7 @@ class Show:
                 self._drop_brain()
         if self._brain and not self._attached:
             self._attached = self._desktop.attach(self._brain.hwnd)
-        if self.stage.plan(now).bar and self.stage.size != "big":
+        if self.stage.plan(now).bar and (self._hold or self.stage.size != "big"):
             self._bar.to_top(stay=True)
 
     def _drop_brain(self) -> None:

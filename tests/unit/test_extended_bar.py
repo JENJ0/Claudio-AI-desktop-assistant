@@ -29,7 +29,8 @@ from tests.unit.test_claude_brain import ScriptedClient
 from tests.unit.test_cost import PRICES
 from tests.unit.test_pc_tools import FakeDesktop, acting_brain, ask, use
 
-PLACE = [1190, 110, 1459, 1209]
+PLACE, BAR = [1190, 110, 1459, 1209], 88
+THERE = {"do": "place", "rect": PLACE, "after": BAR}
 AWAY = {"do": "place", "rect": None}
 
 
@@ -151,7 +152,7 @@ class Stand:
     def opened(self) -> Stand:
         """Wide, with the panel in its place."""
         self.bar.open()
-        self.graphics.says(panel=PLACE)
+        self.graphics.says(panel=PLACE, after=BAR)
         self.panel.hear({"ready": True})
         return self
 
@@ -193,6 +194,26 @@ def test_covered_when_it_closed_or_fell_it_opens_in_sight() -> None:
     assert stand.bar.in_sight
 
 
+def test_a_graphics_that_gives_up_while_covered_leaves_nothing_behind() -> None:
+    """The framed window takes its place: his icon must still close it."""
+    stand = Stand().opened()
+    stand.graphics.says(covered=True)
+    stand.graphics.given_up = True
+    stand.graphics.says(size="hidden")
+    stand.bar.open()
+    assert stand.bar.in_sight
+
+
+def test_brought_in_front_the_minute_starts_again() -> None:
+    stand = Stand().opened()
+    stand.loop.play(50)
+    stand.graphics.says(panel=PLACE, after=BAR)  # called, or clicked on the bar
+    stand.loop.play(50)
+    assert stand.graphics.size == "big"
+    stand.loop.play(11)
+    assert stand.graphics.size == "normal"
+
+
 def test_a_click_in_the_panel_brings_the_bar_too() -> None:
     stand = Stand().opened()
     stand.panel.hear({"front": True})
@@ -213,8 +234,8 @@ def test_the_panel_is_ready_before_anybody_asks_for_it() -> None:
     stand.panel.hear({"ready": True})
     for _ in range(3):  # and it is always the same
         stand.bar.open()
-        stand.graphics.says(panel=PLACE)
-        assert stand.panel.sent[-1] == {"do": "place", "rect": PLACE}
+        stand.graphics.says(panel=PLACE, after=BAR)
+        assert stand.panel.sent[-1] == THERE
         stand.bar.close()
         assert stand.panel.sent[-1] == AWAY
     assert len(stand.panels) == 1
@@ -261,8 +282,8 @@ def test_the_panel_is_told_its_place_when_the_bar_is_ready() -> None:
     stand = Stand()
     stand.bar.open()
     assert stand.panel.sent == []  # the process is starting: the bar is not wide yet
-    stand.graphics.says(panel=PLACE)
-    assert stand.panel.sent == [{"do": "place", "rect": PLACE}]
+    stand.graphics.says(panel=PLACE, after=BAR)
+    assert stand.panel.sent == [THERE]
     stand.graphics.says(panel=None)  # a game came in front
     assert stand.panel.sent[-1] == {"do": "place", "rect": None}
     assert not stand.panel.stopped
@@ -462,9 +483,14 @@ def test_the_command_in_a_bar_already_wide_leaves_it_wide() -> None:
     stand = Stand().opened()
     stand.bar.state("responding")
     show(stand)
-    assert stand.graphics.sent[-1] == {"do": "size", "size": "big", "again": True}  # in front
+    # On top, and there to stay: another window may come in front while he asks.
+    assert stand.graphics.sent[-2:] == [
+        {"do": "hold", "on": True},
+        {"do": "size", "size": "big", "again": True},
+    ]
     assert stand.panel.last("command")["text"] == "del *.tmp"
     answer(stand)
+    assert stand.graphics.sent[-1] == {"do": "hold", "on": False}
     assert stand.panel.last("command")["text"] == ""
     assert stand.graphics.size == "big"
 
@@ -472,7 +498,7 @@ def test_the_command_in_a_bar_already_wide_leaves_it_wide() -> None:
 def test_the_command_never_opens_it_over_a_game() -> None:
     stand = Stand()
     show(stand)
-    assert stand.graphics.sent == [{"do": "size", "size": "big", "again": True}]
+    assert stand.graphics.sent[1:] == [{"do": "size", "size": "big", "again": True}]
 
 
 def test_a_command_closed_by_hand_is_there_when_it_opens_again() -> None:
@@ -494,7 +520,7 @@ def test_a_command_that_comes_as_the_panel_falls_does_not_leave_the_bar_wide() -
     stand.graphics.says(size="normal")
     stand.bar.waiting = lambda: False
     stand.bar.state("idle")
-    assert all(m["size"] == "normal" for m in stand.graphics.sent[2:])
+    assert all(m["size"] == "normal" for m in stand.graphics.sent[2:] if m["do"] == "size")
 
 
 def test_the_command_nobody_answers_goes_back_by_itself() -> None:

@@ -461,7 +461,7 @@ uv run python -m claudio.shortcuts install
 
 It starts CLAUDIO as the task does. Clicked while he is running, it turns him on again if he was
 off and opens the conversation, or brings it back in front of the window that covers it; clicked
-again it closes it. The tray icon does the same. For the taskbar: right click on "Claudio" in the Start menu, "Pin
+again it closes it. The tray icon opens and closes it too; there, turning him on is in the menu. For the taskbar: right click on "Claudio" in the Start menu, "Pin
 to taskbar" (Windows does not let a program do it unseen).
 
 The task runs `python -m claudio.supervisor`, which starts CLAUDIO and starts it again after a
@@ -504,7 +504,8 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   two brains and the width (25-55% of the screen) to choose from; the choice is kept in
   `data/presence.json`. It never takes the keyboard until you click in it. It is a window like the
   others: the one clicked last is over it, and it comes back in front when it is clicked, asked for,
-  or CLAUDIO hears his name. The small and the normal bar are always in sight. It closes by itself after a minute without clicks, keys or requests
+  or CLAUDIO hears his name. The small and the normal bar are always in sight, and so is the
+  conversation while a command in it waits for "confermo". It closes by itself after a minute without clicks, keys or requests
   (`panel_idle_s`), never while CLAUDIO speaks or waits for a yes. With it open "chiuditi" closes it
   and leaves CLAUDIO on. A command that waits for "confermo" is shown there in amber, only for as
   long as "confermo" would run that very command; "chiudi" is then a no, and sends both away. It is

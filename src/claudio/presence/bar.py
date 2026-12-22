@@ -1,5 +1,6 @@
 """The bar at the top of the screen: what Claudio is doing and the sentence he is saying. Clicks
-go through it, except on the two small keys, «−» and «+», that change its size."""
+go through it, except on the two small keys, «−» and «+», that change its size, and on the wide
+one, which is the title of the conversation."""
 
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ class Bar:
         (self._screen, self._screen_high), self.accent, self._on_key = screen, accent, on_key
         self.wide = wide  # the big one: percent of the screen's width
         width, high = self._screen * WIDTHS[1] // 100, int(self._screen * HIGH)
-        self.sheet = Sheet(width, high, clicks=False)
+        self.sheet = Sheet(width, high, clicks=False, on_message=self._press)
         self.keys = Sheet(2 * int(high * 0.55), high * 3 // 5, clicks=True, on_message=self._mouse)
         self.sheet.move((self._screen - width) // 2, int(self._screen * TOP))
         self._letters = int(high * LETTERS)
@@ -87,9 +88,8 @@ class Bar:
         self._show(False)
 
     def to_top(self, stay: bool) -> None:
-        for _ in range(2):  # after a click in another program the first order may be ignored
-            if all([self.sheet.to_top(stay), self.keys.to_top(stay)]):  # both, always
-                break
+        self.sheet.to_top(stay)
+        self.keys.to_top(stay)
 
     def leave_photo(self, out: bool) -> None:
         self.sheet.leave_photo(out)
@@ -152,6 +152,7 @@ class Bar:
         """One step towards the width of `size`, soft at both ends."""
         if size != self._size:
             self._start = now + (PANEL_GONE_S if self.under() else 0)
+            self.sheet.take_clicks(size == "big")
             self._size, self._from = size, self._width
         goal = int(self._screen * (self.wide / 100 if size == "big" else WIDE[size]))
         if at_once:
@@ -232,6 +233,10 @@ class Bar:
             if key > 0:
                 sheet.box(middle - thick / 2, (sheet.height - long) / 2, thick, long, ink)
         sheet.push(alpha)
+
+    def _press(self, message: int, _lparam: int) -> None:
+        if message == w32.WM_LBUTTONDOWN:
+            self._on_key(0)
 
     def _mouse(self, message: int, lparam: int) -> None:
         key = -1 if (lparam & 0xFFFF) < self.keys.width / 2 else 1

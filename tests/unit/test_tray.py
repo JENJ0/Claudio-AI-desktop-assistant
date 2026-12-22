@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from claudio import __version__
+from claudio.chat.launcher import DOUBLE_CLICK_S, Clickable
 from claudio.system import OFF, ON, SHUTDOWN, SystemControl
 from claudio.tray import COLORS, Tray, icon_image, start_tray, tooltip, tray_state
 
@@ -80,7 +81,7 @@ class FakePystray:
 CHAT = "Apri o chiudi la chat"
 
 
-class FakeChat:
+class FakeChat(Clickable):
     def __init__(self) -> None:
         self.in_sight = False
 
@@ -174,6 +175,7 @@ async def test_chat_and_close_from_the_menu(shown: Any) -> None:
     _, system, chat, icon = shown
     await click(item(icon, CHAT))
     assert chat.in_sight
+    chat.clicked_at -= 2 * DOUBLE_CLICK_S  # a while later
     await click(item(icon, CHAT))
     assert not chat.in_sight
     await click(item(icon, "Chiudi CLAUDIO"))

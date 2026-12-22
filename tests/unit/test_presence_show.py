@@ -9,12 +9,14 @@ import os
 import queue
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from claudio.presence.desktop import View
 from claudio.presence.messages import (
+    Hold,
     Message,
     Photo,
     Say,
@@ -58,6 +60,7 @@ OPEN, COVERED, GAME, OTHER_GAME = View(True, 0), View(False, 0), View(False, 77)
             '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 55}',
             Style("oro", "nucleo", 55),
         ),
+        ('{"do": "hold", "on": true}', Hold(True)),
         ('{"do": "stop"}', Stop()),
     ],
 )
@@ -95,6 +98,7 @@ def test_every_message(line: str, message: Message) -> None:
         '{"do": "size", "size": "huge"}',
         '{"do": "size", "step": 2}',
         '{"do": "photo", "on": 1}',
+        '{"do": "hold", "on": 1}',
         '{"do": "style", "color": "oro"}',
         '{"do": "style", "color": "verde", "shape": "nucleo"}',
         '{"do": "style", "color": "oro", "shape": "cubi"}',
@@ -451,9 +455,7 @@ class Stand:
             self.desktop,
             Style("ghiaccio", "nucleo"),
             new_brain=lambda size, style: self._kept(self.brains, brain(size), style),
-            new_bar=lambda screen, style, _on_key: self._kept(
-                self.bars, FakeBar(screen, self.order), style
-            ),
+            new_bar=self._new_bar,
             inbox=self.inbox,
             tell=self._tell,
             clock=lambda: self.now,
@@ -461,6 +463,12 @@ class Stand:
             idle=self._pass,
         )
         self.inbox.put(StateIs(state))
+
+    def _new_bar(self, screen: tuple[int, int], style: Style, on_key: Any) -> FakeBar:
+        bar = FakeBar(screen, self.order)
+        bar.hwnds = (8 + 10 * len(self.bars), 9 + 10 * len(self.bars))
+        self.press = on_key
+        return self._kept(self.bars, bar, style)
 
     def _kept(self, where: list[Any], one: Any, style: Style) -> Any:
         where.append(one)
@@ -586,6 +594,8 @@ def test_the_wide_bar_comes_in_front_when_called_and_then_lets_others_over_it() 
     stand.play(1.5)
     assert stand.bar.done.count("front") == 3
     assert panels(stand) == [[0, 100, 3840, 2161]] * 3  # and every time the panel with it
+    stand.press(0)  # a click on the wide bar itself
+    assert stand.bar.done.count("front") == 4
     stand.inbox.put(Size("normal"))
     assert stand.show.turn()
     assert stand.bar.done[-1] == "top"  # small and normal are always in sight, from now
@@ -608,6 +618,40 @@ def test_a_click_in_the_window_already_in_front_covers_the_wide_bar() -> None:
     stand.desktop.pressed = 77  # behind already
     stand.play(0.5)
     assert len(stand.desktop.under) == 1
+
+
+def test_the_exact_command_stays_on_top_until_it_is_answered() -> None:
+    """A program that Claude has just opened comes in front by itself, a second later: over the
+    command that «confermo» would run (review, 22/12)."""
+    stand = Stand("think")
+    stand.desktop.view = COVERED
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    stand.play(3)
+    assert stand.bar.done[-1] == "top"
+    assert "front" not in stand.bar.done
+    assert stand.bar.done.count("top") == 3  # at once, then every second, like the small one
+    stand.desktop.pressed = 77  # nor does a click send it behind
+    stand.play(0.5)
+    assert stand.desktop.under == []
+    before = len(panels(stand))
+    stand.inbox.put(Hold(False))
+    stand.play(1.5)
+    assert stand.bar.done[-1] == "front"  # a window like the others again
+    assert len(panels(stand)) == before + 1  # and the panel takes it from the bar
+
+
+def test_said_by_himself_at_rest_nothing_comes_in_front() -> None:
+    """The spending at 80%, another microphone: nobody has called him."""
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    before = stand.bar.done.count("front")
+    stand.inbox.put(StateIs("speak"))
+    stand.play(1)
+    stand.inbox.put(StateIs("rest"))
+    stand.play(1)
+    assert stand.bar.done.count("front") == before
 
 
 def test_a_click_never_sends_the_small_bar_behind() -> None:
@@ -843,6 +887,8 @@ def test_a_new_resolution_moves_the_panel() -> None:
     stand.desktop.screen = (2560, 1441)
     stand.play(1.5)
     assert panels(stand)[-1] == [0, 100, 2560, 1441]
+    assert stand.told[-1]["after"] == stand.bar.hwnds[0] == 18  # behind the new bar
+    assert "front" in stand.bar.done  # that was born on top of everything
 
 
 def test_stop_closes_the_windows() -> None:
@@ -872,3 +918,19 @@ def test_claudio_dies_and_the_graphics_leaves_within_a_second() -> None:
         done.join(timeout=1)
         assert not done.is_alive()
         reader.join(timeout=1)
+
+
+def test_the_process_gives_the_bar_what_he_chose(monkeypatch: pytest.MonkeyPatch) -> None:
+    from claudio.presence import __main__ as process
+
+    made: dict[str, Any] = {}
+    monkeypatch.setattr(process.sys, "argv", ["presence", "--color", "oro", "--wide", "45"])
+    monkeypatch.setattr(process.w32.user32, "SetProcessDpiAwarenessContext", lambda _: 1)
+    monkeypatch.setattr(process, "read", lambda *_: None)
+    monkeypatch.setattr(process, "Bar", lambda *what: made.update(bar=what))
+    monkeypatch.setattr(
+        process, "Show", lambda *_, **parts: SimpleNamespace(run=lambda: made.update(parts))
+    )
+    process.main()
+    made["new_bar"]((3840, 2161), Style("oro", "nucleo", 45), "key")
+    assert made["bar"] == ((3840, 2161), PALETTES["oro"].accent, "key", 45)

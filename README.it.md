@@ -316,8 +316,8 @@ uv run python -m claudio.shortcuts install
 ```
 
 Avvia CLAUDIO come fa il task. Cliccata mentre è acceso, lo riaccende se era spento e apre la
-conversazione, o la riporta davanti alla finestra che la copre; cliccata di nuovo la chiude. Lo
-stesso fa l'icona vicino all'orologio. Per la barra delle applicazioni: clic destro su "Claudio" nel menu Start, "Aggiungi
+conversazione, o la riporta davanti alla finestra che la copre; cliccata di nuovo la chiude. La
+apre e la chiude anche l'icona vicino all'orologio; lì, per riaccenderlo c'è il menu. Per la barra delle applicazioni: clic destro su "Claudio" nel menu Start, "Aggiungi
 alla barra delle applicazioni" (Windows non lascia che un programma lo faccia di nascosto).
 
 Il task esegue `python -m claudio.supervisor`, che avvia CLAUDIO e lo riavvia dopo un crash:
@@ -360,7 +360,8 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   sette colori, due cervelli e la larghezza (25-55% dello schermo) da scegliere; la scelta resta in
   `data/presence.json`. Non prende mai la tastiera finché non ci clicchi. È una finestra come le
   altre: quella cliccata per ultima le sta sopra, e lei torna davanti se la clicchi, se la chiedi o
-  se CLAUDIO sente il suo nome. La barra piccola e quella normale restano sempre in vista. Si chiude da sola dopo un minuto senza clic, tasti o richieste
+  se CLAUDIO sente il suo nome. La barra piccola e quella normale restano sempre in vista, e anche la
+  conversazione finché un comando aspetta "confermo". Si chiude da sola dopo un minuto senza clic, tasti o richieste
   (`panel_idle_s`), mai mentre CLAUDIO parla o aspetta un sì. Quando è aperta, "chiuditi" chiude lei e
   lascia acceso CLAUDIO. Un comando che aspetta "confermo" si legge lì in ambra, solo finché
   "confermo" farebbe partire proprio quello; "chiudi" allora vale come un no, e manda via tutti e due.

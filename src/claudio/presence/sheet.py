@@ -13,6 +13,7 @@ log = logging.getLogger(__name__)
 
 FONT = "Segoe UI"
 PIXEL_FORMAT_PARGB = 0x000E200B  # 32 bits, colours already multiplied by alpha: Windows wants it
+TRIES = 4  # to put a window on top: 1, or 2 after a click in another program (22/12)
 ANTIALIAS, UNIT_PIXEL, ROUND_CAP = 4, 2, 2
 NO_WRAP, ELLIPSIS, CENTRE = 0x1000, 3, 1
 
@@ -123,25 +124,37 @@ class Sheet:
     # ---------- the window ----------
 
     def show(self, on: bool) -> None:
-        if on != self._shown:
-            self._shown = on
-            w32.user32.ShowWindow(self.hwnd, w32.SW_SHOWNA if on else w32.SW_HIDE)
+        if on == self._shown:
+            return
+        self._shown = on
+        if on:  # ShowWindow would bring it over the others: after a film nobody has asked for it
+            flags = w32.SWP_SHOWWINDOW | w32.SWP_NOZORDER | w32.SWP_NOSIZE | w32.SWP_NOMOVE
+            w32.user32.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, flags | w32.SWP_NOACTIVATE)
+        else:
+            w32.user32.ShowWindow(self.hwnd, w32.SW_HIDE)
 
     def move(self, x: int, y: int) -> None:
         flags = w32.SWP_NOSIZE | w32.SWP_NOZORDER | w32.SWP_NOACTIVATE
         w32.user32.SetWindowPos(self.hwnd, None, x, y, 0, 0, flags)
 
-    def to_top(self, stay: bool) -> bool:
-        """Over every other window; `stay` False: until another one is clicked. Always both
-        orders, the one that counts last: TOPMOST alone is at times ignored, and going through
-        it is the only way up for a program that is not the one in use. False: Windows said that
-        it was done, and it was not."""
+    def to_top(self, stay: bool) -> None:
+        """Over every other window; `stay` False: until another one is clicked. On top of all is
+        the only way up for a program that is not the one in use."""
         flags = w32.SWP_NOSIZE | w32.SWP_NOMOVE | w32.SWP_NOACTIVATE
-        orders = (w32.HWND_TOPMOST, w32.HWND_NOTOPMOST)
-        for where in reversed(orders) if stay else orders:
-            w32.user32.SetWindowPos(self.hwnd, where, 0, 0, 0, 0, flags)
+        for _ in range(TRIES):
+            w32.user32.SetWindowPos(self.hwnd, w32.HWND_TOPMOST, 0, 0, 0, 0, flags)
+            if w32.user32.GetWindowLongPtrW(self.hwnd, w32.GWL_EXSTYLE) & w32.WS_EX_TOPMOST:
+                break
+            # Windows says «done» and has not done it; without this it never does.
+            w32.user32.SetWindowPos(self.hwnd, w32.HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+        if not stay:
+            w32.user32.SetWindowPos(self.hwnd, w32.HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+
+    def take_clicks(self, on: bool) -> None:
+        """Or they go to the window behind. Where nothing is drawn they always do."""
         extra = w32.user32.GetWindowLongPtrW(self.hwnd, w32.GWL_EXSTYLE)
-        return bool(extra & w32.WS_EX_TOPMOST) == stay
+        extra = extra & ~w32.WS_EX_TRANSPARENT if on else extra | w32.WS_EX_TRANSPARENT
+        w32.user32.SetWindowLongPtrW(self.hwnd, w32.GWL_EXSTYLE, extra)
 
     def leave_photo(self, out: bool) -> None:
         how = w32.WDA_EXCLUDEFROMCAPTURE if out else w32.WDA_NONE

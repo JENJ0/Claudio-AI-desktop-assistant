@@ -45,7 +45,7 @@ class Typed(BaseModel):
 class FromPanel(BaseModel):
     """What the page under the wide bar says to the process that holds it (panel.py)."""
 
-    do: Literal["ready", "touched", "close", "style"]
+    do: Literal["ready", "touched", "clicked", "close", "style"]
     color: str = Field("", max_length=50)
     shape: str = Field("", max_length=50)
     wide: int = 0

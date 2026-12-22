@@ -20,6 +20,7 @@ from claudio.__main__ import (
     load_all,
     startup_notices,
 )
+from claudio.chat.launcher import Clickable
 
 
 class FakeCalls:
@@ -189,7 +190,7 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
     wide = SimpleNamespace(
         stop=lambda: ended.append("panel"),
         open=lambda: ended.append("opened"),
-        in_sight=False,
+        click=lambda only_open: ended.append("opened"),
         photo=object(),
         waiting=None,
     )
@@ -841,12 +842,18 @@ def test_tape_probes_read_the_live_objects() -> None:
     assert probes.output() == "Speakers (Windows WASAPI)"
 
 
-class IconWindow:
+class IconWindow(Clickable):
     def __init__(self, in_sight: bool = False) -> None:
         self.in_sight = in_sight
         self.done: list[str] = []
-        self.open = lambda: self.done.append("open")
-        self.close = lambda: self.done.append("close")
+
+    def open(self) -> bool:
+        self.done.append("open")
+        return True
+
+    def close(self) -> bool:
+        self.done.append("close")
+        return True
 
 
 @pytest.mark.parametrize("off", [True, False])

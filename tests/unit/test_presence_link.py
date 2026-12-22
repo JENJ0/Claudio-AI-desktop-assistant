@@ -159,6 +159,15 @@ def test_a_restarted_graphics_keeps_the_style(link: Any, heard: Any) -> None:
     assert heard()[3:] == [{"do": "style", "color": "rubino", "shape": "esagoni"}]
 
 
+def test_a_restarted_graphics_still_holds_the_command_on_top(link: Any, heard: Any) -> None:
+    one = link(GOOD)
+    one.send(do="hold", on=True)
+    until(lambda: len(heard()) == 1)
+    one.send(do="die")
+    until(lambda: len(heard()) >= 3)
+    assert heard()[2:] == [{"do": "hold", "on": True}]
+
+
 def test_three_restarts_in_ten_minutes_and_no_more(
     link: Any, caplog: pytest.LogCaptureFixture
 ) -> None:

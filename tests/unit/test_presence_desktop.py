@@ -299,13 +299,44 @@ def test_a_window_over_the_wide_bar(
     desktop: Desktop, win: FakeWindows, rect: tuple[int, int, int, int], covered: bool
 ) -> None:
     add(win, rect)
-    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)  # Windows lists them from the top
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
     assert desktop.covered(BAR, PLACE) is covered
 
 
 def test_what_is_behind_the_wide_bar_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> None:
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
     add(win, (0, 0, 3840, 2088))
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    assert not desktop.covered(BAR, PLACE)
+
+
+@pytest.mark.parametrize("above_bar", [True, False])
+def test_a_window_over_the_panel_alone_covers_it(
+    desktop: Desktop, win: FakeWindows, above_bar: bool
+) -> None:
+    """The exact command is in the panel: it is there that it must be read."""
+    panel = 40
+    order = [OTHER, BAR, panel] if above_bar else [BAR, OTHER, panel]
+    for hwnd in order:
+        win.wins[hwnd] = Win("whatever", PLACE, ex=WS_EX_LAYERED if hwnd == BAR else 0)
+    win.marked.add(panel)
+    assert desktop.covered(BAR, PLACE)
+
+
+def test_a_window_always_on_top_does_not_count(desktop: Desktop, win: FakeWindows) -> None:
+    """A film in a corner: no click on his icon could ever put the conversation over it."""
+    add(win, (2600, 1300, 3800, 2000), ex=WS_EX_TOPMOST)
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    assert not desktop.covered(BAR, PLACE)
+
+
+def test_the_desktop_brought_in_front_covers_it(desktop: Desktop, win: FakeWindows) -> None:
+    """Win+D: Windows puts the desktop over the windows, and hides none."""
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    assert desktop.covered(BAR, PLACE)  # Progman is the first of the list
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # now the last, as always
     assert not desktop.covered(BAR, PLACE)
 
 
@@ -313,6 +344,7 @@ def test_its_own_panel_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> 
     add(win, PLACE)
     win.marked.add(OTHER)
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
     assert not desktop.covered(BAR, PLACE)
 
 
@@ -322,6 +354,20 @@ def test_a_click_in_the_window_in_front(desktop: Desktop, win: FakeWindows, butt
     win.front = win.pointed = OTHER
     assert desktop.clicked() == 0
     win.button = button
+    assert desktop.clicked() == OTHER
+
+
+def test_a_button_held_down_is_one_click(desktop: Desktop, win: FakeWindows) -> None:
+    """He is selecting some text in there when he is asked something: he has not just clicked."""
+    add(win, (0, 0, 3840, 2088))
+    win.front = win.pointed = OTHER
+    win.button = -32767  # pressed just now, and down
+    assert desktop.clicked() == OTHER
+    win.button = -32768
+    assert desktop.clicked() == 0
+    win.button = 0
+    assert desktop.clicked() == 0
+    win.button = -32768
     assert desktop.clicked() == OTHER
 
 

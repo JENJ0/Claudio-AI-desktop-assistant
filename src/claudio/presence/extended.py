@@ -19,7 +19,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from claudio.chat.launcher import ChatWindow
+from claudio.chat.launcher import ChatWindow, Clickable
 from claudio.presence import link
 from claudio.presence.link import RESTARTS, RESTARTS_S, Presence, answers, out_of_photo
 from claudio.presence.messages import Word
@@ -152,7 +152,7 @@ def _later(seconds: float, action: Callable[[], None]) -> None:
 StartPanel = Callable[[Callable[[Answer], None], str, str, int], PanelProcess]
 
 
-class ExtendedBar:
+class ExtendedBar(Clickable):
     """Everything that changes happens on the event loop, whoever asks for it and from
     whatever thread: no locks. `start_panel(hear, color, shape, wide)` starts the process."""
 
@@ -261,8 +261,12 @@ class ExtendedBar:
             self._loop.call_soon_threadsafe(action, *arguments)
 
     def _graphics_said(self, answer: Answer) -> None:
-        if "panel" in answer and self._panel:
-            self._panel.send(do="place", rect=answer["panel"])
+        if "panel" in answer:
+            place = {k: answer[k] for k in ("after",) if k in answer}
+            if self._panel:
+                self._panel.send(do="place", rect=answer["panel"], **place)
+            if place:  # asked for, called or clicked: it has come in front
+                self._start_minute()
         if "covered" in answer:
             self._covered = answer["covered"]
         if "size" in answer:
@@ -303,7 +307,7 @@ class ExtendedBar:
 
     def _shrunk(self) -> None:
         self._stop_minute()
-        self._before, self._lent = "normal", False
+        self._before, self._lent, self._covered = "normal", False, False
         if self._panel and self._presence.given_up:  # there is no bar left to hold it
             self._panel.stop()
             self._panel = None
@@ -378,6 +382,8 @@ class ExtendedBar:
         amber = self._command if self._waits() else ""
         if amber != self._amber:
             self._amber = amber
+            # Over every other window, and it stays there: one may open while he is asking.
+            self._presence.send(do="hold", on=bool(amber))
             if self._panel:
                 self._panel.send(do="command", text=amber)
         if amber or self._state not in RESTING or self.waiting():

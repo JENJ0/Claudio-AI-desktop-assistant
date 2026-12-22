@@ -66,11 +66,18 @@ class Style:
 
 
 @dataclass(frozen=True)
+class Hold:
+    """The exact command waits for «confermo»: the wide bar stays over every other window."""
+
+    on: bool
+
+
+@dataclass(frozen=True)
 class Stop:
     pass
 
 
-Message = StateIs | Say | Word | Size | Style | Photo | Stop
+Message = StateIs | Say | Word | Size | Style | Photo | Hold | Stop
 
 
 def checked(value: Any, good: bool) -> Any:
@@ -125,6 +132,7 @@ _MAKERS: dict[str, Callable[[dict[str, Any]], Message]] = {
     "size": _size,
     "style": as_style,
     "photo": lambda fields: Photo(as_bool(fields["on"])),
+    "hold": lambda fields: Hold(as_bool(fields["on"])),
     "stop": lambda _: Stop(),
 }
 
