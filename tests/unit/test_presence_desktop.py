@@ -301,14 +301,14 @@ def test_a_window_over_the_wide_bar(
     add(win, rect)
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
-    assert desktop.covered(BAR, PLACE) is covered
+    assert desktop.covered(BAR, PLACE, False) is covered
 
 
 def test_what_is_behind_the_wide_bar_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> None:
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
     add(win, (0, 0, 3840, 2088))
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
-    assert not desktop.covered(BAR, PLACE)
+    assert not desktop.covered(BAR, PLACE, False)
 
 
 @pytest.mark.parametrize("above_bar", [True, False])
@@ -321,7 +321,7 @@ def test_a_window_over_the_panel_alone_covers_it(
     for hwnd in order:
         win.wins[hwnd] = Win("whatever", PLACE, ex=WS_EX_LAYERED if hwnd == BAR else 0)
     win.marked.add(panel)
-    assert desktop.covered(BAR, PLACE)
+    assert desktop.covered(BAR, PLACE, False)
 
 
 def test_a_window_always_on_top_does_not_count(desktop: Desktop, win: FakeWindows) -> None:
@@ -329,15 +329,19 @@ def test_a_window_always_on_top_does_not_count(desktop: Desktop, win: FakeWindow
     add(win, (2600, 1300, 3800, 2000), ex=WS_EX_TOPMOST)
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
-    assert not desktop.covered(BAR, PLACE)
+    assert not desktop.covered(BAR, PLACE, False)
+    assert desktop.covered(BAR, PLACE, True)  # but the exact command must be read
 
 
 def test_the_desktop_brought_in_front_covers_it(desktop: Desktop, win: FakeWindows) -> None:
     """Win+D: Windows puts the desktop over the windows, and hides none."""
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
-    assert desktop.covered(BAR, PLACE)  # Progman is the first of the list
+    assert desktop.covered(BAR, PLACE, False)  # Progman is the first of the list
+    win.wins[PROGMAN].visible = False  # Windows keeps a dozen that are never seen
+    assert not desktop.covered(BAR, PLACE, False)
+    win.wins[PROGMAN].visible = True
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # now the last, as always
-    assert not desktop.covered(BAR, PLACE)
+    assert not desktop.covered(BAR, PLACE, False)
 
 
 def test_its_own_panel_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> None:
@@ -345,7 +349,7 @@ def test_its_own_panel_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> 
     win.marked.add(OTHER)
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
-    assert not desktop.covered(BAR, PLACE)
+    assert not desktop.covered(BAR, PLACE, False)
 
 
 @pytest.mark.parametrize("button", [-32768, 1], ids=["down", "since the last time"])

@@ -53,7 +53,9 @@ Rect = tuple[int, int, int, int]  # left, top, width, height, in real pixels
 AWAY = -20_000  # far from any screen
 ROUND = 0.0237  # of its width: the round corners of the foot, like the page's border
 END_WAIT_S = 5.0
-CLICK_WAIT_S = 0.3  # from a click in the page to the word of it, 5-20 ms with the PC at rest
+CLICK_WAIT_S = 0.7  # from a click in the page to the word of it: 5-20 ms with the PC at rest
+BRIEFLY_S = 5.0  # away for less, he is still writing here: the Start menu, a picture of the screen
+MOUSE = (w32.VK_LBUTTON, w32.VK_RBUTTON, w32.VK_MBUTTON)
 
 
 def options(arguments: list[str] | None = None) -> argparse.Namespace:
@@ -162,6 +164,11 @@ class PanelWindow:
     def has_keyboard(self) -> bool:
         return bool(self._user32.GetForegroundWindow() == self._hwnd)
 
+    def pressed(self) -> bool:
+        """Is a button of the mouse down, now? Whether one was a moment ago cannot be known:
+        Windows tells it once, to the first who asks, and the graphics asks all the time."""
+        return any(self._user32.GetAsyncKeyState(key) < 0 for key in MOUSE)
+
     def pointed(self) -> bool:
         """Is the pointer over its place?
         shortcut: a finger may not move the pointer, check it if CLAUDIO gets a touch screen."""
@@ -173,7 +180,8 @@ class PanelWindow:
 
     def leave_front(self) -> None:
         """Windows refuses to be told who comes next; hidden for a moment (6 ms), it chooses.
-        Shown again it is over every other window: back behind the bar."""
+        Shown again it is over every other window: back behind the bar. Never from the window's
+        own thread: there the last order is carried out at once, before the other two."""
         self._user32.ShowWindowAsync(self._hwnd, w32.SW_HIDE)
         self._user32.ShowWindowAsync(self._hwnd, w32.SW_SHOWNA)
         if self._after:
@@ -207,7 +215,8 @@ class Panel:
         later: Callable[[float, Callable[[], None]], None] = _later,
     ) -> None:
         self._tell, self._clock, self._later = tell, clock, later
-        self._clicked = -math.inf  # when the page was, the last time
+        self._clicked = self._left = -math.inf  # when the page was; when the keyboard went
+        self._kept = False  # the keyboard, the last time it came, was for him to write here
         self._page: Any = None  # the pywebview window
         self._window: PanelWindow | None = None
         self._run: Callable[[str], None] = lambda _code: None
@@ -245,24 +254,32 @@ class Panel:
         return True
 
     def activated(self) -> None:
-        """Windows has given it the keyboard. By a click, and the page is about to say so; or the
-        window in front has closed, and Windows goes back to the last one used, even with
-        WS_EX_NOACTIVATE: then what he writes must not end up in the box."""
+        """Windows has given it the keyboard. By a click; or the window in front has closed, and
+        Windows goes back to the last one used, even with WS_EX_NOACTIVATE: then what he writes
+        must not end up in the box, unless he was writing there a moment ago."""
         assert self._window
-        if self._window.pointed():
-            began = self._clock()
-            self._later(CLICK_WAIT_S, lambda: self._unless_clicked(began - CLICK_WAIT_S))
+        now, here = self._clock(), self._window.pointed()
+        back = self._kept and now - self._left < BRIEFLY_S
+        # A window closes when its button is let go: with one down, the click is for this one.
+        self._kept = back or now - self._clicked < CLICK_WAIT_S or (here and self._window.pressed())
+        if self._kept:
+            return
+        if here:  # clicked, or only left there: the page knows
+            self._later(CLICK_WAIT_S, self._unless_clicked)
         else:
-            self._window.leave_front()
+            self._later(0, self._window.leave_front)
 
-    def _unless_clicked(self, since: float) -> None:
+    def deactivated(self) -> None:
+        self._left = self._clock()
+
+    def _unless_clicked(self) -> None:
         assert self._window
-        if self._clicked < since and self._window.has_keyboard:
+        if not self._kept and self._window.has_keyboard:
             self._window.leave_front()
 
     def from_page(self, said: dict[str, Any]) -> None:
         if "clicked" in said:
-            self._clicked = self._clock()
+            self._clicked, self._kept = self._clock(), True
             self._tell({"front": True})  # the bar has to follow it over the others
             return
         if "ready" in said:
@@ -404,6 +421,7 @@ def main() -> None:
         width, high = (w32.user32.GetSystemMetrics(i) for i in (0, 1))
         window.prepare((width * chosen.wide // 100, int(high * PANEL_HIGH)))
         native.Activated += lambda *_: native.BeginInvoke(Action(panel.activated))
+        native.Deactivate += lambda *_: panel.deactivated()
         panel.meet(page, window, script_runner(native, Action))
 
     page.events.before_show += born

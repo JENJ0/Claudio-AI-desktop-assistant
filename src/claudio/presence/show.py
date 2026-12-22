@@ -47,6 +47,7 @@ class Show:
         self._bar: Any = None
         # The place under the bar and the bar's window, as told to Claudio.
         self._panel: tuple[int, ...] | None = None
+        self._again = False  # to be told once more: it comes behind the bar, wherever that is now
         self._hold = False  # the exact command is in the panel: over every other window
         self._covered = False  # the wide bar or its panel, by a window of others: as told
         self._attached = self._told_error = False
@@ -158,15 +159,15 @@ class Show:
         wide = self.stage.size == "big"
         self._bar.to_top(stay=self._hold or not wide)
         if wide:
-            self._panel = None  # told again, it comes behind the bar, wherever that is now
+            self._again = True
             self._desktop.clicked()  # what he clicked before does not count
 
     def _tell_panel(self) -> None:
         """Here only the bar is moved among the others: the panel goes right behind it."""
         under = self._bar.under()
         place = (*under, self._bar.hwnds[0]) if under else None
-        if place != self._panel:
-            self._panel = place
+        if place != self._panel or (place and self._again):
+            self._panel, self._again = place, False
             behind = {"after": place[4]} if place else {}
             self._tell({"panel": list(place[:4]) if place else None, **behind})
 
@@ -176,10 +177,12 @@ class Show:
 
     def _tell_covered(self) -> None:
         covered = False
-        if self._panel:
+        if self._panel and not self._again:
             left, top, width, high, _ = self._panel
             place = (left, top, left + width, top + high)
-            covered = self._desktop.covered(self._bar.hwnds[0], place)
+            covered = self._desktop.covered(self._bar.hwnds[0], place, self._hold)
+            if covered and self._hold:
+                self._to_front()
         if covered != self._covered:
             self._covered = covered
             self._tell({"covered": covered})

@@ -375,8 +375,9 @@ class FakeDesktop:
         self.own = own
         return self.view
 
-    def covered(self, hwnd: int, place: Any) -> bool:
+    def covered(self, hwnd: int, place: Any, by_any: bool) -> bool:
         self.asked_over.append((hwnd, place))
+        self.by_any = by_any
         return self.over
 
     def attach(self, _hwnd: int) -> bool:
@@ -639,6 +640,36 @@ def test_the_exact_command_stays_on_top_until_it_is_answered() -> None:
     stand.play(1.5)
     assert stand.bar.done[-1] == "front"  # a window like the others again
     assert len(panels(stand)) == before + 1  # and the panel takes it from the bar
+
+
+def test_even_a_window_always_on_top_does_not_hide_the_exact_command() -> None:
+    """The first screen of a program, or an installation: often on top of everything."""
+    stand = Stand("think")
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    stand.play(1)
+    assert stand.desktop.by_any
+    before = len(panels(stand))
+    stand.play(0.5)
+    assert len(panels(stand)) == before
+    stand.desktop.over = True
+    stand.play(0.5)
+    assert before < len(panels(stand)) <= before + 3  # bar and panel, over it again
+    stand.desktop.over = False
+    stand.inbox.put(Hold(False))
+    stand.play(0.5)
+    assert not stand.desktop.by_any
+
+
+def test_called_as_a_film_begins_the_panel_leaves_all_the_same() -> None:
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    stand.desktop.view = GAME
+    stand.show._looked = float("-inf")  # the two in the same round
+    stand.inbox.put(StateIs("listen"))
+    stand.play(0.3)
+    assert panels(stand)[-1] is None
 
 
 def test_said_by_himself_at_rest_nothing_comes_in_front() -> None:

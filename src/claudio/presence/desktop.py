@@ -81,9 +81,10 @@ class Desktop:
         self._api.EnumWindows(w32.EnumProc(visit), 0)
         return View(bool(left), 0)
 
-    def covered(self, hwnd: int, place: Rect) -> bool:
+    def covered(self, hwnd: int, place: Rect, by_any: bool) -> bool:
         """Is a window of others over the bar `hwnd` or over its panel, which has our mark,
-        somewhere in `place`? One that is always on top does not count: nothing would uncover it."""
+        somewhere in `place`? One that is always on top counts only `by_any`: a click on his icon
+        would not uncover it."""
         others: list[int] = []  # Windows lists them from the top
         above = 0  # how many of them come before the last of ours
 
@@ -96,12 +97,13 @@ class Desktop:
             return True
 
         self._api.EnumWindows(w32.EnumProc(visit), 0)
-        return any(self._is_over(other, place) for other in others[:above])
+        return any(self._is_over(other, place, by_any) for other in others[:above])
 
-    def _is_over(self, hwnd: int, place: Rect) -> bool:
+    def _is_over(self, hwnd: int, place: Rect, by_any: bool) -> bool:
         if self._class(hwnd) in DESKTOP:  # Win+D: over the windows, that are all still there
             return bool(self._api.IsWindowVisible(hwnd))
-        if self._api.GetWindowLongPtrW(hwnd, w32.GWL_EXSTYLE) & w32.WS_EX_TOPMOST:
+        extra = self._api.GetWindowLongPtrW(hwnd, w32.GWL_EXSTYLE)
+        if extra & w32.WS_EX_TOPMOST and not by_any:
             return False
         return self._covers(hwnd) and cut([place], self._frame(hwnd)) != [place]
 

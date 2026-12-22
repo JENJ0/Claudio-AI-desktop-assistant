@@ -16,6 +16,7 @@ import pytest
 from claudio.chat import panel as panel_module
 from claudio.chat.panel import (
     AWAY,
+    BRIEFLY_S,
     CLICK_WAIT_S,
     Panel,
     PanelWindow,
@@ -175,7 +176,10 @@ class Pointed(FakeWindows):
 
     def __init__(self, pointer: tuple[int, int]) -> None:
         super().__init__()
-        self.pointer, self.front = pointer, HWND
+        self.pointer, self.front, self.button = pointer, HWND, 0
+
+    def GetAsyncKeyState(self, key: int) -> int:
+        return self.button if key == 1 else 0
 
     def GetForegroundWindow(self) -> int:
         return self.front
@@ -191,15 +195,16 @@ class Pointed(FakeWindows):
 
 
 class Activated:
-    """A panel that Windows brings in front; `wait` ends the time given to the page's click."""
+    """A panel that Windows brings in front; `wait` ends the time given to the page's word."""
 
-    def __init__(self, pointer: tuple[int, int] = (500, 400)) -> None:
+    def __init__(self, pointer: tuple[int, int] = (500, 400), button: int = 0) -> None:
         self.windows, self.told, self.now = Pointed(pointer), [], 100.0
-        self.later: list[Any] = []
+        self.windows.button = button
+        self.later: list[tuple[float, Any]] = []
         self.panel = Panel(
             self.told.append,
             clock=lambda: self.now,
-            later=lambda _seconds, action: self.later.append(action),
+            later=lambda seconds, action: self.later.append((seconds, action)),
         )
         window = PanelWindow(HWND, self.windows, self.windows)
         self.panel.meet(None, window, lambda _code: None)
@@ -207,9 +212,10 @@ class Activated:
         self.windows.asked.clear()
 
     def wait(self) -> None:
-        self.now += CLICK_WAIT_S
-        for action in self.later:
+        for seconds, action in self.later:
+            self.now += seconds
             action()
+        self.later.clear()
 
     @property
     def given_back(self) -> bool:
@@ -220,41 +226,92 @@ class Activated:
 
 
 BEHIND = QUIET | w32.SWP_NOSIZE | w32.SWP_NOMOVE
+DOWN = -32768  # a button of the mouse, as GetAsyncKeyState says it
 
 
-@pytest.mark.parametrize("pointer", [(9, 400), (1010, 400)])
-def test_in_front_without_a_click_it_gives_the_keyboard_back(pointer: tuple[int, int]) -> None:
+@pytest.mark.parametrize(("pointer", "button"), [((9, 400), 0), ((1010, 400), DOWN)])
+def test_in_front_without_a_click_it_gives_the_keyboard_back(
+    pointer: tuple[int, int], button: int
+) -> None:
     """He used the panel, went to another window and closed it: Windows goes back to the last
-    one used, whatever its style (measured on the screen, 22/12). Only a click may do that."""
-    stand = Activated(pointer)
+    one used, whatever its style (seen on the screen, 22/12)."""
+    stand = Activated(pointer, button)
     stand.panel.activated()
-    assert stand.given_back  # at once
-    assert (stand.told, stand.later) == ([], [])
-
-
-def test_the_pointer_over_it_is_not_a_click() -> None:
-    """The window he closed was over the panel, and so is the pointer: what he writes next would
-    go in the box, and Enter would send it (review, 22/12)."""
-    stand = Activated()
-    stand.panel.activated()
+    # At once, but never here: on the window's own thread the last order would come first, and
+    # leave the panel over the others (review, 22/12).
+    assert [seconds for seconds, _ in stand.later] == [0]
+    assert not stand.given_back
     stand.wait()
     assert stand.given_back
     assert stand.told == []
 
 
+@pytest.mark.parametrize("button", [0, 1], ids=["still", "pressed a moment ago"])
+def test_the_pointer_over_it_is_not_a_click(button: int) -> None:
+    """The window he closed was over the panel, and so is the pointer: what he writes next would
+    go in the box, and Enter would send it (review, 22/12). The click may have closed that one."""
+    stand = Activated(button=button)
+    stand.panel.activated()
+    assert not stand.given_back
+    stand.wait()
+    assert stand.given_back
+
+
+def test_a_quick_click_nobody_has_seen_waits_for_the_page() -> None:
+    """The graphics had already asked Windows about it: the keyboard went away at every click
+    (seen on the screen, 22/12)."""
+    stand = Activated(button=0)
+    stand.panel.activated()
+    assert [seconds for seconds, _ in stand.later] == [CLICK_WAIT_S]
+
+
 @pytest.mark.parametrize("click_first", [True, False])
 def test_a_click_keeps_it_in_front_and_brings_the_bar(click_first: bool) -> None:
-    stand = Activated()
+    """A quick one, over when Windows says that the panel is in front."""
+    stand = Activated(button=1)  # «pressed a moment ago»: at times said, at times not
     if click_first:  # the page and Windows speak on two roads
         stand.panel.from_page({"clicked": True})
         stand.now += 0.01
     stand.panel.activated()
     if not click_first:
-        stand.now += 0.05
+        stand.now += CLICK_WAIT_S / 2
         stand.panel.from_page({"clicked": True})
     stand.wait()
     assert not stand.given_back
     assert stand.told == [{"front": True}]
+
+
+def test_with_the_button_still_down_the_page_need_not_say_it() -> None:
+    """On a busy PC its word may take longer than he does to start writing."""
+    stand = Activated(button=DOWN)
+    stand.panel.activated()
+    stand.wait()
+    assert not stand.given_back
+
+
+@pytest.mark.parametrize(("away", "kept"), [(BRIEFLY_S - 1, True), (BRIEFLY_S + 1, False)])
+def test_back_after_a_moment_he_goes_on_writing(away: float, kept: bool) -> None:
+    """The Start menu, a picture of the screen: he was writing here, and there is no click."""
+    stand = Activated(button=DOWN)
+    stand.panel.activated()
+    stand.now += 60
+    stand.panel.deactivated()
+    stand.now += away
+    stand.windows.button = 0
+    stand.panel.activated()
+    stand.wait()
+    assert stand.given_back != kept
+
+
+def test_a_keyboard_given_back_is_not_a_place_he_was_in() -> None:
+    stand = Activated()
+    for _ in range(2):  # the window behind is closed too, a moment later
+        stand.windows.asked.clear()
+        stand.panel.activated()
+        stand.wait()
+        assert stand.given_back
+        stand.panel.deactivated()
+        stand.now += 1
 
 
 def test_already_left_it_is_not_hidden_for_nothing() -> None:
@@ -263,6 +320,13 @@ def test_already_left_it_is_not_hidden_for_nothing() -> None:
     stand.windows.front = 5
     stand.wait()
     assert not stand.given_back
+
+
+def test_the_page_says_every_click_and_the_width() -> None:
+    """Only its words say so: without the first the keyboard would leave him at every click."""
+    page = (Path(panel_module.__file__).parent / "static/index.html").read_text("utf-8")
+    assert 'addEventListener("pointerdown", () => tell("clicked")' in page
+    assert 'tell("style", { color: name, shape, wide })' in page
 
 
 def test_it_is_born_away_from_the_screen_and_off_the_taskbar() -> None:
@@ -456,7 +520,8 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
             return self
 
     native: Any = FakeForm(None)
-    native.Handle, native.Activated = SimpleNamespace(ToInt64=lambda: HWND), Hook()
+    native.Handle = SimpleNamespace(ToInt64=lambda: HWND)
+    native.Activated, native.Deactivate = Hook(), Hook()
     events = SimpleNamespace(before_show=Hook())
 
     def create_window(_title: str, url: str, **options: Any) -> Any:
@@ -467,7 +532,8 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
     class Window:
         def __init__(self, _hwnd: int) -> None:
             self.prepare = lambda _size: order.append("prepared")
-            self.pointed = lambda: order.append("asked who clicked")
+            self.pressed = lambda: order.append("asked who clicked") or True
+            self.pointed = lambda: True
             self.leave_front = lambda: order.append("keyboard given back")
 
     webview = SimpleNamespace(create_window=create_window, start=lambda **_: order.append("start"))
@@ -492,7 +558,8 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
     native.Activated.fire(None, None)
     assert order[3:] == ["prepared"]  # in the middle of an activation Windows would not hear
     native.later.pop()()
-    assert order[3:] == ["prepared", "asked who clicked", "keyboard given back"]
+    assert order[3:] == ["prepared", "asked who clicked"]
+    native.Deactivate.fire(None, None)
 
 
 def test_the_panel_ends_with_claudio() -> None:
