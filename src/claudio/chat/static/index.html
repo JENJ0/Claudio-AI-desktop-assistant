@@ -54,7 +54,9 @@
   main .me { justify-self: end; padding: .5em .8em; border-radius: .9em .9em .2em .9em;
              background: color-mix(in srgb, var(--b) 45%, #0a121c); }
   main small { display: block; font-size: .82em; color: #a9bccd; }
-  main p:not(.me) small { position: absolute; top: 100%; left: 0; font-size: .7em; line-height: 1.1;
+  main p:not(.me) { padding: .5em .8em; border: 1px solid color-mix(in srgb, var(--a) 34%, #0c1520);
+                    border-radius: .9em .9em .9em .2em; background: color-mix(in srgb, var(--a) 4%, #0a0f17); }
+  main p:not(.me) small { position: absolute; top: 100%; left: .8em; font-size: .7em; line-height: 1.1;
                           white-space: nowrap; color: var(--dim); opacity: 0; transition: opacity .15s; }
   main p:not(.me):hover small { opacity: 1; }
   main h2 { margin: .3em 0; justify-self: center; font-size: .88em; font-weight: 500; color: var(--dim); }
@@ -121,6 +123,7 @@ let query = "";
 let today = "";
 let over = true;                    // the reply being said has ended: the next words are a new one
 let pending = null;                 // {id, text, since}: written here, waiting for its answer
+let seen = !PANEL;                  // the panel is there all day, away from the screen till it opens
 let answered = "";                  // the last answer in the archive, letters only
 
 /** Text never becomes HTML: strings are appended as text nodes. */
@@ -369,6 +372,14 @@ window.claudio = {
     $("command").hidden = !text;
     if (text) toEnd();
   },
+  /** On the screen, or away from it: there it reads nothing by itself. */
+  seen(on) {
+    seen = on;
+    if (on) return toEnd();
+    find(false);
+    document.activeElement.blur();
+    if (rows.childElementCount > 3 * PAGE) next(load);  // open for days, it would grow for ever
+  },
   style: dress,
   /** He has finished: read the archive now. */
   news() {
@@ -408,7 +419,7 @@ addEventListener("keydown", (e) => {
 });
 log.addEventListener("scroll", () => { if (more && log.scrollTop < log.clientHeight) next(older); }, { passive: true });
 next(load).then(() => setTimeout(() => tell("ready"), 50));  // no animation frame: away from the screen none may come
-setInterval(() => next(fresh), 2000);
+setInterval(() => { if (seen) next(fresh); }, 2000);
 setInterval(() => { if (pending) next(follow).then(() => next(fresh)); }, 500);
 </script>
 </body>

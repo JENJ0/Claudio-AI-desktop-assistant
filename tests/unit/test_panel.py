@@ -81,14 +81,47 @@ def test_messages_before_ready_wait_in_order() -> None:
     assert stand.scripts == [
         'claudio.say("Cancello \\u00abtre\\u00bb \\"file\\".")',
         'claudio.command("del C:\\\\x\\n</script>")',
+        "claudio.seen(true)",
         "claudio.news()",
     ]
     assert len(stand.windows.places()) == 1
     assert stand.told == [{"ready": True}]
+    stand.scripts.clear()
     stand.hear({"do": "style", "color": "oro", "shape": "esagoni"})  # from now on, at once
     assert stand.scripts[-1] == 'claudio.style("oro", "esagoni")'
     stand.ready()  # said twice: nothing is done again
-    assert len(stand.scripts) == 4
+    assert len(stand.scripts) == 1
+
+
+def test_the_page_knows_when_it_is_seen() -> None:
+    """Away from the screen it reads nothing, for as long as it takes (it is there all day)."""
+    stand = Stand()
+    stand.ready()
+    stand.hear({"do": "place", "rect": [1190, 110, 1459, 1209]}, {"do": "place", "rect": None})
+    assert stand.scripts == ["claudio.seen(true)", "claudio.seen(false)"]
+
+
+def test_only_the_last_place_counts_when_it_becomes_ready() -> None:
+    """«+» and at once «−»: it must not flash."""
+    stand = Stand()
+    stand.hear(
+        {"do": "place", "rect": [1, 2, 3, 4]},
+        {"do": "say", "text": "ciao"},
+        {"do": "place", "rect": None},
+    )
+    stand.ready()
+    assert [place[1:3] for place in stand.windows.places()] == [(AWAY, AWAY)]
+    assert 'claudio.say("ciao")' in stand.scripts
+
+
+@pytest.mark.parametrize("in_front", [True, False])
+def test_sent_away_it_gives_the_keyboard_back(in_front: bool) -> None:
+    """Far from the screen, but with the keyboard, it would take what the user writes."""
+    windows = FakeWindows()
+    windows.GetForegroundWindow = lambda: HWND if in_front else 5  # type: ignore[attr-defined]
+    PanelWindow(HWND, windows, windows).place(None)
+    shown = [asked[2] for asked in windows.asked if asked[0] == "ShowWindowAsync"]
+    assert shown == ([w32.SW_HIDE, w32.SW_SHOWNA] if in_front else [])
 
 
 def test_place_never_activates() -> None:
@@ -133,7 +166,10 @@ def test_in_front_without_a_click_it_gives_the_keyboard_back(
 
     windows = Windows()
     PanelWindow(HWND, windows, windows).in_front()
-    hidden_and_back = [("ShowWindow", HWND, w32.SW_HIDE), ("ShowWindow", HWND, w32.SW_SHOWNA)]
+    hidden_and_back = [
+        ("ShowWindowAsync", HWND, w32.SW_HIDE),
+        ("ShowWindowAsync", HWND, w32.SW_SHOWNA),
+    ]
     assert windows.asked == (hidden_and_back if given_back else [])
 
 

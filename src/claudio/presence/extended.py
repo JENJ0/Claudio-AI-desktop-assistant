@@ -1,6 +1,6 @@
 """The wide bar and the panel under it, held together: the graphics owns the size of the bar and
-says where the panel goes; the panel is a process of its own (chat/panel.py), started when the
-bar widens and closed when it shrinks. If it falls, the voice and the bar do not notice.
+says where the panel goes; the panel is a process of its own (chat/panel.py), kept ready far from
+the screen: starting it takes a second. If it falls, the voice and the bar do not notice.
 
 `ExtendedBar` opens and closes like the chat window it takes the place of (`ChatLauncher`)."""
 
@@ -20,7 +20,7 @@ from typing import Any
 
 from claudio.chat.launcher import ChatWindow
 from claudio.presence import link
-from claudio.presence.link import Presence, answers, out_of_photo
+from claudio.presence.link import RESTARTS, RESTARTS_S, Presence, answers, out_of_photo
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +28,8 @@ BIG = "big"
 RESTING, ANSWERING = ("idle", "listening"), ("responding", "speaking")  # of `app.State`
 READY_WAIT_S = 15.0  # ready in 1-2 s (22/12); without WebView2 it never is
 END_WAIT_S = 10.0  # a panel closed while it starts first finishes starting
+READY_AFTER_S = 5.0  # not while Claudio says that he is ready
+REVIVE_AFTER_S = 1.0
 COMMAND_CHECK_S = 1.0  # nobody says when it is too late for «confermo»
 
 Answer = dict[str, Any]
@@ -167,6 +169,8 @@ class ExtendedBar:
         self._presence, self._start_panel, self._window = presence, start_panel, window
         self._idle_s, self._loop, self._style = idle_s, loop, style
         self._panel: PanelProcess | None = None
+        self._falls: list[float] = []  # when, in the last ten minutes
+        self._closing = False
         self._timer: asyncio.TimerHandle | None = None
         self._state = "idle"
         self._saying = ""  # the answer being said: the archive has it only at the end
@@ -203,8 +207,13 @@ class ExtendedBar:
             self._go_back()
         return was
 
+    def get_ready(self) -> None:
+        """Claudio is ready: the panel can start, away from the screen."""
+        self._soon(self._start_later, READY_AFTER_S)
+
     def stop(self) -> None:
         """Claudio is closing."""
+        self._closing = True
         self._window.close()
         self._stop_minute()
         if self._panel:
@@ -250,12 +259,23 @@ class ExtendedBar:
 
     def _widened(self) -> None:
         self._start_minute()
-        if self._panel:  # a graphics that has started again says its size again
+        self._start()
+
+    def _start_later(self, seconds: float) -> None:
+        self._loop.call_later(seconds, self._start)
+
+    def _start(self) -> None:
+        """The panel's process, if it is not there already."""
+        if self._panel or self._closing or self._presence.given_up:
             return
         mine: list[PanelProcess] = []  # an old one, still closing, must not speak for the new
 
+        def heard(answer: Answer) -> None:
+            if self._panel in mine and not self._closing:
+                self._panel_said(answer)
+
         def hear(answer: Answer) -> None:
-            self._soon(lambda: self._panel_said(answer) if self._panel in mine else None)
+            self._soon(heard, answer)
 
         self._panel = self._start_panel(hear, *self._style)
         mine.append(self._panel)
@@ -267,9 +287,11 @@ class ExtendedBar:
     def _shrunk(self) -> None:
         self._stop_minute()
         self._before, self._lent = "normal", False
-        if self._panel:
+        if self._panel and self._presence.given_up:  # there is no bar left to hold it
             self._panel.stop()
             self._panel = None
+        elif self._panel:
+            self._panel.send(do="place", rect=None)  # at once: the graphics says it a little later
 
     def _panel_said(self, answer: Answer) -> None:
         if "touched" in answer:
@@ -282,9 +304,19 @@ class ExtendedBar:
         elif "close" in answer:
             self._go_back()
         elif "gone" in answer:
-            log.warning("Pannello caduto: la barra torna com'era")
             self._panel = None
-            self._go_back()
+            if self._presence.size == BIG:
+                self._go_back()
+            self._revive()
+
+    def _revive(self) -> None:
+        now = self._loop.time()
+        self._falls = [t for t in self._falls if now - t < RESTARTS_S] + [now]
+        if len(self._falls) <= RESTARTS:
+            log.warning("Pannello caduto: lo riavvio")
+            self._start_later(REVIVE_AFTER_S)
+        else:
+            log.warning("Pannello caduto %d volte in 10 minuti: solo a richiesta", len(self._falls))
 
     def _show_command(self, command: str, waits: Callable[[], bool]) -> None:
         self._command, self._waits = command, waits

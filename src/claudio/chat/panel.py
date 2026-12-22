@@ -116,12 +116,15 @@ class PanelWindow:
         self.place((AWAY, AWAY, *size))
 
     def place(self, rect: Rect | None) -> None:
+        """None: away from the screen, and without the keyboard if it had it."""
         flags = w32.SWP_NOACTIVATE | w32.SWP_ASYNCWINDOWPOS
         if rect is None:
             rect, flags = (AWAY, AWAY, 0, 0), flags | w32.SWP_NOSIZE
         else:
             self._round_foot(rect[2], rect[3])
         self._user32.SetWindowPos(self._hwnd, w32.HWND_TOPMOST, *rect, flags)
+        if flags & w32.SWP_NOSIZE and self._user32.GetForegroundWindow() == self._hwnd:
+            self._leave_front()
 
     def hide(self) -> None:
         """For good. If it had the keyboard, Windows gives it back to the window of before."""
@@ -134,16 +137,19 @@ class PanelWindow:
 
     def in_front(self) -> None:
         """Not by a click: the window in front has closed, and Windows goes back to the last one
-        used, even with WS_EX_NOACTIVATE. It refuses to be told another; hidden for a moment
-        (6 ms), it chooses the next one by itself.
+        used, even with WS_EX_NOACTIVATE.
         shortcut: a finger may not move the pointer, check it if CLAUDIO gets a touch screen."""
         pointer, box = W.POINT(), W.RECT()
         self._user32.GetCursorPos(C.byref(pointer))
         self._user32.GetWindowRect(self._hwnd, C.byref(box))
         if box.left <= pointer.x < box.right and box.top <= pointer.y < box.bottom:
             return
-        self._user32.ShowWindow(self._hwnd, w32.SW_HIDE)
-        self._user32.ShowWindow(self._hwnd, w32.SW_SHOWNA)
+        self._leave_front()
+
+    def _leave_front(self) -> None:
+        """Windows refuses to be told who comes next; hidden for a moment (6 ms), it chooses."""
+        self._user32.ShowWindowAsync(self._hwnd, w32.SW_HIDE)
+        self._user32.ShowWindowAsync(self._hwnd, w32.SW_SHOWNA)
 
     def leave_photo(self, out: bool) -> None:
         how = w32.WDA_EXCLUDEFROMCAPTURE if out else w32.WDA_NONE
@@ -193,6 +199,8 @@ class Panel:
                 if self.ready.is_set():
                     self._do(message)
                 else:
+                    if isinstance(message, Place):  # only the last one: it must not flash
+                        self._waiting = [m for m in self._waiting if not isinstance(m, Place)]
                     self._waiting.append(message)
         return True
 
@@ -216,6 +224,7 @@ class Panel:
         assert self._window
         match message:
             case Place(rect):
+                self._do(Script(f"claudio.seen({json.dumps(rect is not None)})"))
                 self._window.place(rect)
             case Photo(on):
                 self._window.leave_photo(on)

@@ -17,7 +17,12 @@ import pytest
 from claudio.config import PcSettings
 from claudio.cost.pricing import load_pricing
 from claudio.pc.tools import PcTools
-from claudio.presence.extended import ExtendedBar, PanelProcess
+from claudio.presence.extended import (
+    READY_AFTER_S,
+    REVIVE_AFTER_S,
+    ExtendedBar,
+    PanelProcess,
+)
 from claudio.presence.link import _popen as real_popen  # conftest.py takes it away from the tests
 from claudio.safety.confirmation import ACTION_TTL_S
 from tests.unit.test_claude_brain import ScriptedClient
@@ -25,6 +30,7 @@ from tests.unit.test_cost import PRICES
 from tests.unit.test_pc_tools import FakeDesktop, acting_brain, ask, use
 
 PLACE = [1190, 110, 1459, 1209]
+AWAY = {"do": "place", "rect": None}
 
 
 class FakeLoop:
@@ -32,6 +38,7 @@ class FakeLoop:
 
     def __init__(self) -> None:
         self.now = 0.0
+        self.time = lambda: self.now
         self.timers: list[tuple[float, Any, Callable[[], None]]] = []
 
     def call_soon_threadsafe(self, action: Callable[..., Any], *arguments: Any) -> None:
@@ -159,12 +166,65 @@ def test_open_and_close_like_the_old_window() -> None:
     assert (bar.open(), bar.is_open) == (True, True)
     assert stand.graphics.sent == [{"do": "size", "size": "big"}]
     assert not bar.open()  # already open
-    assert len(stand.panels) == 1
     assert (bar.close(), bar.is_open) == (True, False)
     assert stand.graphics.size == "normal"
-    assert stand.panel.stopped
+    assert stand.panel.sent[-1] == AWAY
     assert not bar.close()
     assert stand.window.calls == 0
+
+
+def test_the_panel_is_ready_before_anybody_asks_for_it() -> None:
+    """Starting it takes a second, and the bar was wide long before (the user, 22/12)."""
+    stand = Stand()
+    stand.bar.get_ready()
+    assert not stand.panels  # not while he says that he is ready
+    stand.loop.play(READY_AFTER_S)
+    assert (len(stand.panels), stand.panel.sent) == (1, [])
+    stand.panel.hear({"ready": True})
+    for _ in range(3):  # and it is always the same
+        stand.bar.open()
+        stand.graphics.says(panel=PLACE)
+        assert stand.panel.sent[-1] == {"do": "place", "rect": PLACE}
+        stand.bar.close()
+        assert stand.panel.sent[-1] == AWAY
+    assert len(stand.panels) == 1
+    assert not stand.panel.stopped
+
+
+def test_asked_for_before_it_is_ready_it_starts_at_once_and_only_once() -> None:
+    stand = Stand()
+    stand.bar.get_ready()
+    stand.bar.open()
+    assert len(stand.panels) == 1
+    stand.loop.play(READY_AFTER_S + 1)
+    assert len(stand.panels) == 1
+
+
+def test_a_hidden_panel_that_falls_comes_back_but_not_for_ever() -> None:
+    stand = Stand()
+    stand.bar.get_ready()
+    stand.loop.play(READY_AFTER_S)
+    for fallen in range(1, 4):
+        stand.panel.hear({"gone": True})
+        assert stand.graphics.sent == []  # the bar has nothing to do with it
+        stand.loop.play(REVIVE_AFTER_S)
+        assert len(stand.panels) == fallen + 1
+    stand.panel.hear({"gone": True})  # the fourth time in ten minutes
+    stand.loop.play(300)
+    assert len(stand.panels) == 4
+    stand.bar.open()  # asked for, it is tried all the same
+    assert len(stand.panels) == 5
+
+
+def test_without_graphics_the_panel_is_let_go() -> None:
+    stand = Stand().opened()
+    stand.graphics.given_up = True
+    stand.graphics.says(size="hidden")
+    assert stand.panel.stopped
+    stand.loop.play(300)
+    stand.bar.get_ready()
+    stand.loop.play(300)
+    assert len(stand.panels) == 1  # 300 MB for a panel that can go nowhere
 
 
 def test_the_panel_is_told_its_place_when_the_bar_is_ready() -> None:
@@ -178,16 +238,16 @@ def test_the_panel_is_told_its_place_when_the_bar_is_ready() -> None:
     assert not stand.panel.stopped
 
 
-def test_plus_then_minus_before_ready_leaves_no_panel() -> None:
+def test_plus_and_minus_in_a_hurry_make_one_panel_and_leave_it_away() -> None:
     stand = Stand()
     for _ in range(3):
         stand.graphics.says(size="big")
         stand.graphics.says(size="normal")
-    assert len(stand.panels) == 3
-    assert all(panel.stopped for panel in stand.panels)
     stand.graphics.says(size="big")
     stand.graphics.says(size="big")  # said again by a graphics that has restarted
-    assert len(stand.panels) == 4
+    stand.graphics.says(size="normal")
+    assert len(stand.panels) == 1
+    assert stand.panel.sent[-1] == AWAY
 
 
 def test_a_fallen_panel_puts_the_bar_back_to_normal() -> None:
@@ -201,7 +261,7 @@ def test_a_fallen_panel_puts_the_bar_back_to_normal() -> None:
 def test_an_old_panel_that_ends_does_not_touch_the_new_one() -> None:
     stand = Stand().opened()
     old = stand.panel
-    stand.bar.close()
+    old.hear({"gone": True})
     stand.bar.open()
     old.hear({"close": True})
     old.hear({"gone": True})  # closing takes a second
@@ -233,8 +293,9 @@ def test_stop_leaves_nothing_behind() -> None:
     stand.bar.stop()
     assert stand.panel.stopped
     assert not stand.window.is_open
-    stand.loop.play(200)  # no timer left
-    assert stand.graphics.size == "big"
+    stand.panel.hear({"gone": True})
+    stand.loop.play(200)  # no timer left, and nobody starts it again
+    assert (stand.graphics.size, len(stand.panels)) == ("big", 1)
 
 
 # ---------- the minute ----------
@@ -246,7 +307,7 @@ def test_it_closes_after_a_minute_untouched() -> None:
     assert stand.graphics.size == "big"
     stand.loop.play(2)
     assert stand.graphics.size == "normal"
-    assert stand.panel.stopped
+    assert stand.panel.sent[-1] == AWAY
 
 
 def test_words_that_are_not_for_him_do_not_keep_it_open() -> None:
@@ -381,7 +442,7 @@ def test_a_command_closed_by_hand_is_there_when_it_opens_again() -> None:
     show(stand)
     stand.graphics.says(size="normal")  # «−»
     stand.graphics.says(size="big")
-    assert stand.panel.sent == [{"do": "command", "text": "del *.tmp"}]
+    assert stand.panel.last("command") == {"do": "command", "text": "del *.tmp"}
     answer(stand)
     assert stand.graphics.size == "big"  # he wanted it like this: it is not put back
 
@@ -417,7 +478,7 @@ def test_who_uses_a_panel_opened_by_a_command_keeps_it() -> None:
     stand.panel.hear({"ready": True})
     stand.panel.hear({"touched": True})
     answer(stand)
-    assert (stand.graphics.size, stand.panel.stopped) == ("big", False)
+    assert stand.graphics.size == "big"
     stand.loop.play(61)  # then the minute, like any other
     assert stand.graphics.size == "small"
 
@@ -548,7 +609,7 @@ def test_opened_in_the_middle_of_an_answer_it_has_it_all() -> None:
     stand.graphics.says(size="big")
     assert stand.panel.sent == [{"do": "say", "text": "Domani sole. Massima nove."}]
     stand.bar.state("idle")
-    stand.graphics.says(size="normal")
+    stand.panel.hear({"gone": True})
     stand.graphics.says(size="big")
     assert stand.panel.sent == []  # it is in the archive by now
 
@@ -559,7 +620,7 @@ def test_the_chosen_style_goes_to_the_graphics_and_is_kept() -> None:
     stand.panel.hear({"style": ["oro", "esagoni"]})
     assert stand.graphics.sent[-1] == {"do": "style", "color": "oro", "shape": "esagoni"}
     assert kept == [("oro", "esagoni")]
-    stand.bar.close()
+    stand.panel.hear({"gone": True})
     stand.bar.open()
     assert stand.panel.style == ("oro", "esagoni")
 
@@ -570,7 +631,7 @@ def test_the_photo_waits_for_bar_and_panel() -> None:
     with stand.bar.photo():
         done.append("picture")
     assert done == ["bar out", "panel out", "picture", "panel back", "bar back"]
-    stand.bar.close()
+    stand.panel.hear({"gone": True})
     done.clear()
     with stand.bar.photo():
         done.append("picture")

@@ -220,7 +220,7 @@ misurata.
 ## Finestra con la chat
 
 Con Claudio acceso (`uv run claudio`) di' **"apri la chat"**, "espandi" o "fammi scrivere", oppure
-premi "+" sulla barra finché è larga: la conversazione si apre lì sotto, in circa 1,2 s, e Claudio
+premi "+" sulla barra finché è larga: la conversazione si apre subito lì sotto, e Claudio
 continua ad ascoltare. La chiudono "chiudi", "−" o Esc; subito dopo una domanda di Claude ("La
 chiudo?") "chiudi" è invece la risposta. Le frasi sono in `config/commands.toml`
 (`open_chat`, `expand_bar`, `close_chat`, `close_panel`), riconosciute in locale a costo zero.
@@ -336,7 +336,7 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   (`panel_idle_s`), mai mentre CLAUDIO parla o aspetta un sì. Quando è aperta, "chiuditi" chiude lei e
   lascia acceso CLAUDIO. Un comando che aspetta "confermo" si legge lì in ambra, solo finché
   "confermo" farebbe partire proprio quello; "chiudi" allora vale come un no, e manda via tutti e due.
-  È un processo in più, con circa 300 MB di memoria, solo finché è aperta.
+  È un processo in più, con circa 300 MB di memoria, tenuto pronto finché CLAUDIO è acceso.
 - Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
   quella finestra soltanto.
 - Barra e conversazione escono dalle foto dello schermo che guarda Claude; quella che non lo fa

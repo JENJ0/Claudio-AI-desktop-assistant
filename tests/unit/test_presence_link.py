@@ -274,12 +274,14 @@ def test_the_wide_bar_follows_too() -> None:
     speaker = type("Speaker", (), {"on_sentence": None})()
     seen: list[str] = []
     close = staticmethod(lambda: seen.append("closed"))
-    wide = type("Wide", (), {"state": seen.append, "said": seen.append, "close": close})
+    ready = staticmethod(lambda: seen.append("get ready"))
+    does = {"state": seen.append, "said": seen.append, "close": close, "get_ready": ready}
+    wide = type("Wide", (), does)
     follow(presence, assistant, system, speaker, wide)  # type: ignore[arg-type]
     assistant.go(State.RESPONDING)
     speaker.on_sentence("È sereno.", 0.1)
     assistant.go(State.LISTENING)
-    assert seen == ["idle", "responding", "È sereno.", "listening"]
+    assert seen == ["idle", "get ready", "responding", "È sereno.", "listening"]
     seen.clear()
     system.apply(OFF)
     assert seen == ["idle", "closed"]  # nobody left to read or to write to

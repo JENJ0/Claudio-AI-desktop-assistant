@@ -16,6 +16,8 @@
 - A command that waits for "confermo" widens the bar by itself, never over a game, and shows its
   exact text before the question is said, only for as long as "confermo" would run that very
   command; after the answer the bar goes back as it was, unless somebody is using it.
+- The conversation is kept ready away from the screen (about 300 MB), and is there as soon as the
+  bar is wide. CLAUDIO's messages have an outline of their own.
 - It never takes the keyboard by itself, closes after a minute without touches or requests
   (`[presence] panel_idle_s`), and leaves the pictures of the screen Claude looks at. A window of
   CLAUDIO's still in sight when the picture is taken is painted black in it.

@@ -125,3 +125,5 @@ def follow(
     system.subscribe(switched)
     speaker.on_sentence = say
     show()
+    if wide:
+        wide.get_ready()

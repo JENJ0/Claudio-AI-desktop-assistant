@@ -300,7 +300,7 @@ out loud ("La voce di Voice non è partita") and the reason is in
 ## Chat window
 
 With Claudio running (`uv run claudio`), say **"apri la chat"**, "espandi" or "fammi scrivere", or
-press "+" on the bar until it is wide: the conversation opens under it, in about 1.2 s, and
+press "+" on the bar until it is wide: the conversation opens under it at once, and
 Claudio keeps listening. "chiudi", "−" or Esc closes it; right after a question of Claude's ("La
 chiudo?") "chiudi" is the answer to it instead. The phrases are in
 `config/commands.toml` (`open_chat`, `expand_bar`, `close_chat`, `close_panel`), matched locally at
@@ -482,7 +482,7 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   (`panel_idle_s`), never while CLAUDIO speaks or waits for a yes. With it open "chiuditi" closes it
   and leaves CLAUDIO on. A command that waits for "confermo" is shown there in amber, only for as
   long as "confermo" would run that very command; "chiudi" is then a no, and sends both away. It is
-  one more process, with about 300 MB of memory, only while it is open.
+  one more process, with about 300 MB of memory, kept ready while CLAUDIO is on.
 - In front of a game or a video in full screen the bar is not there; "barra" calls it back over
   that window only.
 - The bar and the conversation step out of the pictures of the screen Claude looks at; one that
