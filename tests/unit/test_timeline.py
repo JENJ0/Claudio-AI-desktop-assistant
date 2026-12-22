@@ -899,12 +899,13 @@ def api_calls(scene: Scene) -> int:
 
 
 async def stop_the_story(scene: Scene) -> None:
-    """The story is told, "basta" cuts it after its first sentence."""
+    """The story is told, "basta" cuts it after its first sentence; with a session Claudio
+    goes on listening."""
     await scene.say("raccontami una storia")
     await scene.until_speaking()
     await scene.advance(1.5)
     await scene.say_over("basta")
-    await idle(scene)
+    await scene.until(lambda: scene.assistant.state in (State.IDLE, State.LISTENING))
 
 
 async def test_continua_after_basta_says_the_exact_rest_for_free(make_scene) -> None:
@@ -917,6 +918,7 @@ async def test_continua_after_basta_says_the_exact_rest_for_free(make_scene) -> 
     await idle(scene)
     assert api_calls(scene) == 1
     assert scene.row(1)["route"] == "local" and scene.row(1)["command"] == "continue_reply"
+    assert scene.row(1)["wake_word"] == "conversation"  # in the session, without the name
     assert scene.speaker.spoken[-1] == f"Dicevo: {remainder(''.join(STORY), heard)}"
     ((_, answer),) = scene.remembered  # Claude knows all of it was said, once
     assert all(sentence in answer for sentence in SENTENCES)
