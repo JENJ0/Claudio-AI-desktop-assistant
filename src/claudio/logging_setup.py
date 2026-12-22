@@ -76,10 +76,21 @@ def enable_crash_log(logs: Path) -> None:
     _crash_file = file
 
 
+def _read_mb() -> float:
+    """What this process has read from files, all told."""
+    if sys.platform != "win32":
+        return 0.0
+    import win32api
+    import win32process
+
+    counters = win32process.GetProcessIoCounters(win32api.GetCurrentProcess())
+    return float(counters["ReadTransferCount"]) / 2**20
+
+
 @contextlib.contextmanager
 def loading_trace(path: Path) -> Iterator[None]:
     """While this is open, every second the line where each thread is goes to `path`, with
-    the seconds passed and the processor's time used. Not with
+    the seconds passed, the processor's time used and what it has read. Not with
     faulthandler.dump_traceback_later: it looks without the GIL, and 10 processes of 10 that
     were importing crashed (22/12/2026).
     shortcut: here to find why Whisper takes 48 s at the first start after the PC is switched
@@ -97,7 +108,8 @@ def loading_trace(path: Path) -> Iterator[None]:
         with contextlib.suppress(OSError):  # a full disk: Claudio starts all the same
             while not done.wait(TRACE_EVERY_S):
                 now, names = time.perf_counter(), {t.ident: t.name for t in threading.enumerate()}
-                file.write(f"--- {now - start:.1f} s, cpu {time.process_time():.1f} s\n")
+                cpu, read = time.process_time(), _read_mb()
+                file.write(f"--- {now - start:.1f} s, cpu {cpu:.1f} s, read {read:.0f} MB\n")
                 for ident, frame in sys._current_frames().items():
                     if ident == threading.get_ident():
                         continue
