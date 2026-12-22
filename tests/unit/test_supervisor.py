@@ -4,6 +4,7 @@ a clean close, and not forever when it crashes at every start."""
 from __future__ import annotations
 
 import logging
+import subprocess
 import sys
 import textwrap
 from collections.abc import Iterator, Sequence
@@ -295,8 +296,19 @@ def test_the_icon_clicked_while_he_is_there_only_calls_him(
 
     monkeypatch.setattr(supervisor, "already_there", lambda: True)
     monkeypatch.setattr(supervisor, "supervise", never)
-    monkeypatch.setattr(supervisor, "setup_logging", never)
+    monkeypatch.setattr("claudio.logging_setup.setup_logging", never)
     assert supervisor.main([]) == supervisor.EXIT_ALREADY_RUNNING
+
+
+def test_a_click_on_his_icon_loads_nothing_that_it_does_not_need() -> None:
+    """Every click starts a Python: with the settings loaded first, 0.14 s of the 0.58 between
+    the click and the conversation were spent on them (the user, 22/12: «non apre subito»)."""
+    code = "import sys, claudio.supervisor; print(*sys.modules)"
+    loaded = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60
+    ).stdout.split()
+    assert "claudio.single_instance" in loaded
+    assert not {"claudio.config", "claudio.logging_setup", "pydantic"} & set(loaded)
 
 
 def test_main_passes_the_arguments_and_logs_apart(
@@ -325,7 +337,7 @@ def test_main_with_a_broken_configuration_still_runs_claudio(
     """CLAUDIO itself reports the error (exit code 2), and the supervisor stops on it."""
     config = tmp_path / "broken.toml"
     config.write_text("[stt]\nbeam_size = 0\n", encoding="utf-8")
-    monkeypatch.setattr(supervisor, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr("claudio.config.PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(supervisor, "supervise", lambda command, marker: 2)
     assert supervisor.main(["--config", str(config)]) == 2
     assert (tmp_path / "logs" / supervisor.LOG_FILE).exists()
