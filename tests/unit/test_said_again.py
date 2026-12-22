@@ -518,3 +518,70 @@ async def test_a_confirmed_request_asks_when_its_window_is_still_to_open(
     assert (await confirmed(tools, ([], "tool_use", calls))).endswith("Confermi?")
 
     assert not typed(desk)
+
+
+WORD = Window(5, "Lettera - Word", "winword.exe")
+INTO_WORD = use("type_text", text="ciao", window="word")
+
+
+@pytest.mark.parametrize(
+    "outside", [use("open_app", name="chrome"), use("list_windows")], ids=["opened", "listed"]
+)
+async def test_a_yes_ends_where_text_from_outside_comes_in(
+    tools: PcTools, desk: FakeDesktop, outside: Any
+) -> None:
+    """They bring titles and text of windows to Claude too, as read_window does."""
+    assert (await confirmed(tools, ([], "tool_use", [outside]), TYPE_IT)).endswith("Confermi?")
+
+    assert not typed(desk)
+
+
+async def test_a_yes_covers_all_the_writing_in_one_window(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    more = use("type_text", text=" a tutti", window="chrome")
+
+    assert await confirmed(tools, ([], "tool_use", [INTO_CHROME, more]), DONE) == "Scritto."
+
+    assert len(typed(desk)) == 2
+
+
+async def test_a_yes_never_goes_on_to_a_second_window(tools: PcTools, desk: FakeDesktop) -> None:
+    desk.open_windows.append(WORD)
+    both = ([], "tool_use", [INTO_CHROME, INTO_WORD])
+
+    said = await confirmed(tools, both, ([], "tool_use", [INTO_WORD]))
+
+    assert said.endswith("Confermi?") and len(typed(desk)) == 1
+
+
+async def test_i_said_it_is_a_yes_for_the_window_of_the_question_alone(
+    matcher: CommandMatcher, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The question named Chrome; asked again, Claude chooses Word."""
+    desk.open_windows.append(WORD)
+    into_word = ([], "tool_use", [INTO_WORD])
+    r, _ = acting(matcher, tools, TYPE_IT, into_word, into_word)
+    assert "Chrome" in await say(r, WRITE)
+    await say(r, "")
+    await say(r, "")  # not understood twice: the question is over
+
+    assert (await say(r, WRITE_AGAIN)).endswith("Confermi?")
+
+    assert not typed(desk)
+
+
+@pytest.mark.parametrize(
+    ("answer", "passed_on", "reason"),
+    [(AGAIN, "", "over_question"), ("sì", "sì", ""), ("no", "no", "")],
+)
+def test_i_said_it_begun_over_the_question_may_be_its_echo(
+    room: Room, answer: str, passed_on: str, reason: str
+) -> None:
+    """ "Hai detto: X?" heard back as "Ho detto X" would run X: it is asked once more."""
+    room.r.propose(CLOSE)
+    heard = Heard(FOLLOW_UP, speech_dbfs=-20.0, over_question=True)
+
+    decision = RequestFilter(noise=NoiseSettings()).decide(answer, heard, room.r)
+
+    assert (decision.text, decision.reason) == (passed_on, reason)

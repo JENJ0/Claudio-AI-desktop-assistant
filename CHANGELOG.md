@@ -42,6 +42,11 @@
   asked on its own. It costs one more call to Claude.
 - A text with a new line is only pasted: where the paste fails nothing is typed, as key by key it
   would be an Enter. Into a terminal it never goes: there it runs, and commands are level 3.
+- A yes given before Claude writes is for one window: the one the question named, else the first he
+  writes in. It ends as soon as text from outside comes in, an opened program included.
+- Keys that can send, asked on their own after a writing: Alt with a letter and Space too. A text with
+  a tab is only pasted, like one with a new line.
+- "Ho detto X" begun over "Hai detto: X?" is asked again: it may be the question's own echo.
 - In a terminal the keys that run a line (Enter with any other key, Ctrl+M, Ctrl+J and a paste) are
   level 3 too: they want "confermo". A terminal inside another program, as in VS Code, is not seen.
 
@@ -53,6 +58,8 @@
 - The system prompt keeps its bytes, so the cache is still read. A silenced phrase stays out of
   Claude's history and of the chat; its cost is counted (`silent` in `logs/metrics.jsonl`).
 - What is said while Claude decides is listened to after a silence, from its first word.
+- A phrase dropped as no request (the TV in a session) stays out of the chat's archive too, and the
+  words said at rest leave after their 7 days also with CLAUDIO never restarted.
 
 ### Changed: a listening session of 60 seconds
 - After a reply CLAUDIO listens without the wake word for 60 s (it was 6); each request, and
@@ -62,9 +69,10 @@
 - A phrase said while the end of a reply is still in the room is heard whole, from its first word,
   when it is 10 dB over that reply's echo ("Claudio, stop" of 22/12 was lost there). On the two tapes
   of 21/12: something kept in 16 tails of 91, each with a phrase of his in the log right after.
-- On trial: a short phrase like the reply just said is no longer dropped as CLAUDIO's own voice while
-  the echo is cancelled ("chiudi la barra" after "Ecco la barra.", 22/12). Each one is counted
-  (`like_reply` in `logs/metrics.jsonl`); without the cancellation it is dropped as before.
+- On trial: a short phrase like the reply just said is no longer dropped as CLAUDIO's own voice where
+  his echo does not come back: the headset, and the webcam with the monitor while the echo is
+  cancelled ("chiudi la barra" after "Ecco la barra.", 22/12). Each one is counted (`like_reply` in
+  `logs/metrics.jsonl`); with speakers never measured it is dropped as before.
 - "La barra" is no longer "barra": the verb is lost, and it was "chiudi la barra" both times (22/12).
   Whisper's second opinion hears it again. A stop, "spegniti" and "accenditi" are not touched.
 - 256 ms of voice over a reply are enough for Whisper to hear it (300 before): a lone "stop" often

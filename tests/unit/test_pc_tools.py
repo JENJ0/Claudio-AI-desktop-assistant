@@ -3750,7 +3750,9 @@ async def test_enter_in_the_reply_that_types_is_asked_on_its_own(
     assert typed(desk) == [("keys", "ciao"), ("keys", "{ENTER}")]
 
 
-@pytest.mark.parametrize("sends", ["enter", "ctrl+enter", "alt+enter", "invio"])
+@pytest.mark.parametrize(
+    "sends", ["enter", "ctrl+enter", "alt+enter", "invio", "alt+s", "alt+shift+s", "space"]
+)
 def test_every_key_that_sends_waits_for_its_own_yes(tools: PcTools, sends: str) -> None:
     typing, select = call("type_text", text="ciao"), call("press_keys", keys=["ctrl+a"])
     send, more = call("press_keys", keys=[sends]), call("type_text", text="altro")
@@ -3769,8 +3771,23 @@ def test_keys_that_only_edit_go_with_the_typing(tools: PcTools) -> None:
         call("press_keys", keys=["ctrl+a"]),
         call("type_text", text="ciao"),
         call("press_keys", keys=["shift+enter"]),  # a new line in a chat
+        call("press_keys", keys=["tab", "alt+tab", "alt+left"]),
     ]
-    assert [tools.refusal(c, calls) for c in calls] == [None] * 3
+    assert [tools.refusal(c, calls) for c in calls] == [None] * 4
+
+
+async def test_a_tab_in_a_text_is_never_the_tab_key(tools: PcTools, desk: FakeDesktop) -> None:
+    """Typed, it moves to "Invia" and the space after it presses that."""
+    text = "ciao\t a tutti"
+    await tools.run(call("type_text", text=text, window="chrome"))
+    assert typed(desk) == [("paste", text)]
+
+    def broken(text: str) -> None:
+        raise OSError("clipboard busy")
+
+    desk.paste = broken  # type: ignore[method-assign]
+    out = await tools.run(call("type_text", text=text, window="chrome"))
+    assert out.error and len(typed(desk)) == 1
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])

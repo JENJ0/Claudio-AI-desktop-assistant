@@ -118,8 +118,8 @@ KEYS_RUN = (
     "with press_keys on its own, or use run_command."
 )
 NEW_LINE_SENDS = (
-    "Nothing was typed: the text has a new line and could not be pasted. Typed key by key it is "
-    "an Enter, which may send. Write it on one line, or try again."
+    "Nothing was typed: the text has a new line or a tab and could not be pasted. Typed key by "
+    "key it is an Enter or a Tab, which may send. Write it without, or try again."
 )
 # Tools that bring text from outside (windows, the screen, files, a command) into the request:
 # after one, a memory Claude saves needs the user's yes (memory/tools.py). open_app, open_path
@@ -543,6 +543,7 @@ class PcTools:
         # typing alone, until text of a window, the screen or a file is read. `_agreed`: its calls.
         self._said_yes = False
         self._agreed: set[str] = set()
+        self._yes_window: int | None = None  # the one window it is for; None: the first written in
         self._runs: set[str] = set()  # press_keys calls that run a line in a terminal: level 3
         # The window each question named for keys with no window of their own (by call id): the
         # yes must find that same window in front, or nothing is typed.
@@ -590,6 +591,8 @@ class PcTools:
         already said yes to them."""
         self._outside_text = outside_text
         self._said_yes = confirmed
+        asked = (e.window.handle for e in self._named.values() if e.window is not None)
+        self._yes_window = next(asked, None) if confirmed else None
         self._said = said
         self._launched = None  # the answer to "Confermi?" is not a new request: it keeps it
         self._launch_failed = False
@@ -902,7 +905,7 @@ class PcTools:
                 done = self._memory_call(call)  # quick, and the same thread as the router's
             else:
                 self._outside_text = self._outside_text or call.name in OUTSIDE_TEXT
-                self._said_yes = self._said_yes and call.name not in SLOW
+                self._said_yes = self._said_yes and call.name not in OUTSIDE_TEXT
                 done = await self._call(self._dispatch, call)
             outcome = done if isinstance(done, ToolOutcome) else ToolOutcome(done)
         except (ToolFailed, PathRefused, keys.BadKey, CommandRefused) as exc:
@@ -1426,9 +1429,16 @@ class PcTools:
         # shortcut: the check is one instant; a program that takes the front later still gets the
         # keys: after a close_window of the same reply, from a call of an earlier round, or from
         # the user's own alt+tab. Upgrade if a live session shows it.
-        lost = call_id in self._agreed and (window is None or _is_terminal(window.process))
+        agreed = call_id in self._agreed
+        lost = agreed and (
+            window is None
+            or _is_terminal(window.process)
+            or self._yes_window not in (None, window.handle)
+        )
         if lost:
             self._said_yes = False  # the next try asks
+        elif agreed and window is not None:
+            self._yes_window = window.handle
         if lost or (free and (window is None or not self._names_free(window.process))):
             raise ToolFailed(
                 "Not typed: that window needs the user's yes. Call type_text again naming the window."
@@ -1520,7 +1530,8 @@ class PcTools:
         return any(w.handle == window.handle and w.active for w in self.desktop.windows())
 
     def _enter(self, text: str) -> None:
-        paste_min, lines = self.settings.paste_min_chars, _has_new_line(text)
+        # Typed, a new line is Enter and a tab moves to the next button: never key by key.
+        paste_min, lines = self.settings.paste_min_chars, _has_new_line(text) or "\t" in text
         if paste_min > 0 and (len(text) >= paste_min or lines):
             try:
                 self.desktop.paste(text)  # one Ctrl+V: no lost or doubled letters, accents ok
