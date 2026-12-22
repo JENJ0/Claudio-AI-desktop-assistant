@@ -69,6 +69,7 @@ def _local_origin(origin: str | None) -> bool:
 def create_app(
     store: ChatStore, token: str | None = None, on_panel: OnPanel | None = None
 ) -> FastAPI:
+    policy = "default-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
     app = FastAPI(title="Claudio", docs_url=None, redoc_url=None, openapi_url=None)
     token = token or secrets.token_urlsafe(32)  # new at every start of the window
     page = (STATIC / "index.html").read_text(encoding="utf-8").replace(TOKEN_PLACEHOLDER, token)
@@ -86,7 +87,7 @@ def create_app(
             return JSONResponse({"error": "forbidden"}, status_code=403)
         response: Response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
-        response.headers["Content-Security-Policy"] = "default-src 'self' 'unsafe-inline'"
+        response.headers["Content-Security-Policy"] = policy
         return response
 
     @app.get("/")

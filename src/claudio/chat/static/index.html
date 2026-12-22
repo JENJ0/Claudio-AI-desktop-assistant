@@ -121,6 +121,7 @@ let query = "";
 let today = "";
 let over = true;                    // the reply being said has ended: the next words are a new one
 let pending = null;                 // {id, text, since}: written here, waiting for its answer
+let answered = "";                  // the last answer in the archive, letters only
 
 /** Text never becomes HTML: strings are appended as text nodes. */
 function el(tag, props = {}, ...kids) {
@@ -215,13 +216,27 @@ function change(how) {
   if (atEnd) toEnd();
 }
 
+const letters = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** The provisional bubbles go when the archive has the real ones, whoever read them first. */
+function settle(list) {
+  const reply = list.findLast((m) => m.role === "claudio");
+  if (reply) answered = letters(reply.text);
+  if (over && answered.includes(letters($("now").textContent).slice(0, 40))) $("now").hidden = true;
+  const isMine = (m) => m.role === "user" && m.text === pending.text && m.ts * 1000 >= pending.since;
+  if (pending && list.some(isMine)) forget();
+}
+
 async function load() {
   const asked = query;
   const list = await api(`/api/messages?${new URLSearchParams({ q: asked, limit: asked ? 200 : PAGE })}`);
   if (asked !== query) return;      // more letters were written meanwhile
   today = new Date().toDateString();
   firstId = list.length ? list[0].id : 0;
-  if (!asked) lastId = list.length ? list.at(-1).id : 0;
+  if (!asked) {
+    lastId = list.length ? list.at(-1).id : 0;
+    settle(list);
+  }
   more = !asked && list.length === PAGE;
   const nothing = asked ? "Non trovo niente." : "Ancora nessuna conversazione. Di' «Claudio».";
   rows.replaceChildren(...(list.length ? withDays(list, "") : [el("h2", { textContent: nothing })]));
@@ -244,9 +259,10 @@ async function fresh() {
   if (query) return;
   if (today !== new Date().toDateString()) return load();  // past midnight: «Oggi» is another day
   const list = await api(`/api/messages?after_id=${lastId}`);
-  if (!list.length || query) return;
-  if (list.some((m) => m.role === "claudio")) $("now").hidden = true;  // here is the real one
-  if (pending && list.some((m) => m.role === "user" && m.text === pending.text)) forget();
+  if (query) return;
+  settle(list);
+  if (!list.length) return;
+  if (list.some((m) => m.role === "claudio")) $("now").hidden = true;  // cut short, or other words
   if (!lastId) return load();
   lastId = list.at(-1).id;
   change(() => {

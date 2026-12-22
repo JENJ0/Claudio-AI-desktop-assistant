@@ -110,6 +110,12 @@ def test_server_serves_the_page_and_the_data(store) -> None:
     assert client.get("/api/today").json()["cost"] == pytest.approx(0.5)
 
 
+def test_no_other_page_can_hold_ours_in_a_frame(store) -> None:
+    """A page open in a browser could put it under his clicks."""
+    client = TestClient(create_app(store), base_url="http://127.0.0.1:8000")
+    assert "frame-ancestors 'none'" in client.get("/").headers["Content-Security-Policy"]
+
+
 def test_server_refuses_foreign_host_headers(store) -> None:
     client = TestClient(create_app(store), base_url="http://evil.example")
     assert client.get("/api/messages").status_code == 403
