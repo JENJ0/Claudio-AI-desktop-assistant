@@ -6,10 +6,12 @@ network or the key fails before any audio, the rest of the reply is spoken by `f
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import json
 import logging
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from typing import Any
 
 import httpx2
@@ -18,12 +20,14 @@ import numpy as np
 from claudio.cost.voice import VoiceCredits
 from claudio.tts.eleven_cache import TakeCache
 from claudio.tts.loudness import LevelGuard, to_float
+from claudio.tts.words import Hear
 
 log = logging.getLogger(__name__)
 
 API = "https://api.elevenlabs.io"
 SAMPLE_RATE = 24000
 ERROR_BODY_CHARS = 200
+NO_TIMES = (400, 404, 405, 422)  # what a request with the word times may be refused with
 
 
 class _OnlineError(Exception):
@@ -34,7 +38,13 @@ class _OnlineError(Exception):
         self.status = status
 
 
+class _TimesError(_OnlineError):
+    """The answer with the word times cannot be read."""
+
+
 class ElevenLabsSynth:
+    tells_words = True  # `stream` takes `hear`
+
     def __init__(
         self,
         key: str,
@@ -84,6 +94,7 @@ class ElevenLabsSynth:
         self._down = False  # a request failed before audio: no cache until one gets a 200
         self._complete = False  # the last online sentence came through whole
         self._out_logged = False  # one "credits finished" line per period, not per sentence
+        self._gives_times = True  # refused once: no more asking until the next start
 
     @staticmethod
     def _voice_settings(stability: float | None, similarity: float | None) -> dict[str, float]:
@@ -145,9 +156,11 @@ class ElevenLabsSynth:
         chunks = list(self.stream(text))
         return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.int16)
 
-    def stream(self, text: str) -> Iterator[np.ndarray]:
+    def stream(self, text: str, hear: Hear | None = None) -> Iterator[np.ndarray]:
         """int16 chunks as they arrive. An error before any audio leaves the rest of the reply
-        to the fallback; one in the middle just ends the sentence (a second voice would repeat)."""
+        to the fallback; one in the middle just ends the sentence (a second voice would repeat).
+        `hear` is told when each character is said, before the audio it belongs to; never for a
+        piece from the disk or from the fallback."""
         generation = self._generation
         if not self._fallback_reply and not self._online_allowed():
             self._fallback_reply = True  # out of credits: quietly, until the reset
@@ -157,7 +170,7 @@ class ElevenLabsSynth:
             if saved is not None:
                 yield from self._play_saved(text, saved, generation)
                 return
-            failure = yield from self._online(text, generation, keep=fixed)
+            failure = yield from self._online(text, generation, keep=fixed, hear=hear)
             if failure is None:
                 if self._complete and not self._is_cancelled(generation):
                     self._release_fallback()  # only a whole sentence proves the network works
@@ -287,11 +300,12 @@ class ElevenLabsSynth:
         return self._generation != generation
 
     def _online(
-        self, text: str, generation: int, keep: bool = False
+        self, text: str, generation: int, keep: bool = False, hear: Hear | None = None
     ) -> Generator[np.ndarray, None, str | None]:
         """Yields the audio; the return value is None when done (or cut, or cancelled), or the
         reason when nothing was spoken and the fallback must take over. With `keep` (a fixed
-        piece) the request has no previous_text and a complete one is saved in the cache."""
+        piece) the request has no previous_text and a complete one is saved in the cache. With
+        `hear` the times are asked too; without them, if ElevenLabs does not give them."""
         self.last_cost = None
         self.last_first_ms = None
         self._complete = False
@@ -304,7 +318,12 @@ class ElevenLabsSynth:
         cost: int | None = None
         leftover = b""
         kept: list[np.ndarray] = []
+        times_refused = False
         path = f"/v1/text-to-speech/{self._voice_id}/stream"
+        if not self._gives_times:
+            hear = None
+        if hear is not None:
+            path += "/with-timestamps"
         try:
             with self._client.stream(
                 "POST",
@@ -329,7 +348,8 @@ class ElevenLabsSynth:
                 paid = True  # before the cancel check: a barge-in during the wait is still paid
                 if self._is_cancelled(generation):
                     return None
-                for data in response.iter_bytes():
+                arriving = response.iter_bytes()
+                for data in arriving if hear is None else self._timed(arriving, hear):
                     if self._is_cancelled(generation):
                         return None
                     data = leftover + data
@@ -353,11 +373,16 @@ class ElevenLabsSynth:
             reason = self._mask(f"{type(exc).__name__}: {exc}")
             if isinstance(exc, _OnlineError) and exc.status == 402:
                 self._mark_out()  # any 402 counts: no body parsing
+            if hear is not None and _is_about_times(exc):
+                log.warning("ElevenLabs non dà gli orari delle parole (%s): continuo senza", reason)
+                self._gives_times = False
+                times_refused = not spoken
             if spoken:  # cut in the middle: no second voice
                 log.warning("ElevenLabs interrotto a metà frase (%s)", reason)
                 return None
-            self._down = True
-            return reason
+            if not times_refused:
+                self._down = True
+                return reason
         finally:
             if paid:  # also when cut or cancelled: the budget errs on the safe side
                 self._bill(text, cost)
@@ -365,6 +390,8 @@ class ElevenLabsSynth:
                 self._response = None
         if self._is_cancelled(generation):
             return None
+        if times_refused:  # the voice matters more than the words on the screen
+            return (yield from self._online(text, generation, keep))
         self._previous_text = text
         self._complete = True  # not cut, not cancelled: the network works
         if keep and self.cache is not None and kept:  # only here: complete, not cut, not cancelled
@@ -376,6 +403,21 @@ class ElevenLabsSynth:
             None if self.last_first_ms is None else round(self.last_first_ms),
         )
         return None
+
+    def _timed(self, arriving: Iterable[bytes], hear: Hear) -> Iterator[bytes]:
+        """The audio of the answer with the times: a JSON object a line."""
+        for line in _lines(arriving):
+            try:
+                piece = json.loads(line)
+                audio = base64.b64decode(piece["audio_base64"] or "")
+            except (ValueError, KeyError, TypeError) as exc:
+                raise _TimesError(f"riga non leggibile: {type(exc).__name__}") from exc
+            try:
+                if times := piece.get("alignment"):
+                    hear(times["characters"], times["character_start_times_seconds"])
+            except Exception as exc:  # odd times never stop the voice
+                log.warning("Orari delle parole non leggibili (%s)", type(exc).__name__)
+            yield audio
 
     def _level(self, pcm: np.ndarray) -> np.ndarray:
         if self._guard is None:
@@ -398,3 +440,18 @@ class ElevenLabsSynth:
                 return
             self.sample_rate = int(self.fallback.sample_rate)  # it may change between chunks
             yield chunk
+
+
+def _is_about_times(exc: Exception) -> bool:
+    return isinstance(exc, _TimesError) or getattr(exc, "status", None) in NO_TIMES
+
+
+def _lines(arriving: Iterable[bytes]) -> Iterator[bytes]:
+    """Whole lines, the empty ones skipped. Only a newline ends one: httpx2's own `iter_lines` also
+    breaks at signs that may be inside the text."""
+    rest = b""
+    for data in arriving:
+        *lines, rest = (rest + data).split(b"\n")
+        yield from filter(bytes.strip, lines)
+    if rest.strip():
+        yield rest

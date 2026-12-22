@@ -1,0 +1,74 @@
+"""When each word of a sentence is heard: the voice's own times, or a guess."""
+
+from __future__ import annotations
+
+import itertools
+
+import pytest
+
+from claudio.tts.words import WordTimes
+
+
+def spoken(text: str, step: float = 0.1) -> tuple[list[str], list[float]]:
+    """A character every `step` seconds, the way ElevenLabs says it."""
+    return list(text), [round(i * step, 3) for i in range(len(text))]
+
+
+def test_the_times_of_the_voice_are_the_times_of_the_words() -> None:
+    times = WordTimes("Un buco  nero.")
+    times.hear(*spoken("Un buco  nero."))
+    assert times.words == ["Un", "buco", "nero."]
+    assert [times.start_of(i) for i in range(3)] == [0.0, 0.3, 0.9]
+
+
+def test_a_word_split_between_two_pieces_counts_once() -> None:
+    times = WordTimes("Un buco nero.")
+    characters, starts = spoken("Un buco nero.")
+    times.hear(characters[:5], starts[:5])  # «Un bu»
+    times.hear(characters[5:], starts[5:])
+    assert [times.start_of(i) for i in range(3)] == [0.0, 0.3, 0.8]
+
+
+def test_a_word_not_heard_yet_is_guessed_from_the_last_one_known() -> None:
+    times = WordTimes("Sì, domani sole.")
+    times.hear(list("Sì, "), [1.0, 1.1, 1.2, 1.3])
+    assert times.start_of(0) == 1.0
+    guess = times.start_of(1)
+    assert 1.3 < guess < 1.6  # the word, then the pause of the comma
+    assert times.start_of(2) > guess
+    times.hear(list("domani"), [1.5] * 6)
+    assert times.start_of(1) == 1.5  # corrected as soon as it is known
+
+
+def test_without_times_every_word_is_guessed_after_the_silence_at_the_start() -> None:
+    times = WordTimes("Ho aperto. Poi, basta: fatto")
+    times.quiet_s = 0.2
+    starts = [times.start_of(i) for i in range(5)]
+    assert starts[0] == 0.2
+    assert starts == sorted(set(starts))
+    lengths = [b - a for a, b in itertools.pairwise(starts)]
+    assert lengths[1] > 0.5  # «aperto.» and the pause of a full stop
+    assert lengths[2] < lengths[1]  # a comma is shorter
+
+
+def test_the_guess_is_stretched_to_the_real_length() -> None:
+    times, slow = WordTimes("Uno due tre quattro"), WordTimes("Uno due tre quattro")
+    slow.quiet_s = 1.0
+    slow.lasts(1.0 + 10 * (guessed := times.length_s))
+    assert guessed == pytest.approx(3 * 0.225 + 7 * 0.075)
+    for i in range(4):
+        assert slow.start_of(i) == pytest.approx(1.0 + 10 * times.start_of(i))
+
+
+def test_a_length_that_makes_no_sense_changes_nothing() -> None:
+    times = WordTimes("Uno due")
+    before = times.start_of(1)
+    times.lasts(0.0)
+    assert times.start_of(1) == before
+
+
+def test_the_first_words_of_the_next_sentence_once_it_is_there() -> None:
+    times = WordTimes("Un buco nero.")
+    assert times.ahead == ""
+    times.after = WordTimes("Nasce quando una stella muore.")
+    assert times.ahead == "Nasce quando una"

@@ -476,3 +476,161 @@ async def test_whoever_watches_the_sentences_never_stops_the_voice(
     await speaker.speak(stream("Uno. Due."))
     assert speaker.played == ["Uno.", "Due."]
     assert "the graphics is gone" in caplog.text
+
+
+# ---------- the word being heard ----------
+
+
+class TimedSynth(StreamingSynth):
+    """Like the online voice: half a second a piece, and a character every tenth of a second."""
+
+    tells_words = True
+
+    def __init__(self, pieces: int = 2) -> None:
+        super().__init__()
+        self.pieces = pieces
+
+    def stream(self, text: str, hear=None):
+        self.streamed.append(text)
+        if hear:
+            hear(list(text), [i / 10 for i in range(len(text))])
+        for _ in range(self.pieces):
+            yield np.full(self.sample_rate // 2, 1000, dtype=np.int16)
+
+
+class RealTimePlayer(FakePlayer):
+    """It queues what it is given and says when it will be heard, like the real one."""
+
+    def __init__(self, late_s: float = 0.05) -> None:
+        super().__init__()
+        self.ends, self.late_s = 0.0, late_s
+        self.starts: list[float] = []
+
+    def starts_in_s(self) -> float:
+        return max(0.0, self.ends - time.monotonic()) + self.late_s
+
+    def write(self, audio, sample_rate=None, cancel=None) -> None:
+        begin = max(self.ends, time.monotonic())
+        self.starts.append(begin + self.late_s)
+        self.ends = begin + len(audio) / sample_rate
+        time.sleep(max(0.0, self.ends - time.monotonic() - 0.05))  # the device holds 50 ms
+
+
+async def words_of(speaker: StreamingSpeaker, *text: str) -> list[tuple[float, str, int, str]]:
+    heard: list[tuple[float, str, int, str]] = []
+    speaker.on_word = lambda text, at, ahead: heard.append((time.monotonic(), text, at, ahead))
+    await speaker.speak(stream(*text))
+    await asyncio.sleep(0.3)  # the loudspeaker is late
+    return heard
+
+
+async def test_each_word_is_told_when_it_is_heard() -> None:
+    player = RealTimePlayer()
+    heard = await words_of(StreamingSpeaker(TimedSynth(), player), "Un buco. È nero.")
+    assert [(text, at) for _, text, at, _ in heard] == [
+        ("Un buco.", 0),
+        ("Un buco.", 1),
+        ("È nero.", 0),
+        ("È nero.", 1),
+    ]
+    first, second = player.starts[0], player.starts[2]  # of the two sentences
+    due = [first, first + 0.3, second, second + 0.2]
+    assert [when for when, *_ in heard] == pytest.approx(due, abs=0.15)
+
+
+async def test_a_word_comes_with_the_first_ones_of_the_next_sentence() -> None:
+    speaker = StreamingSpeaker(TimedSynth(), RealTimePlayer())
+    heard = await words_of(speaker, "Un buco. È nero come la notte.")
+    assert heard[1][3] == "È nero come"
+    assert heard[-1][3] == ""
+
+
+async def test_a_voice_without_times_is_guessed_on_the_length_of_its_audio() -> None:
+    class OnePiece(FakeSynth):
+        def synthesize(self, text: str) -> np.ndarray:
+            return np.full(2 * self.sample_rate, 1000, dtype=np.int16)  # two seconds
+
+    player = RealTimePlayer()
+    heard = await words_of(StreamingSpeaker(OnePiece(), player), "Quattro quattro")
+    assert [at for _, _, at, _ in heard] == [0, 1]
+    assert heard[1][0] - player.starts[0] == pytest.approx(1.0, abs=0.15)
+
+
+async def test_a_pause_in_the_middle_of_a_sentence_moves_the_words_after_it() -> None:
+    class Slow(TimedSynth):
+        def stream(self, text: str, hear=None):
+            pieces = super().stream(text, hear)
+            yield next(pieces)
+            time.sleep(0.9)  # the network: the loudspeaker has run dry
+            yield next(pieces)
+
+    player = RealTimePlayer()
+    heard = await words_of(StreamingSpeaker(Slow(), player), "Un buco nerissimo")
+    assert heard[2][0] == pytest.approx(player.starts[1] + 0.3, abs=0.15)  # at 0.8, 0.5 played
+
+
+async def test_basta_stops_the_words_too() -> None:
+    speaker = StreamingSpeaker(TimedSynth(pieces=4), RealTimePlayer())
+    asyncio.get_running_loop().call_later(0.2, speaker.interrupt)
+    heard = await words_of(speaker, "Un buco nero. È nero.")
+    assert [(text, at) for _, text, at, _ in heard] == [("Un buco nero.", 0)]
+    again = await words_of(speaker, "Ecco.")
+    assert [(text, at) for _, text, at, _ in again] == [("Ecco.", 0)]
+
+
+async def test_the_last_words_of_a_reply_are_told_also_when_another_one_begins() -> None:
+    speaker = StreamingSpeaker(TimedSynth(pieces=1), RealTimePlayer(late_s=0.4))
+    heard: list[tuple[str, int]] = []
+    speaker.on_word = lambda text, at, _ahead: heard.append((text, at))
+    await speaker.speak(stream("Un buco."))
+    await speaker.speak(stream("È nero."))
+    await asyncio.sleep(0.6)
+    assert heard == [("Un buco.", 0), ("Un buco.", 1), ("È nero.", 0), ("È nero.", 1)]
+
+
+async def test_nobody_follows_the_words_and_the_times_are_not_asked() -> None:
+    asked: list[bool] = []
+
+    class Synth(TimedSynth):
+        def stream(self, text: str, hear=None):
+            asked.append(hear is not None)
+            return super().stream(text, hear)
+
+    await StreamingSpeaker(Synth(pieces=1), FakePlayer()).speak(stream("Uno."))
+    assert asked == [False]
+
+
+async def test_whoever_follows_the_words_never_stops_the_voice(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def broken(_text: str, _at: int, _ahead: str) -> None:
+        raise RuntimeError("the graphics is gone")
+
+    speaker = StreamingSpeaker(TimedSynth(pieces=1), FakePlayer())
+    speaker.on_word = broken
+    await speaker.speak(stream("Uno. Due."))
+    await asyncio.sleep(0.05)
+    assert speaker.played == ["Uno.", "Due."]
+    assert "the graphics is gone" in caplog.text
+
+
+async def test_the_words_of_a_sentence_cut_short_are_not_told() -> None:
+    speaker = StreamingSpeaker(TimedSynth(pieces=1), RealTimePlayer())  # half a second made
+    heard = await words_of(speaker, "Un buco nerissimo e lontano.")
+    assert [at for _, _, at, _ in heard] == [0, 1]
+    await asyncio.sleep(0.1)
+    assert not speaker._telling  # and nobody waits for them
+
+
+async def test_a_voice_that_fails_leaves_nobody_waiting_for_its_words() -> None:
+    class Broken(TimedSynth):
+        def stream(self, text: str, hear=None):
+            yield next(super().stream(text, hear))
+            raise RuntimeError("the voice is gone")
+
+    speaker = StreamingSpeaker(Broken(), RealTimePlayer())
+    speaker.on_word = lambda *_: None
+    with pytest.raises(RuntimeError, match="the voice is gone"):
+        await speaker.speak(stream("Un buco nerissimo."))
+    await asyncio.sleep(0.7)
+    assert not speaker._telling
