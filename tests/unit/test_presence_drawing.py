@@ -15,9 +15,9 @@ import pytest
 
 import claudio.presence
 from claudio.presence import win32 as w32
-from claudio.presence.bar import PANEL_HIGH, TOP, WIDE, WIDEN_S, Bar
+from claudio.presence.bar import PANEL_HIGH, TOP, WIDEN_S, Bar
 from claudio.presence.brain import Brain
-from claudio.presence.messages import Word
+from claudio.presence.messages import WIDTHS, Word
 from claudio.presence.mood import Look, Mood
 from claudio.presence.palette import AMBER, PALETTES
 from claudio.presence.sheet import Sheet
@@ -334,6 +334,21 @@ def at(bar: Bar, now: float, size: str = "big") -> np.ndarray:
 
 
 @needs_card
+@pytest.mark.parametrize("percent", WIDTHS)
+def test_the_wide_bar_is_as_wide_as_he_chose(bar: Bar, percent: int) -> None:
+    """All of it, at once and in the middle; the normal one does not change."""
+    at(bar, 101.0)
+    at(bar, 102.0)
+    bar.wide = percent
+    assert wide(at(bar, 102.1)) == pytest.approx(SCREEN_W * percent / 100, abs=4)
+    x, _, width, _ = bar.under() or (0, 0, 0, 0)
+    assert width == pytest.approx(SCREEN_W * percent / 100, abs=2)
+    assert 2 * x + width == pytest.approx(SCREEN_W, abs=2)
+    at(bar, 103.0, "normal")
+    assert wide(at(bar, 104.0, "normal")) == pytest.approx(SCREEN_W * 0.25, abs=4)
+
+
+@needs_card
 def test_the_panel_has_a_place_only_when_the_bar_is_wide_and_still(bar: Bar) -> None:
     draw(bar)
     assert bar.under() is None
@@ -344,11 +359,11 @@ def test_the_panel_has_a_place_only_when_the_bar_is_wide_and_still(bar: Bar) -> 
     at(bar, 102.34)
     assert bar.under() is None
     assert not bar.still
-    assert wide(at(bar, 102.36)) == pytest.approx(SCREEN_W * WIDE["big"], abs=4)
+    assert wide(at(bar, 102.36)) == pytest.approx(SCREEN_W * 0.38, abs=4)
     assert bar.still
     x, y, width, high = bar.under() or (0, 0, 0, 0)
     assert 2 * x + width == pytest.approx(SCREEN_W, abs=2)  # in the middle, like the bar
-    assert width == pytest.approx(SCREEN_W * WIDE["big"], abs=2)
+    assert width == pytest.approx(SCREEN_W * 0.38, abs=2)
     assert y == int(SCREEN_W * TOP) + bar.sheet.height  # it touches it
     assert high == int(SCREEN_H * PANEL_HIGH)
 

@@ -8,12 +8,12 @@ from collections.abc import Callable
 
 from claudio.presence import win32 as w32
 from claudio.presence.caption import Caption, nearer
-from claudio.presence.messages import Word
+from claudio.presence.messages import WIDTHS, Style, Word
 from claudio.presence.mood import MAX_STEP_S, Look
 from claudio.presence.palette import AMBER
 from claudio.presence.sheet import Sheet
 
-WIDE = {"big": 0.38, "normal": 0.25, "small": 0.085}  # of the screen's width
+WIDE = {"normal": 0.25, "small": 0.085}  # of the screen's width; the big one: `Bar.wide`
 PANEL_HIGH = 0.56  # of the screen's height: the panel under the big bar
 WIDEN_S = 0.35  # from one width to another
 PANEL_GONE_S = 0.1  # the panel is another process: the bar gives it time to go, then shrinks
@@ -30,9 +30,16 @@ ROOM_FOR_WORDS = 8  # times its height: narrower, ring and wave only
 
 
 class Bar:
-    def __init__(self, screen: tuple[int, int], accent: int, on_key: Callable[[int], None]) -> None:
+    def __init__(
+        self,
+        screen: tuple[int, int],
+        accent: int,
+        on_key: Callable[[int], None],
+        wide: int = Style.wide,
+    ) -> None:
         (self._screen, self._screen_high), self.accent, self._on_key = screen, accent, on_key
-        width, high = int(self._screen * WIDE["big"]), int(self._screen * HIGH)
+        self.wide = wide  # the big one: percent of the screen's width
+        width, high = self._screen * WIDTHS[1] // 100, int(self._screen * HIGH)
         self.sheet = Sheet(width, high, clicks=False)
         self.keys = Sheet(2 * int(high * 0.55), high * 3 // 5, clicks=True, on_message=self._mouse)
         self.sheet.move((self._screen - width) // 2, int(self._screen * TOP))
@@ -146,7 +153,7 @@ class Bar:
         if size != self._size:
             self._start = now + (PANEL_GONE_S if self.under() else 0)
             self._size, self._from = size, self._width
-        goal = int(self._screen * WIDE[size])
+        goal = int(self._screen * (self.wide / 100 if size == "big" else WIDE[size]))
         if at_once:
             self._start, self._from = now - WIDEN_S, goal
         self._moved = part = min(1.0, max(0.0, (now - self._start) / WIDEN_S))

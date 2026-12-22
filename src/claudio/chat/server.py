@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
 from claudio.chat.store import MAX_TYPED_CHARS, ChatStore
+from claudio.presence.messages import WIDTHS
 from claudio.presence.palette import PALETTES
 from claudio.presence.shape import SHAPES
 
@@ -47,16 +48,20 @@ class FromPanel(BaseModel):
     do: Literal["ready", "touched", "close", "style"]
     color: str = Field("", max_length=50)
     shape: str = Field("", max_length=50)
+    wide: int = 0
     token: str = Field(max_length=200)
 
     @model_validator(mode="after")
     def _known_style(self) -> FromPanel:
-        if self.do == "style" and not (self.color in PALETTES and self.shape in SHAPES):
+        known = self.color in PALETTES and self.shape in SHAPES
+        if self.do == "style" and not (known and WIDTHS[0] <= self.wide <= WIDTHS[1]):
             raise ValueError("unknown style")
         return self
 
     def answer(self) -> dict[str, Any]:
-        return {"style": [self.color, self.shape]} if self.do == "style" else {self.do: True}
+        if self.do == "style":
+            return {"style": [self.color, self.shape, self.wide]}
+        return {self.do: True}
 
 
 def _local_origin(origin: str | None) -> bool:

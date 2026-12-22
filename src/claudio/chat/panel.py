@@ -28,8 +28,9 @@ from claudio.chat.server import free_port, serve_in_thread
 from claudio.chat.store import ChatStore
 from claudio.presence import WINDOW_CLASS
 from claudio.presence import win32 as w32
-from claudio.presence.bar import PANEL_HIGH, WIDE
+from claudio.presence.bar import PANEL_HIGH
 from claudio.presence.messages import (
+    WIDTHS,
     Photo,
     Stop,
     as_bool,
@@ -56,6 +57,7 @@ def options(arguments: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument("--color", choices=PALETTES, default="ghiaccio")
     parser.add_argument("--shape", choices=SHAPES, default="nucleo")
+    parser.add_argument("--wide", type=int, choices=range(WIDTHS[0], WIDTHS[1] + 1), default=38)
     return parser.parse_args(arguments)
 
 
@@ -336,7 +338,8 @@ def main() -> None:
     _quiet_form()
     panel, port = Panel(_teller()), free_port()
     serve_in_thread(ChatStore(chosen.db), port, on_panel=panel.from_page)
-    asked = urllib.parse.urlencode({"panel": 1, "color": chosen.color, "shape": chosen.shape})
+    style = {"color": chosen.color, "shape": chosen.shape, "wide": chosen.wide}
+    asked = urllib.parse.urlencode({"panel": 1, **style})
     page = webview.create_window(
         "Claudio",
         f"http://127.0.0.1:{port}/?{asked}",
@@ -358,7 +361,7 @@ def main() -> None:
         native: Any = page.native
         window = PanelWindow(int(native.Handle.ToInt64()))
         width, high = (w32.user32.GetSystemMetrics(i) for i in (0, 1))
-        window.prepare((int(width * WIDE["big"]), int(high * PANEL_HIGH)))
+        window.prepare((width * chosen.wide // 100, int(high * PANEL_HIGH)))
         native.Activated += lambda *_: native.BeginInvoke(Action(panel.activated))
         panel.meet(page, window, script_runner(native, Action))
 

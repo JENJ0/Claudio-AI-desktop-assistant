@@ -288,13 +288,19 @@ def panel_client(store, heard: list) -> TestClient:
         ({"do": "ready"}, {"ready": True}),
         ({"do": "touched"}, {"touched": True}),
         ({"do": "close"}, {"close": True}),
-        ({"do": "style", "color": "oro", "shape": "esagoni"}, {"style": ["oro", "esagoni"]}),
+        (
+            {"do": "style", "color": "oro", "shape": "esagoni", "wide": 45},
+            {"style": ["oro", "esagoni", 45]},
+        ),
     ],
 )
 def test_the_panel_hears_its_page(store, said, heard) -> None:
     got: list = []
     assert panel_client(store, got).post("/api/panel", json={**said, "token": "T"}).is_success
     assert got == [heard]
+
+
+STYLE = {"do": "style", "color": "oro", "shape": "nucleo", "token": "T"}
 
 
 @pytest.mark.parametrize(
@@ -305,6 +311,9 @@ def test_the_panel_hears_its_page(store, said, heard) -> None:
         ({"json": {"do": "dance", "token": "T"}}, 422),
         ({"json": {"do": "style", "color": "verde", "shape": "nucleo", "token": "T"}}, 422),
         ({"json": {"do": "style", "token": "T"}}, 422),
+        ({"json": STYLE}, 422),
+        ({"json": {**STYLE, "wide": 24}}, 422),
+        ({"json": {**STYLE, "wide": 56}}, 422),
     ],
 )
 def test_the_panel_hears_nobody_else(store, kwargs, status) -> None:

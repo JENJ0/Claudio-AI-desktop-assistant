@@ -88,8 +88,8 @@ def test_messages_before_ready_wait_in_order() -> None:
     assert {place[1:5] for place in stand.windows.places()} == {(1190, 110, 1459, 1209)}
     assert stand.told == [{"ready": True}]
     stand.scripts.clear()
-    stand.hear({"do": "style", "color": "oro", "shape": "esagoni"})  # from now on, at once
-    assert stand.scripts[-1] == 'claudio.style("oro", "esagoni")'
+    stand.hear({"do": "style", "color": "oro", "shape": "esagoni", "wide": 45})  # at once, now
+    assert stand.scripts[-1] == 'claudio.style("oro", "esagoni", 45)'
     stand.ready()  # said twice: nothing is done again
     assert len(stand.scripts) == 1
 
@@ -443,7 +443,8 @@ def test_what_the_page_says_goes_to_claudio() -> None:
 
 
 def test_its_command_is_understood(tmp_path: Any) -> None:
-    command = panel_command(tmp_path / "claudio.db", color="oro", shape="esagoni")
+    command = panel_command(tmp_path / "claudio.db", color="oro", shape="esagoni", wide=45)
     assert command[1:3] == ["-m", "claudio.chat.panel"]
     chosen = options(command[3:])
-    assert vars(chosen) == {"db": tmp_path / "claudio.db", "color": "oro", "shape": "esagoni"}
+    style = {"color": "oro", "shape": "esagoni", "wide": 45}
+    assert vars(chosen) == {"db": tmp_path / "claudio.db", **style}

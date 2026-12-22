@@ -8,7 +8,6 @@
   /* Two homes: the panel under the wide bar (?panel) and the framed window of `claudio --ui`. */
   :root { color-scheme: dark; --a: #4fd8ff; --b: #1467c9; --bg: #060a11; --ink: #e9f1f7; --dim: #93a3b3;
           --line: #16202c; --edge: #22303f; font-size: 15px; }
-  :root.panel { font-size: 2.13vw; }  /* 0.81% of the screen: the panel is 38% of it */
   * { box-sizing: border-box; min-width: 0; }
   [hidden] { display: none !important; }
   body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--ink);
@@ -45,6 +44,7 @@
   #looks button { width: 1.5em; height: 1.5em; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid var(--bg); }
   #looks button[aria-pressed=true] { border-color: #fff; }
   #looks label { margin-left: auto; display: flex; align-items: center; gap: .45em; }
+  #looks input { width: 7em; accent-color: var(--a); }
   #looks select { padding: .15em .4em; border: 1px solid #1d2836; border-radius: .45em; background: #0c131d; }
 
   main { flex: 1; overflow-y: auto; overflow-anchor: none; padding: .9em .9em 1.4em; scrollbar-width: thin;
@@ -90,7 +90,9 @@
     <button type="button" id="unfind" aria-label="Chiudi la ricerca">✕</button>
   </form>
 </header>
-<div id="looks" hidden>Colore <label>Cervello
+<div id="looks" hidden>Colore
+  <label>Larghezza <input type="range" id="wide" min="25" max="55"></label>
+  <label>Cervello
   <select id="shape">
     <option value="nucleo">Rete con nucleo</option>
     <option value="esagoni">Esagoni</option>
@@ -218,12 +220,14 @@ function withDays(list, day) {
 }
 
 const toEnd = () => { log.scrollTop = log.scrollHeight; };
+const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+let atEnd = true;                   // before a new width: then it is too late to look
 
 /** Change what is shown and stay at the end, if one was there. */
 function change(how) {
-  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const was = isAtEnd();
   how();
-  if (atEnd) toEnd();
+  if (was) toEnd();
 }
 
 const letters = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
@@ -355,13 +359,14 @@ async function follow() {
 
 let color = "ghiaccio";
 
-function dress(name, shape) {
+function dress(name, shape, wide) {
   if (!Object.hasOwn(COLORS, name)) return;
   color = name;
   document.documentElement.style.setProperty("--a", COLORS[name][1]);
   document.documentElement.style.setProperty("--b", COLORS[name][2]);
   for (const b of $("looks").querySelectorAll("button")) b.setAttribute("aria-pressed", b.value === name);
   $("shape").value = shape;
+  $("wide").value = wide;
 }
 
 const whole = () => `${said} ${sentence}`.trim();
@@ -430,19 +435,29 @@ window.claudio = {
 // ---------- start ----------
 
 function choose(name, shape) {
-  dress(name, shape);
-  tell("style", { color: name, shape });
+  const wide = Number($("wide").value);
+  dress(name, shape, wide);
+  tell("style", { color: name, shape, wide });
+}
+
+/** The letters go with the screen: a wider panel has more words in a line, not bigger ones. */
+function fit() {
+  document.documentElement.style.fontSize = `${screen.width * 0.0081}px`;
+  if (atEnd) toEnd();
 }
 
 if (PANEL) {
   document.documentElement.classList.add("panel");
   $("looks").hidden = false;
+  fit();
+  addEventListener("resize", fit);
   for (const [key, [name, accent]] of Object.entries(COLORS)) {
     const b = el("button", { value: key, title: name, ariaLabel: name, onclick: () => choose(key, $("shape").value) });
     b.style.setProperty("--c", accent);
-    $("looks").lastElementChild.before(b);
+    $("wide").parentElement.before(b);
   }
-  $("shape").onchange = () => choose(color, $("shape").value);
+  // The width only when he lets go: the panel grows on both sides, and the thumb would run away.
+  $("shape").onchange = $("wide").onchange = () => choose(color, $("shape").value);
   let told = 0;
   for (const kind of ["pointerdown", "keydown", "wheel", "input"]) {
     addEventListener(kind, () => {
@@ -450,13 +465,16 @@ if (PANEL) {
     }, { passive: true, capture: true });
   }
 }
-dress(ASKED.get("color") ?? color, ASKED.get("shape") ?? "nucleo");
+dress(ASKED.get("color") ?? color, ASKED.get("shape") ?? "nucleo", ASKED.get("wide") ?? 38);
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (finding()) find(false);
   else tell("close");
 });
-log.addEventListener("scroll", () => { if (more && log.scrollTop < log.clientHeight) next(older); }, { passive: true });
+log.addEventListener("scroll", () => {
+  atEnd = isAtEnd();
+  if (more && log.scrollTop < log.clientHeight) next(older);
+}, { passive: true });
 next(load).then(() => setTimeout(() => tell("ready"), 50));  // no animation frame: away from the screen none may come
 setInterval(() => { if (seen) next(fresh); }, 2000);
 setInterval(() => { if (pending) next(follow).then(() => next(fresh)); }, 500);

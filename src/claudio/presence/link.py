@@ -24,9 +24,10 @@ END_WAIT_S = 1.0
 
 
 def graphics_command(
-    *, color: str, shape: str, size: str, fps_rest: int, fps_active: int
+    *, color: str, shape: str, wide: int, size: str, fps_rest: int, fps_active: int
 ) -> list[str]:
     command = [sys.executable, "-m", "claudio.presence", "--color", color, "--shape", shape]
+    command += ["--wide", str(wide)]
     fluid = ["--fps-rest", str(fps_rest), "--fps-active", str(fps_active)]
     return [*command, "--size", size, *fluid]
 
