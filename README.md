@@ -96,7 +96,7 @@ while off nothing is heard or written.
 | "ripeti", "non ho capito" | says the last reply again |
 | "basta", "stop", "non parlare" | closes the listening session; said while CLAUDIO speaks, only cuts it short (it keeps listening); also at the end of a phrase that names Claudio ("No, Claudio, non parlare. Claudio, stop."), with no API call |
 | "segna errore" | copies the last phrase (audio, text, reply, Whisper's prompt) into `samples/errori/`, out of Git and never deleted, to look at a mistake later; a phrase said at rest without the name after it too, from memory |
-| "ok, grazie", "abbiamo finito", "ho finito", "fermati" | closes the listening session, also said while CLAUDIO speaks ("grazie" or "ok" alone do not) |
+| "ok, grazie", "abbiamo finito", "ho finito", "fermati" | closes the listening session, also said while CLAUDIO speaks ("grazie" or "ok" alone do not); "grazie" alone over a reply stops it, and it keeps listening |
 
 The phrases live in [config/commands.toml](config/commands.toml): adding more needs no code.
 Every other request goes to Claude; with `[claude] enabled = false` it gets "Questo non lo so
@@ -120,7 +120,8 @@ somebody else in the room goes to Claude (its text reaches the API) with a note:
 if it clearly was, and answers in doubt. The session closes on silence, on "ok, grazie",
 "abbiamo finito", "ho finito", "fermati" or "spegniti", with a low beep. The other stop words
 ("basta", "stop", "zitto", "silenzio"...) close it only when CLAUDIO is silent: said over a
-reply, they stop it and the 60 seconds start again. At a "Confermi?", "ok, grazie" is no yes:
+reply, they stop it and the 60 seconds start again, and so does "grazie" alone, as a whole phrase
+louder than the reply's echo and with no action waiting. At a "Confermi?", "ok, grazie" is no yes:
 the question is asked once more. After "Confermi?", silence or noise gives that beep too, but the
 session goes on. Noise cancels the action; after silence it waits for 60 s from the question, and only an
 answer with the name ("Claudio, confermo") runs it: a yes without the name does nothing.

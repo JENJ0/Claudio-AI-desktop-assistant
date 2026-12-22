@@ -16,6 +16,7 @@ from claudio.__main__ import free_to_switch
 from claudio.app import Assistant, State
 from claudio.assistant.kinds import TYPED_CANCELS_QUESTION
 from claudio.intake import Hearing, NoiseSettings, Segment
+from claudio.metrics import Interaction
 from claudio.safety.confirmation import Answer, parse_answer
 from claudio.system import OFF, SHUTDOWN
 from tests.unit.test_actions import Recorder
@@ -1262,6 +1263,11 @@ class SecondLongSpeaker(LongSpeaker):
         ("Ho finito.", True),
         ("Abbiamo finito.", True),
         ("sono le quattordici fermati", True),  # written together with the reply's echo
+        ("Ok, grazie.", True),
+        ("Ok, grazie, Claudio.", True),
+        ("Grazie.", False),
+        ("Grazie mille.", False),
+        ("Grazie Claudio, grazie.", False),
         ("Basta!", False),
         ("Basta, basta.", False),
         ("Stop.", False),
@@ -1309,6 +1315,67 @@ async def test_a_stop_word_over_the_reply(
         assert seen == [([WINDOW_S, 0.0], State.IDLE, ["wake", "cancel"])]
     else:
         assert seen == [([WINDOW_S, WINDOW_S], State.LISTENING, ["wake"])]
+
+
+ROME = "Roma fu fondata nel 753 avanti Cristo."
+
+
+@pytest.mark.parametrize(
+    ("said", "reply", "dbfs", "state", "stops"),
+    [
+        pytest.param("Grazie.", ROME, -20.0, State.SPEAKING, True, id="over the reply"),
+        pytest.param("Grazie mille.", ROME, -20.0, State.SPEAKING, True, id="two words"),
+        pytest.param("Grazie Claudio, grazie.", ROME, -20.0, State.SPEAKING, True, id="the name"),
+        pytest.param("Grazie.", ROME, -28.0, State.SPEAKING, False, id="no louder than the echo"),
+        pytest.param("Grazie.", "Grazie a te.", -20.0, State.SPEAKING, False, id="the reply's own"),
+        pytest.param("Grazie.", ROME, -20.0, State.RESPONDING, False, id="Claude still thinks"),
+        pytest.param("Grazie?", ROME, -20.0, State.SPEAKING, False, id="a question"),
+        pytest.param("Grazie a te.", ROME, -20.0, State.SPEAKING, False, id="something else"),
+    ],
+)
+async def test_grazie_stops_only_a_reply_being_spoken(
+    fake_vad,
+    vad_settings,
+    make_frames,
+    matcher,
+    said: str,
+    reply: str,
+    dbfs: float,
+    state: State,
+    stops: bool,
+) -> None:
+    """Whisper makes up a lone "Grazie." on noise (10 of 21 rejected calls, 22/12): it counts only
+    where the user asked for it, over the reply (22/12), said louder than the reply's echo."""
+    _, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, [], barge_in=barge(vad_settings, [])
+    )
+    assistant.barge_in.needs_name = True
+    assistant._interaction = Interaction(clock=assistant.clock)
+    assistant._reply_parts = [reply]
+    assistant._echo_dbfs = -30.0
+    assistant._set_state(state)
+
+    assistant._judge_barge_in(said, np.zeros(1600, dtype=np.float32), dbfs)
+
+    assert assistant._interrupted is stops
+    assert assistant._takeover is None
+
+
+async def test_grazie_over_a_question_leaves_its_action_waiting(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    _, assistant, _, responder = setup(
+        fake_vad, vad_settings, make_frames, matcher, [], barge_in=barge(vad_settings, [])
+    )
+    async for _ in responder.respond("chiudi la finestra"):
+        pass
+    assert responder.awaiting
+    assistant._interaction = Interaction(clock=assistant.clock)
+    assistant._set_state(State.SPEAKING)
+
+    assistant._judge_barge_in("Grazie.", np.zeros(1600, dtype=np.float32), -20.0)
+
+    assert not assistant._interrupted and responder.awaiting
 
 
 @pytest.mark.parametrize(("said", "closes"), [("Basta.", False), ("Fermati.", True)])

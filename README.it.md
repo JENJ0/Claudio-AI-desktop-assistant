@@ -98,7 +98,7 @@ non si scrive niente. `[wakeword] name_anywhere = false` lo toglie.
 | "ripeti", "non ho capito" | ripete l'ultima risposta |
 | "basta", "stop" | chiude la sessione d'ascolto; detto mentre Claudio parla, lo interrompe soltanto (resta in ascolto) |
 | "segna errore" | copia l'ultima frase (audio, testo, risposta, suggerimento di Whisper) in `samples/errori/`, fuori da Git e mai cancellata, per riguardare uno sbaglio; anche quella detta dopo, a riposo e senza il nome, dalla memoria |
-| "ok, grazie", "abbiamo finito", "ho finito", "fermati" | chiude la sessione d'ascolto, anche mentre Claudio parla ("grazie" o "ok" da soli no) |
+| "ok, grazie", "abbiamo finito", "ho finito", "fermati" | chiude la sessione d'ascolto, anche mentre Claudio parla ("grazie" o "ok" da soli no); "grazie" da solo sopra una risposta la ferma, e Claudio resta in ascolto |
 
 Le frasi stanno in [config/commands.toml](config/commands.toml): aggiungerne non richiede codice.
 Tutte le altre richieste vanno a Claude; con `[claude] enabled = false` ricevono "Questo non lo so
@@ -118,7 +118,8 @@ persona nella stanza va a Claude (il suo testo arriva all'API) con una nota: se 
 altri Claude tace, nel dubbio risponde. La sessione si chiude con il silenzio, con "ok,
 grazie", "abbiamo finito", "ho finito", "fermati" o "spegniti", con un bip basso. Le altre parole
 di arresto ("basta", "stop", "zitto", "silenzio"...) la chiudono solo se Claudio è zitto: dette
-sopra una risposta la fermano e i 60 secondi ripartono. A "Confermi?" un "ok, grazie" non è un sì:
+sopra una risposta la fermano e i 60 secondi ripartono, e così "grazie" da solo, se è tutta la
+frase, più forte dell'eco e senza un'azione in attesa. A "Confermi?" un "ok, grazie" non è un sì:
 la domanda viene ripetuta una volta. Dopo "Confermi?" anche il silenzio o un rumore danno quel bip,
 ma la sessione continua. Il rumore annulla l'azione; dopo il silenzio l'azione aspetta fino a 60
 secondi dalla domanda, e la esegue solo una risposta con il nome ("Claudio, confermo"): un sì senza

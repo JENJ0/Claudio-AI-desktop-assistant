@@ -129,17 +129,21 @@ def parse_answer(text: str, level: int = LEVEL_CONFIRM) -> Answer:
 
 
 def _closes(words: list[str]) -> bool:
-    """Only "ok, grazie", with any opener, courtesy word or name around it."""
+    """`says_thanks` on the normalised words."""
     said = {w for w in words if w not in _AROUND_CLOSING and not is_wake_word(w)}
     return "grazie" in said and said <= CLOSING_WORDS
+
+
+def says_thanks(text: str) -> bool:
+    """Only "grazie" or "ok, grazie", with any opener, courtesy word or name around it."""
+    return not has_question_mark(text) and _closes(normalize(text, drop_fillers=False).split())
 
 
 def says_ok_grazie(text: str) -> bool:
     """ "Ok, grazie" closes the listening session. The "ok" is required: Whisper makes up a lone
     "Grazie." or "Ok." on noise."""
     heard = normalize(text, drop_fillers=False).split()
-    ok = not {"ok", "okay"}.isdisjoint(heard)
-    return ok and not has_question_mark(text) and _closes(heard)
+    return says_thanks(text) and not {"ok", "okay"}.isdisjoint(heard)
 
 
 def _greeting_after_yes(heard: list[str]) -> bool:

@@ -34,7 +34,7 @@ from claudio.intake import (
 )
 from claudio.metrics import Interaction
 from claudio.router.normalizer import heard_wake_word, normalize, said_in
-from claudio.safety.confirmation import Answer, parse_answer
+from claudio.safety.confirmation import Answer, parse_answer, says_thanks
 
 log = logging.getLogger("claudio.app")
 
@@ -314,11 +314,12 @@ class BargingIn(Core):
     def _sounds_like_echo(self, barge: BargeIn) -> bool:
         """The voice starting now is no louder than CLAUDIO's own echo already heard: with
         speakers the reply would keep lowering (or stopping) itself on its own voice."""
+        return not self._over_echo(barge, barge.endpointer.stats()["speech_dbfs"])
+
+    def _over_echo(self, barge: BargeIn | None, dbfs: float) -> bool:
+        """`dbfs` (after the gain) is louder than the reply's echo, or no echo is known."""
         echo = self._echo_level(barge, self._output_playing())
-        if echo is None:
-            return False
-        speech = self._before_gain(barge.endpointer.stats()["speech_dbfs"])
-        return speech < echo + ECHO_MARGIN_DB
+        return echo is None or self._before_gain(dbfs) >= echo + ECHO_MARGIN_DB
 
     def _barge_loud(self, barge: BargeIn) -> bool:
         return self._before_gain(barge.endpointer.stats()["speech_dbfs"]) >= barge.min_dbfs
@@ -428,7 +429,7 @@ class BargingIn(Core):
         """`piece`: the piece of the reply that played when the phrase began."""
         if self._interaction is not None and dbfs is not None:
             self._interaction.info["barge_dbfs"] = round(dbfs, 1)
-        if text and self.responder.is_stop(text):
+        if text and (self.responder.is_stop(text) or self._thanks_stop(text, dbfs)):
             self._stop_reply(text)
         elif text and self.responder.is_resume(text):
             self._go_on_asked(audio, text, dbfs)
@@ -445,6 +446,18 @@ class BargingIn(Core):
             if text and (saved := self._save_rejected(audio, "barge_ignored")):
                 log.info("Salvato in %s (%.0f dBFS)", saved, dbfs if dbfs is not None else 0)
             self.speaker.duck(None)
+
+    def _thanks_stop(self, text: str, dbfs: float | None) -> bool:
+        """ "Grazie" or "ok, grazie" over a reply stops it (the user, 22/12). Whisper makes up a lone
+        "Grazie." on noise, so only as a whole phrase, louder than the reply's echo, while the
+        reply is being spoken, and never while an action waits for its yes."""
+        return (
+            self.state is State.SPEAKING
+            and says_thanks(text)
+            and not self.responder.awaiting
+            and (dbfs is None or self._over_echo(self.barge_in, dbfs))
+            and not self._is_echo(text)
+        )
 
     def _learn_echo(self, dbfs: float | None, barge: BargeIn) -> None:
         """How loud the speakers come back, before the gain: quieter voices no longer lower

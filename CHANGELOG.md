@@ -52,6 +52,9 @@
 - On the webcam with the monitor any voice over a reply lowers its volume, not only a loud one: while
   the echo is cancelled the reply's echo is expected at -30 dBFS (`[echo] echo_level_by_pair`), else
   at -24 as before. On the tape of 21/12, 29 voices of his 30 instead of 10.
+- "Grazie" over a reply stops it, like "basta"; "ok, grazie" stops it and closes the session. Only as
+  a whole phrase louder than the echo, and never while an action waits for its yes: Whisper makes up
+  "Grazie." on noise.
 - A phrase that is not a request (the TV, noise, an empty transcription) no longer ends it: no
   beep, no new deadline, and what was said while Whisper judged it is still heard.
 - After "Confermi?" the session goes on too. Noise cancels the action, with the beep; after

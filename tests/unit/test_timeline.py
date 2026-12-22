@@ -548,8 +548,9 @@ def typed_anything(desk: FakeDesktop) -> bool:
 async def test_a_thanks_over_the_reply_is_no_yes_to_a_question_nobody_heard(
     make_scene, home: Path, replies: tuple[Any, ...]
 ) -> None:
-    """The stream is kept for "Dicevo", so the old reply still reached "Confermi?": then "ok,
-    grazie", meant for something else, was the yes and 3240 characters went into Chrome."""
+    """The stream was kept for "Dicevo", so the old reply still reached "Confermi?": then "ok,
+    grazie", meant for something else, was the yes and 3240 characters went into Chrome. Since
+    22/12 it stops the reply like "fermati": its stream ends there, before the call."""
     desk = FakeDesktop()
     scene = make_scene(
         *replies,
@@ -565,7 +566,7 @@ async def test_a_thanks_over_the_reply_is_no_yes_to_a_question_nobody_heard(
     await idle(scene, poll_s=0.002)
     assert scene.row(0)["outcome"] == "interrupted"
     assert not typed_anything(desk) and not scene.brain.awaiting
-    assert "[Claudio did not run: type_text" in scene.remembered[0][1]
+    assert scene.remembered[0][1].endswith("[cut off: the user interrupted here]")
 
 
 @pytest.mark.parametrize("replies", [OVER_THE_LEG])
