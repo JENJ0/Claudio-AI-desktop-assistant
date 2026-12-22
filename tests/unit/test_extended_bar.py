@@ -138,7 +138,7 @@ class Stand:
             self.window,  # type: ignore[arg-type]
             idle_s=idle_s,
             loop=self.loop,  # type: ignore[arg-type]
-            style=("ghiaccio", "nucleo", 38),
+            style=("ghiaccio", "nucleo", 38, 56),
         )
 
     def _start(self, hear: Callable[[dict[str, Any]], None], *style: Any) -> FakePanel:
@@ -693,13 +693,13 @@ def test_opened_in_the_middle_of_an_answer_it_has_it_all() -> None:
 def test_the_chosen_style_goes_to_the_graphics_and_is_kept() -> None:
     stand, kept = Stand().opened(), []
     stand.bar.on_style = lambda *style: kept.append(style)
-    stand.panel.hear({"style": ["oro", "esagoni", 45]})
-    chosen = {"color": "oro", "shape": "esagoni", "wide": 45}
+    stand.panel.hear({"style": ["oro", "esagoni", 45, 40.5]})
+    chosen = {"color": "oro", "shape": "esagoni", "wide": 45, "high": 40.5}
     assert stand.graphics.sent[-1] == {"do": "style", **chosen}
-    assert kept == [("oro", "esagoni", 45)]
+    assert kept == [("oro", "esagoni", 45, 40.5)]
     stand.panel.hear({"gone": True})
     stand.bar.open()
-    assert stand.panel.style == ("oro", "esagoni", 45)
+    assert stand.panel.style == ("oro", "esagoni", 45, 40.5)
 
 
 def test_the_photo_waits_for_bar_and_panel() -> None:

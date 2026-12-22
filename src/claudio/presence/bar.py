@@ -15,7 +15,6 @@ from claudio.presence.palette import AMBER
 from claudio.presence.sheet import Sheet
 
 WIDE = {"normal": 0.25, "small": 0.085}  # of the screen's width; the big one: `Bar.wide`
-PANEL_HIGH = 0.56  # of the screen's height: the panel under the big bar
 WIDEN_S = 0.35  # from one width to another
 PANEL_GONE_S = 0.1  # the panel is another process: the bar gives it time to go, then shrinks
 HIGH, TOP = 0.019, 0.01
@@ -37,14 +36,16 @@ class Bar:
         accent: int,
         on_key: Callable[[int], None],
         wide: int = Style.wide,
+        high: float = Style.high,
     ) -> None:
         (self._screen, self._screen_high), self.accent, self._on_key = screen, accent, on_key
         self.wide = wide  # the big one: percent of the screen's width
-        width, high = self._screen * WIDTHS[1] // 100, int(self._screen * HIGH)
-        self.sheet = Sheet(width, high, clicks=False, on_message=self._press)
-        self.keys = Sheet(2 * int(high * 0.55), high * 3 // 5, clicks=True, on_message=self._mouse)
+        self.high = high  # the panel under it: percent of the screen's height
+        width, tall = self._screen * WIDTHS[1] // 100, int(self._screen * HIGH)
+        self.sheet = Sheet(width, tall, clicks=False, on_message=self._press)
+        self.keys = Sheet(2 * int(tall * 0.55), tall * 3 // 5, clicks=True, on_message=self._mouse)
         self.sheet.move((self._screen - width) // 2, int(self._screen * TOP))
-        self._letters = int(high * LETTERS)
+        self._letters = int(tall * LETTERS)
         self._caption = Caption(lambda words: self.sheet.measure(words, self._letters, False))
         self._size, self._under_mouse = "", 0
         self._width = self._from = 0  # now, and when it started to change
@@ -77,7 +78,8 @@ class Bar:
         if self._size != "big" or not self.still:
             return None
         left, top = (self._screen - self._width) // 2, int(self._screen * TOP)
-        return left, top + self.sheet.height, self._width, int(self._screen_high * PANEL_HIGH)
+        high = int(self._screen_high * self.high / 100)
+        return left, top + self.sheet.height, self._width, high
 
     def close(self) -> None:
         self.sheet.close()

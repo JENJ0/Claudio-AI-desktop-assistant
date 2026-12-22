@@ -15,9 +15,9 @@ import pytest
 
 import claudio.presence
 from claudio.presence import win32 as w32
-from claudio.presence.bar import PANEL_HIGH, TOP, WIDEN_S, Bar
+from claudio.presence.bar import TOP, WIDEN_S, Bar
 from claudio.presence.brain import Brain
-from claudio.presence.messages import WIDTHS, Word
+from claudio.presence.messages import HEIGHTS, WIDTHS, Word
 from claudio.presence.mood import Look, Mood
 from claudio.presence.palette import AMBER, PALETTES
 from claudio.presence.sheet import Sheet
@@ -378,7 +378,19 @@ def test_the_panel_has_a_place_only_when_the_bar_is_wide_and_still(bar: Bar) -> 
     assert 2 * x + width == pytest.approx(SCREEN_W, abs=2)  # in the middle, like the bar
     assert width == pytest.approx(SCREEN_W * 0.38, abs=2)
     assert y == int(SCREEN_W * TOP) + bar.sheet.height  # it touches it
-    assert high == int(SCREEN_H * PANEL_HIGH)
+    assert high == int(SCREEN_H * 0.56)
+
+
+@needs_card
+@pytest.mark.parametrize("percent", HEIGHTS)
+def test_the_panel_is_as_high_as_he_chose_and_never_over_the_taskbar(
+    bar: Bar, percent: int
+) -> None:
+    draw(bar, size="big")
+    bar.high = percent
+    _, y, _, high = bar.under() or (0, 0, 0, 0)
+    assert high == int(SCREEN_H * percent / 100)
+    assert y + high < SCREEN_H * 0.955  # 48 pixels of 1080
 
 
 @needs_card

@@ -97,8 +97,9 @@ def test_messages_before_ready_wait_in_order() -> None:
     assert {place[1:5] for place in stand.windows.places()} == {(1190, 110, 1459, 1209)}
     assert stand.told == [{"ready": True}]
     stand.scripts.clear()
-    stand.hear({"do": "style", "color": "oro", "shape": "esagoni", "wide": 45})  # at once, now
-    assert stand.scripts[-1] == 'claudio.style("oro", "esagoni", 45)'
+    style = {"color": "oro", "shape": "esagoni", "wide": 45, "high": 40.5}
+    stand.hear({"do": "style", **style})  # at once, now
+    assert stand.scripts[-1] == 'claudio.style("oro", "esagoni", 45, 40.5)'
     stand.ready()  # said twice: nothing is done again
     assert len(stand.scripts) == 1
 
@@ -322,11 +323,51 @@ def test_already_left_it_is_not_hidden_for_nothing() -> None:
     assert not stand.given_back
 
 
-def test_the_page_says_every_click_and_the_width() -> None:
+class OnScreen(FakeWindows):
+    def GetSystemMetrics(self, which: int) -> int:
+        return (3840, 2160)[which]
+
+
+def test_its_foot_follows_the_mouse_and_only_then_claudio_knows() -> None:
+    stand = Stand()
+    stand.windows = OnScreen()
+    stand.meet(stand.scripts.append)
+    stand.ready()
+    stand.told.clear()
+    place = {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR}
+    stand.hear(place)
+    stand.windows.asked.clear()
+    stand.panel.from_page({"stretch": 40.5})
+    stays = QUIET | w32.SWP_NOMOVE | w32.SWP_NOZORDER
+    assert stand.windows.places() == [(None, 0, 0, 1459, 874, stays)]
+    assert any(asked[0] == "SetWindowRgn" for asked in stand.windows.asked)  # the round corners
+    assert stand.told == []
+    stand.hear(place)  # the click on the foot has brought it in front: with the height of before
+    assert stand.windows.places()[-1] == (BAR, 1190, 110, 1459, 874, QUIET)
+    chosen = {"style": ["oro", "nucleo", 38, 40.5]}
+    stand.panel.from_page(chosen)
+    assert stand.told == [chosen]
+    stand.hear(place)  # from now on the bar decides again
+    assert stand.windows.places()[-1] == (BAR, 1190, 110, 1459, 1209, QUIET)
+
+
+def test_closed_while_he_drags_its_foot_it_opens_as_the_bar_says() -> None:
+    stand = Stand()
+    stand.windows = OnScreen()
+    stand.meet(stand.scripts.append)
+    stand.ready()
+    place = {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR}
+    stand.hear(place)
+    stand.panel.from_page({"stretch": 40.5})
+    stand.hear(AWAY_NOW, place)
+    assert stand.windows.places()[-1] == (BAR, 1190, 110, 1459, 1209, QUIET)
+
+
+def test_the_page_says_every_click_and_the_measures() -> None:
     """Only its words say so: without the first the keyboard would leave him at every click."""
     page = (Path(panel_module.__file__).parent / "static/index.html").read_text("utf-8")
     assert 'addEventListener("pointerdown", () => tell("clicked")' in page
-    assert 'tell("style", { color: name, shape, wide })' in page
+    assert 'tell("style", { color: name, shape, wide, high })' in page
 
 
 def test_it_is_born_away_from_the_screen_and_off_the_taskbar() -> None:
@@ -545,13 +586,15 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
     monkeypatch.setattr(panel_module, "_listen", lambda *_: None)
     monkeypatch.setattr(panel_module.w32.user32, "SetProcessDpiAwarenessContext", lambda _: 1)
     monkeypatch.setattr(
-        panel_module.sys, "argv", ["panel", "--db", str(tmp_path / "c.db"), "--wide", "45"]
+        panel_module.sys,
+        "argv",
+        ["panel", "--db", str(tmp_path / "c.db"), "--wide", "45", "--high", "40.5"],
     )
     monkeypatch.setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
     panel_module.main()
     assert os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] == "--no-proxy-server"
     assert order == ["quiet", "window", "start"]
-    assert "wide=45" in made["url"]
+    assert "wide=45&high=40.5" in made["url"]
     asked = {name: made[name] for name in ("focus", "min_size", "x", "y")}
     assert asked == {"focus": False, "min_size": (0, 0), "x": AWAY, "y": AWAY}
     events.before_show.fire()
@@ -585,8 +628,8 @@ def test_what_the_page_says_goes_to_claudio() -> None:
 
 
 def test_its_command_is_understood(tmp_path: Any) -> None:
-    command = panel_command(tmp_path / "claudio.db", color="oro", shape="esagoni", wide=45)
+    style = {"color": "oro", "shape": "esagoni", "wide": 45, "high": 40.5}
+    command = panel_command(tmp_path / "claudio.db", **style)
     assert command[1:3] == ["-m", "claudio.chat.panel"]
     chosen = options(command[3:])
-    style = {"color": "oro", "shape": "esagoni", "wide": 45}
     assert vars(chosen) == {"db": tmp_path / "claudio.db", **style}

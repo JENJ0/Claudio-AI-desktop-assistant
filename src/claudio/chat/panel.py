@@ -23,7 +23,7 @@ import time
 import urllib.parse
 from collections.abc import Callable, Iterable
 from ctypes import wintypes as W
-from dataclasses import astuple, dataclass
+from dataclasses import asdict, astuple, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,11 +31,11 @@ from claudio.chat.server import free_port, serve_in_thread
 from claudio.chat.store import ChatStore
 from claudio.presence import WINDOW_CLASS
 from claudio.presence import win32 as w32
-from claudio.presence.bar import PANEL_HIGH
 from claudio.presence.messages import (
     WIDTHS,
     Photo,
     Stop,
+    Style,
     as_bool,
     as_style,
     as_text,
@@ -64,6 +64,7 @@ def options(arguments: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--color", choices=PALETTES, default="ghiaccio")
     parser.add_argument("--shape", choices=SHAPES, default="nucleo")
     parser.add_argument("--wide", type=int, choices=range(WIDTHS[0], WIDTHS[1] + 1), default=38)
+    parser.add_argument("--high", type=float, default=Style.high)
     return parser.parse_args(arguments)
 
 
@@ -122,6 +123,8 @@ class PanelWindow:
     def __init__(self, hwnd: int, user32: Any = w32.user32, gdi32: Any = w32.gdi32) -> None:
         self._hwnd, self._user32, self._gdi32 = hwnd, user32, gdi32
         self._after = 0  # the bar's window: it is she who goes over the others, or under
+        self._width = 0
+        self._dragged = 0  # the height he is giving it with the mouse, that no place undoes
 
     def prepare(self, size: tuple[int, int]) -> None:
         """Before it is shown: no button on the taskbar, and its real size, away. Marked as
@@ -139,13 +142,26 @@ class PanelWindow:
         """Under the bar, and among the other windows right behind hers, `after`: on top of
         everything if she is. None: away, and without the keyboard if it had it."""
         if rect is None:
+            self._dragged = 0
             self._set(None, (AWAY, AWAY, 0, 0), w32.SWP_NOSIZE | w32.SWP_NOZORDER)
             if self.has_keyboard:
                 self.leave_front()
             return
-        self._after = after
-        self._round_foot(rect[2], rect[3])
-        self._set(after, rect)
+        left, top, self._width, high = rect
+        self._after, high = after, self._dragged or high
+        self._round_foot(self._width, high)
+        self._set(after, (left, top, self._width, high))
+
+    def stretch(self, percent: float) -> None:
+        """He is dragging its foot, to this much of the screen's height. At once and by itself: the
+        bar hears it when he lets go."""
+        self._dragged = int(self._user32.GetSystemMetrics(1) * percent / 100)
+        self._round_foot(self._width, self._dragged)
+        size = (0, 0, self._width, self._dragged)
+        self._set(None, size, w32.SWP_NOMOVE | w32.SWP_NOZORDER)
+
+    def let_go(self) -> None:
+        self._dragged = 0
 
     def _set(self, after: int | None, rect: Rect, flags: int = 0) -> None:
         flags |= w32.SWP_NOACTIVATE | w32.SWP_ASYNCWINDOWPOS
@@ -282,6 +298,12 @@ class Panel:
             self._clicked, self._kept = self._clock(), True
             self._tell({"front": True})  # the bar has to follow it over the others
             return
+        if "stretch" in said:
+            assert self._window
+            self._window.stretch(said["stretch"])
+            return
+        if "style" in said and self._window:
+            self._window.let_go()
         if "ready" in said:
             with self._lock:
                 if not self.ready.is_set():
@@ -396,8 +418,8 @@ def main() -> None:
     _quiet_form()
     panel, port = Panel(_teller()), free_port()
     serve_in_thread(ChatStore(chosen.db), port, on_panel=panel.from_page)
-    style = {"color": chosen.color, "shape": chosen.shape, "wide": chosen.wide}
-    asked = urllib.parse.urlencode({"panel": 1, **style})
+    style = Style(chosen.color, chosen.shape, chosen.wide, chosen.high)
+    asked = urllib.parse.urlencode({"panel": 1, **asdict(style)})
     page = webview.create_window(
         "Claudio",
         f"http://127.0.0.1:{port}/?{asked}",
@@ -419,7 +441,7 @@ def main() -> None:
         native: Any = page.native
         window = PanelWindow(int(native.Handle.ToInt64()))
         width, high = (w32.user32.GetSystemMetrics(i) for i in (0, 1))
-        window.prepare((width * chosen.wide // 100, int(high * PANEL_HIGH)))
+        window.prepare((width * chosen.wide // 100, int(high * chosen.high / 100)))
         native.Activated += lambda *_: native.BeginInvoke(Action(panel.activated))
         native.Deactivate += lambda *_: panel.deactivated()
         panel.meet(page, window, script_runner(native, Action))

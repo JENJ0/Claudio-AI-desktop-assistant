@@ -290,9 +290,10 @@ def panel_client(store, heard: list) -> TestClient:
         ({"do": "clicked"}, {"clicked": True}),
         ({"do": "close"}, {"close": True}),
         (
-            {"do": "style", "color": "oro", "shape": "esagoni", "wide": 45},
-            {"style": ["oro", "esagoni", 45]},
+            {"do": "style", "color": "oro", "shape": "esagoni", "wide": 45, "high": 40.5},
+            {"style": ["oro", "esagoni", 45, 40.5]},
         ),
+        ({"do": "stretch", "high": 40.5}, {"stretch": 40.5}),
     ],
 )
 def test_the_panel_hears_its_page(store, said, heard) -> None:
@@ -302,6 +303,7 @@ def test_the_panel_hears_its_page(store, said, heard) -> None:
 
 
 STYLE = {"do": "style", "color": "oro", "shape": "nucleo", "token": "T"}
+STRETCH = {"do": "stretch", "token": "T"}
 
 
 @pytest.mark.parametrize(
@@ -313,8 +315,13 @@ STYLE = {"do": "style", "color": "oro", "shape": "nucleo", "token": "T"}
         ({"json": {"do": "style", "color": "verde", "shape": "nucleo", "token": "T"}}, 422),
         ({"json": {"do": "style", "token": "T"}}, 422),
         ({"json": STYLE}, 422),
-        ({"json": {**STYLE, "wide": 24}}, 422),
-        ({"json": {**STYLE, "wide": 56}}, 422),
+        ({"json": {**STYLE, "wide": 24, "high": 56}}, 422),
+        ({"json": {**STYLE, "wide": 56, "high": 56}}, 422),
+        ({"json": {**STYLE, "wide": 38}}, 422),
+        ({"json": {**STYLE, "wide": 38, "high": 88.1}}, 422),
+        ({"json": STRETCH}, 422),
+        ({"json": {**STRETCH, "high": 24.9}}, 422),
+        ({"json": {**STRETCH, "high": "NaN"}}, 422),
     ],
 )
 def test_the_panel_hears_nobody_else(store, kwargs, status) -> None:

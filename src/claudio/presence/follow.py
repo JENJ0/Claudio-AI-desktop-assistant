@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CHAT_DB = "claudio.db"  # in data/: every conversation, shown by the wide bar and `claudio --ui`
-STYLE_FILE = "presence.json"  # in data/: colour, brain and width chosen in the wide bar
+STYLE_FILE = "presence.json"  # in data/: colour, brain and measures chosen in the wide bar
 STATES = {  # `app.State` -> the graphics' own
     "idle": "rest",
     "listening": "listen",
@@ -40,7 +40,7 @@ def load_style(file: Path, settings: PresenceSettings) -> PresenceSettings:
     try:
         saved = json.loads(file.read_text("utf-8"))
         chosen = {"color": saved["color"], "shape": saved["shape"]}
-        chosen["wide"] = saved.get("wide", settings.wide)  # not there before 22/12
+        chosen |= {k: saved[k] for k in ("wide", "high") if k in saved}  # not there before 22/12
         return PresenceSettings.model_validate({**settings.model_dump(), **chosen})
     except FileNotFoundError:
         return settings
@@ -49,14 +49,15 @@ def load_style(file: Path, settings: PresenceSettings) -> PresenceSettings:
         return settings
 
 
-def save_style(file: Path, color: str, shape: str, wide: int) -> None:
+def save_style(file: Path, color: str, shape: str, wide: int, high: float) -> None:
     """Whole or not at all: a power cut leaves the old file."""
     draft = file.with_suffix(".tmp")
+    style = {"color": color, "shape": shape, "wide": wide, "high": high}
     try:
-        draft.write_text(json.dumps({"color": color, "shape": shape, "wide": wide}), "utf-8")
+        draft.write_text(json.dumps(style), "utf-8")
         os.replace(draft, file)
     except OSError as exc:
-        log.warning("Colore, cervello e larghezza non salvati (%s)", exc)
+        log.warning("Colore, cervello e misure non salvati (%s)", exc)
 
 
 def wide_bar(
@@ -66,13 +67,13 @@ def wide_bar(
     folder of the conversations and of the chosen style."""
     bar = ExtendedBar(
         presence,
-        lambda hear, color, shape, wide: extended.PanelProcess(
-            panel_command(data / CHAT_DB, color=color, shape=shape, wide=wide), hear
+        lambda hear, color, shape, wide, high: extended.PanelProcess(
+            panel_command(data / CHAT_DB, color=color, shape=shape, wide=wide, high=high), hear
         ),
         window,
         idle_s=settings.panel_idle_s,
         loop=asyncio.get_running_loop(),
-        style=(settings.color, settings.shape, settings.wide),
+        style=(settings.color, settings.shape, settings.wide, settings.high),
     )
     bar.on_style = lambda *style: save_style(data / STYLE_FILE, *style)
     return bar
@@ -86,6 +87,7 @@ def start_presence(settings: PresenceSettings) -> Presence | None:
         color=settings.color,
         shape=settings.shape,
         wide=settings.wide,
+        high=settings.high,
         size=settings.size,
         fps_rest=settings.fps_rest,
         fps_active=settings.fps_active,

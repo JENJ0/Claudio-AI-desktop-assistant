@@ -60,6 +60,10 @@ OPEN, COVERED, GAME, OTHER_GAME = View(True, 0), View(False, 0), View(False, 77)
             '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 55}',
             Style("oro", "nucleo", 55),
         ),
+        (
+            '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 55, "high": 40.5}',
+            Style("oro", "nucleo", 55, 40.5),
+        ),
         ('{"do": "hold", "on": true}', Hold(True)),
         ('{"do": "stop"}', Stop()),
     ],
@@ -107,6 +111,11 @@ def test_every_message(line: str, message: Message) -> None:
         '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 56}',
         '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 40.5}',
         '{"do": "style", "color": "oro", "shape": "nucleo", "wide": true}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": 24.9}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": 88.1}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": NaN}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": true}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": "50"}',
     ],
 )
 def test_broken_line_is_ignored(line: str, caplog: pytest.LogCaptureFixture) -> None:
@@ -416,7 +425,7 @@ class FakeBar:
 
     def __init__(self, screen: tuple[int, int], order: list[Any]) -> None:
         self.screen, self.visible, self.closed = screen, False, False
-        self.still, self.accent, self.wide = True, 0, 0
+        self.still, self.accent, self.wide, self.high = True, 0, 0, 0.0
         self.order = order
         self.drawn: list[dict[str, Any]] = []
         self.done: list[Any] = []
@@ -879,16 +888,17 @@ def test_bar_switched_off_at_rest_fades_as_small_as_it_was() -> None:
 def test_style_changes_the_brain_and_the_bar_without_closing_them_both_dark() -> None:
     stand = Stand("speak")
     stand.play(1)
-    stand.inbox.put(Style("oro", "esagoni", 50))
+    stand.inbox.put(Style("oro", "esagoni", 50, 40.5))
     assert stand.show.turn()
     assert (stand.bar.accent, stand.bar.wide) == (PALETTES["oro"].accent, 50)
+    assert stand.bar.high == 40.5
     stand.play(0.1)
     assert (len(stand.brains), len(stand.bars)) == (1, 1)  # the same windows, never closed
     assert stand.brain.style == (PALETTES["oro"], "esagoni")
     assert stand.bar.accent == PALETTES["oro"].accent
     stand.desktop.screen = (2560, 1441)  # and what is made again is made like that
     stand.play(1.5)
-    assert set(stand.styles[2:]) == {Style("oro", "esagoni", 50)}
+    assert set(stand.styles[2:]) == {Style("oro", "esagoni", 50, 40.5)}
 
 
 def test_style_without_a_brain_waits_for_the_next_one() -> None:
@@ -1001,13 +1011,17 @@ def test_the_process_gives_the_bar_what_he_chose(monkeypatch: pytest.MonkeyPatch
     from claudio.presence import __main__ as process
 
     made: dict[str, Any] = {}
-    monkeypatch.setattr(process.sys, "argv", ["presence", "--color", "oro", "--wide", "45"])
+    chosen = ["--color", "oro", "--wide", "45", "--high", "40.5"]
+    monkeypatch.setattr(process.sys, "argv", ["presence", *chosen])
     monkeypatch.setattr(process.w32.user32, "SetProcessDpiAwarenessContext", lambda _: 1)
     monkeypatch.setattr(process, "read", lambda *_: None)
     monkeypatch.setattr(process, "Bar", lambda *what: made.update(bar=what))
     monkeypatch.setattr(
-        process, "Show", lambda *_, **parts: SimpleNamespace(run=lambda: made.update(parts))
+        process,
+        "Show",
+        lambda *who, **parts: SimpleNamespace(run=lambda: made.update(parts, style=who[2])),
     )
     process.main()
-    made["new_bar"]((3840, 2161), Style("oro", "nucleo", 45), "key")
-    assert made["bar"] == ((3840, 2161), PALETTES["oro"].accent, "key", 45)
+    assert made["style"] == Style("oro", "nucleo", 45, 40.5)
+    made["new_bar"]((3840, 2161), made["style"], "key")
+    assert made["bar"] == ((3840, 2161), PALETTES["oro"].accent, "key", 45, 40.5)

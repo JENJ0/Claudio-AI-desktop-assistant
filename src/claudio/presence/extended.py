@@ -37,9 +37,10 @@ COMMAND_CHECK_S = 1.0  # nobody says when it is too late for «confermo»
 Answer = dict[str, Any]
 
 
-def panel_command(db: Path, *, color: str, shape: str, wide: int) -> list[str]:
+def panel_command(db: Path, *, color: str, shape: str, wide: int, high: float) -> list[str]:
     command = [sys.executable, "-m", "claudio.chat.panel", "--db", str(db)]
-    return [*command, "--color", color, "--shape", shape, "--wide", str(wide)]
+    command += ["--color", color, "--shape", shape]
+    return [*command, "--wide", str(wide), "--high", str(high)]
 
 
 class PanelProcess:
@@ -149,12 +150,13 @@ def _later(seconds: float, action: Callable[[], None]) -> None:
     timer.start()
 
 
-StartPanel = Callable[[Callable[[Answer], None], str, str, int], PanelProcess]
+StartPanel = Callable[[Callable[[Answer], None], str, str, int, float], PanelProcess]
 
 
 class ExtendedBar(Clickable):
     """Everything that changes happens on the event loop, whoever asks for it and from
-    whatever thread: no locks. `start_panel(hear, color, shape, wide)` starts the process."""
+    whatever thread: no locks. `start_panel(hear, color, shape, wide, high)` starts
+    the process."""
 
     def __init__(
         self,
@@ -164,10 +166,10 @@ class ExtendedBar(Clickable):
         *,
         idle_s: float,
         loop: asyncio.AbstractEventLoop,
-        style: tuple[str, str, int],
+        style: tuple[str, str, int, float],
     ) -> None:
         self.waiting: Callable[[], bool] = lambda: False  # an action waits for a spoken yes
-        self.on_style: Callable[[str, str, int], None] = lambda _color, _shape, _wide: None
+        self.on_style: Callable[[str, str, int, float], None] = lambda *_style: None
         self._presence, self._start_panel, self._window = presence, start_panel, window
         self._idle_s, self._loop, self._style = idle_s, loop, style
         self._panel: PanelProcess | None = None
@@ -322,9 +324,9 @@ class ExtendedBar(Clickable):
             if self._presence.size == BIG:
                 self._presence.send(do="size", size=BIG, again=True)
         elif "style" in answer:
-            color, shape, wide = self._style = tuple(answer["style"])
-            self._presence.send(do="style", color=color, shape=shape, wide=wide)
-            self.on_style(color, shape, wide)
+            color, shape, wide, high = self._style = tuple(answer["style"])
+            self._presence.send(do="style", color=color, shape=shape, wide=wide, high=high)
+            self.on_style(color, shape, wide, high)
         elif "close" in answer:
             self._go_back()
         elif "gone" in answer:

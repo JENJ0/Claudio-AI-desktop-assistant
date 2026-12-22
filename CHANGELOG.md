@@ -37,9 +37,12 @@
 - The brain keeps 30 pictures a second at rest too (`[presence] fps_rest`, it was 15: it looked
   jerky). The sound that ends the listening is the quiet brother of the one that opens it.
 - "Chiudi la barra" closes the conversation, and the bar is small again; both are matched locally.
-- The wide bar is a window like the others: the one clicked last is over it. It comes back in front
-  when it is clicked, asked for, or CLAUDIO is called, and stays over all of them while a command in
-  it waits for "confermo". It has no button of its own on the taskbar.
+- The wide bar is a window like the others: the one clicked last is over it, and when that one is
+  closed or minimized the bar has its turn again. It comes back in front when it is clicked, asked
+  for, or CLAUDIO is called, and stays over all of them while a command in it waits for "confermo".
+  It has no button of its own on the taskbar.
+- The conversation is made higher or lower by dragging its lower edge (25-88% of the screen's
+  height, `[presence] high`).
 - While he speaks the word being heard is lit, in the bar and in the conversation, and the next
   three come up fainter. The online voice says when each word is spoken (same request, same price:
   126 ms to the first audio against 127, 10 calls); if it stops doing so, or another voice speaks,
@@ -52,8 +55,8 @@
   With the exact command in sight it is a no: nothing runs and the bar goes back as it was. Over any
   other "Confermi?", or within 45 s of another question of Claude's, "chiudi" is still the answer
   to it, and "chiudi..." left halfway waits for the rest.
-- Seven colours, a second brain, of hexagons (`[presence] shape`), and the width, chosen in it and kept in
-  `data/presence.json`. The line under the bar is brighter, amber while he asks.
+- Seven colours, a second brain, of hexagons (`[presence] shape`), the width and the height, chosen in it and
+  kept in `data/presence.json`. The line under the bar is brighter, amber while he asks.
 - `data/claudio.db` says whether a request was spoken or written (`messages.source`).
 
 ### Added: brain and bar on the screen

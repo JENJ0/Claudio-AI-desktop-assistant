@@ -360,7 +360,7 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   conversazione. ElevenLabs dice quando pronuncia ogni parola; con le altre voci, e con le risposte
   fisse tenute su disco, gli orari si stimano sulla durata dell'audio.
 - La grandezza massima ("apri la barra") contiene la conversazione (vedi "Finestra con la chat"), con
-  sette colori, due cervelli e la larghezza (25-55% dello schermo) da scegliere; la scelta resta in
+  sette colori, due cervelli, la larghezza (25-55% dello schermo) e l'altezza (si trascina il bordo sotto) da scegliere; la scelta resta in
   `data/presence.json`. Non prende mai la tastiera finché non ci clicchi. È una finestra come le
   altre: quella cliccata per ultima le sta sopra, e lei torna davanti se la clicchi, se la chiedi o
   se CLAUDIO sente il suo nome. La barra piccola e quella normale restano sempre in vista, e anche la

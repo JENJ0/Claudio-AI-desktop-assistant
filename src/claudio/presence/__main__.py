@@ -30,6 +30,7 @@ def options(arguments: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--color", choices=PALETTES, default="ghiaccio")
     parser.add_argument("--shape", choices=SHAPES, default="nucleo")
     parser.add_argument("--wide", type=int, choices=range(WIDTHS[0], WIDTHS[1] + 1), default=38)
+    parser.add_argument("--high", type=float, default=Style.high)
     parser.add_argument("--size", choices=SIZES, default="normal")
     parser.add_argument("--fps-rest", type=int, default=15)
     parser.add_argument("--fps-active", type=int, default=30)
@@ -56,10 +57,10 @@ def main() -> None:
     Show(
         Stage(chosen.size, chosen.fps_rest, chosen.fps_active),
         Desktop(),
-        Style(chosen.color, chosen.shape, chosen.wide),
+        Style(chosen.color, chosen.shape, chosen.wide, chosen.high),
         new_brain=lambda size, style: Brain(size, PALETTES[style.color], style.shape),
         new_bar=lambda screen, style, on_key: Bar(
-            screen, PALETTES[style.color].accent, on_key, style.wide
+            screen, PALETTES[style.color].accent, on_key, style.wide, style.high
         ),
         inbox=inbox,
         tell=_tell,

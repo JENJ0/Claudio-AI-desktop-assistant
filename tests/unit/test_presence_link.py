@@ -23,7 +23,7 @@ from claudio.presence.extended import panel_command
 from claudio.presence.follow import follow, load_style, save_style, start_presence, wide_bar
 from claudio.presence.link import Presence, graphics_command
 from claudio.presence.link import _popen as real_popen  # conftest.py takes it away from the tests
-from claudio.presence.messages import SIZES, WIDTHS, parse
+from claudio.presence.messages import HEIGHTS, SIZES, WIDTHS, parse
 from claudio.presence.palette import PALETTES
 from claudio.presence.shape import SHAPES
 from claudio.system import OFF, ON, SystemControl
@@ -218,7 +218,13 @@ def test_what_it_says_goes_to_the_log(link: Any, caplog: pytest.LogCaptureFixtur
 
 def test_command_is_understood_by_the_graphics() -> None:
     command = graphics_command(
-        color="oro", shape="esagoni", wide=45, size="small", fps_rest=10, fps_active=20
+        color="oro",
+        shape="esagoni",
+        wide=45,
+        high=40.5,
+        size="small",
+        fps_rest=10,
+        fps_active=20,
     )
     assert command[:3] == [sys.executable, "-m", "claudio.presence"]
     chosen = options(command[3:])
@@ -226,6 +232,7 @@ def test_command_is_understood_by_the_graphics() -> None:
         "color": "oro",
         "shape": "esagoni",
         "wide": 45,
+        "high": 40.5,
         "size": "small",
         "fps_rest": 10,
         "fps_active": 20,
@@ -310,9 +317,9 @@ def test_saved_style_wins_at_startup(tmp_path: Path) -> None:
     file = tmp_path / "presence.json"
     ours = PresenceSettings(color="oro", size="small")
     assert load_style(file, ours) == ours  # never chosen
-    save_style(file, "rubino", "esagoni", 30)
-    save_style(file, "plasma", "esagoni", 45)
-    chosen = PresenceSettings(color="plasma", shape="esagoni", wide=45, size="small")
+    save_style(file, "rubino", "esagoni", 30, 56)
+    save_style(file, "plasma", "esagoni", 45, 40.5)
+    chosen = PresenceSettings(color="plasma", shape="esagoni", wide=45, high=40.5, size="small")
     assert load_style(file, ours) == chosen
     assert [f.name for f in tmp_path.iterdir()] == ["presence.json"]
 
@@ -327,13 +334,24 @@ def test_the_width_has_the_same_limits_everywhere(wide: int) -> None:
     assert f'id="wide" min="{WIDTHS[0]}" max="{WIDTHS[1]}"' in page
 
 
-def test_a_style_saved_before_there_was_a_width_is_still_good(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("high", [HEIGHTS[0] - 0.1, HEIGHTS[1] + 0.1])
+def test_the_height_has_the_same_limits_everywhere(high: float) -> None:
+    with pytest.raises(ValueError, match="high"):
+        PresenceSettings(high=high)
+    PresenceSettings(high=HEIGHTS[0])
+    PresenceSettings(high=HEIGHTS[1])
+    page = (Path(extended.__file__).parents[1] / "chat/static/index.html").read_text("utf-8")
+    assert f"const HEIGHTS = [{HEIGHTS[0]}, {HEIGHTS[1]}];" in page
+
+
+@pytest.mark.parametrize(("saved", "wide"), [("", 30), (', "wide": 39', 39)])
+def test_a_style_saved_before_there_were_measures_is_still_good(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, saved: str, wide: int
 ) -> None:
     file = tmp_path / "presence.json"
-    file.write_text('{"color": "oro", "shape": "esagoni"}', "utf-8")  # the user's, 22/12
-    found = load_style(file, PresenceSettings(wide=30))
-    assert found == PresenceSettings(color="oro", shape="esagoni", wide=30)
+    file.write_text(f'{{"color": "oro", "shape": "esagoni"{saved}}}', "utf-8")  # the user's, 22/12
+    found = load_style(file, PresenceSettings(wide=30, high=70))
+    assert found == PresenceSettings(color="oro", shape="esagoni", wide=wide, high=70)
     assert not caplog.records
 
 
@@ -347,6 +365,7 @@ def test_a_style_saved_before_there_was_a_width_is_still_good(
         '{"color": "oro"}',
         '{"color": "verde", "shape": "nucleo"}',
         '{"color": "oro", "shape": "nucleo", "wide": 90}',
+        '{"color": "oro", "shape": "nucleo", "high": 90}',
         "\x00",
     ],
 )
@@ -362,7 +381,7 @@ def test_a_broken_style_file_is_ignored(
 def test_a_style_that_cannot_be_saved_is_only_a_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    save_style(tmp_path / "missing" / "presence.json", "oro", "nucleo", 38)
+    save_style(tmp_path / "missing" / "presence.json", "oro", "nucleo", 38, 56)
     assert len(caplog.records) == 1
 
 
@@ -381,16 +400,17 @@ async def test_the_wide_bar_starts_its_panel_and_keeps_the_style(
 
     monkeypatch.setattr(extended, "PanelProcess", Process)
     presence = Presence(["nothing"], size="normal")
-    look = PresenceSettings(color="oro", wide=30, panel_idle_s=0)
+    look = PresenceSettings(color="oro", wide=30, high=70.5, panel_idle_s=0)
     bar = wide_bar(presence, None, look, tmp_path)  # type: ignore[arg-type]
     presence._tell({"size": "big"})
     await asyncio.sleep(0)
     command, hear = started[0]
-    assert command == panel_command(tmp_path / "claudio.db", color="oro", shape="nucleo", wide=30)
-    hear({"style": ["rubino", "esagoni", 50]})
+    asked = {"color": "oro", "shape": "nucleo", "wide": 30, "high": 70.5}
+    assert command == panel_command(tmp_path / "claudio.db", **asked)
+    hear({"style": ["rubino", "esagoni", 50, 40.5]})
     await asyncio.sleep(0)
     kept = load_style(tmp_path / "presence.json", look)
-    assert (kept.color, kept.shape, kept.wide) == ("rubino", "esagoni", 50)
+    assert (kept.color, kept.shape, kept.wide, kept.high) == ("rubino", "esagoni", 50, 40.5)
     assert bar.waiting() is False
 
 

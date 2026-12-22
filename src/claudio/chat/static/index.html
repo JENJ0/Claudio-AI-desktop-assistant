@@ -76,6 +76,11 @@
   #send input { flex: 1; padding: .5em .8em; border: 1px solid #1d2836; border-radius: .6em; background: #0c131d; }
   #send button { padding: .5em 1em; border: 1px solid #1d2836; border-radius: .6em; background: #0c131d; }
   #send button:hover { border-color: var(--a); }
+
+  #foot { position: absolute; inset: auto 0 0; height: .55em; cursor: ns-resize; touch-action: none; outline: 0; }
+  #foot::before { content: ""; position: absolute; left: calc(50% - 1.6em); bottom: .2em; width: 3.2em; height: .2em;
+                  border-radius: 99px; background: var(--edge); transition: background .15s; }
+  #foot:is(:hover, :focus-visible)::before { background: var(--a); }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -108,6 +113,7 @@
   <input id="msg" autocomplete="off" maxlength="1000" aria-label="Scrivi a Claudio" placeholder="Scrivi a Claudio">
   <button>Invia</button>
 </form>
+<div id="foot" role="separator" aria-orientation="horizontal" aria-label="Altezza della finestra" tabindex="0" hidden></div>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -115,6 +121,7 @@ const TOKEN = "__CLAUDIO_TOKEN__";  // put here by the local server: only this p
 const ASKED = new URLSearchParams(location.search);
 const PANEL = ASKED.has("panel");
 const PAGE = 60;                    // messages at a time, scrolling up
+const HEIGHTS = [25, 88];           // the least and the most: percent of the screen (messages.py)
 const COLORS = {                    // name, the bar's colour (palette.py), the bubbles'
   ghiaccio: ["Ghiaccio", "#4fd8ff", "#1467c9"],
   plasma: ["Plasma", "#d06bff", "#5a1fc4"],
@@ -357,9 +364,9 @@ async function follow() {
 
 // ---------- what Claudio says to this page ----------
 
-let color = "ghiaccio";
+let color = "ghiaccio", high = 56;
 
-function dress(name, shape, wide) {
+function dress(name, shape, wide, tall) {
   if (!Object.hasOwn(COLORS, name)) return;
   color = name;
   document.documentElement.style.setProperty("--a", COLORS[name][1]);
@@ -367,6 +374,8 @@ function dress(name, shape, wide) {
   for (const b of $("looks").querySelectorAll("button")) b.setAttribute("aria-pressed", b.value === name);
   $("shape").value = shape;
   $("wide").value = wide;
+  high = tall;
+  $("foot").ariaValueNow = Math.round(high);
 }
 
 const whole = () => `${said} ${sentence}`.trim();
@@ -436,8 +445,41 @@ window.claudio = {
 
 function choose(name, shape) {
   const wide = Number($("wide").value);
-  dress(name, shape, wide);
-  tell("style", { color: name, shape, wide });
+  dress(name, shape, wide, high);
+  tell("style", { color: name, shape, wide, high });
+}
+
+/** The window follows the mouse by itself, one step at a time: the last one counts. */
+let stretching = null;
+function stretch(tall) {
+  high = Math.min(HEIGHTS[1], Math.max(HEIGHTS[0], Math.round(tall * 10) / 10));
+  stretching ??= (async () => {
+    let told;
+    while (told !== high) {
+      told = high;
+      await tell("stretch", { high: told });
+    }
+    stretching = null;
+  })();
+  return stretching;
+}
+
+/** Its lower edge, like any window's; with the arrows too. Kept when he lets go. */
+function letStretch(foot) {
+  const keep = (tall) => stretch(tall).then(() => choose(color, $("shape").value));
+  let below = null;                 // from the mouse to the edge, while he drags it
+  foot.hidden = false;
+  foot.onpointerdown = (e) => {
+    if (e.button) return;
+    foot.setPointerCapture(e.pointerId);
+    below = innerHeight - e.clientY;
+  };
+  foot.onpointermove = (e) => { if (below !== null) stretch((e.clientY + below) / screen.height * 100); };
+  foot.onlostpointercapture = () => { below = null; keep(high); };
+  foot.onkeydown = (e) => {
+    const step = { ArrowDown: 2, ArrowUp: -2 }[e.key];
+    if (step) keep(high + step);
+  };
 }
 
 /** The letters go with the screen: a wider panel has more words in a line, not bigger ones. */
@@ -449,6 +491,7 @@ function fit() {
 if (PANEL) {
   document.documentElement.classList.add("panel");
   $("looks").hidden = false;
+  letStretch($("foot"));
   fit();
   addEventListener("resize", fit);
   for (const [key, [name, accent]] of Object.entries(COLORS)) {
@@ -467,7 +510,7 @@ if (PANEL) {
   // Every one, and at once: it is how the keyboard given to the panel is known to be wanted.
   addEventListener("pointerdown", () => tell("clicked"), { passive: true, capture: true });
 }
-dress(ASKED.get("color") ?? color, ASKED.get("shape") ?? "nucleo", ASKED.get("wide") ?? 38);
+dress(ASKED.get("color") ?? color, ASKED.get("shape") ?? "nucleo", ASKED.get("wide") ?? 38, Number(ASKED.get("high") ?? high));
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (finding()) find(false);

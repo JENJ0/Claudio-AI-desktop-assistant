@@ -21,6 +21,7 @@ T = TypeVar("T")
 
 SIZES = ("hidden", "small", "normal", "big")  # of the bar, one step apart
 WIDTHS = (25, 55)  # of the wide bar, the least and the most: percent of the screen's width
+HEIGHTS = (25, 88)  # of the panel under it, of the screen's height: the taskbar stays in sight
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ class Style:
     color: str  # of palette.py
     shape: str  # of shape.py
     wide: int = 38  # of the wide bar and its panel, see WIDTHS
+    high: float = 56  # of the panel, see HEIGHTS
 
 
 @dataclass(frozen=True)
@@ -122,7 +124,9 @@ def _size(fields: dict[str, Any]) -> Size:
 def as_style(fields: dict[str, Any]) -> Style:
     color, shape, wide = fields["color"], fields["shape"], fields.get("wide", Style.wide)
     checked(wide, type(wide) is int and WIDTHS[0] <= wide <= WIDTHS[1])
-    return Style(checked(color, color in PALETTES), checked(shape, shape in SHAPES), wide)
+    high = fields.get("high", Style.high)
+    checked(high, type(high) in (int, float) and HEIGHTS[0] <= high <= HEIGHTS[1])
+    return Style(checked(color, color in PALETTES), checked(shape, shape in SHAPES), wide, high)
 
 
 _MAKERS: dict[str, Callable[[dict[str, Any]], Message]] = {

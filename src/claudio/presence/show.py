@@ -137,7 +137,7 @@ class Show:
 
     def _dress(self, style: Style) -> None:
         self._style, palette = style, PALETTES[style.color]
-        self._bar.accent, self._bar.wide = palette.accent, style.wide
+        self._bar.accent, self._bar.wide, self._bar.high = palette.accent, style.wide, style.high
         if self._brain:  # without one, the next is made like this
             self._brain.dress(palette, style.shape)
 

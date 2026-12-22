@@ -314,6 +314,9 @@ saying is there while he says it. It reads `data/claudio.db`, so it works with C
 (30) are deleted when Claudio starts, and so are the older session logs (`logs/sessions/`), the
 recordings in `logs/audio/` with their notes (missed wake words too) and the rotated `logs/metrics.jsonl.*`.
 
+Drag its lower edge to make it higher or lower; the slider "Larghezza" changes the width. Both are
+kept in `data/presence.json`.
+
 You can also **write to Claudio** in the box at the bottom (Enter sends): with Claudio running,
 it answers in the chat, in silence (`[chat] speak_typed = true` to hear it too). Commands work
 as well ("apri chrome"); actions that need a confirmation must be asked by voice.
