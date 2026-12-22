@@ -463,3 +463,29 @@ async def test_the_yes_ends_with_its_request(tools: PcTools, desk: FakeDesktop) 
     assert len(typed(desk)) == 1
 
     assert "".join([c async for c in b.ask(WRITE)]).endswith("Confermi?")
+
+
+async def test_claude_himself_never_takes_that_yes_at_level_three(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The router does not pass it on: the last look is here."""
+    command = use("run_command", command="Get-Date", purpose="leggere l'ora")
+    client = ScriptedClient(([], "tool_use", [command]))
+    b = acting_brain(load_pricing(PRICES), client, tools)
+    async for _ in b.ask("leggi l'ora dal terminale"):
+        pass
+
+    async for _ in b.ask("ho detto leggi l'ora dal terminale", confirmed=True):
+        pass
+
+    assert not any(done[0] == "command" for done in desk.done) and b.awaiting
+
+
+async def test_a_confirmed_request_asks_when_its_window_is_still_to_open(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    calls = [use("open_app", name="spotify"), use("type_text", text="ciao", window="spotify")]
+
+    assert (await confirmed(tools, ([], "tool_use", calls))).endswith("Confermi?")
+
+    assert not typed(desk)

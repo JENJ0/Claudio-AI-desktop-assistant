@@ -108,6 +108,13 @@ def parse_combos(keys: list[str]) -> list[str]:
     return [canonical(k) for k in keys]
 
 
+def sends(combo: str) -> bool:
+    """A canonical combination that sends what is written: Enter, alone or with Ctrl or Alt
+    (Shift+Enter is a new line)."""
+    *mods, key = combo.split("+")
+    return key == "enter" and "shift" not in mods
+
+
 def escape_text(text: str) -> str:
     """Text typed as-is: send_keys' special characters wrapped in braces, new lines as Enter."""
     out = []

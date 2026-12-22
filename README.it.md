@@ -109,6 +109,14 @@ Il livello 2 chiede "Confermi?" e Claudio ascolta subito la risposta, senza wake
 "ok", "va bene" la eseguono, tutto il resto (un "no", il silenzio, una parola che non
 capisce) la annulla. Il livello 3 legge un riepilogo di cosa succederà e solo "confermo" la
 esegue. Ogni domanda e risposta finisce nel log.
+Una sola domanda per azione: "ho detto X", entro 60 secondi da una domanda su X, vale come sì, anche
+se il "sì" si era perso (stesso comando, numero e finestra; per una richiesta a Claude, le stesse
+parole). Mai dopo un "no", un'altra richiesta o "basta", mai al livello 3, e dopo un silenzio solo con
+il nome. Se Claude deve rifare X, quel sì copre quello che scrive, non una finestra chiusa, un file
+spostato o un tasto premuto; e non in un terminale, né dopo che ha letto una finestra, lo schermo o
+un file. Scrivere e inviare (Invio, da solo o con Ctrl o Alt) vogliono sempre un sì ciascuno. Un testo
+con un a capo si incolla soltanto, non diventa mai un Invio e non va mai in un terminale, dove
+partirebbe come comando.
 
 Dopo una risposta Claudio resta in ascolto per 60 secondi senza wake word (lo dice la barra
 sullo schermo; il bip c'è solo dopo "Confermi?", per la risposta): un altro comando non richiede

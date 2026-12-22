@@ -30,6 +30,19 @@
   deletes it. A phrase said at rest without the name after it is copied too: its audio was only in
   memory, and reaches the disk for this alone. Only the router knows the command.
 
+### Changed: one question per action
+- "Ho detto X" is read as X. Within 60 s of a question about X it is its yes, also when the "sì" was
+  lost: on 22/12 "Ho detto chiuditi" went to Claude, who asked again. Never after a "no", another
+  request or "basta", nor at level 3; after a silence only with the name.
+- Over Claude's own question it runs the very calls it was about, with no new call to him. With that
+  question lost, Claude answers X again and what he types needs no other yes: not in a terminal, nor
+  after he read a window, the screen or a file. "Ho detto scrivi a Marta" is no yes to a "scrivi a
+  Marco": the words must be the same.
+- Writing and sending never share a yes: Enter, alone or with Ctrl or Alt, in the reply that types is
+  asked on its own. It costs one more call to Claude.
+- A text with a new line is only pasted: where the paste fails nothing is typed, as key by key it
+  would be an Enter. Into a terminal it never goes: there it runs, and commands are level 3.
+
 ### Added: silence for what is not for CLAUDIO
 - A phrase of the session without the name, or one at rest with the name in it, goes to Claude with
   a note in its tag: said clearly to somebody else, Claude answers `[silenzio]` and CLAUDIO makes no

@@ -1569,7 +1569,7 @@ async def test_a_long_text_is_not_typed_key_by_key_when_paste_fails(
     assert out.error
     assert out.text == "Not typed: pasting failed and the text is too long to type key by key."
     assert not [d for d in desk.done if d[0] == "keys"]
-    out = await tools.run(call("type_text", text="y" * 400 + "\nfine"))  # short enough to type
+    out = await tools.run(call("type_text", text="y" * 400 + " fine"))  # short enough to type
     assert not out.error and [d for d in desk.done if d[0] == "keys"]
 
 
@@ -3708,6 +3708,9 @@ async def test_the_name_with_a_new_request_over_the_question_cancels_it(
 # --- Task 9b fix round 1 ---------------------------------------------------------------------
 
 ENTER = use("press_keys", keys=["enter"])
+INTO_CHROME_CIAO = use("type_text", text="ciao", window="chrome")
+ENTER_CHROME = use("press_keys", keys=["enter"], window="chrome")
+SAVE = use("press_keys", keys=["ctrl+s"])  # keys that may go with the typing
 
 
 async def test_keys_after_an_open_app_name_the_app_and_go_to_its_window(
@@ -3726,22 +3729,92 @@ async def test_keys_after_an_open_app_name_the_app_and_go_to_its_window(
     assert [w.title for w in desk.open_windows if w.active] == ["Word (aperta)"]
 
 
-async def test_typing_into_chrome_then_enter_asks_once_naming_chrome(
+async def test_enter_in_the_reply_that_types_is_asked_on_its_own(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """Notepad in front: both calls go to Chrome, and that is what the user hears."""
+    """the user, 22/12: never writing and sending with one yes. Notepad in front: both go to Chrome,
+    and that is what he hears."""
     client = ScriptedClient(
-        ([], "tool_use", [use("type_text", text="ciao", window="chrome"), ENTER]),
-        (["Fatto."], "end_turn", [text("Fatto.")]),
+        ([], "tool_use", [INTO_CHROME_CIAO, ENTER]),
+        ([], "tool_use", [ENTER_CHROME]),
+        (["Inviato."], "end_turn", [text("Inviato.")]),
     )
     b = acting_brain(pricing, client, tools)
-    assert await ask(b, "scrivi ciao su chrome e premi invio") == (
-        'Scrivo "ciao" in "YouTube - Google Chrome", '
-        'poi premo enter in "YouTube - Google Chrome". Confermi?'
-    )
-    assert await ask(b, "sì") == "Fatto."
-    assert [step[0] for step in typed(desk)] == ["keys", "keys"]
-    assert [w.title for w in desk.open_windows if w.active] == ["YouTube - Google Chrome"]
+    said = await ask(b, "scrivi ciao su chrome e premi invio")
+    assert said == 'Scrivo "ciao" in "YouTube - Google Chrome". Confermi?'
+    assert (await ask(b, "sì")).endswith('remo enter in "YouTube - Google Chrome". Confermi?')
+    assert typed(desk) == [("keys", "ciao")]
+    typing, enter = client.calls[1]["messages"][-1]["content"]
+    assert "is_error" not in typing and enter["is_error"]
+    assert await ask(b, "sì") == "Inviato."
+    assert typed(desk) == [("keys", "ciao"), ("keys", "{ENTER}")]
+
+
+@pytest.mark.parametrize("sends", ["enter", "ctrl+enter", "alt+enter", "invio"])
+def test_every_key_that_sends_waits_for_its_own_yes(tools: PcTools, sends: str) -> None:
+    typing, select = call("type_text", text="ciao"), call("press_keys", keys=["ctrl+a"])
+    send, more = call("press_keys", keys=[sends]), call("type_text", text="altro")
+
+    def refused(*calls: ToolCall) -> list[bool]:
+        return [tools.refusal(c, calls) is not None for c in calls]
+
+    assert refused(select, typing, send, more) == [False, False, True, True]  # nor what follows
+    assert refused(send, typing) == [False, True]
+    assert refused(select, send) == [False, False]
+    assert refused(call("open_app", name="word"), typing, send) == [False, False, True]
+
+
+def test_keys_that_only_edit_go_with_the_typing(tools: PcTools) -> None:
+    calls = [
+        call("press_keys", keys=["ctrl+a"]),
+        call("type_text", text="ciao"),
+        call("press_keys", keys=["shift+enter"]),  # a new line in a chat
+    ]
+    assert [tools.refusal(c, calls) for c in calls] == [None] * 3
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+async def test_a_new_line_is_never_typed_as_enter(
+    tools: PcTools, desk: FakeDesktop, newline: str
+) -> None:
+    def broken(text: str) -> None:
+        raise OSError("clipboard busy")
+
+    desk.paste = broken  # type: ignore[method-assign]
+
+    out = await tools.run(call("type_text", text=f"ciao{newline}a dopo", window="chrome"))
+
+    assert out.error and "new line" in out.text and not typed(desk)
+
+
+async def test_with_the_paste_off_a_new_line_is_refused(desk: FakeDesktop, home: Path) -> None:
+    t = PcTools(desk, PcSettings(paste_min_chars=0), home=home)
+    out = await t.run(call("type_text", text="ciao\na dopo", window="chrome"))
+    t.close()
+    assert out.error and not typed(desk)
+
+
+async def test_a_new_line_never_goes_into_a_terminal(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """There it runs the command, with the "Confermi?" of a typing: commands are level 3."""
+    desk.open_windows.append(Window(4, "Terminale", "WindowsTerminal.exe"))
+    run = use("type_text", text="del appunti.txt\n", window="terminale")
+    client = ScriptedClient(([], "tool_use", [run]), (["No."], "end_turn", [text("No.")]))
+    b = acting_brain(pricing, client, tools)
+
+    assert await ask(b, "cancella appunti dal terminale") == "No."  # not even asked
+
+    assert not typed(desk) and "run_command" in last_results(client)[0]["content"]
+
+
+async def test_a_terminal_found_only_at_the_typing_gets_no_new_line(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [Window(4, "Terminale", "WindowsTerminal.exe", active=True)]
+    out = await tools.run(call("type_text", text="dir\n"))
+    assert out.error and not typed(desk)
+    assert not (await tools.run(call("type_text", text="dir"))).error  # one line, not run
 
 
 @pytest.mark.parametrize(
@@ -3815,7 +3888,7 @@ async def test_a_title_changed_by_our_own_typing_does_not_stop_the_next_keys(
         desk.open_windows[1] = replace(desk.open_windows[1], title="*YouTube - Google Chrome")
 
     desk.send_keys = star  # type: ignore[method-assign]
-    client = ScriptedClient(([], "tool_use", [TYPE_CIAO, ENTER]), (["Fatto."], "end_turn", []))
+    client = ScriptedClient(([], "tool_use", [TYPE_CIAO, SAVE]), (["Fatto."], "end_turn", []))
     b = acting_brain(pricing, client, tools)
     await ask(b, "scrivi ciao e premi invio")
     assert await ask(b, "sì") == "Fatto."
@@ -3874,8 +3947,6 @@ async def test_the_history_of_a_never_heard_question_has_it_once(
 
 # --- Task 9b fix round 2 ---------------------------------------------------------------------
 
-INTO_CHROME_CIAO = use("type_text", text="ciao", window="chrome")
-
 
 def retitle(desk: FakeDesktop, handle: int, title: str) -> None:
     desk.open_windows = [
@@ -3883,31 +3954,31 @@ def retitle(desk: FakeDesktop, handle: int, title: str) -> None:
     ]
 
 
-async def test_a_named_window_that_cannot_be_found_is_refused_unasked_and_the_enter_with_it(
+async def test_a_named_window_that_cannot_be_found_is_refused_unasked_and_the_keys_with_it(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     gone = use("type_text", text="ciao", window="finestra inesistente")
     client = ScriptedClient(
-        ([], "tool_use", [gone, ENTER]),
+        ([], "tool_use", [gone, SAVE]),
         (["Non la trovo."], "end_turn", [text("Non la trovo.")]),
     )
     b = acting_brain(pricing, client, tools)
-    assert await ask(b, "scrivi ciao nella finestra e premi invio") == "Non la trovo."
+    assert await ask(b, "scrivi ciao nella finestra e salva") == "Non la trovo."
     assert not typed(desk)  # nothing reached the Notepad in front
     assert all(r["is_error"] for r in last_results(client))
 
 
-async def test_a_window_that_vanishes_before_the_yes_stops_the_enter_after_it(
+async def test_a_window_that_vanishes_before_the_yes_stops_the_keys_after_it(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     client = ScriptedClient(
-        ([], "tool_use", [INTO_CHROME_CIAO, ENTER]), (["No."], "end_turn", [text("No.")])
+        ([], "tool_use", [INTO_CHROME_CIAO, SAVE]), (["No."], "end_turn", [text("No.")])
     )
     b = acting_brain(pricing, client, tools)
     await ask(b, "scrivi ciao su chrome e premi invio")
     desk.open_windows = [w for w in desk.open_windows if w.handle != 2]
     await ask(b, "sì")
-    assert not typed(desk)  # the Enter did not go to the Notepad in front
+    assert not typed(desk)  # the keys did not go to the Notepad in front
     typing, enter = last_results(client)
     assert typing["is_error"] and enter["is_error"] and "nothing was typed" in enter["content"]
 
@@ -3926,12 +3997,12 @@ async def test_a_window_opened_by_the_same_reply_may_be_named_before_it_exists(
     assert (await ask(b, "apri spotify e scrivi")).endswith("Confermi?")
 
 
-async def test_the_named_tab_switched_before_the_yes_gets_neither_the_text_nor_the_enter(
+async def test_the_named_tab_switched_before_the_yes_gets_neither_the_text_nor_the_keys(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     """Chrome is named, the tab becomes Gmail before the yes."""
     client = ScriptedClient(
-        ([], "tool_use", [INTO_CHROME_CIAO, ENTER]), (["No."], "end_turn", [text("No.")])
+        ([], "tool_use", [INTO_CHROME_CIAO, SAVE]), (["No."], "end_turn", [text("No.")])
     )
     b = acting_brain(pricing, client, tools)
     await ask(b, "scrivi ciao su chrome e premi invio")
@@ -3942,12 +4013,12 @@ async def test_the_named_tab_switched_before_the_yes_gets_neither_the_text_nor_t
     assert "Gmail - Google Chrome" in typing["content"] and enter["is_error"]
 
 
-async def test_a_first_windowless_call_refused_for_its_title_stops_the_enter_after_it(
+async def test_a_first_windowless_call_refused_for_its_title_stops_the_keys_after_it(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     in_front(desk, 2)
     client = ScriptedClient(
-        ([], "tool_use", [TYPE_CIAO, ENTER]), (["No."], "end_turn", [text("No.")])
+        ([], "tool_use", [TYPE_CIAO, SAVE]), (["No."], "end_turn", [text("No.")])
     )
     b = acting_brain(pricing, client, tools)
     await ask(b, "scrivi ciao e premi invio")

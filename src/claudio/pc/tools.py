@@ -105,6 +105,18 @@ TERMINALS = (
     *("terminal", "powershell", "pwsh", "cmd", "conhost", "openconsole", "wsl", "bash"),
     *("mintty", "alacritty", "wezterm", "putty", "prompt dei comandi", "command prompt"),
 )
+ONE_YES_EACH = (
+    "Not done: writing and sending need a yes each. Call it again, on its own, after the result "
+    "of the calls before it: Claudio asks the user."
+)
+NEW_LINE_RUNS = (
+    "Nothing was typed: in a terminal a new line runs the command. Type one line without it, or "
+    "use run_command."
+)
+NEW_LINE_SENDS = (
+    "Nothing was typed: the text has a new line and could not be pasted. Typed key by key it is "
+    "an Enter, which may send. Write it on one line, or try again."
+)
 # Tools that bring text from outside (windows, the screen, files, a command) into the request:
 # after one, a memory Claude saves needs the user's yes (memory/tools.py). open_app, open_path
 # and type_text report the text of the window they acted on, so they count too (not as SLOW).
@@ -375,6 +387,31 @@ def _is_terminal(name: str) -> bool:
     return any(part in name.casefold() for part in TERMINALS)
 
 
+def _has_new_line(text: str) -> bool:
+    return "\n" in text or "\r" in text
+
+
+def _sends(call: ToolCall) -> bool:
+    if call.name != "press_keys":
+        return False
+    try:
+        return any(keys.sends(c) for c in keys.parse_combos(list(call.args.get("keys") or [])))
+    except (keys.BadKey, TypeError):
+        return False  # nothing will be pressed
+
+
+def _writes_and_sends(call: ToolCall, calls: Sequence[ToolCall]) -> bool:
+    """Writing and sending never share a yes (the user, 22/12): of a reply with both, the keys go
+    on until one follows the other. True for `call` from there on."""
+    seen: set[bool] = set()  # sending (True), typing (False)
+    for each in calls:
+        if each.name == "type_text" or _sends(each):
+            seen.add(_sends(each))
+        if each is call:
+            return len(seen) == 2 and call.name in ("type_text", "press_keys")
+    return False
+
+
 def _keys_ask_for_a_window(call: ToolCall) -> bool:
     """Keys whose question names the window they go to."""
     return call.name == "type_text" or keys_for_the_front(call)
@@ -554,6 +591,8 @@ class PcTools:
         """Why `call` is refused before the user is even asked; None when it may go on. A command
         on the deny list is never offered for confirmation, and a reply gets one command and
         one forget (a single yes never wipes the memory call after call)."""
+        if _writes_and_sends(call, calls):
+            return ONE_YES_EACH
         if call.name == memory_tools.FORGET:
             first = next((c for c in calls if c.name == memory_tools.FORGET), call)
             if first.id != call.id:
@@ -639,15 +678,17 @@ class PcTools:
         self._agreed.clear()
         self._reply = list(calls)
         self._ran_into.clear()
+        refused: dict[str, str] = {}
         for i, call in enumerate(calls):
             if call.name != "type_text":
                 continue
             where = await self._expected_target(str(call.args.get("window") or ""), calls[:i])
-            if self._names_free(where):
+            if _is_terminal(where) and _has_new_line(str(call.args.get("text", ""))):
+                refused[call.id] = NEW_LINE_RUNS
+            elif self._names_free(where):
                 self._free.add(call.id)
             elif self._said_yes and where and not _is_terminal(where):
                 self._agreed.add(call.id)
-        refused: dict[str, str] = {}
         for call in calls:
             if _keys_ask_for_a_window(call) and self.level(call) > LEVEL_SAFE:
                 try:
@@ -1359,6 +1400,8 @@ class PcTools:
             )
         window = self._typing_target(query)
         self._check_named(call_id, window)
+        if window is not None and _is_terminal(window.process) and _has_new_line(text):
+            raise ToolFailed(NEW_LINE_RUNS)
         # shortcut: the check is one instant; a program that takes the front later still gets the
         # keys: after a close_window of the same reply, from a call of an earlier round, or from
         # the user's own alt+tab. Upgrade if a live session shows it.
@@ -1456,17 +1499,21 @@ class PcTools:
         return any(w.handle == window.handle and w.active for w in self.desktop.windows())
 
     def _enter(self, text: str) -> None:
-        paste_min = self.settings.paste_min_chars
-        if paste_min > 0 and (len(text) >= paste_min or "\n" in text):
+        paste_min, lines = self.settings.paste_min_chars, _has_new_line(text)
+        if paste_min > 0 and (len(text) >= paste_min or lines):
             try:
                 self.desktop.paste(text)  # one Ctrl+V: no lost or doubled letters, accents ok
                 return
             except Exception as exc:
+                if lines:
+                    raise ToolFailed(NEW_LINE_SENDS) from exc
                 log.warning("Incolla non riuscito (%s): scrivo tasto per tasto", exc)
                 if len(text) > KEYS_MAX_CHARS:
                     raise ToolFailed(
                         "Not typed: pasting failed and the text is too long to type key by key."
                     ) from exc
+        elif lines:
+            raise ToolFailed(NEW_LINE_SENDS)
         elif len(text) > KEYS_MAX_CHARS:
             raise ToolFailed("Not typed: the text is too long to type key by key.")
         self.desktop.send_keys(keys.escape_text(text))

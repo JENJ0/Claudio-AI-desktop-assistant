@@ -107,6 +107,13 @@ Actions have a safety level (`level` in `commands.toml`). Level 1 runs at once. 
 "va bene" run it, anything else (a "no", silence, a word it does not get) cancels. A yes holds nothing else: "sì, grazie mille" counts, "si chiama Anna", "sì, ma dopo" and "Sì?" do not. At a "Confermi?" asked by Claude, repeating Claudio's own command ("Claudio, spegni") also counts.
 Level 3 reads a summary of what will happen and only "confermo" runs it. Every
 question and answer goes to the log.
+One question per action: "ho detto X", within 60 s of a question about X, is its yes, also when the
+"sì" itself was lost (same command, number and window; for a request of Claude's, the same words).
+Never after a "no", another request or "basta", never at level 3, and after a silence only with
+the name. If Claude has to answer X again, that yes covers what he types, not a window closed, a
+file moved or a key pressed; and not in a terminal, nor after he read a window, the screen or a
+file. Writing and sending (Enter, alone or with Ctrl or Alt) always take a yes each. A text with a
+new line is only pasted, never typed as Enter, and never goes into a terminal, where it would run.
 Known limit (accepted): asked a second time at level 2 (`Non ho capito. {what}?`), the question
 ends with the action read out, which can end in outside text such as a window title; a title
 ending with a yes word ("Conferma", "OK") whose echo outlasts the answer window's deaf tail could
