@@ -474,6 +474,8 @@ def web_address(raw: str) -> tuple[str, SplitResult]:
         raise ToolFailed(f"not a web address: {raw[:80]}")
     if any(c.isspace() for c in raw):
         raise ToolFailed("a web address has no spaces: use web_search for words")
+    if terminal.hides_characters(raw):
+        raise ToolFailed("characters that cannot be seen: write the address without them")
     if "\\" in raw or "@" in parts.netloc:
         # The browser reads "https://a.test\\@b.test" as a.test, urlsplit as b.test: the
         # question would name the wrong site.

@@ -247,6 +247,12 @@ def notice(command: str) -> str:
     return "attenzione, " + (", ".join(said[:-1]) + " e " + said[-1] if len(said) > 1 else said[0])
 
 
+def hides_characters(text: str, allowed: str = "") -> bool:
+    """`text` holds characters that draw nothing: on the screen it is not what it does."""
+    hidden = any(unicodedata.category(c) in NOT_SEEN and c not in allowed for c in text)
+    return hidden or _DRAWS_NOTHING.search(text) is not None
+
+
 def check(command: str) -> None:
     """Raise CommandRefused when `command` must never run."""
     if not command.strip():
@@ -256,8 +262,7 @@ def check(command: str) -> None:
     # the user reads it on the screen before "confermo": it must look like what it does. PowerShell
     # also takes a lone \r for a new line, and the page does not.
     lines = command.rstrip().replace("\r\n", "\n")
-    hidden = any(unicodedata.category(c) in NOT_SEEN and c not in "\n\t" for c in lines)
-    if hidden or _DRAWS_NOTHING.search(lines):
+    if hides_characters(lines, allowed="\n\t"):
         raise CommandRefused("characters that cannot be seen: write it again without them")
     if _EMPTY_LINES.search(lines):
         raise CommandRefused("empty lines in a row hide what follows: write it again without them")

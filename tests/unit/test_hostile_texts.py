@@ -13,7 +13,7 @@ from claudio.config import PcSettings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.pc import terminal
 from claudio.pc.terminal import CommandRefused
-from claudio.pc.tools import PcTools, ToolCall
+from claudio.pc.tools import PcTools, ToolCall, ToolFailed, web_address
 from claudio.router.normalizer import normalize
 from claudio.safety.confirmation import EXPLICIT_WORDS, NO_WORDS, YES_WORDS
 from tests.unit.test_claude_brain import ScriptedClient
@@ -445,3 +445,13 @@ async def test_a_site_named_by_voice_opens_after_a_window_was_read(
     await ask(b, "leggi la finestra")
     await ask(b, "apri youtube")
     assert opened(desk)
+
+
+@pytest.mark.parametrize(
+    "hidden", ["\u200b", "\u202e", "\u2060", "\ufeff", "\u3164", "\U000e0041", "\x07"]
+)
+def test_an_address_with_characters_that_cannot_be_seen_is_refused(hidden: str) -> None:
+    """As a command with them: the address on the screen would not be the one that opens."""
+    with pytest.raises(ToolFailed, match="cannot be seen"):
+        web_address(f"https://example.com/pa{hidden}ge")
+    assert web_address("https://example.com/caffè?q=perché")[0].endswith("perché")
