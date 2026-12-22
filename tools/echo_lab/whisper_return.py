@@ -3,7 +3,8 @@
 
     uv run python tools/echo_lab/whisper_return.py <a phrase, 16 kHz WAV>
 
-Two ways: thrown away and loaded again from the disk, or moved to the PC's memory and back."""
+Two ways: thrown away and loaded again from the disk, or moved to the PC's memory and back.
+In a worktree without the models set CLAUDIO_MODELS_DIR first: Whisper would be downloaded."""
 
 import argparse
 import gc

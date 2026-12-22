@@ -34,7 +34,7 @@ if __package__ in (None, ""):  # started as a file: put tools/ on the path befor
 import stt_bench
 from claudio.audio.echo_cancel import EchoCanceller
 from claudio.config import Settings, load_settings
-from claudio.router.normalizer import heard_wake_word
+from claudio.router.normalizer import after_wake_word, heard_wake_word
 from echo_lab import engines
 from echo_lab.count import HeardPhrase, Phrase
 from echo_lab.measure import (
@@ -49,7 +49,7 @@ from echo_lab.measure import (
 )
 from echo_lab.mix import load_sitting
 from echo_lab.sitting import RATE, ensure_claudio_closed, own_and_parent_pids, running_processes
-from echo_lab.tape_score import cancel_tape, label_phrases, load_list, load_tape, reference_given
+from echo_lab.tape_score import cancel_tape, load_list, load_tape, reference_given, similar
 
 LISTS = Path(__file__).parent
 TAPES = {  # each with the list read on it
@@ -90,12 +90,14 @@ def count_names(phrases: Sequence[HeardPhrase], said: Said) -> NameCount:
 
 
 def read_aloud(heard: Sequence[HeardPhrase], lines: Sequence[Phrase]) -> Said:
-    """On a tape the name was said in the phrases that match, in order, a line that has it. One
-    said outside the list counts as invented: each of those is printed, to be checked."""
+    """On a tape the name was said where what follows it looks like what follows it in a line, in
+    any order: he read some twice, and some right after a reply. The others (the name alone, a
+    line misheard) count as invented and are printed, to be checked by hand."""
+    after = [after_wake_word(line.text) for line in lines if heard_wake_word(line.text)]
     spans = {
-        (found.start, found.end)
-        for line, found, _ in label_phrases(heard, lines, [])
-        if found and heard_wake_word(line.text)
+        (p.start, p.end)
+        for p in heard
+        if (rest := after_wake_word(p.text)) and any(similar(line, rest) for line in after)
     }
     return lambda start, end: (start, end) in spans
 
@@ -195,24 +197,25 @@ def measure(
         return heard
 
     rows: list[dict[str, Any]] = []
-    invented: list[dict[str, Any]] = []
+    names: list[dict[str, Any]] = []
     for recording in recordings:
         heard = write(recording.closed)
         said = recording.said(heard)
         row = {"registrazione": recording.name, "come": recording.how, "ore": recording.hours}
         rows.append(row | asdict(count_names(heard, said)))
-        invented += [
+        names += [
             {"registrazione": recording.name, "come": recording.how}
             | {"secondi": round(p.start / RATE, 1), "testo": p.text}
+            | {"detto": said(p.start, p.end)}
             for p in heard
-            if heard_wake_word(p.text) and not said(p.start, p.end)
+            if heard_wake_word(p.text)
         ]
     texts = [" ".join(p.text for p in write(closed)) for closed in inside]
     live = [r for r in rows if r["come"] == LIVE]
     return {
         "suggerimento": prompt,
         "righe": rows,
-        "inventati": invented,
+        "nomi": names,
         "inventati_all_ora": sum(r["false_names"] for r in live) / sum(r["ore"] for r in live),
         "trovati_su_20": sum(heard_wake_word(t) for t in texts[:20]),
         "persi": [i for i, t in enumerate(texts[:20], 1) if not heard_wake_word(t)],
@@ -220,6 +223,20 @@ def measure(
         "ms_mediana": statistics.median(ms),
         "ms_p95": stt_bench.p95(ms),
     }
+
+
+def _where(name: dict[str, Any]) -> str:
+    return f"{name['registrazione']} {name['come']} a {name['secondi']} s"
+
+
+def show_differences(today: dict[str, Any], without: dict[str, Any]) -> None:
+    """The names only one prompt writes: one said for real is nearly always in both."""
+    for label, one, other in (("solo oggi", today, without), ("solo senza", without, today)):
+        there = {_where(name) for name in other["nomi"]}
+        print(f"\nNomi scritti {label}:")
+        for name in one["nomi"]:
+            if _where(name) not in there:
+                print(f"    {_where(name)}: {name['testo']}")
 
 
 def show(result: dict[str, Any]) -> None:
@@ -230,10 +247,9 @@ def show(result: dict[str, Any]) -> None:
             f"{row['phrases']:3} frasi  nomi veri {row['true_names']:2}  "
             f"inventati {row['false_names']}"
         )
-    for name in result["inventati"]:
-        print(
-            f"    ? {name['registrazione']} {name['come']} a {name['secondi']} s: {name['testo']}"
-        )
+    for name in result["nomi"]:
+        if not name["detto"]:
+            print(f"    ? {_where(name)}: {name['testo']}")
     checks = (
         ("inventati all'ora (dal vivo)", result["inventati_all_ora"], "<=", MAX_FALSE_PER_HOUR),
         ("trovati su 20", result["trovati_su_20"], ">=", MIN_TRUE_OF_20),
@@ -267,6 +283,7 @@ def main(argv: list[str] | None = None) -> None:
         settings.stt.initial_prompt = prompt  # the engine of build_instruments reads it each time
         results.append(measure(prompt, recordings, inside, ins))
         show(results[-1])
+    show_differences(*results)
     target = folder / "echo" / INSIDE / "misura" / "nome-ovunque.json"
     target.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"\nScritto in {target}")

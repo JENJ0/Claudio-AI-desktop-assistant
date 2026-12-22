@@ -150,7 +150,7 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
 
 
-def _similar(expected: str, heard: str) -> bool:
+def similar(expected: str, heard: str) -> bool:
     return SequenceMatcher(None, _plain(expected), _plain(heard)).ratio() >= MIN_SIMILARITY
 
 
@@ -164,7 +164,7 @@ def _match_in_order(heard: Sequence[HeardPhrase], expected: Sequence[Phrase]) ->
             (
                 i
                 for i in range(cursor, len(heard))
-                if heard[i].text.strip() and _similar(phrase.text, heard[i].text)
+                if heard[i].text.strip() and similar(phrase.text, heard[i].text)
             ),
             None,
         )
