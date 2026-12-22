@@ -119,7 +119,8 @@ class PanelWindow:
         self._user32.SetPropW(self._hwnd, WINDOW_CLASS, 1)
         self.leave_photo(True)
         extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)
-        self._user32.SetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE, extra | w32.WS_EX_TOOLWINDOW)
+        extra = extra & ~w32.WS_EX_APPWINDOW | w32.WS_EX_TOOLWINDOW
+        self._user32.SetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE, extra)
         self.place((AWAY, AWAY, *size))
 
     def place(self, rect: Rect | None) -> None:

@@ -28,7 +28,8 @@ class FakeWindows:
 
     def __init__(self) -> None:
         self.asked: list[tuple[Any, ...]] = []
-        self.extra = w32.WS_EX_NOACTIVATE
+        # WinForms adds the second one by itself (read from the real window, 22/12).
+        self.extra = w32.WS_EX_NOACTIVATE | w32.WS_EX_APPWINDOW
 
     def GetWindowLongPtrW(self, _hwnd: int, _which: int) -> int:
         return self.extra
@@ -185,9 +186,11 @@ def test_in_front_without_a_click_it_gives_the_keyboard_back(
 
 
 def test_it_is_born_away_from_the_screen_and_off_the_taskbar() -> None:
+    """With both bits the button came at the first click: a second CLAUDIO, it seemed (22/12)."""
     windows = FakeWindows()
     PanelWindow(HWND, windows, windows).prepare((1459, 1209))
     assert windows.extra & w32.WS_EX_TOOLWINDOW
+    assert not windows.extra & w32.WS_EX_APPWINDOW
     assert windows.extra & w32.WS_EX_NOACTIVATE
     assert windows.places() == [(w32.HWND_TOPMOST, AWAY, AWAY, 1459, 1209, QUIET)]
     assert ("SetPropW", HWND, WINDOW_CLASS, 1) in windows.asked  # how the pictures know it
