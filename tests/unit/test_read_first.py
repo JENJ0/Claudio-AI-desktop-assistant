@@ -246,9 +246,23 @@ async def test_after_a_silence_a_voice_without_the_name_runs_nothing(talk: Talk)
     """The television: it cancels, as it always did, and he hears it."""
     await talk.says(ASK)
     await talk.silence()
-    assert CANCELLED in await talk.says("barra") or not talk.scene.brain.awaiting
+    assert CANCELLED in await talk.says("che ore sono") or not talk.scene.brain.awaiting
     await talk.says("confermo")
     assert not talk.ran
+
+
+async def test_after_a_silence_the_bar_needs_no_name(talk: Talk) -> None:
+    """the user, 22/12: showing it runs nothing. Then "confermo" alone is enough, as he is told, for
+    as long as after any question."""
+    await talk.says(ASK)
+    await talk.silence()
+    assert await talk.says("barra") == HERE_IT_IS
+    await talk.silence()
+    await talk.says("confermo")
+    assert not talk.ran and talk.scene.brain.awaiting
+    assert await talk.says("barra") == HERE_IT_IS
+    await talk.says("confermo")
+    assert talk.ran
 
 
 @pytest.mark.parametrize("phrase", ["no, mostra la chat", "no"])

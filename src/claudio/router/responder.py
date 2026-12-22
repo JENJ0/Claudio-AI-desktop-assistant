@@ -631,11 +631,12 @@ class LocalResponder:
                 extra={"route": "confirm_timeout"},
             )
             self._pending = None  # the phrase is a normal request
+        if (match := self._asks_to_see(text)) is not None:  # it runs nothing: no name needed
+            self._name_needed = False
+            return self._show_command(match)
         if self.name_needed and not (self._addressed or named or heard_wake_word(text)):
             return self._without_name(text)
         self._name_needed = False
-        if (match := self._asks_to_see(text)) is not None:
-            return self._show_command(match)
         if self._pending is not None:
             return self._answer(text, named)
         if self._proposal is not None:
