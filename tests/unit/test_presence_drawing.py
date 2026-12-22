@@ -262,6 +262,22 @@ def test_at_rest_the_small_bar_is_dark_and_does_not_move(bar: Bar, clicks: list[
 
 
 @needs_card
+def test_the_keys_do_not_blink_when_the_bar_goes_dark_and_comes_back(
+    bar: Bar, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draw(bar, size="small")
+    pushed: list[float] = []
+    monkeypatch.setattr(bar.keys, "push", pushed.append)
+    draw(bar, size="small", start=101.0, rest=True)
+    draw(bar, size="small", start=102.0)
+    assert set(pushed) <= {1.0}
+    draw(bar, size="small", start=103.0, rest=True)
+    pushed.clear()
+    draw(bar, size="small", start=103.53, seconds=0.05, rest=True, on=False)
+    assert 1 > pushed[0] > pushed[-1] > 0  # and they leave with it
+
+
+@needs_card
 def test_the_conversation_is_not_dark_at_rest(bar: Bar) -> None:
     draw(bar, size="big", rest=True)
     assert not bar.dark

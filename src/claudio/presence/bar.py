@@ -206,7 +206,8 @@ class Bar:
         idle = IDLE
         if age < PEEK_S:
             idle = age / 0.45 * 0.95 if age < 0.45 else 0.95 - (age - 0.45) / 1.05 * (0.95 - IDLE)
-        drawn = (round(idle, 2), self._under_mouse, self._size, accent, self._alpha)
+        alpha = min(1.0, self._alpha / DARK_AT_REST)  # never dark: they are there to be found
+        drawn = (round(idle, 2), self._under_mouse, self._size, accent, alpha)
         if drawn == self._keys_drawn:
             return
         self._keys_drawn = drawn
@@ -222,7 +223,7 @@ class Bar:
             sheet.box(middle - long / 2, (sheet.height - thick) / 2, long, thick, ink)
             if key > 0:
                 sheet.box(middle - thick / 2, (sheet.height - long) / 2, thick, long, ink)
-        sheet.push(self._alpha / self._full)  # never dark: they are there to be found
+        sheet.push(alpha)
 
     def _mouse(self, message: int, lparam: int) -> None:
         key = -1 if (lparam & 0xFFFF) < self.keys.width / 2 else 1
