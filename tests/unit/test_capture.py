@@ -605,6 +605,25 @@ def test_a_listed_windows_microphone_is_followed_without_a_rescan(fake_sd, monke
     assert sd.opened == 2 and sd.rescans == 0 and sd.initializes == 0
 
 
+def test_an_output_that_came_late_is_looked_for_with_its_microphone(fake_sd, monkeypatch) -> None:
+    """A monitor switched on after the login: its microphone, the webcam, was listed already,
+    the output was not, and only a re-scan makes PortAudio know it."""
+    sd = fake_sd(failures=0)
+    monkeypatch.setattr(capture, "FOLLOW_S", 0.0)
+    listed = {("Webcam", "input"): 1, ("Cuffie", "input"): 2}
+    monkeypatch.setattr(capture, "match_endpoint", lambda name, kind: listed.get((name, kind)))
+    monkeypatch.setattr(capture, "pick_device", lambda spec, kind, default=None: 1)
+    names = iter(["Cuffie", "Webcam"])
+    mic = capture.AudioCapture(
+        16000,
+        4,
+        windows_default=lambda: next(names, "Webcam"),
+        windows_output=lambda: "Odyssey",
+    )
+    asyncio.run(take(4, mic))
+    assert (sd.opened, sd.rescans) == (2, 1)
+
+
 def test_an_unlisted_windows_microphone_waits_until_claudio_is_free(
     fake_sd, monkeypatch, caplog
 ) -> None:

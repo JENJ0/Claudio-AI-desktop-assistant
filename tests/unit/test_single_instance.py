@@ -10,13 +10,19 @@ import sys
 import textwrap
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 from claudio import single_instance
-from claudio.single_instance import Calls, SingleInstance, call_running
+from claudio.single_instance import (
+    CLOSING_WAIT_S,
+    Calls,
+    SingleInstance,
+    already_there,
+    call_running,
+)
 
 SRC = str(Path(single_instance.__file__).resolve().parents[1])
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows mutex")
@@ -155,6 +161,12 @@ def test_an_unexpected_error_reaches_the_log(
 # ---------- started again while he is there ----------
 
 
+def calls_of(name: str, answer: Callable[[], object]) -> Calls:
+    calls = Calls(name)
+    calls.start(answer)
+    return calls
+
+
 @windows_only
 def test_nobody_there_nobody_called(name: str) -> None:
     assert call_running(name) is False
@@ -163,7 +175,7 @@ def test_nobody_there_nobody_called(name: str) -> None:
 @windows_only
 def test_every_call_is_heard_and_none_after_the_end(name: str) -> None:
     heard: queue.SimpleQueue[int] = queue.SimpleQueue()
-    calls = Calls(lambda: heard.put(1), name)
+    calls = calls_of(name, lambda: heard.put(1))
     for _ in range(3):  # not only the first
         assert call_running(name) is True
         heard.get(timeout=5)
@@ -174,10 +186,26 @@ def test_every_call_is_heard_and_none_after_the_end(name: str) -> None:
 
 
 @windows_only
+def test_a_call_while_he_loads_waits_for_him(name: str) -> None:
+    calls, heard = Calls(name), threading.Event()
+    assert call_running(name) is True
+    calls.start(heard.set)
+    assert heard.wait(5)
+    calls.close()
+
+
+@windows_only
+def test_closed_before_he_ever_answered(name: str) -> None:
+    calls = Calls(name)
+    calls.close()  # the models did not load
+    assert call_running(name) is False
+
+
+@windows_only
 def test_a_call_from_another_process(name: str) -> None:
     heard = threading.Event()
-    calls = Calls(heard.set, name)
-    code = f"import sys; sys.path.insert(0, {SRC!r}); from claudio.single_instance import *; "
+    calls = calls_of(name, heard.set)
+    code = f"import sys; sys.path.insert(0, {SRC!r})\n"
     code += f"from claudio import single_instance as s; print(s.call_running({name!r}))"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
     assert done.stdout.strip() == "True", done.stderr
@@ -195,9 +223,56 @@ def test_an_answer_that_fails_does_not_stop_the_next(
         heard.put(1)
         raise RuntimeError("broken")
 
-    calls = Calls(answer, name)
+    calls = calls_of(name, answer)
     for _ in range(2):
         assert call_running(name)
         heard.get(timeout=5)
     calls.close()
     assert "RuntimeError" in caplog.text
+
+
+class Waiting:
+    """A clock that only `sleep` moves; `then` happens once, after `after` seconds."""
+
+    def __init__(self, after: float = 1e9, then: Callable[[], object] = lambda: None) -> None:
+        self.now, self.after, self.then = 0.0, after, then
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        if self.now >= self.after:
+            self.after = 1e9
+            self.then()
+
+
+@windows_only
+def test_already_there(name: str) -> None:
+    called, time = name + "-called", Waiting()
+
+    def there() -> bool:
+        return already_there(name, called, sleep=time.sleep, clock=lambda: time.now)
+
+    assert not there()
+    calls = Calls(called)
+    assert not there()  # who holds the event alone is not CLAUDIO, and must not stop him
+    with SingleInstance(name):
+        assert there()
+        calls.close()
+        assert time.now == 0  # up to here nobody waited
+
+
+@windows_only
+def test_one_that_is_closing_is_waited_for(name: str) -> None:
+    """He hears nobody any more: the icon clicked then starts a new one, after him."""
+    old = SingleInstance(name)
+    assert old.acquire()
+    time = Waiting(after=2.0, then=old.release)
+    assert not already_there(name, name + "-called", sleep=time.sleep, clock=lambda: time.now)
+    assert time.now == pytest.approx(2.0, abs=0.5)
+
+
+@windows_only
+def test_one_that_never_closes_is_not_waited_for_ever(name: str) -> None:
+    time = Waiting()
+    with SingleInstance(name):
+        assert not already_there(name, name + "-called", sleep=time.sleep, clock=lambda: time.now)
+    assert time.now == pytest.approx(CLOSING_WAIT_S, abs=0.5)

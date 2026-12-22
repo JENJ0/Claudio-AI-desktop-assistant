@@ -1,5 +1,6 @@
 """AudioPlayer following Windows' default output, with a fake sounddevice stream."""
 
+import sys
 import threading
 from typing import ClassVar
 
@@ -340,3 +341,48 @@ def test_an_output_already_there_is_not_waited_for(fake_audio, monkeypatch) -> N
     audio = SlowAudio(monkeypatch, after=0)
     AudioPlayer(22050, windows_default=lambda: None).start_when_there(sleep=audio.sleep)
     assert audio.waited < START_STEP_S and not audio.looks
+
+
+EARLY_SOUNDDEVICE = """
+from pathlib import Path
+
+class PortAudioError(Exception): ...
+
+tries = Path(__file__).with_name("tries")
+tries.write_text(tries.read_text() + "x" if tries.exists() else "x")
+if len(tries.read_text()) < 3:
+    raise PortAudioError("Error initializing PortAudio")
+
+class OutputStream:
+    def __init__(self, **kwargs): ...
+    def start(self): ...
+"""
+
+
+def test_portaudio_that_does_not_even_start_is_waited_for(monkeypatch, tmp_path) -> None:
+    """It starts as `sounddevice` is imported, and at the login this is the first import."""
+    (tmp_path / "sounddevice.py").write_text(EARLY_SOUNDDEVICE, "utf-8")
+    monkeypatch.delitem(sys.modules, "sounddevice", raising=False)
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setattr(player_module, "describe_device", lambda index, kind: "")
+    monkeypatch.setattr(player_module, "stream_settings", lambda index: None)
+    monkeypatch.setattr(player_module, "pick_output", lambda spec, name: 1)
+    slept: list[float] = []
+    player = AudioPlayer(22050, windows_default=lambda: None)
+    player.start_when_there(sleep=slept.append)
+    assert slept == [START_STEP_S] * 2
+    monkeypatch.delitem(sys.modules, "sounddevice")
+
+
+def test_an_output_chosen_by_name_is_waited_for_too(fake_audio, monkeypatch) -> None:
+    audio, looks = SlowAudio(monkeypatch, after=0), []
+
+    def pick(spec, name) -> int:
+        looks.append(spec)
+        if len(looks) < 3:
+            raise ValueError("Nessun dispositivo 'Odyssey'")
+        return 7
+
+    monkeypatch.setattr(player_module, "pick_output", pick)
+    AudioPlayer(22050, device="Odyssey").start_when_there(sleep=audio.sleep)
+    assert fake_audio.opened[-1].device == 7 and audio.looks == 2

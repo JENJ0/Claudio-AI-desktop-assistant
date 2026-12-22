@@ -23,23 +23,11 @@ from claudio.__main__ import (
 
 
 class FakeCalls:
-    """A click on the icon of the CLAUDIO that runs on this PC must not end up in a test."""
-
-    made: ClassVar[list[FakeCalls]] = []
-
-    def __init__(self, answer) -> None:
-        self.answer, self.closed = answer, False
-        self.made.append(self)
+    def start(self, answer) -> None:
+        self.answer, self.closed = answer, 0
 
     def close(self) -> None:
-        self.closed = True
-
-
-@pytest.fixture(autouse=True)
-def clicks(monkeypatch) -> list[FakeCalls]:
-    monkeypatch.setattr(FakeCalls, "made", [])
-    monkeypatch.setattr("claudio.single_instance.Calls", FakeCalls)
-    return FakeCalls.made
+        self.closed += 1
 
 
 def sleeper(value: str, seconds: float = 0.3):
@@ -183,7 +171,7 @@ async def test_the_screen_comes_alive_before_the_models_and_goes_with_claudio(
 
 @pytest.mark.parametrize("with_window", [False, True])
 async def test_the_screen_is_wired_to_everything_that_needs_it(
-    tmp_path, monkeypatch, clicks, with_window: bool
+    tmp_path, monkeypatch, with_window: bool
 ) -> None:
     """Each wire is one argument that nothing else would miss: voice commands and pictures,
     the tray's menu, the states. Where a chat window can open, the wide bar takes its place."""
@@ -206,6 +194,7 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
     )
     window = object() if with_window else None
     got: dict[str, object] = {}
+    calls = FakeCalls()
     speaker = SimpleNamespace(
         synth=object(), player=SimpleNamespace(start_when_there=lambda: None, close=lambda: None)
     )
@@ -240,7 +229,7 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
         update={"data_dir": tmp_path / "data", "logs_dir": tmp_path / "logs"}
     )
     with pytest.raises(Stop):
-        await entry.run_assistant(settings, tmp_path, window)  # type: ignore[arg-type]
+        await entry.run_assistant(settings, tmp_path, window, calls=calls)  # type: ignore[arg-type]
     chat = wide if with_window else None
     assert got["responder"]["presence"] is presence  # type: ignore[index]
     assert got["responder"]["photo"] is (chat or presence).photo  # type: ignore[index]
@@ -252,10 +241,14 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
         assert got["wide"] == (presence, window, settings.presence, tmp_path / "data")
         assert wide.waiting is not None  # an action that waits for a yes keeps it open
     assert ended == (["panel", "screen"] if with_window else ["screen"])
-    assert [click.closed for click in clicks] == [True]
-    clicks[0].answer()  # from its own thread: it opens on the event loop, when that is free
+    calls.answer()  # from its own thread: it opens on the event loop, when that is free
     await asyncio.sleep(0)
     assert ended[2:] == (["opened"] if with_window else [])
+    system = got["tray"][1]  # type: ignore[index]
+    system.apply("off")
+    assert not calls.closed
+    system.apply("shutdown")  # from here on a click starts a new one
+    assert calls.closed
 
 
 def test_preload_lets_one_thread_import_at_a_time(monkeypatch) -> None:

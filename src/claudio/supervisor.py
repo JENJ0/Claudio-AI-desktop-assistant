@@ -31,7 +31,7 @@ from pathlib import Path
 
 from claudio.config import PROJECT_ROOT, ConfigError, load_settings
 from claudio.logging_setup import setup_logging
-from claudio.single_instance import EXIT_ALREADY_RUNNING, call_running
+from claudio.single_instance import EXIT_ALREADY_RUNNING, already_there
 from claudio.system import SHUTDOWN
 
 log = logging.getLogger("claudio.supervisor")
@@ -144,6 +144,10 @@ def supervise(
             delay,
         )
         sleep(delay)
+        if trusted and marker is not None and marker.exists():
+            # His icon was clicked meanwhile, and the CLAUDIO that started was told to close.
+            log.info("Chiusura chiesta mentre aspettavo: non lo riavvio")
+            return 0
 
 
 def logs_dir(config: Path | None) -> Path:
@@ -157,7 +161,7 @@ def logs_dir(config: Path | None) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    if call_running():  # a click on his icon: he opens the conversation
+    if already_there():  # a click on his icon: he has been told, and opens the conversation
         return EXIT_ALREADY_RUNNING
     args = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(add_help=False)

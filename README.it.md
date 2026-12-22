@@ -303,8 +303,8 @@ uv run python -m claudio.autostart uninstall
 
 Parte subito e a priorità normale: quella predefinita dell'Utilità di pianificazione è 7, lavoro in
 secondo piano, e i modelli ci mettevano 51-86 s a caricarsi invece di 3-8 (misurato su dieci
-accessi, 22/12/2026). Quello che ancora manca si aspetta mentre il resto carica: l'uscita audio (20
-s al massimo), la rete (10 s), il microfono (sempre). Se hai registrato il task prima della v0.5.0,
+accessi, 22/12/2026). Quello che ancora manca si aspetta mentre il resto carica: l'uscita audio (circa
+20 s al massimo), la rete (10), il microfono (sempre). Se hai registrato il task prima della v0.5.0,
 rilancia `install`.
 
 L'icona sul desktop e nel menu Start è un altro comando, con le stesse quattro forme:

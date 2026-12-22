@@ -140,13 +140,18 @@ def main(argv: list[str] | None = None) -> int:
     if sys.platform != "win32":
         print("Shortcuts exist only on Windows.", file=sys.stderr)
         return 2
+    from pythoncom import com_error  # what Windows refuses: not an OSError
+
     try:
         links, spec = [place / LINK for place in places()], default_spec()
-        if not args.dry_run and args.action != "status":
+        if args.dry_run and args.action != "status":
+            verb = "write" if args.action == "install" else "remove"
+            print(f"would {verb} {spec.project / ICON}, and:")
+        elif args.action != "status":
             (install if args.action == "install" else uninstall)(spec, links)
         for link in links:
             print(f"{link}: {'there' if link.exists() else 'not there'}")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, com_error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     return 0

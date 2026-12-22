@@ -448,7 +448,7 @@ uv run python -m claudio.autostart uninstall
 
 It starts at once and at normal priority: Task Scheduler's own default is 7, background work, and
 the models took 51-86 s to load instead of 3-8 (measured on ten logins, 22/12/2026). What is not
-there yet is waited for while the rest loads: the audio output (20 s at most), the network (10 s),
+there yet is waited for while the rest loads: the audio output (about 20 s at most), the network (10),
 the microphone (for ever). If you installed the task before v0.5.0, run `install` again.
 
 The icon on the desktop and in the Start menu is another command, with the same four forms:

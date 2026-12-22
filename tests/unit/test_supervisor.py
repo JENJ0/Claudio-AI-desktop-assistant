@@ -130,6 +130,21 @@ def test_a_crash_after_a_requested_close_is_not_restarted(
     assert "chiusura chiesta" in caplog.text
 
 
+def test_a_close_asked_to_another_one_while_this_waits_ends_this_too(tmp_path: Path) -> None:
+    """After a crash his icon is clicked before the restart: a second supervisor, a second
+    CLAUDIO, and "chiuditi" said to that one."""
+    marker = tmp_path / supervisor.CLOSE_REQUESTED
+    runs = Runs([STACK_BUFFER_OVERRUN, 0])
+    code = supervise(
+        ["claudio"],
+        run=runs.run,
+        sleep=lambda seconds: marker.touch(),
+        clock=runs.clock,
+        marker=marker,
+    )
+    assert (code, runs.calls) == (0, 1)
+
+
 def test_a_marker_left_over_is_cleared_before_each_start(tmp_path: Path) -> None:
     """A marker from a CLAUDIO started by hand must not stop the restart of a real crash."""
     marker = tmp_path / supervisor.CLOSE_REQUESTED
@@ -269,7 +284,7 @@ def restore_logging() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def nobody_there(monkeypatch: pytest.MonkeyPatch) -> None:
     """The CLAUDIO that runs on this PC must never be called by a test."""
-    monkeypatch.setattr(supervisor, "call_running", lambda: False)
+    monkeypatch.setattr(supervisor, "already_there", lambda: False)
 
 
 def test_the_icon_clicked_while_he_is_there_only_calls_him(
@@ -278,7 +293,7 @@ def test_the_icon_clicked_while_he_is_there_only_calls_him(
     def never(*_: object, **__: object) -> int:
         raise AssertionError("a second supervisor, or a second log")
 
-    monkeypatch.setattr(supervisor, "call_running", lambda: True)
+    monkeypatch.setattr(supervisor, "already_there", lambda: True)
     monkeypatch.setattr(supervisor, "supervise", never)
     monkeypatch.setattr(supervisor, "setup_logging", never)
     assert supervisor.main([]) == supervisor.EXIT_ALREADY_RUNNING

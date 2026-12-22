@@ -59,6 +59,7 @@ class AudioCapture:
         queue_size: int = 64,
         gain_db: float = 0.0,
         windows_default: Callable[[], str | None] | None = None,
+        windows_output: Callable[[], str | None] = lambda: None,
         raw_names: Sequence[str] = (),
         canceller: EchoCanceller | None = None,
     ) -> None:
@@ -91,6 +92,7 @@ class AudioCapture:
         self.windows_default = (
             (windows_default or WindowsDefaultInput()) if follows_windows else None
         )
+        self.windows_output = windows_output  # it may come late, with its microphone listed
         # "auto" only: the other microphones stay open for their level, all the time, and
         # decide when to leave the one in use (R1) and go back to Windows' one (R3).
         self.watch = MicrophoneWatch(sample_rate, block_size) if device == AUTO else None
@@ -184,9 +186,14 @@ class AudioCapture:
             log.info("%s", switch.reason)
         return switch
 
-    def _listed(self, name: str | None) -> bool:
-        """Whether PortAudio already knows Windows' microphone `name`: then no re-scan is needed."""
-        return name is not None and match_endpoint(name, "input") is not None
+    def _listed(self, name: str) -> bool:
+        """Whether PortAudio already knows Windows' microphone `name`, and the output in use:
+        then no re-scan is needed. A monitor switched on after CLAUDIO brings a webcam that was
+        always there, and without a re-scan the replies would stay in the headset."""
+        output = self.windows_output()
+        return match_endpoint(name, "input") is not None and (
+            not output or match_endpoint(output, "output") is not None
+        )
 
     def _windows_changed(self, now: str, told: bool) -> tuple[bool, bool]:
         """Windows' microphone is now `now`: (reopen, rescan). A listed one opens at once; one

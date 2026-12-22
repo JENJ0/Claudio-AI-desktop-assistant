@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -90,23 +91,22 @@ class AudioPlayer:
     ) -> None:
         """`start`, waiting for an output that is not there yet; after START_WAIT_S its error.
         Only before anything else uses PortAudio: looking for new devices restarts it."""
-        import sounddevice as sd
-
         began, told = clock(), False
         while True:
             try:
                 return self.start()
-            except sd.PortAudioError as exc:
+            except Exception as exc:  # PortAudio may fail in its import: no name for that yet
                 if clock() - began >= START_WAIT_S:
                     raise
                 if not told:
                     log.warning("Uscita audio non ancora pronta (%s): aspetto", exc)
                     told = True
             sleep(START_STEP_S)
-            with contextlib.suppress(sd.PortAudioError):
-                sd._terminate()
-            with contextlib.suppress(sd.PortAudioError):
-                sd._initialize()
+            if sd := sys.modules.get("sounddevice"):  # else the next import starts it
+                with contextlib.suppress(sd.PortAudioError):
+                    sd._terminate()
+                with contextlib.suppress(sd.PortAudioError):
+                    sd._initialize()
 
     def _open(self, index: int | None) -> None:
         import sounddevice as sd

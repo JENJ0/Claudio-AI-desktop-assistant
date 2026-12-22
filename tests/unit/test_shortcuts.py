@@ -92,3 +92,25 @@ def test_the_icon_is_drawn_at_every_size(tmp_path: Path) -> None:
         assert picture.getpixel((0, 0))[3] < 10  # round corners
         red, _, blue, alpha = picture.getpixel((size // 2, size // 2))
         assert alpha == 255 and blue > 200 and blue > red  # the core, in «Ghiaccio»
+
+
+@windows_only
+def test_what_windows_refuses_is_said_in_a_line(
+    places: list[Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    places[1].rmdir()
+    assert main(["install"]) == 1  # the error of Windows is not an OSError
+    assert capsys.readouterr().err.startswith("Error: ")
+
+
+@windows_only
+def test_a_dry_run_says_what_would_change(
+    places: list[Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["install", "--dry-run"]) == 0
+    assert "would write" in capsys.readouterr().out
+    assert main(["install"]) == 0
+    capsys.readouterr()
+    assert main(["uninstall", "--dry-run"]) == 0
+    assert "would remove" in capsys.readouterr().out
+    assert (places[0] / "Claudio.lnk").exists()
