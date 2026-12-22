@@ -2,6 +2,17 @@
 
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
+### Added: the name anywhere in a phrase
+- At rest every phrase said near the microphone goes through Whisper, and the exact word "claudio"
+  anywhere in it makes it a request: "che ore sono, Claudio?", "domani piove. Claudio, alza il
+  volume". The wake word models hear the name only at the start; there they still beep at once.
+- Whisper looks for the name with its prompt without the sentences that say it: on 38 minutes of
+  recordings 20 names of 20 and none invented (3 an hour with the whole prompt), 190 ms a phrase.
+  A request for Claude is then transcribed again with the usual prompt.
+- The text of the phrases without the name goes to `logs/a-riposo.jsonl` alone, for 7 days; their
+  audio nowhere. Nothing while off, nor when Whisper runs on the processor
+  (`[wakeword] name_anywhere`, `[logging] rest_days`).
+
 ### Changed: a listening session of 60 seconds
 - After a reply CLAUDIO listens without the wake word for 60 s (it was 6); each request, and
   the name alone, starts the time again (`[conversation] window_s`, now up to 300).

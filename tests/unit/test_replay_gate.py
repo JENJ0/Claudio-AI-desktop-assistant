@@ -70,7 +70,9 @@ def settings() -> Settings:
     base = load_settings()
     conversation = base.conversation.model_copy(update={"barge_in": False})  # needs Silero
     # FakeVad: the measured voice is not real, so the free-wake voice rule stays off here
-    wakeword = base.wakeword.model_copy(update={"free_min_voice_ms": 0})
+    wakeword = base.wakeword.model_copy(  # the phrases at rest need Silero too
+        update={"free_min_voice_ms": 0, "name_anywhere": False}
+    )
     return base.model_copy(update={"conversation": conversation, "wakeword": wakeword})
 
 

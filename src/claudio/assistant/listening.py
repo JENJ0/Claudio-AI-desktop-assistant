@@ -31,6 +31,7 @@ from claudio.audio.vad import EndpointEvent
 from claudio.audio.watch import loudest_dbfs
 from claudio.config import NoiseSettings
 from claudio.intake import (
+    ANYWHERE,
     BARGE_IN,
     CONVERSATION,
     FOLLOW_UP,
@@ -329,6 +330,7 @@ class Listening(Core):
         """The phrase as Whisper heard it: its text and Whisper's confidence in it. The Whisper
         lock is free again on return (_decide's passes take it themselves)."""
         self._candidates = None
+        known, self._known_text = self._known_text, None
         continued, self._continued = self._continued, None
         if not self.endpointer.extended:
             continued = None  # left over from a phrase that ended another way
@@ -337,10 +339,14 @@ class Listening(Core):
                 # Nothing more was said: the same phrase, no second Whisper pass.
                 text = continued
                 segments = list(self.stt_segments()) if self.stt_segments is not None else []
+            elif known is not None:
+                text, segments = known, []
             else:
                 text = await asyncio.to_thread(self.transcriber.transcribe, audio)
                 inter.whisper_prompt = getattr(self.transcriber, "last_prompt", "")
                 segments = list(self.stt_segments()) if self.stt_segments is not None else []
+                if inter.info.get("wake_word") == ANYWHERE:
+                    text = self._command_in(text) or text
                 # Off, the only command understood is "accenditi": the closed list looks
                 # for that one (30/10: "Dai, accenditi." was the second transcription of an
                 # attempt dropped as "Grazie a te.").
@@ -442,11 +448,15 @@ class Listening(Core):
         # A resumed phrase began with audio whose voice the endpointer never counted.
         if stats is not None and not self.endpointer.resumed:
             voice_ms = int(stats["voice_ms"])
+        relistened = "relisten" in info
         heard = Heard(
             wake_word=str(info.get("wake_word", "")),
-            relistened="relisten" in info,
+            relistened=relistened,
             continued="continued_from" in info,
-            second_chance="second_chance" in info,
+            # A name found at rest by Whisper alone counts for its own phrase: the one after a
+            # lone name passes on Whisper's confidence (name_sure).
+            second_chance="second_chance" in info
+            and not (relistened and info.get("wake_word") == ANYWHERE),
             name_scored="name_scored" in info,
             speech_dbfs=speech_dbfs,
             segments=segments,

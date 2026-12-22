@@ -17,7 +17,7 @@ import numpy as np
 
 from claudio.config import SttSettings
 from claudio.intake import Segment
-from claudio.router.normalizer import normalize
+from claudio.router.normalizer import normalize, says_name
 from claudio.stt.recovery import NO_FIT, Fit, SecondHearing
 from claudio.system import HIDDEN
 
@@ -99,6 +99,13 @@ def register_cuda_dlls() -> None:
             os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
 
 
+def prompt_without_name(prompt: str) -> str:
+    """Whisper's prompt for a phrase at rest: with the sentences that say the name it writes the
+    name on noise (3 an hour against 0, tools/echo_lab/name_anywhere.py, 22/12)."""
+    sentences = re.split(r"(?<=[.?!])\s+", prompt)
+    return " ".join(s for s in sentences if not says_name(s))
+
+
 def repeated_unit(words: list[str]) -> list[str]:
     """The phrase a Whisper loop repeats ("grazie a tutti grazie a tutti" -> "grazie a
     tutti"); the words themselves when they are no repetition."""
@@ -152,6 +159,7 @@ class WhisperTranscriber:
     hides_text: Callable[[], bool] | None = None
     # How many ms of voice an audio holds, for max_words_per_s; None: no text is too fast.
     voice_meter: Callable[[np.ndarray], int] | None = None
+    _at_rest = False  # the pass under way is a phrase at rest: its words stay out of the logs
 
     def __init__(self, settings: SttSettings, download_root: Path) -> None:
         self.settings = settings
@@ -213,7 +221,8 @@ class WhisperTranscriber:
         log.debug("STT riscaldato in %.0f ms", (time.perf_counter() - start) * 1000)
 
     def _logged(self, text: str) -> str:
-        return HIDDEN if self.hides_text is not None and self.hides_text() else text
+        off = self.hides_text is not None and self.hides_text()
+        return HIDDEN if off or self._at_rest else text
 
     def prompt(self) -> str:
         """The names on the PC, then the shipped sentences: Whisper keeps the end of a long
@@ -248,6 +257,22 @@ class WhisperTranscriber:
         audio = audio.astype(np.float32, copy=False)
         text, self.last_segments, self.last_prompt = self._heard(audio, self.prompt(), quick=False)
         return text
+
+    @frees_on_error
+    def hear_at_rest(self, audio: np.ndarray) -> str | None:
+        """A phrase said while CLAUDIO rests, to look for the name in it: the prompt has no name,
+        no word is logged, the request's own figures stay as they are. None on the processor,
+        where every phrase in the room would cost seconds."""
+        if self.device != "cuda":
+            return None
+        if not audible(audio):
+            return ""
+        prompt = prompt_without_name(self.settings.initial_prompt)
+        self._at_rest = True
+        try:
+            return self._heard(audio.astype(np.float32, copy=False), prompt, quick=False)[0]
+        finally:
+            self._at_rest = False
 
     def _heard(
         self,

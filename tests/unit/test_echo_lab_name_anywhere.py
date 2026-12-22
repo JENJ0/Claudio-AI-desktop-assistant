@@ -3,13 +3,13 @@ transcriptions. No model is loaded."""
 
 import sys
 
-from claudio.config import PROJECT_ROOT, load_settings
+from claudio.config import PROJECT_ROOT
 
 sys.path.insert(0, str(PROJECT_ROOT / "tools"))
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 from echo_lab.count import HeardPhrase, Phrase
-from echo_lab.name_anywhere import NameCount, count_names, read_aloud, without_name
+from echo_lab.name_anywhere import NameCount, count_names, read_aloud
 
 
 def heard(*texts: str) -> list[HeardPhrase]:
@@ -46,9 +46,3 @@ def test_a_line_read_again_later_or_after_other_words_was_said_too() -> None:
         "Ehi Claudio.",
     )
     assert count_names(phrases, read_aloud(phrases, read)) == NameCount(3, 1, 4)
-
-
-def test_the_second_prompt_is_todays_one_without_the_sentences_that_say_the_name() -> None:
-    today = load_settings().stt.initial_prompt
-    assert "Claudio" in today
-    assert without_name(today) == "Apri Chrome e la cartella Download, poi alza il volume."

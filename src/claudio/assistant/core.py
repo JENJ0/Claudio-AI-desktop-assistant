@@ -102,6 +102,13 @@ class Core:
     _back_to_rest: bool
     _pending_rest: CutReply | None
     _carried: CutReply | None
+    room: Endpointer | None
+    hear_at_rest: Callable[[np.ndarray], str | None] | None
+    room_log: Callable[[str], None] | None
+    _unnamed: tuple[float, str, np.ndarray] | None
+    _room_run: int
+    _room_checks: set[asyncio.Task[None]]
+    _known_text: str | None
     _session_until: float | None
     _session_listeners: list[Callable[[float], None]]
     _dropped_in_session: bool
@@ -140,6 +147,12 @@ class Core:
         def _tell(self, listeners: list[Callable[[T], None]], value: T) -> None: ...
 
         def _listen_while_thinking(self) -> None: ...
+
+        async def _handle_utterance(self, audio: np.ndarray) -> None: ...
+
+        def _command_in(self, text: str) -> str | None: ...
+
+        def _leave_room(self) -> None: ...
 
         def _listen_to_held(self) -> None: ...
 

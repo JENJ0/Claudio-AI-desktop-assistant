@@ -19,6 +19,7 @@ log = logging.getLogger(__name__)
 
 CONSOLE_FILE = "console.log"
 CONVERSATION_FILE = "conversazione.md"
+REST_LOG = "a-riposo.jsonl"  # what was said at rest without the name, by whoever was talking
 LOG_MAX_BYTES = 5_000_000
 LOG_BACKUPS = 3
 CONSOLE_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
@@ -50,14 +51,20 @@ def start_session(logs_dir: Path, keep: int, now: datetime | None = None) -> Pat
 
 
 def purge_old_logs(
-    logs_dir: Path, days: int, current: Path | None = None, now: float | None = None
+    logs_dir: Path,
+    days: int,
+    current: Path | None = None,
+    now: float | None = None,
+    rest_days: int = 7,
 ) -> int:
     """Privacy (logging.retention_days): delete what Claudio heard more than `days` ago, by
     last change. Session folders (console and conversation), the WAVs and notes in logs/audio/
     (near misses too, and those in its folders: rejected/) and every rotated *.jsonl.N file (log,
     metrics, chat, supervisor); the live metrics.jsonl loses its old head. `current` stays.
-    Returns how many were deleted."""
-    cutoff = (now if now is not None else time.time()) - days * 86400
+    The words said at rest (REST_LOG) go after `rest_days`. Returns how many were deleted."""
+    now = time.time() if now is None else now
+    drop_old_lines(logs_dir / REST_LOG, now - rest_days * 86400)
+    cutoff = now - days * 86400
     old: list[Path] = []
     sessions = logs_dir / "sessions"
     if sessions.is_dir():
@@ -123,6 +130,23 @@ def drop_old_lines(path: Path, cutoff: float) -> int:
             tmp.unlink(missing_ok=True)
         return 0
     return cut
+
+
+class RestLog:
+    """The text of the phrases said at rest without the name, one JSON line each (the user, 22/12):
+    to find a name Whisper missed. They may be other people's words, so they are kept nowhere
+    else, and for less time than the other logs."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def add(self, text: str) -> None:
+        row = {"ts": round(time.time(), 3), "text": text}
+        try:
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            log.exception("Frase a riposo non salvata")
 
 
 class ConversationLog:

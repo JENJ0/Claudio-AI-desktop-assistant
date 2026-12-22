@@ -14,7 +14,6 @@ go to `misura/nome-ovunque.json` next to the 20 phrases, outside Git."""
 
 import argparse
 import json
-import re
 import statistics
 import sys
 import time
@@ -35,6 +34,7 @@ import stt_bench
 from claudio.audio.echo_cancel import EchoCanceller
 from claudio.config import Settings, load_settings
 from claudio.router.normalizer import after_wake_word, heard_wake_word
+from claudio.stt.transcriber import prompt_without_name
 from echo_lab import engines
 from echo_lab.count import HeardPhrase, Phrase
 from echo_lab.measure import (
@@ -100,11 +100,6 @@ def read_aloud(heard: Sequence[HeardPhrase], lines: Sequence[Phrase]) -> Said:
         if (rest := after_wake_word(p.text)) and any(similar(line, rest) for line in after)
     }
     return lambda start, end: (start, end) in spans
-
-
-def without_name(prompt: str) -> str:
-    sentences = re.split(r"(?<=[.?!])\s+", prompt)
-    return " ".join(s for s in sentences if not heard_wake_word(s))
 
 
 def _recordings(
@@ -279,7 +274,7 @@ def main(argv: list[str] | None = None) -> None:
     inside = clips(folder / "echo" / INSIDE, ins, settings)
     results = []
     today = settings.stt.initial_prompt
-    for prompt in (today, without_name(today)):
+    for prompt in (today, prompt_without_name(today)):
         settings.stt.initial_prompt = prompt  # the engine of build_instruments reads it each time
         results.append(measure(prompt, recordings, inside, ins))
         show(results[-1])

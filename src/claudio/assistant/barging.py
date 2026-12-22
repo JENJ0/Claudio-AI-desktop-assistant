@@ -24,6 +24,7 @@ from claudio.assistant.kinds import (
 from claudio.audio.vad import Endpointer, EndpointEvent
 from claudio.echo import echo_around_name, is_echo, recent_reply
 from claudio.intake import (
+    ANYWHERE,
     BARGE_IN,
     CONVERSATION,
     NoiseSettings,
@@ -696,7 +697,8 @@ class BargingIn(Core):
         else:
             left_s = None if self._session_until is None else self._session_left_s()
             self.endpointer.reset(timeout_s=left_s)
-        if inter.info.get("wake_word") in (CONVERSATION, BARGE_IN) and not self._silenced():
+        heard_by = inter.info.get("wake_word")
+        if heard_by in (CONVERSATION, BARGE_IN, ANYWHERE) and not self._silenced():
             self._beep("wake")  # off: only "accenditi" counts, no beep
         self._listen_to_held()
 
@@ -705,7 +707,7 @@ class BargingIn(Core):
         rest, or, while already listening (Whisper alone), one Whisper was sure of."""
         if not heard_wake_word(inter.info["relisten"]) or "name_scored" in inter.info:
             return False
-        if inter.info.get("wake_word") not in (CONVERSATION, BARGE_IN):
+        if inter.info.get("wake_word") not in (CONVERSATION, BARGE_IN, ANYWHERE):
             return True
         noise = self.intake.noise or NoiseSettings()
         return inter.info["relisten_logprob"] >= noise.name_min_logprob

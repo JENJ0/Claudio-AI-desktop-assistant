@@ -67,6 +67,13 @@ beep plays and CLAUDIO goes back to waiting. You can also say it all in one brea
 che ore sono"): the words said before the beep are recovered. If the model just misses, Whisper
 gets a second chance to hear the name (see `wakeword.second_chance`).
 
+The name also works in the middle or at the end ("che ore sono, Claudio?", "domani piove. Claudio,
+alza il volume"): at rest Whisper writes every phrase said near the microphone, on the graphics card
+only, and the exact word "claudio" makes it a request. There is no beep then: the reply comes next.
+What does not say the name leaves its text alone in `logs/a-riposo.jsonl` for 7 days
+(`[logging] rest_days`), no audio, nothing to Claude; while off nothing is heard or written.
+`[wakeword] name_anywhere = false` turns it off.
+
 | Command (examples) | What it does |
 |---|---|
 | "apri Chrome", "apri il browser" | opens Chrome |
@@ -321,6 +328,7 @@ saying is there while he says it. It reads `data/claudio.db`, so it works with C
 (it updates by itself) or not. Messages older than `logging.retention_days`
 (30) are deleted when Claudio starts, and so are the older session logs (`logs/sessions/`), the
 recordings in `logs/audio/` with their notes (missed wake words too) and the rotated `logs/metrics.jsonl.*`.
+What was said at rest without the name (`logs/a-riposo.jsonl`) goes after 7 days.
 
 You can also **write to Claudio** in the box at the bottom (Enter sends): with Claudio running,
 it answers in the chat, in silence (`[chat] speak_typed = true` to hear it too). Commands work

@@ -175,6 +175,29 @@ def heard_wake_word(text: str) -> bool:
     return any(w not in GREETINGS and is_wake_word(w) for w in words)
 
 
+def says_name(text: str) -> bool:
+    """The name itself, spelled right, anywhere: what a phrase at rest is looked for. Whisper
+    writes a name really said as "claudio" (316 times of 316, 22/12); `is_wake_word` also takes
+    "Claude" and "Claudia", harmless only at the start of a phrase."""
+    return WAKE_WORDS[0] in normalize(text, drop_fillers=False).split()
+
+
+def request_after_name(text: str) -> str:
+    """What follows the last name that opens a clause, as written ("Domani piove. Claudio, che
+    ore sono?" -> "che ore sono?"); "" when there is none: "ho detto a Claudio di aprire Chrome"
+    talks about him."""
+    tokens = text.split()
+    for i in range(len(tokens) - 1, -1, -1):
+        if not says_name(tokens[i]):
+            continue
+        before = tokens[i - 1] if i else ""
+        greeted = normalize(before, drop_fillers=False) in GREETINGS
+        rest = " ".join(tokens[i + 1 :]).lstrip(" ,.;:!-")
+        if rest and (not before or greeted or _CLAUSE_END.search(before[-1])):
+            return rest
+    return ""
+
+
 def said_in(question: str, heard: str) -> bool:
     """The last sentence of `question` is among the words `heard`."""
     last = re.split(r"(?<=[.!?])\s+", question.strip())[-1]

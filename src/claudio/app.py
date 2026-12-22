@@ -52,6 +52,7 @@ from claudio.assistant.kinds import (  # noqa: F401
 )
 from claudio.assistant.listening import Listening
 from claudio.assistant.records import Records
+from claudio.assistant.resting import Resting
 from claudio.assistant.session import Session
 from claudio.assistant.speaking import Speaking
 from claudio.assistant.waking import Waking
@@ -84,7 +85,7 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
-class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
+class Assistant(Waking, Resting, Listening, Session, BargingIn, Speaking, Records):
     def __init__(
         self,
         wake: WakeWordDetector,
@@ -126,6 +127,9 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         free_min_voice_ms: int = 0,
         rejected_sink: Callable[[np.ndarray, str], str | None] | None = None,
         input_gain_db: float = 0.0,
+        room: Endpointer | None = None,
+        hear_at_rest: Callable[[np.ndarray], str | None] | None = None,
+        room_log: Callable[[str], None] | None = None,
     ) -> None:
         self.wake = wake
         self.endpointer = endpointer
@@ -157,6 +161,16 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         self.rejected_sink = rejected_sink
         # The microphone's digital boost when there is no AutoGain (level None).
         self.input_gain_db = input_gain_db
+        # At rest every phrase `room` closes is written by `hear_at_rest` and looked for the name
+        # (None: only the wake word models wake). What does not say it goes to `room_log`, and
+        # the last one stays here too (when, text, audio), in memory only.
+        self.room = room
+        self.hear_at_rest = hear_at_rest
+        self.room_log = room_log
+        self._unnamed: tuple[float, str, np.ndarray] | None = None
+        self._room_run = 0  # changes each time CLAUDIO leaves the rest
+        self._room_checks: set[asyncio.Task[None]] = set()
+        self._known_text: str | None = None  # the request, when that pass already wrote it
         # Whether a phrase is a request: the rules live in intake.py. Their settings are also
         # attributes of the Assistant (properties below).
         self.intake = RequestFilter(
@@ -289,6 +303,7 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         self.system.subscribe(self._end_questions_when_silenced)
         self.system.subscribe(self._drop_deaf_when_switched)
         self.system.subscribe(self._end_session_when_silenced)
+        self.system.subscribe(self._forget_room_when_off)
         # When the listening session ends (self.clock()); None at rest and while off.
         self._session_until: float | None = None
         self._session_listeners: list[Callable[[float], None]] = []
@@ -366,6 +381,8 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
     def _set_state(self, state: State) -> None:
         if state != self.state:
             log.debug("Stato: %s -> %s", self.state, state)
+            if self.state is State.IDLE:
+                self._leave_room()
             self.state = state
             for listener in self._state_listeners:
                 try:
@@ -384,9 +401,9 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
 
     @property
     def checking_wake(self) -> bool:
-        """Whisper is checking a wake word or a near miss: the state is still IDLE, but the
-        phrase is being listened to."""
-        return self._checking
+        """Whisper is checking a wake word, a near miss or a phrase at rest: the state is still
+        IDLE, but the phrase is being listened to."""
+        return self._checking or self._room_busy
 
     async def run(self, frames: AsyncIterator[np.ndarray]) -> None:
         log.info("Pronto: in ascolto della wake word")
@@ -405,6 +422,8 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         own = self.own_sound.in_frame(len(frame))  # CLAUDIO's own sound may be in it
         if self.state == State.IDLE:
             self._on_idle_frame(frame, own)
+            if self.state is State.IDLE:
+                self._on_room_frame(frame, own)
         elif self.state == State.LISTENING:
             self._on_listen(frame, own)
             self._end_expired_session()

@@ -68,6 +68,13 @@ Claudio torna in attesa. Puoi anche dire tutto d'un fiato ("hey claudio che ore 
 dette prima del bip vengono recuperate. Se il modello manca di poco, Whisper ha una seconda
 possibilità di sentire il nome (vedi `wakeword.second_chance`).
 
+Il nome vale anche in mezzo o in fondo ("che ore sono, Claudio?", "domani piove. Claudio, alza il
+volume"): a riposo Whisper scrive ogni frase detta vicino al microfono, solo con la scheda video, e la
+parola esatta "claudio" ne fa una richiesta. In quel caso non c'è bip: arriva subito la risposta. Delle
+frasi senza il nome resta solo il testo in `logs/a-riposo.jsonl` per 7 giorni (`[logging] rest_days`):
+niente audio, niente a Claude; da spento non si sente e non si scrive niente. `[wakeword]
+name_anywhere = false` lo toglie.
+
 | Comando (esempi) | Cosa fa |
 |---|---|
 | "apri Chrome", "apri il browser" | avvia Chrome |
@@ -239,7 +246,8 @@ la lente cerca in tutta, il mouse su una risposta mostra modello, costo e tempo.
 Claudio sta dicendo compare mentre la dice. Legge `data/claudio.db`, quindi funziona con Claudio acceso (si aggiorna da sola) o spento. I messaggi più vecchi di
 `logging.retention_days` (30) vengono cancellati all'avvio di Claudio, insieme ai log delle
 sessioni più vecchi (`logs/sessions/`), alle registrazioni in `logs/audio/` con le loro note (anche le wake word
-mancate) e ai vecchi `logs/metrics.jsonl.*`.
+mancate) e ai vecchi `logs/metrics.jsonl.*`. Le frasi dette a riposo senza il nome
+(`logs/a-riposo.jsonl`) spariscono dopo 7 giorni.
 
 ## Log delle sessioni
 

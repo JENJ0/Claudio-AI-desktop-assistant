@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from claudio.audio.loopback import LoopbackReference
     from claudio.audio.recorder import UtteranceRecorder
     from claudio.audio.tape import TapeRecorder
-    from claudio.audio.vad import SileroVad, VoiceMeter
+    from claudio.audio.vad import Endpointer, SileroVad, VoiceMeter
     from claudio.brain.claude import ClaudeBrain
     from claudio.chat.launcher import ChatWindow
     from claudio.cost.tracker import CostTracker
@@ -830,6 +830,19 @@ def build_barge_in(
     )
 
 
+def build_room(settings: Settings) -> Endpointer | None:
+    """What closes the phrases said at rest: a Silero VAD of its own (it has a state) and the
+    pauses of a request. None: only the wake word models wake CLAUDIO."""
+    if not settings.wakeword.name_anywhere:
+        return None
+    from claudio.assistant.kinds import REST_MAX_S
+    from claudio.audio.vad import Endpointer, SileroVad
+
+    rate = settings.audio.sample_rate
+    vad = SileroVad(settings.resolve(settings.models_dir) / "vad" / "silero_vad.onnx", rate)
+    return Endpointer(vad, settings.vad.model_copy(update={"max_utterance_s": REST_MAX_S}), rate)
+
+
 def build_voice_meter(settings: Settings, vad: SileroVad) -> VoiceMeter:
     """At the endpointer's "not silence" level: a name clipped by the headset's gate stays
     above [vad] threshold for 64 ms only (30/10: 128 ms or more here, clicks and the gate 0)."""
@@ -855,6 +868,7 @@ def build_assistant(
     rejected_sink: UtteranceRecorder | None = None,
     clock: Callable[[], float] | None = None,
     cancel_run: Callable[[], int | None] = lambda: None,
+    room_log: Callable[[str], None] | None = None,
 ) -> Assistant:
     """The Assistant exactly as production wires it from the settings (run_assistant) and as
     the replay gate does (scripts/replay_gate.py): only what the caller owns is passed in.
@@ -863,6 +877,7 @@ def build_assistant(
     from claudio.audio.vad import Endpointer
 
     voice_meter = build_voice_meter(settings, wake_vad)
+    room = build_room(settings)
     transcriber.voice_meter = voice_meter
     return Assistant(
         wake=wake,
@@ -909,6 +924,9 @@ def build_assistant(
         free_min_voice_ms=settings.wakeword.free_min_voice_ms,
         rejected_sink=rejected_sink,
         input_gain_db=settings.audio.input_gain_db,
+        room=room,
+        hear_at_rest=transcriber.hear_at_rest if room is not None else None,
+        room_log=room_log,
         **({} if clock is None else {"clock": clock}),
     )
 
@@ -1086,7 +1104,7 @@ async def _run_assistant(
     from claudio.chat.store import ChatStore
     from claudio.metrics import MetricsWriter
     from claudio.router.actions import ActionContext
-    from claudio.session_log import ConversationLog, purge_old_logs
+    from claudio.session_log import REST_LOG, ConversationLog, RestLog, purge_old_logs
     from claudio.stt.transcriber import WhisperTranscriber
     from claudio.supervisor import close_marker
     from claudio.system import SystemControl
@@ -1202,7 +1220,8 @@ async def _run_assistant(
             purged,
             settings.logging.retention_days,
         )
-    if purged := purge_old_logs(logs, settings.logging.retention_days, current=session):
+    kept = settings.logging
+    if purged := purge_old_logs(logs, kept.retention_days, session, rest_days=kept.rest_days):
         log.info(
             "Log: %d file più vecchi di %d giorni eliminati",
             purged,
@@ -1237,6 +1256,7 @@ async def _run_assistant(
         audio_sink=recorder,
         rejected_sink=rejected,
         cancel_run=lambda: None if canceller is None else canceller.run,
+        room_log=RestLog(logs / REST_LOG).add,
     )
     late["assistant"] = assistant
     if presence is not None:

@@ -21,6 +21,7 @@ LEAD_IN_S = PREWAKE_S  # one breath: how much of the audio before the detection 
 # What Whisper hears to check the name. The "claudio" model fires late, on the next word when
 # the user speaks in one breath: in 1.5 s the "C" was cut off and Whisper wrote "l'audio" (25/10).
 WAKE_CHECK_S = 2.5
+REST_MAX_S = 8.0  # the longest phrase heard at rest, in memory only (the user, 21/12)
 WAKE_CHECK_DELAY_S = 0.2  # the check's clip ends this long after the block that started it
 QUIET_SPEECH_DBFS = -30.0  # loudest 32 ms of a phrase below this: the microphone is too quiet
 HISTORY_MAX = 200  # finished interactions kept in memory

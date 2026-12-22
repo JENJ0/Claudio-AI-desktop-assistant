@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 
@@ -39,11 +40,14 @@ class Room:
         return self.assistant.clock()
 
     async def quiet(self, done: Callable[[], bool], limit: int = 200):
-        for _ in range(limit):
-            if done():
-                return
+        """Silence until `done`. In vain after `limit` frames and 5 s: some fakes take real time
+        (LongSpeaker, 1 s), and how long a frame takes changes with Windows' timer."""
+        turns, deadline = 0, time.monotonic() + 5
+        while not done():
+            turns += 1
+            if turns > limit and time.monotonic() > deadline:
+                raise AssertionError("the room waited in vain")
             yield self.make_frames("silence", 80)[0]
-        raise AssertionError("the room waited in vain")
 
     async def rows(self, n: int):
         """Silence until `n` requests are over."""

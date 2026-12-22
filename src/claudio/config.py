@@ -108,6 +108,9 @@ class WakeWordSettings(BaseModel):
     # a weak detection on Claudio's own voice or the TV stays silent. 0 = off.
     confirm_below: float = Field(default=0.45, ge=0, lt=1)
     second_chance: bool = True
+    # At rest every phrase in the room goes through Whisper, on the graphics card only, and the
+    # word "claudio" anywhere in it wakes CLAUDIO: the models hear it only at the start.
+    name_anywhere: bool = True
     # After a wake, keep the request only if Whisper heard the name at the start or it is a
     # local command: "Hey, ciao, come stai?" wakes the model but ends in silence.
     verify: bool = True
@@ -693,6 +696,9 @@ class LoggingSettings(BaseModel):
     keep_sessions: int = Field(
         default=30, ge=1
     )  # logs/sessions/<date_time>/: console + conversation
+    # What was said at rest without the name (logs/a-riposo.jsonl, the text alone): other people's
+    # words too, so it goes sooner than the rest.
+    rest_days: int = Field(default=7, ge=1)
     # Privacy: the chat (data/claudio.db), logs/sessions/, logs/audio/, the JSON logs
     # (claudio.log.jsonl, chat-window.log.jsonl, rotated too) and metrics.jsonl forget what is
     # older than this many days (at startup).

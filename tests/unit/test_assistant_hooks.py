@@ -7,7 +7,8 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from claudio.app import State
+from claudio.app import Assistant, State
+from claudio.assistant.core import Core
 from tests.unit.test_app import FakeResponder, FakeStt, build, run_frames
 from tests.unit.test_conversation import build as build_conversation
 from tests.unit.test_conversation import talk
@@ -259,3 +260,11 @@ async def test_asking_comes_back_when_the_answer_window_listens_again(
     assert responder.seen == ["chiudi", "sì"]
     assert speaker.spoken == ["Confermi?", "Fatto."]  # the action runs once
     assert asking == [True, False, True, False]
+
+
+def test_no_two_parts_of_the_assistant_define_the_same_name() -> None:
+    """One would hide the other in silence, and mypy does not see it: on 22/12 a new "forget the
+    rest" (the time CLAUDIO rests) took the place of the old one (the rest of a cut reply)."""
+    parts = [part for part in Assistant.__mro__[1:-1] if part is not Core]
+    names = [name for part in parts for name in vars(part) if not name.endswith("__")]
+    assert len(names) > 100 and sorted(names) == sorted(set(names))
