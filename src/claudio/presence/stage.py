@@ -44,16 +44,19 @@ class Stage:
         match message:
             case StateIs(state, text, left_s):
                 self.mood.set(state, now)
-                if state != self.state:
+                changed = state != self.state
+                if changed:
                     self.state, self.since = state, now
-                self._session_s, self._session_end = left_s, now + left_s
+                if left_s is not None:
+                    self._session_s, self._session_end = left_s, now + left_s
                 if text:
                     self._last = " ".join(text.split())
                 if self.quiet:
                     self.text, self.word = self._last, None
                 else:
                     self._held_until = 0.0
-                    if words := self._last if text else WORDS.get(state):
+                    # The same state, told again: what is written stays, his phrase too.
+                    if words := self._last if text else WORDS.get(state) if changed else None:
                         self.text, self.word = words, None
             case Say(text, in_s):
                 self.mood.say(text, in_s, now)
@@ -109,5 +112,8 @@ class Stage:
         )
 
     def left(self, now: float) -> float:
-        """The part of the listening session still to go, 0-1; 0 when nobody said how long."""
-        return max(0.0, (self._session_end - now) / self._session_s) if self._session_s else 0.0
+        """The part of the listening session still to go, 0-1, while he listens; 0 when nobody
+        said how long."""
+        if self.state != "listen" or not self._session_s:
+            return 0.0
+        return max(0.0, (self._session_end - now) / self._session_s)

@@ -79,7 +79,10 @@
 - "Ok, grazie", "abbiamo finito", "ho finito" and "fermati" close the session, also said over a
   reply; "basta", "stop", "zitto" and the other stop words close it only when CLAUDIO is silent,
   over a reply they just stop it and the session starts again.
-- `Assistant.subscribe_session` tells the on-screen presence the time left.
+- The bar shows the time left as a line that runs out while CLAUDIO listens, and turns amber while
+  he waits for a yes.
+- What the user says is in the bar and in the conversation at once, not when the answer is over. Called
+  by name with the session open, the conversation comes back in front of the other windows.
 - A session nobody is speaking in holds nothing up: typed messages and announcements go at once
   (it then goes on to the same end), the microphone can change, and "Esci" or off from the tray
   close it.

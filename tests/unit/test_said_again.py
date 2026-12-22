@@ -13,12 +13,12 @@ from claudio.config import NoiseSettings, PcSettings
 from claudio.cost.pricing import load_pricing
 from claudio.intake import FOLLOW_UP, Heard, RequestFilter, Segment
 from claudio.pc.tools import PcTools, Window
-from claudio.router.actions import Target
+from claudio.router.actions import ActionRunner, Target
 from claudio.router.matcher import CommandMatcher
 from claudio.router.normalizer import after_i_said
 from claudio.router.responder import LocalResponder
 from claudio.safety.confirmation import ACTION_TTL_S, Answer, parse_answer
-from tests.unit.test_actions import Recorder
+from tests.unit.test_actions import FakeChat, FakePresence, Recorder
 from tests.unit.test_claude_brain import ScriptedClient, hybrid
 from tests.unit.test_cost import PRICES
 from tests.unit.test_pc_tools import (
@@ -326,6 +326,35 @@ async def test_i_said_it_over_claudes_question_runs_those_very_calls(
     assert await say(r, WRITE_AGAIN) == "Scritto."
 
     assert len(typed(desk)) == 1 and len(client.calls) == 2  # one before the yes, one after it
+
+
+def with_a_bar(r: LocalResponder) -> FakeChat:
+    """The conversation open under the wide bar."""
+    chat = FakeChat(open_now=True)
+    presence = FakePresence("big")
+    r.actions = ActionRunner(Recorder().ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
+    return chat
+
+
+async def test_closing_the_bar_over_claudes_question_is_no_yes(
+    matcher: CommandMatcher, tools: PcTools, desk: FakeDesktop
+) -> None:
+    r, _ = acting(matcher, tools, TYPE_IT)
+    chat = with_a_bar(r)
+    await say(r, WRITE)
+
+    assert (await say(r, "Chiudi la barra.")).strip() == "Va bene, non lo faccio."
+
+    assert not chat.open_now and not r.awaiting and not typed(desk)
+
+
+async def test_i_said_close_the_bar_is_the_yes_to_that(room: Room) -> None:
+    chat = with_a_bar(room.r)
+    assert room.r.propose("chiudi la barra") == "Hai detto: chiudi la barra?"
+
+    assert await room.say("Ho detto chiudi la barra.") == ""
+
+    assert not chat.open_now and room.claude == []
 
 
 async def test_a_corrected_name_is_no_yes(

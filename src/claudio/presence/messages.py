@@ -28,7 +28,9 @@ HEIGHTS = (25, 88)  # of the panel under it, of the screen's height: the taskbar
 class StateIs:
     state: str
     text: str = ""  # words for the bar in place of the usual ones, like the question heard
-    left_s: float = 0.0  # what is left of the listening session: the line under the bar
+    # What is left of the listening session, the line under the bar: told when it starts and when
+    # it ends (0). None: as it was.
+    left_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -103,8 +105,8 @@ def as_bool(value: Any) -> bool:
 
 def _state(fields: dict[str, Any]) -> StateIs:
     state = as_text(fields["state"])
-    text, left_s = as_text(fields.get("text", "")), _seconds(fields.get("left_s", 0))
-    return StateIs(checked(state, state in STATES), text, left_s)
+    left_s = _seconds(fields["left_s"]) if "left_s" in fields else None
+    return StateIs(checked(state, state in STATES), as_text(fields.get("text", "")), left_s)
 
 
 def as_word(fields: dict[str, Any]) -> Word:

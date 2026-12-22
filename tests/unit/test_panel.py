@@ -83,6 +83,7 @@ def test_messages_before_ready_wait_in_order() -> None:
     stand.hear(
         {"do": "say", "text": 'Cancello «tre» "file".'},
         {"do": "command", "text": "del C:\\x\n</script>"},
+        {"do": "heard", "text": "Che «ora» è?"},
         {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR},
         {"do": "news"},
     )
@@ -91,6 +92,7 @@ def test_messages_before_ready_wait_in_order() -> None:
     assert stand.scripts == [
         'claudio.say("Cancello \\u00abtre\\u00bb \\"file\\".")',
         'claudio.command("del C:\\\\x\\n</script>")',
+        'claudio.heard("Che \\u00abora\\u00bb \\u00e8?")',
         "claudio.seen(true)",
         "claudio.news()",
     ]

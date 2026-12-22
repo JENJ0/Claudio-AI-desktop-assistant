@@ -180,6 +180,19 @@ async def test_on_a_pc_without_the_card_whisper_stays(light) -> None:
     assert it.stt.moves == []
 
 
+async def test_a_click_on_his_icon_calls_whisper_back(light) -> None:
+    from claudio.__main__ import answer_click
+
+    it = light()
+
+    await it.room.run(
+        later(it, 31.0), then(lambda: answer_click(it.system, None)),
+        until(it, lambda: "back" in it.stt.moves),
+    )  # fmt: skip
+
+    assert not it.system.off and it.stt.moves == ["away", "back"]
+
+
 async def test_off_again_before_he_left_counts_from_there(light) -> None:
     it = light()
 

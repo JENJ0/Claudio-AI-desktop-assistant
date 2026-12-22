@@ -140,6 +140,7 @@ let today = "";
 let over = true;                    // the reply being said has ended: the next words are a new one
 let said = "", sentence = "";       // of that reply: what was said before, and what is being said
 let pending = null;                 // {id, text, since}: written here, waiting for its answer
+let spoken = 0;                     // since when his last spoken phrase waits for the archive
 let seen = !PANEL;                  // the panel is there all day, away from the screen till it opens
 let answered = "";                  // the last answer in the archive, letters only
 
@@ -247,6 +248,7 @@ function settle(list) {
   if (over && answered.includes(letters($("now").textContent).slice(0, 40))) $("now").hidden = true;
   const isMine = (m) => m.role === "user" && m.text === pending.text && m.ts * 1000 >= pending.since;
   if (pending && list.some(isMine)) forget();
+  if (spoken && list.some((m) => m.source === "voice" && m.ts * 1000 >= spoken)) unhear();
 }
 
 async function load() {
@@ -323,6 +325,11 @@ function forget() {
   $("mine").hidden = true;
 }
 
+function unhear() {
+  spoken = 0;
+  if (!pending) $("mine").hidden = true;
+}
+
 function showMine(text, note) {
   $("mine").firstElementChild.textContent = text;
   $("mine").lastElementChild.textContent = note;
@@ -337,6 +344,7 @@ $("send").onsubmit = async (e) => {
   find(false);
   showMine(text, "scritto");
   toEnd();
+  spoken = 0;                       // its place is taken
   const mine = pending = { text, since: Date.now() };
   try {
     mine.id = (await api("/api/send", { text })).id;
@@ -391,6 +399,17 @@ window.claudio = {
       $("now").hidden = over = false;
     });
   },
+  /** What he has just said, before the answer: the archive has the two together. */
+  heard(text) {
+    if (pending) return;            // what he has written is in that place, and waits
+    spoken = Date.now();
+    over = true;                    // an answer it cuts is in the archive
+    change(() => {
+      $("now").hidden = true;
+      showMine(text, "a voce");
+    });
+    next(fresh);
+  },
   /** The word being heard, among those of its sentence; `ahead` are the first of the next one. The
       archive has the answer only when he has finished. */
   word(words, at, ahead) {
@@ -440,6 +459,8 @@ window.claudio = {
     if (!over) $("now").textContent = whole();  // no word stays lit
     over = true;
     next(fresh);
+    const mine = spoken;            // met with silence, it was not for him: the archive never has it
+    if (mine) setTimeout(() => { if (spoken === mine) unhear(); }, 3000);
   },
 };
 

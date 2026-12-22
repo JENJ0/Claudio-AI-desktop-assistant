@@ -162,6 +162,40 @@ class Stand:
         return self
 
 
+# ---------- his phrase ----------
+
+HEARD = {"do": "heard", "text": "Che ore sono?"}
+
+
+def test_his_phrase_is_in_the_conversation_before_the_answer() -> None:
+    stand = Stand().opened()
+    stand.bar.state("transcribing")
+    stand.bar.heard("Che ore sono?")
+    assert stand.panel.sent[-1] == HEARD
+
+
+def test_a_panel_opened_half_way_has_his_phrase_too() -> None:
+    stand = Stand()
+    stand.bar.state("transcribing")
+    stand.bar.heard("Che ore sono?")
+    stand.bar.state("responding")
+    stand.bar.open()
+    assert HEARD in stand.panel.sent
+    stand.panel.hear({"gone": True})
+    stand.bar.state("listening")  # the archive has it by now
+    stand.loop.play(REVIVE_AFTER_S)
+    assert len(stand.panels) == 2 and HEARD not in stand.panel.sent
+
+
+def test_his_phrase_ends_the_answer_it_cuts() -> None:
+    stand = Stand()
+    stand.bar.state("speaking")
+    stand.bar.word("È sereno.", 0, "")
+    stand.bar.heard("Che ore sono?")
+    stand.bar.open()
+    assert [m["do"] for m in stand.panel.sent if m["do"] != "place"] == ["heard"]
+
+
 # ---------- open and close ----------
 
 
@@ -189,6 +223,34 @@ def test_under_another_window_it_is_asked_for_and_comes_back() -> None:
     stand.graphics.says(covered=False)
     assert stand.bar.in_sight
     assert not stand.bar.open()
+
+
+@pytest.mark.parametrize(
+    ("text", "covered", "comes"),
+    [
+        ("Claudio, che ore sono?", True, True),
+        ("Che ore sono, Claudio?", True, True),
+        ("Che ore sono?", True, False),  # the session is open, and he is using another window
+        ("Claudio, che ore sono?", False, False),  # already in sight
+    ],
+)
+def test_called_by_name_with_the_session_open_it_comes_in_front(
+    text: str, covered: bool, comes: bool
+) -> None:
+    stand = Stand().opened()
+    stand.graphics.says(covered=covered)
+    stand.graphics.sent.clear()
+    stand.bar.heard(text)
+    assert stand.graphics.sent == ([{"do": "size", "size": "big", "again": True}] if comes else [])
+
+
+def test_called_by_name_a_closed_conversation_stays_closed() -> None:
+    stand = Stand().opened()
+    stand.graphics.says(covered=True)
+    stand.bar.close()
+    stand.graphics.sent.clear()
+    stand.bar.heard("Claudio, che ore sono?")
+    assert stand.graphics.sent == []
 
 
 def test_covered_when_it_closed_or_fell_it_opens_in_sight() -> None:

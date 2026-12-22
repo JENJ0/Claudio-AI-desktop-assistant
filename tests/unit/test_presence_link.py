@@ -272,6 +272,15 @@ class FakeAssistant:
     def subscribe(self, listener: Callable[[State], None]) -> None:
         self.listeners.append(listener)
 
+    def subscribe_heard(self, listener: Callable[[str], None]) -> None:
+        self.heard = listener
+
+    def subscribe_asking(self, listener: Callable[[bool], None]) -> None:
+        self.asking = listener
+
+    def subscribe_session(self, listener: Callable[[float], None]) -> None:
+        self.session = listener
+
     def go(self, state: State) -> None:
         self.state = state
         for listener in self.listeners:
@@ -308,6 +317,48 @@ def test_the_wide_bar_follows_too() -> None:
     assistant.go(State.TRANSCRIBING)  # off, he hears the whole room: it is not for him
     system.apply(ON)
     assert seen == ["idle", "transcribing"]
+
+
+def test_his_phrase_is_told_before_the_answer() -> None:
+    presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
+    speaker = type("Speaker", (), {"on_sentence": None})()
+    heard: list[str] = []
+    nothing = staticmethod(lambda *_: None)
+    does = {k: nothing for k in ("state", "word", "close", "get_ready")}
+    wide = type("Wide", (), {**does, "heard": staticmethod(heard.append)})
+    follow(presence, assistant, system, speaker, wide)  # type: ignore[arg-type]
+    assistant.go(State.TRANSCRIBING)
+    assistant.heard("che ore sono")
+    assert presence.sent[-1] == {"do": "state", "state": "think", "text": "che ore sono"}
+    assert heard == ["che ore sono"]
+
+
+def test_a_question_of_his_is_amber_until_the_answer_is_said(followed: Any) -> None:
+    presence, assistant, _, _ = followed
+    assistant.go(State.LISTENING)  # Claudio changes state first, then he says that he asks
+    assistant.asking(True)
+    assert presence.state == "ask"
+    assistant.go(State.TRANSCRIBING)
+    assert presence.state == "think"
+    assistant.asking(False)
+    assert presence.state == "think"
+    assistant.go(State.LISTENING)
+    assert presence.state == "listen"
+
+
+def test_the_time_left_is_told_when_it_starts_and_when_it_ends(followed: Any) -> None:
+    presence, assistant, system, _ = followed
+    assistant.go(State.SPEAKING)
+    assistant.session(60.0)
+    assert presence.sent[-1] == {"do": "state", "state": "speak", "left_s": 60.0}
+    assistant.go(State.LISTENING)
+    assert presence.sent[-1] == {"do": "state", "state": "listen"}
+    assistant.asking(True)
+    assistant.session(60.0)  # the name alone, over a question
+    assert presence.sent[-1] == {"do": "state", "state": "ask", "left_s": 60.0}
+    system.apply(OFF)
+    assistant.session(0.0)
+    assert presence.sent[-1] == {"do": "state", "state": "off", "left_s": 0.0}
 
 
 # ---------- the style chosen in the panel ----------

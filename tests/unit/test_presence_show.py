@@ -349,6 +349,29 @@ def test_the_last_words_come_after_the_reply_has_ended(state: str, text: str) ->
     assert (one.text, one.word) == (text, None)
 
 
+def test_his_phrase_stays_in_sight_while_claudio_thinks() -> None:
+    one = stage("listen")
+    one.take(StateIs("think"), 1.0)
+    assert one.text == "Ci penso…"
+    one.take(StateIs("think", "Che ore sono?"), 1.2)
+    one.take(StateIs("think"), 1.3)  # from "transcribing" to "responding": he still thinks
+    assert one.text == "Che ore sono?"
+    one.take(StateIs("listen"), 3.0)
+    assert one.text == "Ti ascolto"
+
+
+def test_the_line_goes_on_through_a_noise() -> None:
+    """Every change of state is told, the time left only when it starts again."""
+    one = stage("listen")
+    one.take(StateIs("listen", left_s=60), 10.0)
+    one.take(StateIs("think"), 30.0)
+    assert one.left(30.0) == 0  # it says how long he listens
+    one.take(StateIs("listen"), 31.0)
+    assert one.left(40.0) == pytest.approx(0.5)
+    one.take(StateIs("listen", left_s=0), 41.0)
+    assert one.left(41.0) == 0
+
+
 def test_line_of_the_time_left_runs_out() -> None:
     one = stage("listen")
     assert one.left(0.5) == 0

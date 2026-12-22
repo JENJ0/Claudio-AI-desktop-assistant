@@ -535,6 +535,8 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   By voice: "barra" (also "mostra la barra"), "togli la barra",
   "rimpicciolisci la barra", "ingrandisci la barra"; also from the tray menu ("Barra"), where it
   can be called back when hidden.
+- What you say is there as soon as it is understood, before the answer; a thin line under the bar
+  runs out with the time he still listens without his name.
 - While he speaks the word being heard is lit and the next three come up fainter, in the bar and in
   the conversation. ElevenLabs says when each word is spoken; with the other voices, and with the
   fixed replies kept on the disk, the times are guessed on the length of the audio.

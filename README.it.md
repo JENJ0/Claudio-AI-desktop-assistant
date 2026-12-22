@@ -384,6 +384,8 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   A voce: "barra" (o "mostra la barra"), "togli la barra", "rimpicciolisci la
   barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
   da cui si richiama quando è nascosta.
+- Quello che dici compare appena capito, prima della risposta; una linea sottile sotto la barra si
+  accorcia con il tempo in cui ascolta ancora senza il nome.
 - Mentre parla, la parola che si sente è accesa e le tre dopo sono più tenui, nella barra e nella
   conversazione. ElevenLabs dice quando pronuncia ogni parola; con le altre voci, e con le risposte
   fisse tenute su disco, gli orari si stimano sulla durata dell'audio.

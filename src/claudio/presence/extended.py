@@ -23,6 +23,7 @@ from claudio.chat.launcher import ChatWindow, Clickable
 from claudio.presence import link
 from claudio.presence.link import RESTARTS, RESTARTS_S, Presence, answers, out_of_photo
 from claudio.presence.messages import Word
+from claudio.router.normalizer import says_name
 
 log = logging.getLogger(__name__)
 
@@ -177,6 +178,7 @@ class ExtendedBar(Clickable):
         self._closing = False
         self._timer: asyncio.TimerHandle | None = None
         self._state = "idle"
+        self._heard = ""  # his phrase, until the archive has it
         # The answer being said, that the archive has only at the end: the sentences before, and
         # the word being heard.
         self._said = ""
@@ -245,6 +247,10 @@ class ExtendedBar(Clickable):
     def state(self, state: str) -> None:
         self._soon(self._state_is, state)
 
+    def heard(self, text: str) -> None:
+        """What he has just said, before the answer."""
+        self._soon(self._heard_is, text)
+
     def word(self, text: str, at: int, ahead: str) -> None:
         """The word being heard: see `messages.Word`."""
         self._soon(self._word_is, Word(text, at, ahead))
@@ -300,6 +306,8 @@ class ExtendedBar(Clickable):
 
         self._panel = self._start_panel(hear, *self._style)
         mine.append(self._panel)
+        if self._heard:
+            self._panel.send(do="heard", text=self._heard)
         if self._said:
             self._panel.send(do="say", text=self._said)
         if self._word:
@@ -357,12 +365,21 @@ class ExtendedBar(Clickable):
     def _state_is(self, state: str) -> None:
         was, self._state = self._state, state
         if state in RESTING:
-            self._said, self._word = "", None
+            self._heard, self._said, self._word = "", "", None
             if self._panel:
                 self._panel.send(do="news")
         self._check_command()
         if self._timer and (was in ANSWERING or state in ANSWERING):  # not for any noise heard
             self._start_minute()
+
+    def _heard_is(self, text: str) -> None:
+        self._heard, self._said, self._word = text, "", None  # an answer it cuts is over
+        if self._panel:
+            self._panel.send(do="heard", text=text)
+        if self._covered and self._presence.size == BIG and says_name(text):
+            # shortcut: the name alone does not reach the router, nor this; from rest the graphics
+            # sees the call by itself. Ask the listening for a signal if he misses it.
+            self._presence.send(do="size", size=BIG, again=True)
 
     def _word_is(self, word: Word) -> None:
         if self._state in RESTING:  # the loudspeaker is late: the answer is over

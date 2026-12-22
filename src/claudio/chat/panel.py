@@ -106,6 +106,7 @@ _MAKERS: dict[str, Callable[[dict[str, Any]], Place | Script | Photo | Stop]] = 
     "place": _place,
     "say": lambda fields: _call("say", as_text(fields["text"])),
     "word": _word,
+    "heard": lambda fields: _call("heard", as_text(fields["text"])),
     "command": lambda fields: _call("command", as_text(fields["text"])),
     "style": lambda fields: _call("style", *astuple(as_style(fields))),
     "news": lambda _: _call("news"),

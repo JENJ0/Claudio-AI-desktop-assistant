@@ -1,4 +1,5 @@
-"""The brain and the bar follow Claudio: his states, whether he is off, the words he says."""
+"""The brain and the bar follow Claudio: his states, whether he is off, the words he says and
+those he hears."""
 
 from __future__ import annotations
 
@@ -107,9 +108,12 @@ def follow(
 ) -> None:
     """Called when Claudio is ready. Every call from him returns at once."""
 
-    def show(_change: Any = None) -> None:
+    asking = False
+
+    def show(_change: Any = None, **more: Any) -> None:
         # Off, he still listens for "accenditi": on the screen he stays asleep.
-        presence.send(do="state", state="off" if system.off else STATES[assistant.state])
+        state = "off" if system.off else STATES[assistant.state]
+        presence.send(do="state", state="ask" if asking and state == "listen" else state, **more)
         if wide:
             wide.state("idle" if system.off else assistant.state)
 
@@ -128,7 +132,21 @@ def follow(
         if wide:
             wide.word(text, at, ahead)
 
+    def heard(text: str) -> None:
+        """His phrase, at once: the archive has it only with the answer."""
+        show(text=text)
+        if wide:
+            wide.heard(text)
+
+    def asks(is_open: bool) -> None:
+        nonlocal asking
+        asking = is_open
+        show()
+
     assistant.subscribe(show)
+    assistant.subscribe_heard(heard)
+    assistant.subscribe_asking(asks)
+    assistant.subscribe_session(lambda seconds: show(left_s=seconds))
     system.subscribe(switched)
     speaker.on_sentence, speaker.on_word = say, word
     show()
