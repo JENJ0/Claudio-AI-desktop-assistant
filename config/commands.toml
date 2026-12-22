@@ -165,7 +165,7 @@ reply = ""
 # laterale" is about another program. "show" also calls it back over a game or a video.
 [[command]]
 id = "show_bar"
-phrases = ["barra", "mostra la barra"]
+phrases = ["barra", "mostra la barra", "apri la barra", "apri barra"]
 exact = true
 action = "bar"
 params = { do = "show", unavailable = "Qui la barra non c'è." }

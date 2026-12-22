@@ -48,7 +48,7 @@ class Caption:
             alpha, lit = self._shown[i]
             ahead = i - heard
             goal = 1.0 if ahead <= 0 else NEXT[ahead - 1] if ahead <= len(NEXT) else 0.0
-            alpha, lit = _nearer(alpha, goal, step), _nearer(lit, float(ahead == 0), step)
+            alpha, lit = nearer(alpha, goal, step), nearer(lit, float(ahead == 0), step)
             self._shown[i] = alpha, lit
             if alpha:
                 x = self._places[i][0] - self._places[self._first][0]
@@ -83,5 +83,5 @@ class Caption:
         return places
 
 
-def _nearer(value: float, goal: float, step: float) -> float:
+def nearer(value: float, goal: float, step: float) -> float:
     return max(goal, value - step) if value > goal else min(goal, value + step)

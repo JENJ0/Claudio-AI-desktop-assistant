@@ -7,7 +7,7 @@ import math
 from collections.abc import Callable
 
 from claudio.presence import win32 as w32
-from claudio.presence.caption import Caption
+from claudio.presence.caption import Caption, nearer
 from claudio.presence.messages import Word
 from claudio.presence.mood import MAX_STEP_S, Look
 from claudio.presence.palette import AMBER
@@ -20,6 +20,7 @@ PANEL_GONE_S = 0.1  # the panel is another process: the bar gives it time to go,
 HIGH, TOP = 0.019, 0.01
 FADE_S = 0.22
 PEEK_S = 1.5  # when the bar comes, the keys flash for a moment: one learns where they are
+DARK_AT_REST = 0.5  # of the small bar: it stays on an OLED all day
 IDLE, OFF = 0.34, 0.14  # how much a key shows: not under the mouse; not usable
 INK, DARK = 0xFFE9F1F7, 0xFF03121A
 WAVE_BARS = 22
@@ -42,6 +43,8 @@ class Bar:
         self._start, self._moved = 0.0, 1.0  # when, and how much of the way is done
         self._keys_at = 0
         self._alpha, self._last, self._shown_at = 0.0, 0.0, 0.0
+        self._full = 1.0  # the alpha it is going to
+        self._orbit = 0.0  # of the ring: at rest it stops
         self._keys_drawn: tuple[object, ...] = ()
 
     @property
@@ -55,7 +58,11 @@ class Bar:
     @property
     def still(self) -> bool:
         """All there, and not on its way to another width."""
-        return self._alpha == 1 and self._moved == 1
+        return self._alpha == self._full and self._moved == 1
+
+    @property
+    def dark(self) -> bool:
+        return self._alpha < 1
 
     def under(self) -> tuple[int, int, int, int] | None:
         """Where the panel goes, in pixels of the screen; None while it would not fit the bar."""
@@ -89,18 +96,20 @@ class Bar:
         size: str,
         text: str,
         word: Word | None,
+        rest: bool,
         ask: bool,
         left: float,
     ) -> None:
         """One picture. `on` False fades it away; `word` is the one being heard, shown with its
-        sentence in place of `text`; `left` is the part of the session to go."""
+        sentence in place of `text`; at `rest` nothing moves, and the small one is dark; `left` is
+        the part of the session to go."""
         passed, self._last = min(MAX_STEP_S, max(0.0, now - self._last)), now
         appears = on and not self._alpha
         if appears:
             self._shown_at = now
         self._widen(size, now, at_once=appears)
-        change = passed / FADE_S if on else -passed / FADE_S
-        self._alpha = min(1.0, max(0.0, self._alpha + change))
+        self._full = DARK_AT_REST if rest and size == "small" else 1.0
+        self._alpha = nearer(self._alpha, self._full if on else 0.0, passed / FADE_S)
         if not self._alpha:
             self.hide()
             return
@@ -111,6 +120,8 @@ class Bar:
         self.sheet.clear()
         edge = _solid(AMBER if ask else _mix(accent, 0x0C1520))
         self.sheet.pill(x, width, 0xF20B121B, edge, square_foot=size == "big")
+        if not rest:
+            self._orbit = look.orbit
         self._ring(look, x, accent)
         if words:
             self.sheet.text("CLAUDIO", x + high * 1.15, high * 2.6, self._letters, True, INK)
@@ -149,7 +160,7 @@ class Bar:
         radius = high * 0.41
         cx, cy = x + 10 + radius, high / 2
         for i in range(3):
-            start = math.degrees(look.orbit) % 360 + i * 120
+            start = math.degrees(self._orbit) % 360 + i * 120
             self.sheet.arc(cx, cy, radius * 0.78, start, 77.3, high * 0.05, _solid(accent))
         breath = 0.12 * look.listen * math.sin(look.time * 5) + 0.18 * look.voice
         self.sheet.disc(cx, cy, radius * (0.44 + breath), 0x59000000 | accent)
@@ -211,7 +222,7 @@ class Bar:
             sheet.box(middle - long / 2, (sheet.height - thick) / 2, long, thick, ink)
             if key > 0:
                 sheet.box(middle - thick / 2, (sheet.height - long) / 2, thick, long, ink)
-        sheet.push(self._alpha)
+        sheet.push(self._alpha / self._full)  # never dark: they are there to be found
 
     def _mouse(self, message: int, lparam: int) -> None:
         key = -1 if (lparam & 0xFFFF) < self.keys.width / 2 else 1

@@ -171,7 +171,7 @@ def draw(bar: Bar, seconds: float = 0.5, start: float = 100.0, **what: Any) -> n
     """Half a second of the bar, then its picture."""
     look = look_after("listen", 1.0)
     what = {"on": True, "size": "normal", "text": "Ti ascolto", "ask": False, "left": 0.0, **what}
-    what = {"word": None, **what}
+    what = {"word": None, "rest": False, **what}
     for i in range(int(seconds * 30) + 1):
         bar.draw(look, start + i / 30, **what)
     return pixels(bar.sheet)
@@ -241,6 +241,34 @@ def test_small_bar_has_no_words(bar: Bar) -> None:
 
 
 @needs_card
+def test_at_rest_the_small_bar_is_dark_and_does_not_move(bar: Bar, clicks: list[int]) -> None:
+    """The screen is an OLED, and it stays there all day; but its keys can still be clicked."""
+    draw(bar, size="small")
+
+    def resting(now: float, seconds: float) -> np.ndarray:
+        what: dict[str, Any] = {"text": "", "word": None, "ask": False, "left": 0.0}
+        look = look_after("rest", seconds)
+        for i in range(10):
+            bar.draw(look, now + i / 30, on=True, size="small", rest=True, **what)
+        return pixels(bar.sheet)
+
+    before = resting(101.0, 9.0)
+    assert bar.still and bar.dark
+    assert np.array_equal(resting(106.0, 14.0), before)
+    send(bar.keys.hwnd, WM_LBUTTONDOWN, bar.keys.width - 4)
+    assert clicks == [1]
+    draw(bar, start=105)
+    assert not bar.dark
+
+
+@needs_card
+def test_the_conversation_is_not_dark_at_rest(bar: Bar) -> None:
+    draw(bar, size="big", rest=True)
+    assert not bar.dark
+    assert bar.under()
+
+
+@needs_card
 def test_amber_when_he_asks(bar: Bar) -> None:
     def amber(image: np.ndarray) -> int:
         return int((image[..., 2] - image[..., 0] > 100).sum())
@@ -284,9 +312,8 @@ def test_the_line_is_brighter_than_the_bar_and_amber_when_he_asks(bar: Bar) -> N
 
 def at(bar: Bar, now: float, size: str = "big") -> np.ndarray:
     """One picture at that moment."""
-    bar.draw(
-        look_after("listen", 1.0), now, on=True, size=size, text="", word=None, ask=False, left=0.0
-    )
+    what: dict[str, Any] = {"text": "", "word": None, "rest": False, "ask": False, "left": 0.0}
+    bar.draw(look_after("listen", 1.0), now, on=True, size=size, **what)
     return pixels(bar.sheet)
 
 

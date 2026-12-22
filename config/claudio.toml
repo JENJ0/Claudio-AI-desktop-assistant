@@ -210,7 +210,7 @@ size = "normal"            # of the bar at startup: normal | small | hidden (by 
 color = "ghiaccio"         # colour and shape chosen in the wide bar (data/presence.json) win over these: ghiaccio | plasma | neon | smeraldo | oro | argento | rubino
 shape = "nucleo"           # of the brain: nucleo (a net around a core of cubes) | esagoni (hexagonal cells)
 panel_idle_s = 60          # the wide bar closes by itself after this long without clicks, keys or requests (0 = never)
-fps_rest = 15              # pictures a second while he waits for his name (0 when nothing of the desktop is in sight)
+fps_rest = 30              # pictures a second while he waits for his name, fewer look jerky (0 when nothing of the desktop is in sight)
 fps_active = 30            # and while he listens, thinks or speaks
 
 [router]

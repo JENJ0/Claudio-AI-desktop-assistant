@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 
 LOOK_S = 0.25  # how often it looks at what covers the desktop: a game hides the bar within this
 CHECK_S = 1.0  # how often the windows themselves are checked
+SETTLE_S = 1.5  # at rest, ring and wave have stopped by then: a bar alone is hardly drawn
 AGAIN_S = 60.0  # how long after a graphics error the brain is tried again
 
 
@@ -69,7 +70,7 @@ class Show:
             self._looked = now
             own = {*self._bar.hwnds, *((self._brain.hwnd,) if self._brain else ())}
             self.stage.see(self._desktop.look(own))
-        plan = self.stage.plan()
+        plan = self.stage.plan(now)
         if self.stage.view.fullscreen and not plan.bar and self._bar.visible:
             self._bar.hide()  # over a game it does not fade: it goes
         brain, bar = plan.brain and self._attached, plan.bar or self._bar.visible
@@ -82,7 +83,7 @@ class Show:
             self._brain.draw(look)
         if bar:
             if self.stage.size != "hidden":  # told to leave, it fades at the size it had
-                self._bar_size = self.stage.size
+                self._bar_size = self.stage.shown(now)
             self._bar.draw(
                 look,
                 now,
@@ -90,10 +91,15 @@ class Show:
                 size=self._bar_size,
                 text=self.stage.text,
                 word=self.stage.word,
+                rest=self.stage.quiet,
                 ask=self.stage.state == "ask",
                 left=self.stage.left(now),
             )
         self._tell_panel()
+        settled = self.stage.quiet and now - self.stage.since >= SETTLE_S
+        if settled and not brain and self._bar.still:
+            self.idle(LOOK_S)  # the mouse over a key ends it
+            return True
         fps = self.stage.fps_active if bar and not self._bar.still else plan.fps
         self._next = max(self._next + 1 / fps, now)  # after a pause: no burst to catch up
         self.sleep(max(0.0, self._next - self.clock()))
@@ -160,7 +166,7 @@ class Show:
                 self._drop_brain()
         if self._brain and not self._attached:
             self._attached = self._desktop.attach(self._brain.hwnd)
-        if self.stage.plan().bar:
+        if self.stage.plan(now).bar:
             self._bar.to_top()
 
     def _drop_brain(self) -> None:

@@ -113,6 +113,8 @@ POSITIVE = [
     ("Mostra la barra", "show_bar"),
     ("Claudio, mostra la barra.", "show_bar"),
     ("Mostra la barra per favore", "show_bar"),
+    ("Claudio, apri la barra.", "show_bar"),
+    ("Claudio, apri barra.", "show_bar"),
     ("Togli la barra", "hide_bar"),
     ("Claudio, togli la barra.", "hide_bar"),
     ("Rimuovi la barra", "hide_bar"),
