@@ -17,6 +17,7 @@ EXPLORER_WAIT_MS = 1000
 DESKTOP = ("Progman", "WorkerW")
 # In front, over the whole screen, but not a game nor a video: desktop, taskbar, Alt+Tab.
 SHELL = (*DESKTOP, "Shell_TrayWnd", "XamlExplorerHostIslandWindow")
+START = "Windows.UI.Core.CoreWindow"  # the Start menu and the search: they go at the first click
 
 
 class View(NamedTuple):
@@ -28,6 +29,8 @@ class Desktop:
     def __init__(self, api: Any = w32.user32, dwm: Any = w32.dwmapi) -> None:
         self._api, self._dwm = api, dwm
         self._held = False  # the left button, when it was last asked about
+        self._front = 0  # the window in use then: none of ours, nor of Windows itself
+        self._line: list[int] = []  # those behind the wide bar while it was, from the top
 
     def size(self) -> tuple[int, int]:
         """The brain's window: one pixel taller than the screen, or Windows takes it for a
@@ -97,6 +100,8 @@ class Desktop:
             return True
 
         self._api.EnumWindows(w32.EnumProc(visit), 0)
+        if self._api.GetForegroundWindow() == self._front:  # else the order has just changed
+            self._line = others[above:]
         return any(self._is_over(other, place, by_any) for other in others[:above])
 
     def _is_over(self, hwnd: int, place: Rect, by_any: bool) -> bool:
@@ -108,9 +113,15 @@ class Desktop:
         return self._covers(hwnd) and cut([place], self._frame(hwnd)) != [place]
 
     def clicked(self) -> int:
-        """The window in front, if he has clicked in it since the last time this was asked; or 0.
-        Only when it comes in front does Windows bring a window over the others."""
+        """The window in front, if it was already when he clicked in it, since the last time this
+        was asked; or 0. Only one that comes in front does Windows bring over the others, and by
+        itself: for some milliseconds it is in front and still behind them all, and who goes under
+        it then ends at the bottom."""
         api = self._api
+        front, before = api.GetForegroundWindow(), self._front
+        ours = api.GetPropW(front, WINDOW_CLASS)
+        if front and not ours and self._class(front) not in (*SHELL, START):
+            self._front = front
         button = api.GetAsyncKeyState(w32.VK_LBUTTON)
         was, self._held = self._held, button < 0
         if not (button & 1 or (self._held and not was)):  # pressed since the last call, or now
@@ -118,10 +129,29 @@ class Desktop:
         pointer = W.POINT()
         api.GetCursorPos(C.byref(pointer))
         window = api.GetAncestor(api.WindowFromPoint(pointer), w32.GA_ROOT)
-        if not window or window != api.GetForegroundWindow() or api.GetPropW(window, WINDOW_CLASS):
+        if not window or ours or not window == front == before:
             return 0
         always_over = api.GetWindowLongPtrW(window, w32.GWL_EXSTYLE) & w32.WS_EX_TOPMOST
         return 0 if always_over or self._class(window) in SHELL else int(window)
+
+    def skipped(self) -> bool:
+        """The window in front has been closed or minimized, and Windows has put the next in line
+        over the others, the wide bar too: it does not count windows without a button on the
+        taskbar. To be asked before `clicked`.
+        shortcut: a launcher that closes on the window just behind the bar looks the same; a click
+        in it is enough, follow Windows' own events if it happens often."""
+        api, front = self._api, self._api.GetForegroundWindow()
+        if not self._front or front == self._front or self._there(self._front):
+            return False
+        if front != next(filter(self._has_turns, self._line), 0):
+            return False
+        # A window closes when the button is let go: with it down, he has clicked in this one.
+        return bool(api.GetAsyncKeyState(w32.VK_LBUTTON) >= 0)
+
+    def _has_turns(self, hwnd: int) -> bool:
+        never = w32.WS_EX_TOOLWINDOW | w32.WS_EX_NOACTIVATE | w32.WS_EX_TOPMOST
+        extra = self._api.GetWindowLongPtrW(hwnd, w32.GWL_EXSTYLE)
+        return not extra & never and self._covers(hwnd)
 
     def go_under(self, front: int, own: Collection[int]) -> None:
         """Put the wide bar (`own`) and its panel right behind the window `front`."""
@@ -147,20 +177,21 @@ class Desktop:
         title = self._api.GetWindowLongPtrW(hwnd, w32.GWL_STYLE) & w32.WS_CAPTION
         return whole and title != w32.WS_CAPTION and self._class(hwnd) not in SHELL
 
-    def _covers(self, hwnd: int) -> bool:
-        api = self._api
-        if not api.IsWindowVisible(hwnd) or api.IsIconic(hwnd):
-            return False
-        # A layered or transparent window may be see-through: it never counts as covering.
-        if api.GetWindowLongPtrW(hwnd, w32.GWL_EXSTYLE) & (
-            w32.WS_EX_LAYERED | w32.WS_EX_TRANSPARENT
-        ):
+    def _there(self, hwnd: int) -> bool:
+        if not self._api.IsWindowVisible(hwnd) or self._api.IsIconic(hwnd):
             return False
         cloaked = W.DWORD()
         self._dwm.DwmGetWindowAttribute(
             hwnd, w32.DWMWA_CLOAKED, C.byref(cloaked), C.sizeof(cloaked)
         )
-        return not cloaked.value and self._class(hwnd) not in DESKTOP
+        return not cloaked.value
+
+    def _covers(self, hwnd: int) -> bool:
+        if not self._there(hwnd) or self._class(hwnd) in DESKTOP:
+            return False
+        # A layered or transparent window may be see-through: it never counts as covering.
+        see_through = w32.WS_EX_LAYERED | w32.WS_EX_TRANSPARENT
+        return not self._api.GetWindowLongPtrW(hwnd, w32.GWL_EXSTYLE) & see_through
 
     def _class(self, hwnd: int) -> str:
         name = C.create_unicode_buffer(80)

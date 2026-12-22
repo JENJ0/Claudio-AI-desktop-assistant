@@ -360,10 +360,15 @@ class FakeDesktop:
         self.asked_over: list[Any] = []
         self.pressed = 0  # the window in front, clicked since the last time it was asked
         self.under: list[Any] = []
+        self.turn_lost = False  # the window in front has gone, and the next one is over us too
 
     def clicked(self) -> int:
         self.pressed, was = 0, self.pressed
+        self.turn_lost = False
         return was
+
+    def skipped(self) -> bool:
+        return self.turn_lost
 
     def go_under(self, front: int, own: Any) -> None:
         self.under.append((front, own))
@@ -619,6 +624,47 @@ def test_a_click_in_the_window_already_in_front_covers_the_wide_bar() -> None:
     stand.desktop.pressed = 77  # behind already
     stand.play(0.5)
     assert len(stand.desktop.under) == 1
+
+
+@pytest.mark.parametrize("covered", [True, False])
+def test_the_wide_bar_keeps_its_turn_when_the_window_in_front_goes(covered: bool) -> None:
+    """the user, 22/12: «dovrebbe mantenere l'ordine». Minimized or closed, the one over it leaves
+    the place to the bar, not to the window that was behind it."""
+    stand = Stand("rest")
+    stand.desktop.view = COVERED
+    stand.inbox.put(Size("big"))
+    stand.desktop.over = covered  # behind a window as large as the screen, or next to it
+    stand.play(1)
+    before = stand.bar.done.count("front")
+    stand.desktop.turn_lost = True
+    start = stand.now
+    while stand.bar.done.count("front") == before and stand.now < start + 1:
+        assert stand.show.turn()
+    assert 0.01 <= stand.now - start <= 0.15  # when Windows has finished; and he hardly sees it
+    stand.play(0.5)
+    assert stand.bar.done.count("front") == before + 1
+    assert panels(stand)[-1] == [0, 100, 3840, 2161]  # and the panel behind it
+
+
+def test_after_a_game_the_wide_bar_has_its_turn_again() -> None:
+    """While it was away the windows have kept their order."""
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    stand.desktop.view = GAME
+    stand.play(1)
+    before = stand.bar.done.count("front")
+    stand.desktop.view, stand.desktop.turn_lost = COVERED, True
+    stand.play(1)
+    assert stand.bar.done.count("front") == before + 1
+
+
+def test_the_small_bar_has_no_turn_to_keep() -> None:
+    stand = Stand("rest")
+    stand.play(1)
+    stand.desktop.turn_lost = True
+    stand.play(1)
+    assert "front" not in stand.bar.done
 
 
 def test_the_exact_command_stays_on_top_until_it_is_answered() -> None:
@@ -879,7 +925,7 @@ def test_big_bar_stays_at_rest_and_is_hardly_drawn() -> None:
     stand.play(1)
     before = len(stand.bar.drawn)
     stand.play(2)
-    assert len(stand.bar.drawn) - before == pytest.approx(8, abs=1)
+    assert len(stand.bar.drawn) - before == pytest.approx(20, abs=1)  # it may be its turn
     stand.bar.still = False  # widening, or fading: at 15 a second it would jerk
     stand.play(1)
     before = len(stand.bar.drawn)

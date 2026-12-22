@@ -15,7 +15,8 @@ from claudio.presence.stage import QUIET, Stage
 log = logging.getLogger(__name__)
 
 LOOK_S = 0.25  # how often it looks at what covers the desktop: a game hides the bar within this
-CLICK_S = 0.1  # the same, for a click in the window behind the wide bar
+CLICK_S = 0.1  # the same, for the window in use while the wide bar is there
+RAISE_S = 0.02  # Windows brings a window over the others some milliseconds after it is in front
 CHECK_S = 1.0  # how often the windows themselves are checked
 SETTLE_S = 1.5  # at rest, ring and wave have stopped by then: a bar alone is hardly drawn
 AGAIN_S = 60.0  # how long after a graphics error the brain is tried again
@@ -71,14 +72,13 @@ class Show:
             self._check_windows(now)
         if not self._read(now):
             return False
+        if self.stage.size == "big" and not self._hold:
+            self._keep_its_turn()
         if now - self._looked >= LOOK_S:
             self._looked = now
             own = {*self._bar.hwnds, *((self._brain.hwnd,) if self._brain else ())}
             self.stage.see(self._desktop.look(own))
             self._tell_covered()
-        in_sight = self._panel and not self._covered
-        if in_sight and not self._hold and (front := self._desktop.clicked()):
-            self._desktop.go_under(front, self._bar.hwnds)
         plan = self.stage.plan(now)
         if self.stage.view.fullscreen and not plan.bar and self._bar.visible:
             self._bar.hide()  # over a game it does not fade: it goes
@@ -107,7 +107,7 @@ class Show:
         self._tell_panel()
         settled = self.stage.quiet and now - self.stage.since >= SETTLE_S
         if settled and not brain and self._bar.still:
-            self.idle(CLICK_S if in_sight else LOOK_S)  # the mouse over a key ends it
+            self.idle(CLICK_S if self._panel else LOOK_S)  # the mouse over a key ends it
             return True
         fps = self.stage.fps_active if bar and not self._bar.still else plan.fps
         self._next = max(self._next + 1 / fps, now)  # after a pause: no burst to catch up
@@ -149,6 +149,14 @@ class Show:
         called = quiet and self.stage.state not in (*QUIET, "speak")  # an announcement is not
         if isinstance(message, Size) or (called and self.stage.size == "big"):
             self._to_front()
+
+    def _keep_its_turn(self) -> None:
+        """Among the other windows, in the order he has used them."""
+        if self._desktop.skipped():
+            self.sleep(RAISE_S)
+            self._to_front()
+        elif (front := self._desktop.clicked()) and self._panel and not self._covered:
+            self._desktop.go_under(front, self._bar.hwnds)
 
     def _to_front(self) -> None:
         """The wide bar is a window like the others: in front when it is asked for or he is

@@ -16,7 +16,9 @@ from claudio.presence.win32 import (
     WS_CAPTION,
     WS_CHILD,
     WS_EX_LAYERED,
+    WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST,
     WS_EX_TRANSPARENT,
     WS_POPUP,
@@ -365,6 +367,7 @@ def test_a_button_held_down_is_one_click(desktop: Desktop, win: FakeWindows) -> 
     """He is selecting some text in there when he is asked something: he has not just clicked."""
     add(win, (0, 0, 3840, 2088))
     win.front = win.pointed = OTHER
+    assert desktop.clicked() == 0
     win.button = -32767  # pressed just now, and down
     assert desktop.clicked() == OTHER
     win.button = -32768
@@ -388,6 +391,111 @@ def test_a_click_that_must_not_send_the_wide_bar_behind(
     elif what == "desktop":  # behind it nothing is seen any more
         win.front = win.pointed = PROGMAN
     assert desktop.clicked() == 0
+
+
+def test_a_click_that_changes_window_is_left_to_windows(desktop: Desktop, win: FakeWindows) -> None:
+    """It is «in front» some milliseconds before it is over the others: right behind it, then, was
+    the bottom of the pile (the user, 22/12: «la porta sempre per ultima»)."""
+    add(win, (0, 0, 3840, 2088))
+    win.wins[OTHER + 1] = Win("Notepad", (100, 100, 900, 900))
+    win.front = OTHER + 1
+    assert desktop.clicked() == 0
+    win.button, win.front, win.pointed = -32767, OTHER, OTHER
+    assert desktop.clicked() == 0
+    win.button = 1  # again, now that it is the one in use
+    assert desktop.clicked() == OTHER
+
+
+# ---------- the window in front goes away: whose turn is it? ----------
+
+FIRST, SECOND = 50, 51  # behind the wide bar, in this order
+
+
+def in_line(desktop: Desktop, win: FakeWindows) -> None:
+    """OTHER in front, then the wide bar, then FIRST and SECOND."""
+    add(win, (0, 0, 3840, 2088))
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    for hwnd in (FIRST, SECOND):
+        win.wins[hwnd] = Win("Notepad", (100, 100, 900, 900))
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    win.front = OTHER
+    desktop.clicked()
+    desktop.covered(BAR, PLACE, False)
+
+
+@pytest.mark.parametrize("how", ["minimized", "closed", "cloaked"])
+def test_the_next_window_has_taken_the_turn_of_the_wide_bar(
+    desktop: Desktop, win: FakeWindows, how: str
+) -> None:
+    """Windows never counts those without a button on the taskbar, like ours."""
+    in_line(desktop, win)
+    assert not desktop.skipped()
+    if how == "minimized":
+        win.wins[OTHER].iconic = True
+    elif how == "closed":
+        win.wins[OTHER].visible = False
+    else:
+        win.wins[OTHER].cloaked = True
+    win.front, win.wins = FIRST, {FIRST: win.wins.pop(FIRST), **win.wins}
+    desktop.covered(BAR, PLACE, False)  # looked at in between: the line is the one of before
+    assert desktop.skipped()
+    desktop.clicked()
+    assert not desktop.skipped()  # once
+
+
+def test_between_the_two_nobody_is_in_front(desktop: Desktop, win: FakeWindows) -> None:
+    in_line(desktop, win)
+    win.wins[OTHER].iconic, win.front = True, 0
+    assert not desktop.skipped()
+    desktop.clicked()
+    win.front = win_taskbar(win)  # it is there that he has clicked to minimize it
+    assert not desktop.skipped()
+    desktop.clicked()
+    win.front = FIRST
+    assert desktop.skipped()
+
+
+def win_taskbar(win: FakeWindows) -> int:
+    win.wins[60] = Win("Shell_TrayWnd", (0, 2076, 3840, 2160), WS_POPUP, WS_EX_TOPMOST)
+    return 60
+
+
+@pytest.mark.parametrize("what", ["still there", "not the next", "new", "over it", "clicked"])
+def test_a_window_he_has_chosen_stays_over_the_wide_bar(
+    desktop: Desktop, win: FakeWindows, what: str
+) -> None:
+    in_line(desktop, win)
+    win.wins[OTHER].visible = what == "still there"  # else gone: a menu that closes, a launcher
+    win.front = FIRST
+    if what == "not the next":
+        win.front = SECOND
+    elif what == "new":
+        win.wins[70] = Win("Notepad", (100, 100, 900, 900))
+        win.front = 70
+    elif what == "over it":  # it was already: only two in front of us
+        win.wins[OTHER].visible = True
+        win.wins = {OTHER: win.wins.pop(OTHER), FIRST: win.wins.pop(FIRST), **win.wins}
+        win.front = OTHER
+        desktop.covered(BAR, PLACE, False)
+        win.wins[OTHER].visible, win.front = False, FIRST
+    elif what == "clicked":  # a window closes when the button is let go: it is still down
+        win.button = -32768
+    assert not desktop.skipped()
+
+
+@pytest.mark.parametrize("ex", [WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_TOPMOST])
+def test_windows_that_never_get_a_turn_are_not_in_the_line(
+    desktop: Desktop, win: FakeWindows, ex: int
+) -> None:
+    """NVIDIA's overlay, as large as the screen, is always among the others."""
+    add(win, (0, 0, 3840, 2160), ex=ex)
+    overlay = win.wins.pop(OTHER)
+    in_line(desktop, win)
+    rest = {hwnd: win.wins.pop(hwnd) for hwnd in (FIRST, SECOND, PROGMAN)}
+    win.wins |= {80: overlay, **rest}
+    desktop.covered(BAR, PLACE, False)
+    win.wins[OTHER].iconic, win.front = True, FIRST
+    assert desktop.skipped()
 
 
 def test_the_wide_bar_goes_right_behind_a_window(desktop: Desktop, win: FakeWindows) -> None:
