@@ -14,8 +14,8 @@
   (`[wakeword] name_anywhere`, `[logging] rest_days`).
 
 ### Changed: off is light
-- 30 s after "spegniti" Whisper leaves the graphics card (4,110 MB down to about 280). The wake word
-  brings him back from the disk in about 2 s; what is said from 2.5 s before the call until he is
+- 30 s after "spegniti" Whisper leaves the graphics card (4,110 MB down to 206). The wake word
+  brings him back from the disk: 2.5-2.9 s from the call to "on", 10 times of 10; what is said from 2.5 s before the call until he is
   back (8 s at most, in memory) is heard whole, so "Claudio, accenditi" in one breath works.
   "Accendi" in the tray calls him at once. A false call sends him away again after 30 s.
 - While off every wake model must score `[wakeword] off_threshold` (0.6), in place of

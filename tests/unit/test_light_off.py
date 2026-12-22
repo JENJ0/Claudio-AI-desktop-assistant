@@ -401,49 +401,120 @@ def test_on_the_processor_there_is_no_second_opinion(matcher) -> None:
 # --- Whisper himself ----------------------------------------------------------------------------
 
 
-def whisper(phrases: list[str]) -> tuple[WhisperTranscriber, list[str]]:
-    """The real transcriber; its model is a fake, and so is reading it from the disk."""
+class Card:
+    """CTranslate2's model: what faster-whisper's own holds on the graphics card."""
+
+    def __init__(self) -> None:
+        self.moves: list[str] = []
+        self.taken = False  # by a game: no room to come back
+
+    def unload_model(self) -> None:
+        self.moves.append("unload")
+
+    def load_model(self) -> None:
+        self.moves.append("load")
+        if self.taken:
+            raise RuntimeError("CUDA failed with error out of memory")
+
+
+def whisper(phrases: list[str]) -> tuple[WhisperTranscriber, Card]:
+    """The real transcriber on the card; its model is a fake. Made anew, it is on the
+    processor."""
     stt = real_whisper(phrases, phrases, SttSettings().initial_prompt)
     stt.device, stt.last_prompt = "cuda", ""
-    model, loads = stt._model, []
+    stt._model.model = card = Card()
 
-    def load() -> object:
-        loads.append("load")
-        stt._model = model
-        return model
+    def anew() -> object:
+        card.moves.append("anew")
+        stt.device, stt._model = "cpu", real_whisper(phrases, phrases)._model
+        return stt._model
 
-    stt._load = load
-    return stt, loads
+    stt._load = anew
+    return stt, card
 
 
-def test_every_way_of_hearing_brings_the_model_back() -> None:
-    for hear in ("transcribe", "hear_at_rest", "hear_name"):
-        stt, loads = whisper(["Che ore sono?"])
-        assert stt.loaded
-        stt.load()
-        assert loads == []  # already there
+@pytest.mark.parametrize("hear", ["transcribe", "hear_at_rest", "hear_name"])
+def test_every_way_of_hearing_brings_the_model_back(hear: str) -> None:
+    stt, card = whisper(["Che ore sono?"])
+    model = stt._model
+    stt.load()
+    assert stt.loaded and card.moves == []  # already there
 
-        stt.unload()
-        assert not stt.loaded and stt._model is None
+    stt.unload()
+    assert not stt.loaded
 
-        getattr(stt, hear)(VOICE)
-        assert loads == ["load"] and stt.loaded, hear
+    getattr(stt, hear)(VOICE)
+    assert stt.loaded and card.moves == ["unload", "load"]
+    assert stt._model is model  # a new one would leave 8 MB on the card each time (22/12)
 
 
 @pytest.mark.parametrize("hear", ["candidates", "listen_again", "_fit"])
 def test_the_other_passes_bring_it_back_too(hear: str) -> None:
-    stt, loads = whisper([])
+    stt, card = whisper([])
     stt.unload()
     arguments = {"candidates": (VOICE,), "listen_again": (VOICE, "Apri."), "_fit": (None, ["a"])}
 
     with contextlib.suppress(Exception):  # the fake model has no real decoder
         getattr(stt, hear)(*arguments[hear])
 
-    assert loads == ["load"]
+    assert card.moves == ["unload", "load"]
+
+
+def test_with_the_card_taken_whisper_is_made_anew_on_the_processor() -> None:
+    stt, card = whisper([])
+    card.taken = True
+    stt.unload()
+
+    stt.load()
+
+    assert stt.loaded and stt.device == "cpu" and card.moves == ["unload", "load", "anew"]
+
+
+def test_from_the_processor_the_card_is_tried_again() -> None:
+    stt, card = whisper([])
+    stt.device = "cpu"
+    stt.unload()
+
+    stt.load()
+
+    assert stt.loaded and card.moves == ["unload", "anew"]
+
+
+def test_a_return_that_fails_leaves_whisper_away() -> None:
+    stt, card = whisper([])
+    card.taken = True
+    anew, stt._load = stt._load, lambda: 1 / 0
+    stt.unload()
+
+    with pytest.raises(ZeroDivisionError):
+        stt.load()
+    assert not stt.loaded
+    stt._load = anew
+    stt.load()
+
+    assert stt.loaded and card.moves[-1] == "anew"
+
+
+def test_the_warm_up_of_a_new_model_does_not_load_another() -> None:
+    """`_load` hears something before it is done, through the same methods."""
+    stt, card = whisper(["Ciao."])
+    anew = stt._load
+
+    def with_warm_up() -> object:
+        model = anew()
+        stt.transcribe(VOICE)
+        return model
+
+    stt._load, stt.device = with_warm_up, "cpu"
+    stt.unload()
+
+    stt.load()
+
+    assert card.moves == ["unload", "anew"]
 
 
 def test_coming_back_many_times_does_not_grow_the_path(monkeypatch, tmp_path) -> None:
-    """Each load used to put CUDA's folders in front of PATH: some hundred returns and Windows
+    """Each new model used to put CUDA's folders in front of PATH: some hundred returns and Windows
     refuses it (32,767 characters), so Whisper would come back on the processor."""
     (tmp_path / "cublas" / "bin").mkdir(parents=True)
     added: list[str] = []
@@ -461,11 +532,11 @@ def test_coming_back_many_times_does_not_grow_the_path(monkeypatch, tmp_path) ->
 
 
 def test_silence_does_not_bring_it_back() -> None:
-    stt, loads = whisper([])
+    stt, card = whisper([])
     stt.unload()
 
     assert stt.transcribe(np.zeros(16000, dtype=np.float32)) == ""
-    assert loads == []
+    assert card.moves == ["unload"]
 
 
 @pytest.mark.parametrize(("seconds", "tokens"), [(2.5, QUICK_NEW_TOKENS), (4.7, MAX_NEW_TOKENS)])

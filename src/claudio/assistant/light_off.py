@@ -1,5 +1,5 @@
 """Off, Whisper leaves the graphics card (4 GB) and only the wake word listens. Its call brings
-him back in about 2 s: what is said meanwhile is kept, in memory, and heard as soon as he is."""
+him back in 2-3 s: what is said meanwhile is kept, in memory, and heard as soon as he is."""
 
 from __future__ import annotations
 

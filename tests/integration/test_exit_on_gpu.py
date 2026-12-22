@@ -109,6 +109,50 @@ CHILD_ERROR = textwrap.dedent(
 )
 
 
+# Off and on again (assistant/light_off.py): the model freed on one worker thread, loaded on
+# another, then freed for good.
+CHILD_AWAY = textwrap.dedent(
+    """
+    import sys
+    import threading
+
+    import numpy as np
+
+    from claudio.config import load_settings
+    from claudio.stt.transcriber import WhisperTranscriber
+
+    settings = load_settings()
+    audio = (np.random.default_rng(1).standard_normal(32000) * 0.05).astype(np.float32)
+    box = {}
+
+
+    def on_a_worker(work) -> None:
+        def run() -> None:
+            work()
+            box["done"] = box.get("done", 0) + 1
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join()
+
+
+    def start() -> None:
+        on_gpu = settings.stt.model_copy(update={"device": "cuda"})
+        box["stt"] = WhisperTranscriber(on_gpu, settings.resolve(settings.models_dir) / "whisper")
+
+
+    on_a_worker(start)
+    for _ in range(3):
+        on_a_worker(box["stt"].unload)
+        on_a_worker(lambda: box["stt"].hear_name(audio))
+    if sys.argv[1] == "off":
+        on_a_worker(box["stt"].unload)
+    if box.get("done") != 7 + (sys.argv[1] == "off"):
+        sys.exit(1)  # a worker's traceback is on stderr
+    """
+)
+
+
 def run_child(script: str, case: str) -> subprocess.CompletedProcess[str]:
     import ctranslate2
 
@@ -138,3 +182,9 @@ def test_what_whisper_hands_back_can_be_dropped_on_the_main_thread(method: str) 
 @pytest.mark.parametrize("case", ["after_encode", "in_fit"])
 def test_an_error_of_whisper_can_be_dropped_on_the_main_thread(case: str) -> None:
     assert_clean_exit(run_child(CHILD_ERROR, case), case)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the crash is in Windows' ExitProcess")
+@pytest.mark.parametrize("left", ["on", "off"])
+def test_whisper_can_leave_the_card_and_come_back(left: str) -> None:
+    assert_clean_exit(run_child(CHILD_AWAY, left), left)

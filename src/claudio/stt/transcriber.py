@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import functools
-import gc
 import logging
 import os
 import re
@@ -87,7 +86,7 @@ def frees_on_error(method: Callable[P, R]) -> Callable[P, R]:
     return wrapper
 
 
-@functools.cache  # once: each time PATH grows, and Whisper may load many times (unload())
+@functools.cache  # once: each time PATH grows, and Whisper may be made many times (load())
 def register_cuda_dlls() -> None:
     """Make the pip-installed CUDA libraries (nvidia-cublas/cudnn-cu12) loadable on Windows."""
     if sys.platform != "win32":
@@ -162,6 +161,7 @@ class WhisperTranscriber:
     hides_text: Callable[[], bool] | None = None
     # How many ms of voice an audio holds, for max_words_per_s; None: no text is too fast.
     voice_meter: Callable[[np.ndarray], int] | None = None
+    loaded = True  # False from unload() until something is heard again
     _at_rest = False  # the pass under way is a phrase at rest: its words stay out of the logs
 
     def __init__(self, settings: SttSettings, download_root: Path) -> None:
@@ -176,20 +176,33 @@ class WhisperTranscriber:
         self._reused = 0  # encoder passes saved, for the tests
         self._model = self._load()
 
-    @property
-    def loaded(self) -> bool:
-        return self._model is not None
-
+    @frees_on_error
     def load(self) -> None:
         """Bring the model back if unload() took it away. Every pass calls it, so none finds
-        Whisper missing; on a worker thread, as they are."""
-        if self._model is None:
+        Whisper missing; on a worker thread, as they are. The same object comes back: a new one
+        leaves 8 MB on the card each time (measured 22/12). A new one is made only when the card
+        has no room, or to try it again from the processor."""
+        if self.loaded:
+            return
+        self.loaded = True  # the warm-up of a new model comes through here
+        try:
+            if self.device == "cuda" and self._model is not None:
+                try:
+                    self._model.model.load_model()
+                    return
+                except Exception as exc:
+                    log.warning("Whisper non torna sulla scheda video (%s): lo ricreo", exc)
+            self._model = None  # freed before the new one asks for room
             self._model = self._load()
+        except BaseException:
+            self.loaded = False
+            raise
 
+    @frees_on_error
     def unload(self) -> None:
         """Free the graphics card. Only on a worker thread: see in_ram()."""
-        self._model = self._encoded = None
-        gc.collect()
+        self.loaded, self._encoded = False, None
+        self._model.model.unload_model()
 
     def _open(self, name: str, **kwargs: Any) -> Any:
         from faster_whisper import WhisperModel

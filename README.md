@@ -88,7 +88,7 @@ while off nothing is heard or written.
 | "muto", "togli l'audio" | mute / unmute |
 | "che ore sono", "che giorno è oggi" | answers aloud |
 | "spegniti" | off: no beeps, no replies, nothing goes to Whisper twice or to Claude; only the wake word listens, stricter (`[wakeword] off_threshold`), for "Claudio, accenditi"; after 30 s Whisper leaves the graphics card (about 4 GB free). What is said while off stays off the disk, except the turn-on and the audio, without its words, of a phrase with the name that turned nothing on (`logs/audio/rejected/`, `off_name`) |
-| "accenditi" | back from off; when Whisper has left the card it takes about 2 s more, and what you say meanwhile is heard. "Accendi" in the tray brings him back at once |
+| "accenditi" | back from off; when Whisper has left the card it takes about 3 s from the name, and what you say meanwhile is heard. "Accendi" in the tray brings him back at once |
 | "chiuditi" | closes CLAUDIO |
 | "quanto ho speso oggi" | today's Claude spending and the share of the daily budget |
 | "chiudi la finestra" | closes the window in front, after "Confermi?" and a "sì" |

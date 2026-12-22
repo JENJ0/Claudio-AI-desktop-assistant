@@ -42,7 +42,7 @@ Si avvia da solo all'accesso e resta nella system tray finché non lo chiudo. Te
 
 ## Comandi vocali di sistema
 
-- "Claudio, spegniti": si spegne senza chiudersi: niente bip, risposte né Claude; ascolta solo "Claudio, accenditi", in locale e a costo zero. Dopo 30 s Whisper lascia la scheda video (`assistant/light_off.py`, 22/12): lo richiama la parola d'attivazione, da 0,6 in su (`[wakeword] off_threshold`), in circa 2 s, e l'audio detto intanto si tiene in RAM e si ascolta tutto insieme. Di una frase con il nome che non accende resta solo l'audio (`off_name`).
+- "Claudio, spegniti": si spegne senza chiudersi: niente bip, risposte né Claude; ascolta solo "Claudio, accenditi", in locale e a costo zero. Dopo 30 s Whisper lascia la scheda video (`assistant/light_off.py`, 22/12): lo richiama la parola d'attivazione, da 0,6 in su (`[wakeword] off_threshold`): 2,5-2,9 s dallo scatto ad acceso (sempre lo stesso oggetto, `unload_model`/`load_model`: uno nuovo lascia 8 MB sulla scheda a ogni giro), e l'audio detto intanto si tiene in RAM e si ascolta tutto insieme. Di una frase con il nome che non accende resta solo l'audio (`off_name`).
 - "Claudio, accenditi": si riaccende.
 - "Claudio, chiuditi": chiude il programma in modo pulito.
 
