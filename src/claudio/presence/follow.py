@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 CHAT_DB = "claudio.db"  # in data/: every conversation, shown by the wide bar and `claudio --ui`
 STYLE_FILE = "presence.json"  # in data/: colour, brain and measures chosen in the wide bar
+LOOK_AGAIN_S = 1.0  # nobody says when it is too late for the yes written in the bar
 STATES = {  # `app.State` -> the graphics' own
     "idle": "rest",
     "listening": "listen",
@@ -106,23 +107,40 @@ def follow(
     system: SystemControl,
     speaker: StreamingSpeaker,
     wide: ExtendedBar | None = None,
-    named: Callable[[], str] = lambda: "",
+    named: Callable[[], str] | None = None,
 ) -> None:
-    """Called when Claudio is ready. Every call from him returns at once. `named`: the yes that an
-    action still wants, but only with his name now ("" = none)."""
+    """Called when Claudio is ready, on the event loop. Every call from him returns at once.
+    `named`: the yes that an action still wants, but only with his name now ("" = none)."""
 
-    asking = False
+    loop = asyncio.get_running_loop() if named else None
+    asking = looking = False
+    written = ""  # that yes, while the bar says it
 
     def show(_change: Any = None, **more: Any) -> None:
+        nonlocal written
         # Off, he still listens for "accenditi": on the screen he stays asleep.
         state = "off" if system.off else STATES[assistant.state]
-        if state == "listen" and asking:
+        written = named() if named and state == "listen" and not asking else ""
+        if written:
+            more["words"] = f"Di' «Claudio, {written}»"
+            look_later()
+        if written or (state == "listen" and asking):
             state = "ask"
-        elif state == "listen" and (yes := named()):
-            state, more["words"] = "ask", f"Di' «Claudio, {yes}»"
         presence.send(do="state", state=state, **more)
         if wide:
             wide.state("idle" if system.off else assistant.state)
+
+    def look_later() -> None:
+        nonlocal looking
+        if loop and not looking:
+            looking = True
+            loop.call_soon_threadsafe(loop.call_later, LOOK_AGAIN_S, look)  # the tray's thread too
+
+    def look() -> None:
+        nonlocal looking
+        looking = False
+        if named and written:
+            look_later() if named() == written else show()
 
     def switched(what: str) -> None:
         show()

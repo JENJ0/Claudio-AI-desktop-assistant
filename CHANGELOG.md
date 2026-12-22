@@ -146,7 +146,8 @@
   bar is over it, small at rest and normal while he listens, thinks or speaks. "+" there brings the
   conversation back.
 - After a silence, when "confermo" alone is no longer enough, the bar says what is: "Di' «Claudio,
-  confermo»", in amber, with the time left.
+  confermo»", in amber, with the time left, or "Di' «Claudio, barra»" for a command not read yet. It
+  goes when it is too late.
 - CLAUDIO calls it the bar, no longer the chat ("il comando è nella barra", "Apro la barra."); "apri
   la chat" still works.
 - The wide bar is a window like the others: the one clicked last is over it, and when that one is
@@ -172,7 +173,8 @@
   or with empty lines in a row, is refused: it would not look like what it does. For an address the
   page says that "sì" is enough.
 - "Confermo" does not run a command that has never been in sight, as over a game in full screen, where
-  the bar is not there: "barra" shows it over that window, without cancelling it.
+  the bar is not there: "barra" shows it over that window without cancelling it, also a second time,
+  and leaves a full minute to read it.
 - "Chiuditi" says so when the conversation it closes was behind a window.
 - A file dropped on the conversation does not take its place, and a page that falls comes back by
   itself.

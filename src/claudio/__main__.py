@@ -197,6 +197,7 @@ def build_responder(
         fallback_cut=brain.reply_cut if brain else None,
         fallback_dropped=brain.dropped_action if brain else None,
         fallback_heard=brain.heard if brain else None,
+        fallback_shown=brain.command_shown if brain else None,
         fallback_guess=guesser,
         fallback_guess_info=(lambda: guesser.last_call) if guesser else None,
         guess=settings.guess,

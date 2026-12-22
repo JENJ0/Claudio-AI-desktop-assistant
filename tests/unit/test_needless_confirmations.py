@@ -275,7 +275,7 @@ async def test_a_window_that_never_comes_types_nothing(tmp_path: Path) -> None:
 class Conversation:
     """The wide bar, open."""
 
-    is_open, shows_command, hides_command = True, False, False
+    is_open, holds_command, shows_command, hides_command = True, False, False, False
 
     def close(self) -> bool:
         self.is_open, was = False, self.is_open
@@ -336,7 +336,7 @@ async def test_chiudi_with_the_exact_command_in_sight_is_a_no(
         fallback_cancel=b.cancel_pending,
     )
     r.actions.chat = screen = Conversation()
-    screen.shows_command = True
+    screen.holds_command = screen.shows_command = True
     await say(r, "che ore sono sul pc, secondo windows?")
     assert b.awaiting
     assert (await say(r, "chiudi")).strip() == CANCELLED

@@ -129,6 +129,7 @@ class LocalResponder:
         fallback_cut: Callable[[Sequence[str], object | None], object | None] | None = None,
         fallback_dropped: Callable[[object | None], bool] | None = None,
         fallback_heard: Callable[[Hearing], None] | None = None,
+        fallback_shown: Callable[[], None] | None = None,
         fallback_guess: GuessCall | None = None,
         fallback_guess_info: Callable[[], dict[str, Any]] | None = None,
         guess: GuessSettings | None = None,
@@ -160,6 +161,7 @@ class LocalResponder:
         self.mark_error: Callable[[], bool] | None = None
         self.claude_replied = False  # the reply being spoken came from Claude
         self.fallback_heard = fallback_heard  # how sure Whisper was, for Claude's next request
+        self.fallback_shown = fallback_shown  # its command is shown again: a full minute to read
         # A phrase about to be dropped that sounds like a command: Claude guesses what the user
         # said (None: dropped as always). `guess` holds the thresholds.
         self.fallback_guess = fallback_guess
@@ -258,9 +260,12 @@ class LocalResponder:
     @property
     def yes_with_name(self) -> str:
         """What the action that waits wants to hear after the name, once the name is needed: for
-        the bar, that says it. "" when the yes alone is enough, or nothing waits."""
+        the bar, that says it. "" when the yes alone is enough, or nothing waits. A command never
+        seen is read first: "barra"."""
         if not self.name_needed:
             return ""
+        if self.actions.chat is not None and self.actions.chat.hides_command:
+            return "barra"
         level = LEVEL_CONFIRM
         if self._pending is not None:
             level = self._pending.level
@@ -650,22 +655,24 @@ class LocalResponder:
         return None
 
     def _asks_to_see(self, text: str) -> Match | None:
-        """The bar is asked for while the command that waits for "confermo" has never been in
-        sight: it is to read it, not a new request that would cancel it."""
+        """The bar is asked for while a command waits for "confermo": it is to read it, also a
+        second time, not a new request that would cancel it."""
         chat = self.actions.chat
-        if chat is None or not self._fallback_waits() or not chat.hides_command:
+        if chat is None or not self._fallback_waits() or not chat.holds_command:
             return None
         if parse_answer(text) is Answer.NO:  # "no, mostra la chat"
             return None
         match = self.matcher.match(after_wake_word(text) if heard_wake_word(text) else text)
         if match is None or match.command.action not in ("bar", "chat"):
             return None
-        return match if match.command.params["do"] in ("show", "open") else None
+        return match if match.command.params["do"] in ("show", "open", "bigger") else None
 
     async def _show_command(self, match: Match) -> AsyncIterator[str]:
         assert self.actions.chat is not None
         self.last_route = {"route": "local", "command": match.command.id}
         self.actions.chat.open()
+        if self.fallback_shown is not None:
+            self.fallback_shown()
         yield HERE_IT_IS
 
     def _without_name(self, text: str) -> AsyncIterator[str] | None:

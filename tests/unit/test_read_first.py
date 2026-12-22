@@ -12,9 +12,10 @@ from typing import Any
 import pytest
 
 from claudio.app import State
+from claudio.presence import follow as follower
 from claudio.presence.extended import ExtendedBar
 from claudio.presence.follow import follow
-from claudio.safety.confirmation import CANCELLED, HERE_IT_IS, SEE_FIRST
+from claudio.safety.confirmation import ACTION_TTL_S, CANCELLED, HERE_IT_IS, SEE_FIRST
 from tests.unit.test_extended_bar import BAR, DATE, PLACE, FakeGraphics, FakePanel, FakeWindow
 from tests.unit.test_pc_tools import FakeDesktop
 from tests.unit.test_presence_link import FakePresence
@@ -41,11 +42,11 @@ class Talk:
     def __init__(self, scene: Scene, desk: FakeDesktop) -> None:
         self.scene, self.desk, self.screen = scene, desk, Screen()
         self.panels: list[FakePanel] = []
-        self.page_comes = True
+        self.page_comes, self.window = True, FakeWindow()
         self.bar = ExtendedBar(
             self.screen,  # type: ignore[arg-type]
             self._start,
-            FakeWindow(),  # type: ignore[arg-type]
+            self.window,  # type: ignore[arg-type]
             idle_s=60.0,
             loop=asyncio.get_running_loop(),
             style=("ghiaccio", "nucleo", 38, 56),
@@ -115,6 +116,67 @@ async def test_after_a_silence_the_bar_does_not_cancel_it(
     assert talk.ran
 
 
+@pytest.mark.parametrize(
+    "phrase", ["barra", "apri la barra", "mostra la barra", "ingrandisci la barra", "apri la chat"]
+)
+@pytest.mark.parametrize("seen", [False, True])
+async def test_asking_for_the_bar_never_cancels_the_command(
+    talk: Talk, phrase: str, seen: bool
+) -> None:
+    """The question itself says that the command is in the bar. He leaves the game by himself and
+    then says "barra", or he says it twice to read again: it was cancelled as soon as seen."""
+    await talk.says(ASK)
+    assert await talk.says("confermo") == SEE_FIRST
+    if seen:
+        talk.screen.game = False
+        talk.screen.says(panel=PLACE, after=BAR)
+    for _ in range(2):
+        assert await talk.says(phrase) == HERE_IT_IS
+        assert talk.bar.shows_command and not talk.ran
+    await talk.says("confermo")
+    assert talk.ran
+
+
+async def test_with_the_panel_fallen_too_the_command_is_read_in_the_framed_window(
+    talk: Talk,
+) -> None:
+    await talk.says(ASK)
+    talk.panels[-1].hear({"gone": True})
+    talk.screen.given_up = True
+    talk.screen.says(size="hidden", panel=None)
+    await asyncio.sleep(0)
+    assert talk.window.is_open
+
+
+@pytest.mark.parametrize("phrase", ["chiudi la barra", "togli la barra", "rimpicciolisci la barra"])
+async def test_putting_the_bar_away_is_not_asking_to_read(talk: Talk, phrase: str) -> None:
+    talk.screen.game = False
+    await talk.says(ASK)
+    await talk.says(phrase)
+    assert not talk.scene.brain.awaiting
+    await talk.says("confermo")
+    assert not talk.ran
+
+
+async def test_to_read_it_he_has_a_whole_minute(talk: Talk) -> None:
+    """Asked for at the fiftieth second, it went away while he was reading."""
+    clock = talk.scene.brain.clock
+    await talk.says(ASK)
+    clock.t += ACTION_TTL_S - 10  # type: ignore[attr-defined]
+    assert await talk.says("Claudio, barra") == HERE_IT_IS
+    clock.t += ACTION_TTL_S - 10  # type: ignore[attr-defined]
+    await talk.says("Claudio, confermo")
+    assert talk.ran
+
+
+async def test_asking_for_the_bar_too_late_brings_nothing_back(talk: Talk) -> None:
+    await talk.says(ASK)
+    talk.scene.brain.clock.t += ACTION_TTL_S + 1  # type: ignore[attr-defined]
+    assert await talk.says("Claudio, barra") != HERE_IT_IS
+    await talk.says("Claudio, confermo")
+    assert not talk.ran
+
+
 async def test_he_may_read_for_as_long_as_he_likes(talk: Talk) -> None:
     await talk.says(ASK)
     await talk.says("barra")
@@ -148,6 +210,36 @@ async def test_after_a_silence_the_bar_says_what_to_say(talk: Talk) -> None:
     await talk.scene.advance(0.5)
     assert talk.ran and responder.yes_with_name == ""
     assert "words" not in [m for m in screen.sent if m["do"] == "state"][-1]
+
+
+async def test_when_it_is_too_late_the_bar_stops_saying_it(
+    talk: Talk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody says that an action has got too old: the words stayed there for some ten seconds,
+    and whoever obeyed them paid for a new request."""
+    monkeypatch.setattr(follower, "LOOK_AGAIN_S", 0.01)
+    screen, responder = FakePresence(), talk.scene.responder
+    follow(
+        screen,  # type: ignore[arg-type]
+        talk.scene.assistant,
+        responder.actions.system,
+        talk.scene.speaker,
+        named=lambda: responder.yes_with_name,
+    )
+    await talk.says(ASK)
+    await talk.silence()
+    await talk.scene.advance(0.5)
+    # Never seen, over a game: «confermo» would only be told to read it first.
+    assert screen.sent[-1]["words"] == "Di' «Claudio, barra»"
+    talk.screen.says(panel=PLACE, after=BAR)
+    await asyncio.sleep(0.05)
+    assert screen.sent[-1]["words"] == "Di' «Claudio, confermo»"
+    told = len(screen.sent)
+    await asyncio.sleep(0.05)
+    assert len(screen.sent) == told  # it looks, and says nothing when nothing has changed
+    talk.scene.brain.clock.t += ACTION_TTL_S  # type: ignore[attr-defined]
+    await asyncio.sleep(0.05)
+    assert screen.state == "listen" and "words" not in screen.sent[-1]
 
 
 async def test_after_a_silence_a_voice_without_the_name_runs_nothing(talk: Talk) -> None:
@@ -206,5 +298,11 @@ async def test_a_graphics_that_gives_up_leaves_the_framed_window(talk: Talk) -> 
     """There the command is under the reply: "confermo" works as before the bar."""
     await talk.says(ASK)
     talk.screen.given_up = True
+    talk.screen.says(size="hidden", panel=None)
+    await asyncio.sleep(0)
+    assert talk.window.is_open
+    talk.window.close()  # by hand, before he has read it
+    assert await talk.says("confermo") == SEE_FIRST
+    assert await talk.says("barra") == HERE_IT_IS and talk.window.is_open
     await talk.says("confermo")
     assert talk.ran

@@ -31,6 +31,8 @@ class ChatWindow(Protocol):
     @property
     def shows_command(self) -> bool: ...  # the one waiting for «confermo», in sight now
     @property
+    def holds_command(self) -> bool: ...  # one waits, seen or not
+    @property
     def hides_command(self) -> bool: ...  # it waits, and has never been in sight
     def open(self) -> bool: ...
     def close(self) -> bool: ...
@@ -77,7 +79,8 @@ def _popen(command: Sequence[str]) -> Any:
 
 
 class ChatLauncher(Clickable):
-    shows_command = hides_command = False  # here it is read under the reply, once said
+    # Here it is read under the reply, once said.
+    shows_command = holds_command = hides_command = False
 
     def __init__(
         self, command: Sequence[str], popen: Callable[[Sequence[str]], Any] = _popen

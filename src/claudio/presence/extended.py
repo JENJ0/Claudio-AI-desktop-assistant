@@ -207,15 +207,20 @@ class ExtendedBar(Clickable):
         return wide or self._window.is_open
 
     @property
+    def holds_command(self) -> bool:
+        return bool(self._amber)
+
+    @property
     def shows_command(self) -> bool:
-        return bool(self._amber) and self.in_sight
+        return self.holds_command and self.in_sight
 
     @property
     def hides_command(self) -> bool:
         """The one waiting has never been where he can read it: a game in full screen is over the
         bar, the panel has fallen or is not ready. Once read it may go. A window always on top
-        that touches it does not count: he would have no way out."""
-        return bool(self._amber) and not self._read and not self._presence.given_up
+        that touches it does not count: he would have no way out. In the framed window it is
+        read under the reply."""
+        return self.holds_command and not self._read and not self._window.is_open
 
     def open(self) -> bool:
         """Open, and in front of the other windows. False when it was there already: over a game
@@ -331,9 +336,12 @@ class ExtendedBar(Clickable):
     def _shrunk(self) -> None:
         self._stop_minute()
         self._before, self._lent, self._covered = "normal", False, False
-        if self._panel and self._presence.given_up:  # there is no bar left to hold it
-            self._panel.stop()
+        if self._presence.given_up:  # there is no bar left to hold it
+            if self._panel:
+                self._panel.stop()
             self._panel, self._ready = None, False
+            if self._amber:
+                self._window.open()  # it must still be read somewhere
         elif self._panel:
             self._panel.send(do="place", rect=None)  # at once: the graphics says it a little later
 

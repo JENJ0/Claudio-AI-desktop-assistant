@@ -831,6 +831,14 @@ async def test_read_before_the_game_came_the_yes_is_enough(asking: Any) -> None:
     assert ("command", "Get-Date") in one.desk.done
 
 
+async def test_a_command_too_old_does_not_come_back_by_being_shown(asking: Any) -> None:
+    one = asking(([], "tool_use", DATE))
+    await one.says("che ore sono sul pc?")
+    one.brain.clock.t += ACTION_TTL_S + 1
+    one.brain.command_shown()
+    assert not one.brain.awaiting
+
+
 def test_every_command_has_to_be_read() -> None:
     stand = Stand().opened()
     show(stand)

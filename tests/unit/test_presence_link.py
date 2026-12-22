@@ -346,7 +346,7 @@ def test_a_question_of_his_is_amber_until_the_answer_is_said(followed: Any) -> N
     assert presence.state == "listen"
 
 
-def test_an_action_that_wants_the_name_is_written_in_the_bar() -> None:
+async def test_an_action_that_wants_the_name_is_written_in_the_bar() -> None:
     presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
     speaker = type("Speaker", (), {"on_sentence": None})()
     wanted = ""
