@@ -3,11 +3,12 @@
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
 ### Changed: a quicker start, and an icon
-- The task at login has no delay any more and runs at normal priority: 65-67 s from the login to
+- The task at login has no delay any more and runs at normal priority: 64-67 s from the login to
   "Sono pronto" instead of 88-123. Loading is still slow at the first start after the PC is
-  switched on, about 50 s against 3-8: Windows Defender looks at each file the first time it is
-  opened. Claude's library, 3,650 files of 5,400, is now imported from one archive that CLAUDIO makes
-  by himself (`data/bundle`), and scikit-learn is no longer loaded. **Run `python -m claudio.autostart install` again.** The
+  switched on, about 50 s against 3-8. Windows Defender looks at each file the first time it is
+  opened: Claude's library, 3,650 files of 5,400, is now imported from one archive that CLAUDIO makes
+  by himself (`data/bundle`), 9 s instead of 48, and scikit-learn is no longer loaded. The whole
+  start is not shorter yet: Whisper, loaded at the same time, still takes 48 s. **Run `python -m claudio.autostart install` again.** The
   audio output and the network are waited for, if they are late, while the
   models load.
 - `python -m claudio.shortcuts install` puts CLAUDIO on the desktop and in the Start menu. Clicked
