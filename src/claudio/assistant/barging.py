@@ -47,6 +47,8 @@ class BargingIn(Core):
         self._since_check.append(frame)
         ep = barge.endpointer
         event = ep.process(frame)
+        if (short := ep.take_short_voice()) is not None and self.state is State.SPEAKING:
+            self._note_short_voice(*short, ep.settings.min_speech_ms)
         self._barge_heard.append(frame)
         self._barge_fed += len(frame)
         read = self._barge_fed - len(ep.leftover())  # the samples its VAD has read
@@ -89,6 +91,18 @@ class BargingIn(Core):
                 self._barge_reset_at = read
                 self._restart_barge(ep)
                 self._judge_barge_phrase(barge)
+
+    def _note_short_voice(self, length_ms: float, dbfs: float, needed_ms: int) -> None:
+        """A voice over the reply that Whisper never hears: the data barge_in_min_speech_ms is
+        tuned on (22/12: a «stop» was lost without a trace)."""
+        log.info(
+            "Voce breve mentre parlo, non la ascolto: %.0f ms (ne servono %d), "
+            "%.0f dBFS (%.0f prima del guadagno)",
+            length_ms,
+            needed_ms,
+            dbfs,
+            self._before_gain(dbfs),
+        )
 
     def _piece_playing(self) -> str:
         """The piece of the reply playing now ("": nothing plays).

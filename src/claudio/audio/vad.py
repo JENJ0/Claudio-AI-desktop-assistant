@@ -106,6 +106,8 @@ class Endpointer:
         self._tell_start = False
         self._cut = False  # ended at max_utterance_s while the voice went on
         self._quiet_run = 0  # before the phrase starts: samples of silence in a row
+        self._run_loudest = 0.0  # mean square of the loudest window of the voice going on
+        self._short_voice: tuple[float, float] | None = None
         if lead_in is not None:
             self._begin_with(lead_in)
 
@@ -138,6 +140,12 @@ class Endpointer:
         """Before the phrase starts: how long the voice has gone on, without a break (a voice
         begun, its START not reached yet)."""
         return self._speech_run / self.sample_rate
+
+    def take_short_voice(self) -> tuple[float, float] | None:
+        """The last voice that stopped before its START, once: its length without a break (ms)
+        and its loudest 32 ms (dBFS)."""
+        short, self._short_voice = self._short_voice, None
+        return short
 
     def leftover(self) -> np.ndarray:
         """The samples after the last full VAD window (float32): a phrase that ended mid-frame
@@ -183,7 +191,14 @@ class Endpointer:
             self._clipped += int(np.count_nonzero(np.abs(window) >= CLIP_LEVEL))
         if not self._started:
             self._preroll.append(window)
-            self._speech_run = self._speech_run + self._win if prob >= s.threshold else 0
+            if prob >= s.threshold:
+                self._speech_run += self._win
+                self._run_loudest = max(self._run_loudest, energy / self._win)
+            else:
+                if self._speech_run:
+                    length_ms = self._speech_run * 1000 / self.sample_rate
+                    self._short_voice = (length_ms, dbfs(self._run_loudest))
+                self._speech_run, self._run_loudest = 0, 0.0
             self._quiet_run = self._quiet_run + self._win if prob < self._neg_threshold else 0
             if self._speech_run * 1000 >= s.min_speech_ms * self.sample_rate:
                 self._started = True

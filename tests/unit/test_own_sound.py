@@ -2131,6 +2131,54 @@ async def test_a_yes_in_the_sessions_deaf_start_needs_all_its_words(
     assert rec.closed == ([7] if runs else [])
 
 
+# --- a voice over the reply too short for Whisper leaves a line (22/12) -----------------------
+
+
+def short_voices(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("Voce breve")]
+
+
+async def test_a_voice_too_short_over_the_reply_leaves_its_length_and_level(
+    fake_vad, vad_settings, matcher, caplog
+) -> None:
+    """22/12: a «stop» said over the reply never reached Whisper, and nothing told it."""
+    assistant = speaking(fake_vad, vad_settings, matcher, input_gain_db=GAIN_DB)
+
+    with caplog.at_level(logging.INFO, logger="claudio.app"):
+        # 320 ms before it: the voice begins with a window of the VAD
+        await hear(assistant, [*raw(ECHO_DBFS, 4), *raw(VOICE_DBFS, 2), *raw(ECHO_DBFS, 8)])
+        await hear(assistant, [*raw(-35.0, 1), *raw(ECHO_DBFS, 8)])
+
+    first, second = short_voices(caplog)
+    assert (
+        "160 ms" in first
+        and "-10 dBFS (-30 prima del guadagno)" in first
+        and "ne servono 300" in first
+    )
+    assert "-15 dBFS (-35 prima del guadagno)" in second  # its own level, not the loudest so far
+
+
+@pytest.mark.parametrize(
+    ("state", "frames"),
+    [
+        pytest.param(State.SPEAKING, 5, id="long enough for Whisper"),
+        pytest.param(State.RESPONDING, 2, id="nothing plays yet"),
+    ],
+)
+async def test_only_a_short_voice_over_the_reply_leaves_that_line(
+    fake_vad, vad_settings, matcher, caplog, state: State, frames: int
+) -> None:
+    assistant = speaking(fake_vad, vad_settings, matcher, input_gain_db=GAIN_DB)
+    assistant._listen_while_thinking()
+    assistant._set_state(state)
+
+    with caplog.at_level(logging.INFO, logger="claudio.app"):
+        await hear(assistant, [*raw(VOICE_DBFS, frames), *raw(ECHO_DBFS, 8)])
+        await assistant.wait_idle()
+
+    assert short_voices(caplog) == []
+
+
 # --- in the headset a voice taken for the echo is not the echo's level (G5 D4, Task 2) -----
 
 PLAYING = "Ecco il Blocco note in primo piano."  # 23/11 11:48:27, headset + headset
