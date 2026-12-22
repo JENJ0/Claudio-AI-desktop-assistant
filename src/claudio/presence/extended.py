@@ -191,6 +191,8 @@ class ExtendedBar(Clickable):
         self._lent = False  # widened by a command, for its answer only: nobody uses it
         self._covered = False  # open, but behind another window
         self._placed = False  # the panel is under the bar; not over a game, that hides both
+        self._ready = False  # its page is there
+        self._read = False  # the command that waits has been in sight
         presence.subscribe(lambda answer: self._soon(self._graphics_said, answer))
 
     # ---------- like the chat window (any thread) ----------
@@ -210,9 +212,10 @@ class ExtendedBar(Clickable):
 
     @property
     def hides_command(self) -> bool:
-        """It is there to be read, and a game or a film in full screen is over it."""
-        wide = self._presence.size == BIG and not self._presence.given_up
-        return bool(self._amber) and wide and not self.in_sight
+        """The one waiting has never been where he can read it: a game in full screen is over the
+        bar, the panel has fallen or is not ready. Once read it may go. A window always on top
+        that touches it does not count: he would have no way out."""
+        return bool(self._amber) and not self._read and not self._presence.given_up
 
     def open(self) -> bool:
         """Open, and in front of the other windows. False when it was there already: over a game
@@ -284,6 +287,7 @@ class ExtendedBar(Clickable):
                 self._panel.send(do="place", rect=answer["panel"], **place)
             if place:  # asked for, called or clicked: it has come in front
                 self._start_minute()
+            self._see()
         if "covered" in answer:
             self._covered = answer["covered"]
         if "size" in answer:
@@ -329,12 +333,15 @@ class ExtendedBar(Clickable):
         self._before, self._lent, self._covered = "normal", False, False
         if self._panel and self._presence.given_up:  # there is no bar left to hold it
             self._panel.stop()
-            self._panel = None
+            self._panel, self._ready = None, False
         elif self._panel:
             self._panel.send(do="place", rect=None)  # at once: the graphics says it a little later
 
     def _panel_said(self, answer: Answer) -> None:
-        if "touched" in answer:
+        if "ready" in answer:
+            self._ready = True
+            self._see()
+        elif "touched" in answer:
             self._lent = False  # it must not go away under his fingers
             self._start_minute()
         elif "front" in answer:  # clicked, over the window that covered both: the bar follows
@@ -347,10 +354,14 @@ class ExtendedBar(Clickable):
         elif "close" in answer:
             self._go_back()
         elif "gone" in answer:
-            self._panel = None
+            self._panel, self._ready = None, False
             if self._presence.size == BIG:
                 self._go_back()
             self._revive()
+
+    def _see(self) -> None:
+        if self._amber and self._ready and self._placed:
+            self._read = True
 
     def _revive(self) -> None:
         now = self._loop.time()
@@ -362,7 +373,7 @@ class ExtendedBar(Clickable):
             log.warning("Pannello caduto %d volte in 10 minuti: solo a richiesta", len(self._falls))
 
     def _show_command(self, command: str, waits: Callable[[], bool]) -> None:
-        self._command, self._waits = command, waits
+        self._command, self._waits, self._read = command, waits, False
         self._check_command()
         if self._presence.size != BIG:
             self._before, self._lent = self._presence.size, True
@@ -414,6 +425,7 @@ class ExtendedBar(Clickable):
             self._presence.send(do="hold", on=bool(amber))
             if self._panel:
                 self._panel.send(do="command", text=amber)
+            self._see()
         if amber or self._state not in RESTING or self.waiting():
             self._check = self._loop.call_later(COMMAND_CHECK_S, self._check_command)
             return

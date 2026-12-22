@@ -119,6 +119,10 @@ def test_deny_list_blocks(cmd: str) -> None:
         "Get-Date # solo l'ora\rRemove-Item a.txt",  # a new line for PowerShell, not for the page
         "Get-Date # solo l'ora\u2028Remove-Item a.txt",
         "Remove-Item a.txt" + "\n" * 60 + "Get-Date",
+        "Remove-Item foto\u3164.txt",  # letters with nothing drawn: it reads like another name
+        "Remove-Item foto\u2800.txt",
+        "Remove-Item foto\ufe0f.txt",
+        "Remove-Item foto\U000e0101.txt",
         "Remove-Item a.txt\r\n  \r\n\t\r\nGet-Date",
     ],
 )
@@ -129,7 +133,7 @@ def test_a_command_that_would_not_look_like_what_it_does_is_refused(cmd: str) ->
 
 
 def test_a_script_of_more_lines_passes() -> None:
-    terminal.check("$a = 'è già qui'\r\n\r\nif ($a) {\n\tGet-Date\n}\n")
+    terminal.check("$a = 'è già qui'\r\n\r\nif ($a) {\n\tGet-Date\n}\n\n\n")  # nothing after them
 
 
 @pytest.mark.parametrize("cmd", ALLOWED)

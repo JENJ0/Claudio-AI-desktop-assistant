@@ -29,6 +29,12 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 NOT_SEEN = ("Cc", "Cf", "Zl", "Zp")  # kinds of characters: controls, direction, zero width...
+# ... and those of other kinds that draw nothing (Unicode's Default_Ignorable_Code_Point, and the
+# empty Braille cell).
+_DRAWS_NOTHING = re.compile(
+    r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
+    r"\U000e0100-\U000e01ef]"
+)
 _EMPTY_LINES = re.compile(r"\n[^\S\n]*\n[^\S\n]*\n")
 MAX_COMMAND_CHARS = 1000  # a voice request never needs a longer script
 
@@ -249,8 +255,9 @@ def check(command: str) -> None:
         raise CommandRefused(f"too long: at most {MAX_COMMAND_CHARS} characters")
     # the user reads it on the screen before "confermo": it must look like what it does. PowerShell
     # also takes a lone \r for a new line, and the page does not.
-    lines = command.replace("\r\n", "\n")
-    if any(unicodedata.category(c) in NOT_SEEN and c not in "\n\t" for c in lines):
+    lines = command.rstrip().replace("\r\n", "\n")
+    hidden = any(unicodedata.category(c) in NOT_SEEN and c not in "\n\t" for c in lines)
+    if hidden or _DRAWS_NOTHING.search(lines):
         raise CommandRefused("characters that cannot be seen: write it again without them")
     if _EMPTY_LINES.search(lines):
         raise CommandRefused("empty lines in a row hide what follows: write it again without them")

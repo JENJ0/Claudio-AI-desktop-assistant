@@ -209,7 +209,7 @@ class ClaudeBrain:
         self.pc = pc or PcSettings()
         self._action: _Action | None = None  # a level 2-3 tool call waiting for its yes
         self.on_show = on_show  # opens the chat window and gives it the exact command
-        # True while a full-screen window is over that text: then "confermo" is not enough.
+        # True while that text has never been in sight: then "confermo" is not enough.
         self.hides_command = hides_command or (lambda: False)
         # How sure Whisper was of the next request: set before every reply, read once.
         self._hearing = Hearing()
@@ -640,7 +640,7 @@ class ClaudeBrain:
             yield said
             return
         if action.level >= LEVEL_EXPLICIT and self.hides_command():
-            log.info("Comando coperto da uno schermo intero: prima va letto")
+            log.info("Comando mai stato in vista: prima va letto", extra={"route": "confirm"})
             self.last_call["confirm"] = "not_seen"
             yield self._wait_again(action, SEE_FIRST)
             return

@@ -790,8 +790,8 @@ async def test_over_a_game_a_command_is_read_before_it_runs(
         bar.state("listening")
         return reply
 
+    graphics.says(panel=None)  # a game is in front
     await says("che ore sono sul pc, secondo windows?")
-    graphics.says(panel=None)  # the game comes in front
     assert bar.hides_command
     for _ in range(3):  # however many times he says it
         assert await says("confermo") == SEE_FIRST
@@ -815,20 +815,29 @@ def test_the_echo_of_what_he_says_is_no_answer(said: str) -> None:
 
 async def test_out_of_the_game_the_yes_is_enough(asking: Any) -> None:
     one = asking(([], "tool_use", DATE), (["Fatto."], "end_turn", []))
-    await one.says("che ore sono sul pc?")
     one.stand.graphics.says(panel=None)
+    await one.says("che ore sono sul pc?")
     assert await one.says("confermo") == SEE_FIRST
     one.stand.graphics.says(panel=PLACE, after=BAR)
     await one.says("confermo")
     assert ("command", "Get-Date") in one.desk.done
 
 
-async def test_a_no_over_a_game_is_a_no(asking: Any) -> None:
-    one = asking(([], "tool_use", DATE))
+async def test_read_before_the_game_came_the_yes_is_enough(asking: Any) -> None:
+    one = asking(([], "tool_use", DATE), (["Fatto."], "end_turn", []))
     await one.says("che ore sono sul pc?")
     one.stand.graphics.says(panel=None)
-    await one.says("no")
-    assert not one.brain.awaiting and one.desk.done == []
+    await one.says("confermo")
+    assert ("command", "Get-Date") in one.desk.done
+
+
+def test_every_command_has_to_be_read() -> None:
+    stand = Stand().opened()
+    show(stand)
+    assert not stand.bar.hides_command
+    stand.graphics.says(panel=None)
+    show(stand)
+    assert stand.bar.hides_command
 
 
 async def test_a_bar_he_has_made_small_does_not_hide_the_command(asking: Any) -> None:

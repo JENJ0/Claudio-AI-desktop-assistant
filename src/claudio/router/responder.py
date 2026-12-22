@@ -605,8 +605,6 @@ class LocalResponder:
         if self._quiet():
             self.cancel_pending()
             return None
-        if (match := self._asks_to_see(text)) is not None:
-            return self._show_command(match)
         if self._pending is not None and not self._pending_open():
             log.info(
                 "Domanda scaduta: %s non eseguito",
@@ -617,6 +615,8 @@ class LocalResponder:
         if self.name_needed and not (self._addressed or named or heard_wake_word(text)):
             return self._without_name(text)
         self._name_needed = False
+        if (match := self._asks_to_see(text)) is not None:
+            return self._show_command(match)
         if self._pending is not None:
             return self._answer(text, named)
         if self._proposal is not None:
@@ -636,11 +636,12 @@ class LocalResponder:
         return None
 
     def _asks_to_see(self, text: str) -> Match | None:
-        """The bar is asked for while a full-screen window hides the command that waits for
-        "confermo": it is to read it, not a new request that would cancel it. With the name or
-        without: nothing runs."""
+        """The bar is asked for while the command that waits for "confermo" has never been in
+        sight: it is to read it, not a new request that would cancel it."""
         chat = self.actions.chat
         if chat is None or not self._fallback_waits() or not chat.hides_command:
+            return None
+        if parse_answer(text) is Answer.NO:  # "no, mostra la chat"
             return None
         match = self.matcher.match(after_wake_word(text) if heard_wake_word(text) else text)
         if match is None or match.command.action not in ("bar", "chat"):
