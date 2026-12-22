@@ -11,10 +11,11 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from claudio.__main__ import free_to_switch
 from claudio.app import Assistant, State
 from claudio.intake import Hearing, NoiseSettings, Segment
 from claudio.safety.confirmation import Answer, parse_answer
-from claudio.system import OFF
+from claudio.system import OFF, SHUTDOWN
 from tests.unit.test_actions import Recorder
 from tests.unit.test_app import FakeSpeaker
 from tests.unit.test_conversation import LongSpeaker, barge, build, responder, speak_over
@@ -737,3 +738,345 @@ async def test_the_responder_itself_never_confirms_without_the_name(matcher, phr
     await say(phrase, False)
 
     assert rec.closed == [] and r.needs_voice and r.name_needed
+
+
+# --- what was waiting for rest ----------------------------------------------------------
+
+
+async def meanwhile(room: Room, task: asyncio.Task):
+    """Silence until `task` is done, then its result is checked."""
+    async for f in room.quiet(task.done, limit=50):
+        yield f
+    await task
+
+
+async def test_a_typed_message_is_answered_at_once_in_the_session(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono"], window_s=30.0
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[tuple] = []
+
+    async def typed():
+        before = room.now
+        task = asyncio.create_task(assistant.handle_typed("che ore sono"))
+        async for f in meanwhile(room, task):
+            yield f
+        seen.append((room.now - before < 1.0, task.result(), assistant.state, list(told)))
+        seen.append(tuple(speaker.beeps))
+
+    await room.run(room.first_request(), typed)
+
+    assert seen == [(True, "Sono le 14 e 5.", State.LISTENING, [30.0]), ("wake", "wake")]
+
+
+async def test_a_typed_message_does_not_move_the_session_end(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono"]
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+
+    async def typed():
+        async for f in room.until(room.rows_at[0] + 1.0):
+            yield f
+        async for f in meanwhile(room, asyncio.create_task(assistant.handle_typed("che ore sono"))):
+            yield f
+
+    await room.run(room.first_request(), typed, room.rows(3))
+
+    assert outcomes(assistant) == ["ok", "ok", "timeout"]  # no row for the listening set aside
+    assert WINDOW_S <= room.rows_at[2] - room.rows_at[0] <= WINDOW_S + 0.2
+    assert told == [WINDOW_S, 0.0] and speaker.beeps == ["wake", "wake", "cancel"]
+
+
+async def test_a_typed_message_that_fails_gives_the_session_back(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, responder = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono"], window_s=30.0
+    )
+
+    async def broken(text: str, named: bool = False) -> AsyncIterator[str]:
+        raise RuntimeError("no network")
+        yield
+
+    async def typed():
+        responder.respond = broken
+        await asyncio.wait_for(assistant.handle_typed("ciao"), 2)
+        assert assistant.state is State.LISTENING
+        return
+        yield
+
+    await room.run(room.first_request(), typed)
+
+    assert outcomes(assistant)[:2] == ["ok", "error"]
+
+
+async def test_a_typed_message_waits_while_someone_speaks(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", "ripeti"], window_s=30.0
+    )
+
+    async def over_a_phrase():
+        frames = make_frames("speech", 640)
+        for f in frames[:5]:
+            yield f
+        assert assistant.state is State.LISTENING and not assistant.free
+        task = asyncio.create_task(assistant.handle_typed("che ore sono"))
+        for f in frames[5:]:
+            yield f
+            assert not task.done()
+        async for f in room.rows(3):
+            yield f
+        await task
+
+    await room.run(room.first_request(), over_a_phrase)
+
+    assert [row["wake_word"] == "typed" for row in assistant.history] == [False, False, True]
+
+
+async def test_an_announcement_is_said_at_once_in_the_session(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono"], window_s=30.0
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[tuple] = []
+
+    async def announced():
+        before = room.now
+        async for f in meanwhile(room, asyncio.create_task(assistant.announce("Pronto."))):
+            yield f
+        seen.append((room.now - before < 1.0, assistant.state, list(told), len(assistant.history)))
+        seen.append(tuple(speaker.beeps))
+
+    await room.run(room.first_request(), announced)
+
+    assert speaker.spoken[-1] == "Pronto."
+    assert seen == [(True, State.LISTENING, [30.0], 1), ("wake", "wake")]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_announcement_keeps_a_waiting_action_and_its_need_for_the_name(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, ["sì", "Claudio, confermo"]
+    )
+    waiting: list[tuple] = []
+
+    async def announced():
+        await asyncio.wait_for(assistant.announce("Pronto."), 2)
+        waiting.append((assistant.responder.needs_voice, assistant.responder.name_needed))
+        return
+        yield
+
+    async def note():
+        waiting.append(ran())
+        return
+        yield
+
+    await room.run(
+        room.first_request(),
+        room.rows(2),
+        announced,
+        then_say(room, 0.4, 2),
+        note,
+        then_say(room, 0.4, 3),
+    )
+
+    assert waiting == [(True, True), 0] and ran() == 1
+
+
+async def test_the_session_that_expires_under_an_announcement_closes(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono"]
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[tuple] = []
+
+    async def long_announcement():
+        assistant.clock.t += WINDOW_S + 1.0  # as long as the sentence lasts
+        await asyncio.wait_for(assistant.announce("Pronto."), 2)
+        await asyncio.sleep(0.01)  # the beep is a task
+        seen.append((assistant.state, list(told), speaker.beeps[-1], len(assistant.history)))
+        return
+        yield
+
+    await room.run(room.first_request(), long_announcement)
+
+    assert seen == [(State.IDLE, [WINDOW_S, 0.0], "cancel", 1)]
+
+
+async def test_an_announcement_waits_after_the_name_alone(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", "Claudio."], window_s=5.0
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+
+    async def named():
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: len(told) == 2):
+            yield f
+        task = asyncio.create_task(assistant.announce("Pronto."))
+        for f in make_frames("silence", 800):
+            yield f
+        assert not task.done() and "Pronto." not in speaker.spoken
+        async for f in room.rows(2):
+            yield f
+        await task
+
+    await room.run(room.first_request(), named)
+
+    assert speaker.spoken[-1] == "Pronto."
+
+
+@pytest.mark.parametrize("what", [SHUTDOWN, OFF])
+async def test_exit_or_off_from_the_tray_closes_an_open_session_at_once(
+    fake_vad, vad_settings, make_frames, matcher, what: str
+) -> None:
+    room, assistant, speaker, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono"], window_s=30.0
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[tuple] = []
+
+    async def from_the_tray():
+        await asyncio.sleep(0.01)  # the reply's beep is a task
+        assistant.system.apply(what)  # no frame needed: the microphone may be gone
+        state = assistant.state
+        await asyncio.sleep(0.01)
+        seen.append((state, list(told), list(speaker.beeps)))
+        return
+        yield
+
+    await room.run(room.first_request(), from_the_tray)
+
+    assert seen == [(State.IDLE, [30.0, 0.0], ["wake", "wake"])]
+
+
+async def test_exit_while_someone_speaks_hears_the_phrase_first(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", "ripeti"], window_s=30.0
+    )
+
+    async def over_a_phrase():
+        frames = make_frames("speech", 640)
+        for f in frames[:5]:
+            yield f
+        assistant.system.apply(SHUTDOWN)
+        assert assistant.state is State.LISTENING
+        for f in frames[5:]:
+            yield f
+        async for f in room.rows(2):
+            yield f
+
+    await room.run(room.first_request(), over_a_phrase)
+
+    assert outcomes(assistant) == ["ok", "ok"]
+
+
+@pytest.mark.parametrize("what", [SHUTDOWN, OFF])
+async def test_exit_or_off_at_a_noise_closes_the_session(
+    fake_vad, vad_settings, make_frames, matcher, what: str
+) -> None:
+    """A cough as the tray is clicked: no phrase comes of it, nothing more is waited for."""
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono"], window_s=30.0
+    )
+
+    async def cough():
+        for f in make_frames("silence", 400):
+            yield f
+        short = make_frames("silence", 80)[0].copy()
+        short[-640:] = make_frames("speech", 80)[0][-640:]  # 40 ms: too short for a phrase
+        yield short
+        assert assistant.endpointer.speech_run_s > 0
+        assistant.system.apply(what)
+        for f in make_frames("silence", 160):
+            yield f
+        assert assistant.state is State.IDLE  # not the 30 s of the session
+
+    await room.run(room.first_request(), cough)
+
+    assert outcomes(assistant) == ["ok", "timeout"]  # no phrase was heard
+
+
+async def test_exit_after_the_name_alone_closes_the_session(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", "Claudio."], window_s=30.0
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+
+    async def named_then_exit():
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: len(told) == 2):
+            yield f
+        assistant.system.apply(SHUTDOWN)
+        assert assistant.state is State.IDLE
+
+    await room.run(room.first_request(), named_then_exit)
+
+    assert told == [30.0, 30.0, 0.0]
+
+
+class Level:
+    def __init__(self) -> None:
+        self.microphone, self.gain_db = "webcam", 6.0
+
+    def observe(self, stats) -> None:
+        pass
+
+
+async def test_the_microphone_can_change_in_the_session(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    room, assistant, _, _ = setup(
+        fake_vad,
+        vad_settings,
+        make_frames,
+        matcher,
+        ["che ore sono", "chiudi la finestra"],
+        window_s=30.0,
+    )
+    assistant.level = level = Level()
+    free = free_to_switch(assistant)
+    seen: list[object] = []
+
+    async def switch():
+        seen.append(free())
+        level.microphone, level.gain_db = "headset", 12.0
+        async for f in room.say():
+            yield f
+        async for f in room.rows(2):
+            yield f
+        seen.append((assistant._heard_on, assistant._heard_gain))
+        seen.append(free())  # "Confermi?": the answer is expected
+
+    await room.run(room.first_request(), switch)
+
+    assert seen == [True, ("headset", 12.0), False]

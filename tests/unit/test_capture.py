@@ -416,16 +416,15 @@ def test_only_auto_switches_on_its_own() -> None:
     assert capture.AudioCapture(16000, 4, device="auto").chooser is not None
 
 
-def test_claudio_is_free_for_a_switch_only_when_idle() -> None:
+def test_claudio_is_free_for_a_switch_only_when_free() -> None:
     """run_assistant's wiring of capture.may_switch; off is idle too. Whisper
     checking a wake word leaves the state IDLE: not free, the phrase is being listened to."""
     from claudio.__main__ import free_to_switch
-    from claudio.app import State
 
-    assistant = types.SimpleNamespace(state=State.SPEAKING, checking_wake=False)
+    assistant = types.SimpleNamespace(free=False, checking_wake=False)
     free = free_to_switch(assistant)
     assert free() is False
-    assistant.state = State.IDLE
+    assistant.free = True
     assert free() is True
     assistant.checking_wake = True
     assert free() is False

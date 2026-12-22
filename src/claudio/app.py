@@ -285,7 +285,7 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         self.system.subscribe(self._forget_rest_when_off)  # also from the tray menu
         self.system.subscribe(self._end_questions_when_silenced)
         self.system.subscribe(self._drop_deaf_when_switched)
-        self.system.subscribe(self._end_session_when_off)
+        self.system.subscribe(self._end_session_when_silenced)
         # When the listening session ends (self.clock()); None at rest and while off.
         self._session_until: float | None = None
         self._session_listeners: list[Callable[[float], None]] = []

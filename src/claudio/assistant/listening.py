@@ -97,6 +97,8 @@ class Listening(Core):
             self._interaction.mark("speech_start")
             self._join_deaf(self._interaction)
             if self._interaction.info.get("wake_word") == CONVERSATION:
+                # The session outlasts a switch of microphone: the one that hears the phrase.
+                self._heard_on, self._heard_gain = self._microphone(), self._gain_db()
                 self.responder.prepare()  # no wake word in the conversation window
                 sr = self.endpointer.sample_rate
                 self._interaction.info["listened_ms"] = round(self._listened * 1000 / sr)

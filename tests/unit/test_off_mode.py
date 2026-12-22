@@ -19,6 +19,7 @@ from claudio.audio.recorder import UtteranceRecorder
 from claudio.audio.vad import Endpointer
 from claudio.chat.store import ChatStore
 from claudio.config import NoiseSettings, SttSettings, WakeWordSettings
+from claudio.intake import FOLLOW_UP
 from claudio.logging_setup import JsonFormatter
 from claudio.metrics import Interaction, MetricsWriter
 from claudio.protocols import StrictWake
@@ -965,15 +966,9 @@ async def test_a_phrase_still_going_when_mi_spengo_ends_leaves_nothing_on_disk(
 async def test_a_phrase_heard_after_the_tray_switched_claudio_off_leaves_nothing(
     disk, fake_vad, vad_settings, make_frames, matcher, said, options, in_the_log
 ) -> None:
-    """The conversation window was already open: the state when it was heard is what counts."""
-
-    class TrayOffInTheWindow(FakeSpeaker):
-        async def beep(self, kind: str = "wake") -> None:
-            await super().beep(kind)
-            if len(self.beeps) == 2:
-                assistant.system.apply("off")
-
-    speaker = TrayOffInTheWindow()
+    """The phrase had just begun in the session, which is not closed under it: the state when it
+    was heard is what counts."""
+    speaker = FakeSpeaker()
     assistant = on_disk(
         disk,
         fake_vad,
@@ -985,6 +980,14 @@ async def test_a_phrase_heard_after_the_tray_switched_claudio_off_leaves_nothing
         **options,
     )
     assistant.conversation_s = 1.0
+    began: list[str] = []
+
+    def tray_off_as_it_begins() -> None:  # the wake word, then the phrase in the session
+        began.append("")
+        if len(began) == 2:
+            assistant.system.apply("off")
+
+    assistant.responder.prepare = tray_off_as_it_begins
     await talk(assistant, make_frames, speaker, requests=2)
     assert assistant.system.off
     assert holding(WORD, disk) == set()
@@ -996,8 +999,9 @@ async def test_a_phrase_heard_after_the_tray_switched_claudio_off_leaves_nothing
 async def test_the_turn_on_in_the_window_keeps_nothing_of_its_deaf_start(
     disk, fake_vad, vad_settings, make_frames, matcher
 ) -> None:
-    """Off from the tray at the window's beep, then "Claudio, accenditi." in the window: its WAV
-    stays, the deaf start before it was heard while off and does not (no file, no deaf_ms)."""
+    """Off from the tray at the beep of the answer window (no session: it would close), then
+    "Claudio, accenditi." in it: its WAV stays, the deaf start before it was heard while off and
+    does not (no file, no deaf_ms)."""
 
     class TrayOffInTheWindow(FakeSpeaker):
         async def beep(self, kind: str = "wake") -> None:
@@ -1011,15 +1015,14 @@ async def test_the_turn_on_in_the_window_keeps_nothing_of_its_deaf_start(
         fake_vad,
         vad_settings,
         matcher,
-        ["che ore sono", TURNS_ON],
+        ["chiudi la finestra", TURNS_ON],
         wake=FakeWake({3}),
         speaker=speaker,
     )
-    assistant.conversation_s = 1.0
     await talk(assistant, make_frames, speaker, requests=2)
     assert not assistant.system.off
     (turn_on,) = [row for row in assistant.history if row.get("text") == TURNS_ON]
-    assert turn_on["wake_word"] == "conversation"
+    assert turn_on["wake_word"] == FOLLOW_UP
     wav = disk / "audio" / turn_on["audio_file"]
     assert wav.is_file() and not wav.with_suffix(".deaf.wav").exists()
     assert "deaf_ms" not in json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))
@@ -1066,14 +1069,15 @@ async def test_a_voice_heard_while_off_in_the_deaf_start_is_never_kept(
 
 
 @pytest.mark.parametrize(
-    ("request_text", "options"),
+    ("request_text", "options", "then"),
     [
-        pytest.param("apri chrome", {"conversation_s": 3.0}, id="conversation window"),
-        pytest.param("chiudi la finestra", {}, id="answer window"),
+        # Off closes the session: at rest only the wake word is listened to.
+        pytest.param("apri chrome", {"conversation_s": 3.0}, [], id="session"),
+        pytest.param("chiudi la finestra", {}, ["che ore sono"], id="answer window"),
     ],
 )
 async def test_a_phrase_begun_while_off_loses_what_was_heard_off_when_the_tray_turns_on(
-    fake_vad, vad_settings, matcher, tmp_path: Path, request_text: str, options: dict
+    fake_vad, vad_settings, matcher, tmp_path: Path, request_text: str, options: dict, then: list
 ) -> None:
     """Final review: the tray switches Claudio off as the window opens; a voice in
     its deaf start goes on once it listens and starts a phrase while off; the tray turns Claudio
@@ -1093,8 +1097,8 @@ async def test_a_phrase_begun_while_off_loses_what_was_heard_off_when_the_tray_t
     await play(assistant, the_question_then(assistant, speaker, deaf, heard, [], 10, switches))
 
     assert not system.off
-    assert stt.heard == [request_text, "che ore sono"]
-    assert voiced(stt.audio[1]) == [round(heard_on)] * 8
+    assert stt.heard == [request_text, *then]
+    assert [voiced(audio) for audio in stt.audio[1:]] == [[round(heard_on)] * 8 for _ in then]
     assert rec.closed == []
     assert not list(tmp_path.glob("*.deaf.wav"))
     for wav in tmp_path.glob("*.wav"):

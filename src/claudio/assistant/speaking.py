@@ -42,9 +42,9 @@ class Speaking(Core):
         """A message written in the chat window: the same router and Claude as a spoken
         request, between two spoken ones (never during). Silent unless `speak`: the reply is
         shown in the chat. Returns the reply."""
-        while self.state is not State.IDLE:  # a spoken request goes first
+        while not self.free:  # a spoken request goes first
             await asyncio.sleep(0.05)
-        self._set_state(State.RESPONDING)  # the wake word waits until this is answered
+        suspended = self._suspend_session()  # no await since `free`
         inter = Interaction(clock=self.clock, info={"wake_word": "typed", "text": text})
         inter.mark("stt_done")
         outcome = "ok"
@@ -88,7 +88,7 @@ class Speaking(Core):
             row = self.metrics.write(inter) if self.metrics else inter.summary()
             self.history.append(row)
             self.wake.reset()
-            self._set_state(State.IDLE)
+            self._resume_session(suspended)
         return str(inter.info.get("reply", ""))
 
     def _cancel_spoken_question(self) -> str:
@@ -323,16 +323,16 @@ class Speaking(Core):
     async def announce(self, text: str) -> None:
         """Say something of Claudio's own (e.g. "ready" at startup) between two requests,
         never over one."""
-        while self.state is not State.IDLE or self._silenced():  # off: after turn-on
+        while not self.free or self._silenced():  # off: after turn-on
             await asyncio.sleep(0.05)
-        self._set_state(State.RESPONDING)  # the wake word waits until this is said
+        suspended = self._suspend_session()  # no await since `free`
         try:
             await self._sound(self.speaker.speak(_fixed_reply(text)))
         except Exception:
             log.exception("Avviso a voce non riuscito")
         finally:
             self.wake.reset()
-            self._set_state(State.IDLE)
+            self._resume_session(suspended)
 
     async def _marked(self, stream: AsyncIterator[str], inter: Interaction) -> AsyncIterator[str]:
         parts: list[str] = []

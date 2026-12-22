@@ -11,6 +11,9 @@
   silence the action waits up to 60 s from the question, and only a phrase with the name
   ("Claudio, confermo") runs it. The name alone gives the usual short time for the answer.
 - `Assistant.subscribe_session` tells the on-screen presence the time left.
+- A session nobody is speaking in holds nothing up: typed messages and announcements go at once
+  (it then goes on to the same end), the microphone can change, and "Esci" or off from the tray
+  close it.
 
 ### Changed: the assistant split by state
 - `app.py` (2,977 lines) keeps `Assistant` in 392; its states live in `src/claudio/assistant/`

@@ -516,12 +516,10 @@ def switch_notice(
 
 
 def free_to_switch(assistant: Any) -> Callable[[], bool]:
-    """capture.may_switch: a switch of microphone waits for Claudio to be idle, and not checking
-    a wake word (still IDLE then). Off is idle too: the switch is what lets him hear
-    "accenditi" again."""
-    from claudio.app import State
-
-    return lambda: assistant.state is State.IDLE and not assistant.checking_wake
+    """capture.may_switch: a switch of microphone waits for Claudio to be free (idle, or a
+    session nobody is speaking in), and not checking a wake word (still IDLE then). Off is free
+    too: the switch is what lets him hear "accenditi" again."""
+    return lambda: assistant.free and not assistant.checking_wake
 
 
 def free_to_rescan(assistant: Any) -> Callable[[], bool]:
