@@ -89,6 +89,18 @@
   (waking, listening, the session, barging in, speaking, records), with no change in behaviour:
   every moved method kept its text, and every name still imports from `claudio.app`.
 
+### Changed: a quicker start, and an icon
+- The task at login has no delay any more and runs at normal priority: 65-67 s from the login to
+  "Sono pronto" instead of 88-123. Loading is still slow at the first start after the PC is
+  switched on, about 50 s against 3-8: Windows Defender looks at each file the first time it is
+  opened. Claude's library, 3,650 files of 5,400, is now imported from one archive that CLAUDIO makes
+  by himself (`data/bundle`), and scikit-learn is no longer loaded. **Run `python -m claudio.autostart install` again.** The
+  audio output and the network are waited for, if they are late, while the
+  models load.
+- `python -m claudio.shortcuts install` puts CLAUDIO on the desktop and in the Start menu. Clicked
+  while he is running, the icon turns him on if he was off and opens the conversation; clicked
+  again it closes it. The tray icon opens and closes it too.
+
 ### Changed: Sonnet 5.6 is the main model
 - `claude-sonnet-5-6` takes the place of `claude-sonnet-5-5`, at the same prices, still with
   adaptive thinking at low effort. The 5.5 prices stay for what was already spent.
@@ -97,12 +109,31 @@
   none, and the room for its thinking in the reply cap even with `thinking = false`.
 
 ### Added: the wide bar, with the conversation under it
-- "Espandi", "ingrandisci la barra", "apri la chat", "+" or the tray menu widen the bar to 38% of the
-  screen and open the conversation under it, in place of the old chat window: one conversation by
+- "Apri la barra", "espandi", "ingrandisci la barra", "apri la chat", "+" or the tray menu widen the
+  bar to 38% of the screen (25-55% with a slider, `[presence] wide`) and open the conversation under it, in place of the old chat window: one conversation by
   day, search, the sentence being said, a box to write in. `claudio --ui` shows the same page.
 - A command that waits for "confermo" widens the bar by itself, never over a game, and shows its
   exact text before the question is said, only for as long as "confermo" would run that very
   command; after the answer the bar goes back as it was, unless somebody is using it.
+- The conversation is kept ready away from the screen (about 300 MB), and is there as soon as the
+  bar is wide. CLAUDIO's messages have an outline of their own.
+- At rest the bar does not go away: it is small, dark and still, and its keys can be clicked. "+"
+  goes one step at a time: the normal bar, a minute, with the last sentence said, then the
+  conversation. It is only a look: when he hears his name the bar is the one chosen by voice, from
+  the menu or in `claudio.toml`. Never over a game, nor while off.
+- The brain keeps 30 pictures a second at rest too (`[presence] fps_rest`, it was 15: it looked
+  jerky). The sound that ends the listening is the quiet brother of the one that opens it.
+- "Chiudi la barra" closes the conversation, and the bar is small again; both are matched locally.
+- The wide bar is a window like the others: the one clicked last is over it, and when that one is
+  closed or minimized the bar has its turn again. It comes back in front when it is clicked, asked
+  for, or CLAUDIO is called, and stays over all of them while a command in it waits for "confermo".
+  It has no button of its own on the taskbar.
+- The conversation is made higher or lower by dragging its lower edge (25-88% of the screen's
+  height, `[presence] high`).
+- While he speaks the word being heard is lit, in the bar and in the conversation, and the next
+  three come up fainter. The online voice says when each word is spoken (same request, same price:
+  126 ms to the first audio against 127, 10 calls); if it stops doing so, or another voice speaks,
+  the times are guessed on the length of the audio.
 - It never takes the keyboard by itself, closes after a minute without touches or requests
   (`[presence] panel_idle_s`), and leaves the pictures of the screen Claude looks at. A window of
   CLAUDIO's still in sight when the picture is taken is painted black in it.
@@ -111,8 +142,8 @@
   With the exact command in sight it is a no: nothing runs and the bar goes back as it was. Over any
   other "Confermi?", or within 45 s of another question of Claude's, "chiudi" is still the answer
   to it, and "chiudi..." left halfway waits for the rest.
-- Seven colours and a second brain, of hexagons (`[presence] shape`), chosen in it and kept in
-  `data/presence.json`. The line under the bar is brighter, amber while he asks.
+- Seven colours, a second brain, of hexagons (`[presence] shape`), the width and the height, chosen in it and
+  kept in `data/presence.json`. The line under the bar is brighter, amber while he asks.
 - `data/claudio.db` says whether a request was spoken or written (`messages.source`).
 
 ### Added: brain and bar on the screen

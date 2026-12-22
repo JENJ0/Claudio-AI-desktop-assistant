@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import threading
@@ -15,7 +16,8 @@ import pytest
 
 from claudio.cost.ledger import VoiceLedger
 from claudio.cost.voice import OUT_TEXT, WARN_TEXT, VoiceCredits
-from claudio.tts.elevenlabs import SAMPLE_RATE, ElevenLabsSynth
+from claudio.tts.elevenlabs import NETWORK_WAIT_S, SAMPLE_RATE, ElevenLabsSynth
+from claudio.tts.words import WordTimes
 
 KEY = "sk_test_SECRET123"
 
@@ -274,6 +276,34 @@ def test_probe() -> None:
     down = make(Server(connect))
     result = down.probe()
     assert result is not None and "ConnectError" in result and KEY not in result
+
+
+@pytest.mark.parametrize(
+    ("answers", "problem", "waited"),
+    [
+        ([200], None, 0),
+        ([None, None, 200], None, 2),  # the network comes up while the models load
+        ([None, 401], "HTTP 401", 1),  # an answer, whatever it is, ends the wait
+        ([401], "HTTP 401", 0),
+        ([None] * 99, "ConnectError: no network", NETWORK_WAIT_S),
+    ],
+)
+def test_at_the_start_the_network_is_waited_for(
+    answers: list[int | None], problem: str | None, waited: float
+) -> None:
+    left, slept = iter(answers), [0.0]
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if (status := next(left)) is None:
+            raise httpx2.ConnectError("no network")
+        return httpx2.Response(status, json={})
+
+    def sleep(seconds: float) -> None:
+        slept[0] += seconds
+
+    synth = make(Server(respond))
+    assert synth.probe_at_start(sleep=sleep, clock=lambda: slept[0]) == problem
+    assert (synth.problem, slept[0]) == (problem, waited)
 
 
 def test_an_abandoned_stream_failing_late_does_not_move_the_new_reply_to_the_fallback() -> None:
@@ -1060,7 +1090,7 @@ def test_make_elevenlabs_has_the_cache(tmp_path) -> None:
     assert isinstance(synth.cache, TakeCache)
     assert synth.cache.folder == tmp_path / "data" / "eleven_cache"
     assert synth.cache.profile == eleven_profile(settings.tts)
-    assert "Sono pronto." in synth.fixed
+    assert FIXED in synth.fixed
     assert not (tmp_path / "data" / "eleven_cache").exists()
 
 
@@ -1245,3 +1275,160 @@ def test_a_sentence_cut_by_the_network_does_not_rearm_the_fallback(tmp_path) -> 
     switch.mode = "cut"
     play(synth, "Una frase di Claude.")
     assert fallback.rearms == 0
+
+
+# ---------- when each word is said ----------
+
+
+def timed(pcm: bytes, characters: str = "", start: float = 0.0) -> bytes:
+    """A line of the endpoint with the times, as it really is (22/12)."""
+    times = {
+        "characters": list(characters),
+        "character_start_times_seconds": [start + i / 10 for i in range(len(characters))],
+        "character_end_times_seconds": [start + (i + 1) / 10 for i in range(len(characters))],
+    }
+    piece = {
+        "audio_base64": base64.b64encode(pcm).decode(),
+        "alignment": times if characters else None,
+        "normalized_alignment": times if characters else None,
+    }
+    return json.dumps(piece).encode() + b"\n"
+
+
+def listen(synth: ElevenLabsSynth, text: str = "ciao a te") -> tuple[list[int], WordTimes]:
+    times = WordTimes(text)
+    return [int(v) for chunk in synth.stream(text, times.hear) for v in chunk], times
+
+
+def test_the_times_come_with_the_audio() -> None:
+    lines = (
+        timed(samples(1, 2)) + timed(samples(3), "ciao a") + b"\n" + timed(samples(4), " te", 0.6)
+    )
+    server = audio(lines[:37], lines[37:90], lines[90:], headers={"character-cost": "2"})
+    synth = make(server)
+    heard, times = listen(synth)
+    assert heard == [1, 2, 3, 4]
+    assert [times.start_of(i) for i in range(3)] == [0.0, 0.5, 0.7]
+    request = server.requests[0]
+    assert request.url.path == "/v1/text-to-speech/VOICE/stream/with-timestamps"
+    assert request.url.params["output_format"] == "pcm_24000"
+    assert server.body(0)["text"] == "ciao a te"
+    assert synth.last_cost == 2 and synth.last_first_ms is not None
+
+
+def test_the_last_line_may_have_no_end() -> None:
+    assert listen(make(audio(timed(samples(1)), timed(samples(2)).rstrip())))[0] == [1, 2]
+
+
+def with_times(request: httpx2.Request) -> bool:
+    return request.url.path.endswith("/with-timestamps")
+
+
+@pytest.mark.parametrize("status", [400, 404, 405, 422])
+def test_times_refused_the_voice_speaks_at_once_without_them(
+    status: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if with_times(request):
+            return httpx2.Response(status, json={"detail": "no"})
+        return httpx2.Response(200, content=iter([samples(5, 6)]))
+
+    server, fallback = Server(respond), FakeFallback()
+    synth = make(server, fallback)
+    assert listen(synth)[0] == [5, 6]
+    assert [with_times(r) for r in server.requests] == [True, False]
+    assert listen(synth)[0] == [5, 6]
+    assert [with_times(r) for r in server.requests] == [True, False, False]  # not asked again
+    assert fallback.calls == 0
+    assert "orari delle parole" in caplog.text.lower()
+
+
+@pytest.mark.parametrize(
+    "line", [b"not json\n", b"[]\n", b'{"detail": "x"}\n', b'{"audio_base64": 3}\n']
+)
+def test_times_that_cannot_be_read_the_same(line: bytes) -> None:
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        body = line if with_times(request) else samples(5)
+        return httpx2.Response(200, content=iter([body]), headers={"character-cost": "3"})
+
+    fallback, account = FakeFallback(), Account(0)
+    synth = make(Server(respond), fallback, credits=VoiceCredits(VoiceLedger(":memory:")))
+    assert listen(synth)[0] == [5]
+    assert fallback.calls == 0
+    assert account.rows(synth) == [(9, 3), (9, 3)]  # both requests were paid
+
+
+def test_a_failure_of_the_times_alone_does_not_take_his_voice_away() -> None:
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if with_times(request):
+            return httpx2.Response(500)
+        return httpx2.Response(200, content=iter([samples(5)]))
+
+    server, fallback = Server(respond), FakeFallback()
+    synth = make(server, fallback)
+    assert [listen(synth)[0], listen(synth)[0]] == [[5], [5]]
+    assert [with_times(r) for r in server.requests] == [True, False, False]
+    assert fallback.calls == 0
+
+
+def test_a_failure_of_everything_is_not_the_fault_of_the_times() -> None:
+    server, fallback = Server(lambda _: httpx2.Response(503)), FakeFallback()
+    synth = make(server, fallback)
+    assert listen(synth)[0] == [7] * 10
+    assert [with_times(r) for r in server.requests] == [True, False]
+    synth.begin_reply()
+    listen(synth)
+    assert with_times(server.requests[2])  # asked again
+
+
+@pytest.mark.parametrize("status", [401, 402, 429])
+def test_any_other_refusal_goes_to_the_fallback_as_ever(status: int) -> None:
+    server, fallback = Server(lambda _: httpx2.Response(status)), FakeFallback()
+    synth = make(server, fallback)
+    assert listen(synth)[0] == [7] * 10
+    assert len(server.requests) == 1
+    synth.begin_reply()
+    listen(synth)
+    assert with_times(server.requests[-1])  # it was not the times' fault
+
+
+def test_odd_times_never_take_the_audio_away(caplog: pytest.LogCaptureFixture) -> None:
+    odd = json.loads(timed(samples(1, 2), "ciao"))
+    odd["alignment"] = {"characters": 3}
+    server = audio(json.dumps(odd).encode() + b"\n", timed(samples(3)))
+    assert listen(make(server))[0] == [1, 2, 3]
+    assert "orari delle parole" in caplog.text.lower()
+
+
+def test_unreadable_in_the_middle_only_that_line_is_lost(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    no_audio = json.dumps({"alignment": None}).encode() + b"\n"
+    server = audio(timed(samples(1)), b"not json\n", no_audio, timed(samples(2)))
+    fallback = FakeFallback()
+    assert listen(make(server, fallback))[0] == [1, 2]
+    assert len(server.requests) == 1 and fallback.calls == 0
+    assert "non leggibile" in caplog.text
+
+
+def test_basta_while_the_times_are_refused_makes_no_other_request() -> None:
+    holder: list[ElevenLabsSynth] = []
+
+    def respond(_: httpx2.Request) -> httpx2.Response:
+        holder[0].cancel()
+        return httpx2.Response(404)
+
+    server, fallback = Server(respond), FakeFallback()
+    holder.append(make(server, fallback))
+    assert listen(holder[0])[0] == []
+    assert len(server.requests) == 1 and fallback.calls == 0
+
+
+def test_a_fixed_piece_is_kept_also_with_the_times(tmp_path) -> None:
+    server = audio(timed(samples(1, 2), FIXED))
+    synth = cached_synth(tmp_path, server)
+    assert listen(synth, FIXED)[0] == [1, 2]
+    assert len(wav_files(tmp_path)) == 1
+    heard, times = listen(synth, FIXED)  # from the disk: no request, no times
+    assert heard == [1, 2] and len(server.requests) == 1
+    assert times.start_of(1) > 0

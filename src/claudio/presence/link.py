@@ -19,14 +19,16 @@ log = logging.getLogger(__name__)
 
 QUEUE = 64  # full, the oldest message is dropped: what counts is what happens now
 RESTARTS, RESTARTS_S = 3, 600.0
+KEPT = ("style", "hold", "state")  # the last one of each, for a graphics that starts again
 PHOTO_WAIT_S = 0.3
 END_WAIT_S = 1.0
 
 
 def graphics_command(
-    *, color: str, shape: str, size: str, fps_rest: int, fps_active: int
+    *, color: str, shape: str, wide: int, high: float, size: str, fps_rest: int, fps_active: int
 ) -> list[str]:
     command = [sys.executable, "-m", "claudio.presence", "--color", color, "--shape", shape]
+    command += ["--wide", str(wide), "--high", str(high)]
     fluid = ["--fps-rest", str(fps_rest), "--fps-active", str(fps_active)]
     return [*command, "--size", size, *fluid]
 
@@ -89,7 +91,7 @@ class Presence:
         self.given_up = False
         self.command, self._popen, self._clock = command, popen or _popen, clock
         self._queue: deque[dict[str, Any]] = deque(maxlen=QUEUE)
-        self._last: dict[str, dict[str, Any]] = {}  # the last state and the last style sent
+        self._last: dict[str, dict[str, Any]] = {}  # see KEPT
         self._news = threading.Condition()
         self._process: subprocess.Popen[bytes] | None = None
         self._bar_is_out = threading.Event()
@@ -101,9 +103,11 @@ class Presence:
 
     def subscribe(self, listener: Callable[[dict[str, Any]], None]) -> None:
         """Called, on the thread that listens to the graphics, when the bar changes size
-        (`{"size": ...}`) and when the place under it changes (`{"panel": [x, y, width, height]}`,
-        None: no place). Without the graphics the place is None; once it has given up, the size
-        is "hidden"."""
+        (`{"size": ...}`), when the panel has to go to the place under it, right behind the
+        bar's window (`{"panel": [x, y, width, height], "after": ...}`; None: no place), and when
+        a window of others
+        comes over the wide bar or leaves it (`{"covered": ...}`). Without the graphics the place
+        is None; once it has given up, the size is "hidden"."""
         self._listeners.append(listener)
 
     def _tell(self, answer: dict[str, Any]) -> None:
@@ -120,7 +124,7 @@ class Presence:
     def send(self, **message: Any) -> None:
         """Returns at once, from any thread, whatever the graphics is doing."""
         with self._news:
-            if message["do"] in ("state", "style"):
+            if message["do"] in KEPT:
                 self._last[message["do"]] = message
             self._queue.append(message)
             self._news.notify()
@@ -170,14 +174,12 @@ class Presence:
             self._tell({"size": self.size})
 
     def _as_it_was(self) -> None:
-        """Old messages are stale: a new graphics only needs size, style and state."""
+        """Old messages are stale: a new graphics only needs the size and those of KEPT."""
         with self._news:
             self._queue.clear()
             if self.size:
                 self._queue.append({"do": "size", "size": self.size, "again": True})
-            self._queue.extend(
-                self._last[kind] for kind in ("style", "state") if kind in self._last
-            )
+            self._queue.extend(self._last[kind] for kind in KEPT if kind in self._last)
 
     def _write(self, process: subprocess.Popen[bytes], gone: threading.Event) -> None:
         assert process.stdin

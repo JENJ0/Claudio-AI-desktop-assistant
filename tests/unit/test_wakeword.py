@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from collections import deque
 from pathlib import Path
 from typing import ClassVar
@@ -259,3 +261,28 @@ def test_more_hiss_after_a_reset_wakes_no_model(
     detector.reset()
     hiss = room_hiss(1280 * (NoisyResetModel.WINDOW + 4), seed=7)
     assert all(detector.process(hiss[i : i + 1280]) is None for i in range(0, len(hiss), 1280))
+
+
+# A fresh process: this one may have imported everything already.
+WHAT_IT_IMPORTS = """
+import sys
+from pathlib import Path
+from claudio.config import WakeWordSettings
+from claudio.wakeword.detector import OpenWakeWordDetector
+try:
+    OpenWakeWordDetector(WakeWordSettings(), Path(sys.argv[1]))
+except FileNotFoundError:  # no models here
+    print(hasattr(sys.modules["openwakeword.model"], "Model"), "sklearn" in sys.modules)
+"""
+
+
+def test_what_only_trains_the_wake_word_is_not_loaded(tmp_path: Path) -> None:
+    """300 files, each looked at by the antivirus at the first start of the day (22/12)."""
+    done = subprocess.run(
+        [sys.executable, "-c", WHAT_IT_IMPORTS, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.stdout.split() == ["True", "False"], done.stderr

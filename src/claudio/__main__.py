@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from claudio.router.command_tool import CommandTool
     from claudio.router.matcher import CommandMatcher
     from claudio.router.responder import LocalResponder
+    from claudio.single_instance import Calls
     from claudio.stt.recovery import CommandRecovery, Rescorer
     from claudio.stt.transcriber import WhisperTranscriber
     from claudio.system import SystemControl
@@ -364,7 +365,7 @@ def build_synth(settings: Settings, jack: JackSynth | None = None) -> tuple[Any,
         return build_base_synth(settings)
     synth, name = _jack_over_base(settings, jack)
     if settings.tts.engine == "elevenlabs" and (online := make_elevenlabs(settings, synth)):
-        if problem := online.probe():  # kept in the chain: the network may come back
+        if problem := online.probe_at_start():  # kept in the chain: the network may come back
             log.warning("Voce online non disponibile (%s): parla %s", problem, name)
         return online, f"ElevenLabs (fallback {name})"
     return synth, name
@@ -994,7 +995,7 @@ def build_tape(settings: Settings, enabled: bool, probes: TapeProbes | None) -> 
 
 def build_capture(settings: Settings, canceller: EchoCanceller | None) -> AudioCapture:
     from claudio.audio.capture import AudioCapture
-    from claudio.audio.devices import MicrophoneForOutput
+    from claudio.audio.devices import MicrophoneForOutput, WindowsDefaultOutput
 
     return AudioCapture(
         settings.audio.sample_rate,
@@ -1002,6 +1003,7 @@ def build_capture(settings: Settings, canceller: EchoCanceller | None) -> AudioC
         settings.audio.input_device,
         gain_db=settings.audio.input_gain_db,
         windows_default=MicrophoneForOutput(settings.audio.microphone_by_output),
+        windows_output=WindowsDefaultOutput(),
         raw_names=settings.echo.raw_microphones if settings.echo.cancel else (),
         canceller=canceller,
     )
@@ -1086,11 +1088,12 @@ async def run_assistant(
     session: Path,
     chat_window: ChatWindow | None = None,
     tape_on: bool = False,
+    calls: Calls | None = None,
 ) -> None:
     # The tape and the loopback are born early in _run_assistant and registered here: whatever
     # fails after that, they close (the tape first: the loopback feeds it), once.
     with contextlib.ExitStack() as cleanup:
-        await _run_assistant(settings, session, chat_window, tape_on, cleanup)
+        await _run_assistant(settings, session, chat_window, tape_on, calls, cleanup)
 
 
 async def _run_assistant(
@@ -1098,8 +1101,10 @@ async def _run_assistant(
     session: Path,
     chat_window: ChatWindow | None,
     tape_on: bool,
+    calls: Calls | None,
     cleanup: contextlib.ExitStack,
 ) -> None:
+    from claudio import bundle
     from claudio.audio.devices import resolve_device
     from claudio.audio.level import AutoGain
     from claudio.audio.recorder import UtteranceRecorder
@@ -1110,7 +1115,7 @@ async def _run_assistant(
     from claudio.session_log import REST_LOG, ConversationLog, RestLog, purge_old_logs
     from claudio.stt.transcriber import WhisperTranscriber
     from claudio.supervisor import close_marker
-    from claudio.system import SystemControl
+    from claudio.system import SHUTDOWN, SystemControl
     from claudio.tray import start_tray
     from claudio.wakeword.detector import OpenWakeWordDetector
 
@@ -1142,7 +1147,15 @@ async def _run_assistant(
             cleanup.callback(wide.stop)
             photo = wide.photo
     tray = start_tray(settings.startup.tray, system, chat_window, presence)  # blue while loading
+    if calls is not None:
+        loop = asyncio.get_running_loop()  # busy until the models are there: a click waits
+        calls.start(lambda: loop.call_soon_threadsafe(answer_click, system, chat_window))
+        # Told to close, he is no longer there: a click starts a new one.
+        system.subscribe(lambda what: calls.close() if what == SHUTDOWN else None)
     tracker = build_tracker(settings)  # SQLite: opened on the thread that uses it
+    library = data / "bundle"
+    if bundle.use(library):
+        log.info("Libreria di Claude: da un file solo")
     loaded = load_all(
         {
             "whisper": lambda: WhisperTranscriber(settings.stt, models / "whisper"),
@@ -1179,7 +1192,7 @@ async def _run_assistant(
         else:
             log.info("Voice su richiesta: non lo carico finché ElevenLabs risponde")
     responder: LocalResponder = loaded["claude"]
-    speaker.player.start()
+    speaker.player.start_when_there()
     log.info(
         "STT: %s su %s",
         transcriber.model_name,
@@ -1294,6 +1307,7 @@ async def _run_assistant(
             tape_on=tape is not None,
         )
     )
+    bundle.make_later(library)
     if sys.platform == "win32":  # Windows' own effects on every microphone the capture opens
         from claudio.audio.effects import EffectsGuard
 
@@ -1333,6 +1347,16 @@ async def _run_assistant(
         speaker.player.close()
         if chat_window is not None:
             chat_window.close()  # "chiuditi" or Ctrl+C: the window goes with Claudio
+
+
+def answer_click(system: SystemControl, chat_window: ChatWindow | None) -> None:
+    """His icon was clicked while he is there: on again if he was off, and the conversation, that
+    a second click closes."""
+    from claudio.system import ON
+
+    woken = system.apply(ON)
+    if chat_window is not None:
+        chat_window.click(only_open=woken)
 
 
 async def close_when_idle(assistant: Any, system: SystemControl, run: asyncio.Task[None]) -> None:
@@ -1439,15 +1463,16 @@ def main(argv: list[str] | None = None) -> int:
         open_window(data / CHAT_DB, load_style(data / STYLE_FILE, settings.presence).color)
         return 0
     session = None
-    instance = None
+    instance = calls = None
     if not args.check and not args.text:
         from claudio.session_log import start_session
-        from claudio.single_instance import EXIT_ALREADY_RUNNING, SingleInstance
+        from claudio.single_instance import EXIT_ALREADY_RUNNING, Calls, SingleInstance
 
         instance = SingleInstance()  # one CLAUDIO per microphone: login task, a terminal...
         if not instance.acquire():
             log.warning("CLAUDIO è già acceso: questa copia si chiude")
             return EXIT_ALREADY_RUNNING
+        calls = Calls()
         session = start_session(settings.resolve(settings.logs_dir), settings.logging.keep_sessions)
         enable_crash_log(logs_dir)
     log.info("CLAUDIO %s", __version__)
@@ -1466,7 +1491,7 @@ def main(argv: list[str] | None = None) -> int:
 
             assert session is not None
             chat_window = ChatLauncher(window_command(args.config))
-            asyncio.run(run_assistant(settings, session, chat_window, args.nastro))
+            asyncio.run(run_assistant(settings, session, chat_window, args.nastro, calls))
     except KeyboardInterrupt:
         log.info("Chiusura richiesta: arrivederci")
     except (FileNotFoundError, ValueError) as exc:
@@ -1476,6 +1501,8 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("CLAUDIO si è fermato per un errore")
         return 1
     finally:
+        if calls is not None:
+            calls.close()
         if instance is not None:
             instance.release()
             # Who is still running as Python ends: a native library busy in one of them is

@@ -212,12 +212,22 @@ def test_chat_opens_once_and_closes(matcher, rec) -> None:
     assert chat.calls == ["open", "open", "close", "close"]
 
 
-@pytest.mark.parametrize("phrase", ["espandi", "espandi la barra"])
+@pytest.mark.parametrize("phrase", ["apri la barra", "espandi", "espandi la barra"])
 def test_the_wide_bar_opens_by_voice(matcher, rec, phrase: str) -> None:
     chat, presence = FakeChat(), FakePresence()
     match = matcher.match(phrase)
     runner = ActionRunner(rec.ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
-    assert (runner.execute(match), chat.open_now) == ("Barra estesa.", True)
+    assert (runner.execute(match), chat.open_now) == ("Ecco la barra.", True)
+
+
+def test_chiudi_la_barra_closes_the_conversation_and_not_the_bar(matcher, rec) -> None:
+    """22/12: only Claude knew these words, 2.8 s later, and took the whole bar away."""
+    chat, presence = FakeChat(open_now=True), FakePresence("big")
+    runner = ActionRunner(rec.ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
+    match = matcher.match("chiudi la barra")
+    assert runner.execute(match) == ""  # it is seen: nothing to say
+    assert (chat.open_now, presence.sent) == (False, [])
+    assert runner.execute(match) == "La barra è già chiusa."
 
 
 @pytest.mark.parametrize("fallen", [True, False])

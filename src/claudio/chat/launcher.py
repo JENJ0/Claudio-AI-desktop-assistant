@@ -7,13 +7,17 @@ Both processes share data/claudio.db, so the window shows the conversation live.
 from __future__ import annotations
 
 import logging
+import math
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
 log = logging.getLogger(__name__)
+
+DOUBLE_CLICK_S = 0.6  # Windows' own is 0.5; from the taskbar each click starts a program
 
 
 class ChatWindow(Protocol):
@@ -23,10 +27,31 @@ class ChatWindow(Protocol):
     @property
     def is_open(self) -> bool: ...
     @property
+    def in_sight(self) -> bool: ...  # open, and not behind another window
+    @property
     def shows_command(self) -> bool: ...  # the one waiting for «confermo», in sight now
     def open(self) -> bool: ...
     def close(self) -> bool: ...
+    def click(self, only_open: bool = False) -> None: ...
     def show_command(self, command: str, waits: Callable[[], bool]) -> None: ...
+
+
+class Clickable:
+    """What a click on his icon does to the conversation, `in_sight`, `open` and `close`."""
+
+    clicked_at = -math.inf
+
+    def click(self: Any, only_open: bool = False) -> None:
+        """Closed when it is there to be seen; else opened, or brought back in front. The second
+        click of a double one does nothing: icons are opened like that."""
+        now = time.monotonic()
+        double, self.clicked_at = now - self.clicked_at < DOUBLE_CLICK_S, now
+        if double:
+            return
+        if self.in_sight and not only_open:
+            self.close()
+        else:
+            self.open()
 
 
 def window_command(config: Path | None = None) -> list[str]:
@@ -49,7 +74,7 @@ def _popen(command: Sequence[str]) -> Any:
     )
 
 
-class ChatLauncher:
+class ChatLauncher(Clickable):
     shows_command = False  # here it is read under the reply, once said
 
     def __init__(
@@ -62,6 +87,8 @@ class ChatLauncher:
     @property
     def is_open(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    in_sight = is_open
 
     def open(self) -> bool:
         """Open the window; False when it is already open (the user closed it: reopened)."""

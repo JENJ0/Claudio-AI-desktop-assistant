@@ -9,12 +9,14 @@ import os
 import queue
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from claudio.presence.desktop import View
 from claudio.presence.messages import (
+    Hold,
     Message,
     Photo,
     Say,
@@ -22,12 +24,13 @@ from claudio.presence.messages import (
     StateIs,
     Stop,
     Style,
+    Word,
     parse,
     read,
 )
 from claudio.presence.palette import PALETTES
 from claudio.presence.show import Show
-from claudio.presence.stage import Draw, Stage
+from claudio.presence.stage import HELD_S, Draw, Stage
 
 OPEN, COVERED, GAME, OTHER_GAME = View(True, 0), View(False, 0), View(False, 77), View(False, 88)
 
@@ -44,11 +47,24 @@ OPEN, COVERED, GAME, OTHER_GAME = View(True, 0), View(False, 0), View(False, 77)
             StateIs("think", "Che ore sono?", 60),
         ),
         ('{"do": "say", "text": "È qui.", "in_s": 0.12}', Say("È qui.", 0.12)),
+        (
+            '{"do": "word", "text": "È qui.", "at": 1, "ahead": "Poi"}',
+            Word("È qui.", 1, "Poi"),
+        ),
         ('{"do": "size", "size": "small"}', Size("small")),
         ('{"do": "size", "size": "big"}', Size("big")),
         ('{"do": "size", "step": -1}', Size(step=-1)),
         ('{"do": "photo", "on": true}', Photo(True)),
         ('{"do": "style", "color": "oro", "shape": "esagoni"}', Style("oro", "esagoni")),
+        (
+            '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 55}',
+            Style("oro", "nucleo", 55),
+        ),
+        (
+            '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 55, "high": 40.5}',
+            Style("oro", "nucleo", 55, 40.5),
+        ),
+        ('{"do": "hold", "on": true}', Hold(True)),
         ('{"do": "stop"}', Stop()),
     ],
 )
@@ -75,14 +91,31 @@ def test_every_message(line: str, message: Message) -> None:
         '{"do": "say", "text": "ciao", "in_s": NaN}',
         '{"do": "say", "text": "ciao", "in_s": -1}',
         '{"do": "say", "text": "ciao", "in_s": true}',
+        '{"do": "word", "text": "È qui.", "at": 1}',
+        '{"do": "word", "text": "È qui.", "at": 2, "ahead": ""}',
+        '{"do": "word", "text": "È qui.", "at": -1, "ahead": ""}',
+        '{"do": "word", "text": "È qui.", "at": true, "ahead": ""}',
+        '{"do": "word", "text": "È qui.", "at": 0.5, "ahead": ""}',
+        '{"do": "word", "text": "", "at": 0, "ahead": ""}',
+        '{"do": "word", "text": "È qui.", "at": 0, "ahead": 3}',
         '{"do": "size"}',
         '{"do": "size", "size": "huge"}',
         '{"do": "size", "step": 2}',
         '{"do": "photo", "on": 1}',
+        '{"do": "hold", "on": 1}',
         '{"do": "style", "color": "oro"}',
         '{"do": "style", "color": "verde", "shape": "nucleo"}',
         '{"do": "style", "color": "oro", "shape": "cubi"}',
         '{"do": "style", "color": ["oro"], "shape": "nucleo"}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 24}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 56}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "wide": 40.5}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "wide": true}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": 24.9}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": 88.1}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": NaN}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": true}',
+        '{"do": "style", "color": "oro", "shape": "nucleo", "high": "50"}',
     ],
 )
 def test_broken_line_is_ignored(line: str, caplog: pytest.LogCaptureFixture) -> None:
@@ -116,7 +149,9 @@ def stage(state: str = "rest", view: View = OPEN, size: str = "normal") -> Stage
 @pytest.mark.parametrize(
     ("state", "view", "size", "expected"),
     [
-        ("rest", OPEN, "normal", Draw(brain=True, bar=False, fps=15)),
+        ("rest", OPEN, "normal", Draw(brain=True, bar=True, fps=15)),
+        ("rest", OPEN, "hidden", Draw(brain=True, bar=False, fps=15)),
+        ("rest", GAME, "normal", Draw(brain=False, bar=False, fps=15)),
         ("off", OPEN, "normal", Draw(brain=True, bar=False, fps=15)),
         ("boot", OPEN, "normal", Draw(brain=True, bar=True, fps=30)),
         ("listen", OPEN, "normal", Draw(brain=True, bar=True, fps=30)),
@@ -124,7 +159,7 @@ def stage(state: str = "rest", view: View = OPEN, size: str = "normal") -> Stage
         ("ask", COVERED, "normal", Draw(brain=False, bar=True, fps=30)),
         ("speak", OPEN, "hidden", Draw(brain=True, bar=False, fps=30)),
         ("speak", GAME, "normal", Draw(brain=False, bar=False, fps=30)),
-        ("rest", COVERED, "normal", Draw(brain=False, bar=False, fps=15)),
+        ("rest", COVERED, "normal", Draw(brain=False, bar=True, fps=15)),
         ("speak", OPEN, "big", Draw(brain=True, bar=True, fps=30)),
         ("rest", COVERED, "big", Draw(brain=False, bar=True, fps=15)),
         ("off", OPEN, "big", Draw(brain=True, bar=True, fps=15)),
@@ -132,37 +167,130 @@ def stage(state: str = "rest", view: View = OPEN, size: str = "normal") -> Stage
     ],
 )
 def test_plan(state: str, view: View, size: str, expected: Draw) -> None:
-    assert stage(state, view, size).plan() == expected
+    assert stage(state, view, size).plan(5.0) == expected
 
 
 def test_bar_called_over_a_game_stays_until_that_window_leaves() -> None:
     one = stage("listen", GAME)
-    assert not one.plan().bar
+    assert not one.plan(5.0).bar
     one.take(Size("normal"), 1.0)  # "barra"
-    assert one.plan().bar
+    assert one.plan(5.0).bar
     one.see(GAME)
-    assert one.plan().bar
+    assert one.plan(5.0).bar
     one.see(OTHER_GAME)
-    assert not one.plan().bar
+    assert not one.plan(5.0).bar
     one.see(GAME)  # back to the first one: it has to be asked again
-    assert not one.plan().bar
+    assert not one.plan(5.0).bar
+
+
+def test_bar_called_over_a_game_leaves_when_he_rests() -> None:
+    """Small and dark it may stay on the desktop, not on a game."""
+    one = stage("listen", GAME)
+    one.take(Size("normal"), 1.0)
+    one.take(StateIs("rest"), 2.0)
+    assert not one.plan(5.0).bar
+    one.take(StateIs("listen"), 6.0)
+    assert one.plan(6.0).bar
+
+
+@pytest.mark.parametrize("size", ["small", "normal"])
+def test_at_rest_the_bar_is_small_and_then_as_it_was(size: str) -> None:
+    one = stage("rest", size=size)
+    assert one.shown(5.0) == "small"
+    one.take(StateIs("listen"), 6.0)
+    assert (one.shown(6.0), one.size) == (size, size)
+
+
+def test_at_rest_the_keys_go_one_step_at_a_time() -> None:
+    one = stage("rest")
+    one.take(Size(step=1), 10.0)
+    assert one.shown(10.0) == one.shown(9.9 + HELD_S) == "normal"
+    assert one.shown(10.0 + HELD_S) == "small"  # nobody has gone on
+    one.take(Size(step=1), 200.0)
+    one.take(Size(step=1), 201.0)
+    assert one.shown(9999.0) == one.size == "big"  # Claudio closes that one
+    one.take(Size(step=-1), 300.0)
+    assert one.shown(300.0) == "normal"
+    one.take(Size(step=-1), 301.0)
+    assert (one.shown(301.0), one.size) == ("small", "normal")  # small only because he rests
+    one.take(Size(step=-1), 302.0)
+    assert one.shown(302.0) == one.size == "hidden"
+
+
+def test_the_normal_bar_held_at_rest_goes_back_after_he_has_worked() -> None:
+    one = stage("rest")
+    one.take(Size(step=1), 10.0)
+    one.take(StateIs("think"), 11.0)
+    one.take(StateIs("rest"), 12.0)
+    assert one.shown(12.0) == "small"
+
+
+def test_normal_from_the_menu_at_rest_is_seen_for_a_minute() -> None:
+    one = stage("rest", size="hidden")
+    one.take(Size("normal"), 10.0)
+    assert one.shown(10.0) == one.shown(9.9 + HELD_S) == "normal"
+    assert one.shown(10.0 + HELD_S) == "small"
+    one.take(Size("normal"), 100.0)
+    one.take(Size("small"), 101.0)
+    assert one.shown(101.0) == "small"
+    one.take(Size("normal", again=True), 102.0)  # nobody has asked for it
+    assert one.shown(102.0) == "small"
+
+
+@pytest.mark.parametrize("size", ["small", "normal"])
+def test_the_keys_at_rest_are_a_look_and_not_a_choice(size: str) -> None:
+    one = stage("think")
+    one.take(Size(size), 1.0)
+    one.take(StateIs("listen"), 1.1)  # in case there is something else
+    one.take(StateIs("rest"), 2.0)
+    seen = []
+    for step in (1, -1, -1, 1, 1, 1, -1):
+        one.take(Size(step=step), 3.0)
+        seen.append(one.shown(3.0))
+    assert seen == ["normal", "small", "hidden", "small", "normal", "big", "normal"]
+    one.take(StateIs("listen"), 4.0)
+    assert one.shown(4.0) == one.size == size
+
+
+def test_the_keys_are_a_choice_while_he_listens() -> None:
+    one = stage("listen", size="small")
+    one.take(Size(step=1), 1.0)
+    one.take(StateIs("rest"), 2.0)
+    one.take(StateIs("listen"), 3.0)
+    assert one.shown(3.0) == "normal"
+
+
+@pytest.mark.parametrize(("before", "after"), [("normal", "small"), ("hidden", "hidden")])
+def test_the_conversation_closed_leaves_the_size_he_chose(before: str, after: str) -> None:
+    """`ExtendedBar` only knows whether there was a bar at all."""
+    one = stage("rest", size="small")
+    one.take(Size("big"), 1.0)
+    one.take(Size(before, again=True), 2.0)
+    assert one.size == after
+
+
+def test_a_graphics_that_starts_again_takes_the_size_there_was() -> None:
+    one = stage("rest", size="small")  # of claudio.toml
+    one.take(Size("normal", again=True), 1.0)
+    one.take(StateIs("listen"), 2.0)
+    assert one.shown(2.0) == "normal"
 
 
 def test_bar_called_over_a_game_leaves_when_told() -> None:
     one = stage("listen", GAME)
     one.take(Size("normal"), 1.0)
     one.take(Size("hidden"), 2.0)
-    assert not one.plan().bar
+    assert not one.plan(5.0).bar
 
 
 def test_restart_during_a_game_does_not_call_the_bar() -> None:
     one = stage("speak", GAME)
     one.take(Size("normal", again=True), 1.0)
-    assert not one.plan().bar
+    assert not one.plan(5.0).bar
 
 
 def test_size_moves_one_step_at_a_time() -> None:
-    one, seen = stage(), []
+    one, seen = stage("listen"), []
     for step in (-1, -1, -1, 1, 1, 1):
         one.take(Size(step=step), 0.0)
         seen.append(one.size)
@@ -170,7 +298,7 @@ def test_size_moves_one_step_at_a_time() -> None:
 
 
 def test_plus_goes_one_step_past_normal() -> None:
-    one = stage(size="normal")
+    one = stage("listen", size="normal")
     for expected in ("big", "big"):  # and there it ends
         one.take(Size(step=1), 0.0)
         assert one.size == expected
@@ -184,19 +312,41 @@ def test_words_in_the_bar() -> None:
     one.take(StateIs("think"), 1.0)
     assert one.text == "Ci penso…"
     one.take(StateIs("speak"), 2.0)
-    one.take(Say("Domani\n  sole.", 0.1), 2.0)
-    assert one.text == "Domani sole."
-    one.take(StateIs("rest"), 3.0)
-    assert one.text == "Domani sole."  # still there while the bar fades away
-    one.take(StateIs("think", "Che ore sono?"), 4.0)
+    one.take(Say("Domani sole.", 0.1), 2.0)
+    assert one.text == "Ci penso…" and one.word is None  # until the first word is heard
+    one.take(first := Word("Domani sole.", 0), 2.1)
+    assert one.word == first
+    one.take(StateIs("speak"), 2.2)  # said again: the word stays
+    one.take(StateIs("think", "Che ore\n  sono?"), 4.0)
+    assert one.text == "Che ore sono?" and one.word is None
+
+
+def test_at_rest_the_last_sentence_stays_with_no_word_lit() -> None:
+    one = stage("rest")
+    assert one.text == "Di' «Claudio»"  # nobody has said anything yet
+    one.take(StateIs("speak"), 1.0)
+    one.take(Word("Domani sole.", 0), 1.1)
+    one.take(Word("Vuoi  altro?", 0), 2.0)
+    one.take(StateIs("listen"), 3.0)
+    assert one.text == "Ti ascolto"
+    one.take(StateIs("rest"), 4.0)
+    assert one.text == "Vuoi altro?" and one.word is None
+    one.take(StateIs("think", "Che ore sono?"), 5.0)  # his, and then he gets no answer
+    one.take(StateIs("rest"), 6.0)
     assert one.text == "Che ore sono?"
 
 
-def test_sentence_that_comes_before_its_state_is_kept() -> None:
-    one = stage("think")
-    one.take(Say("Ecco.", 0.1), 1.0)
-    one.take(StateIs("speak"), 1.05)
-    assert one.text == "Ecco."
+@pytest.mark.parametrize(
+    ("state", "text"),
+    [("rest", "Domani."), ("off", "Domani."), ("listen", "Ti ascolto"), ("ask", "Confermi?")],
+)
+def test_the_last_words_come_after_the_reply_has_ended(state: str, text: str) -> None:
+    """The loudspeaker is late: by then he may already be listening, and the bar says so."""
+    one = stage("speak")
+    one.take(Word("Sole.", 0), 1.0)
+    one.take(StateIs(state), 1.1)
+    one.take(Word("Domani.", 0), 1.2)
+    assert (one.text, one.word) == (text, None)
 
 
 def test_line_of_the_time_left_runs_out() -> None:
@@ -215,6 +365,19 @@ class FakeDesktop:
     def __init__(self) -> None:
         self.view, self.screen, self.ready = OPEN, (3840, 2161), True
         self.own: Any = None
+        self.over = False  # a window of others over the wide bar or its panel
+        self.asked_over: list[Any] = []
+        self.pressed = 0  # the window in front, clicked since the last time it was asked
+        self.under: list[Any] = []
+        self.turn_lost = False  # the window in front has gone, and the next one is over us too
+
+    def turn(self, _now: float) -> int | None:
+        self.pressed, clicked = 0, self.pressed
+        self.turn_lost, lost = False, self.turn_lost
+        return 0 if lost else clicked or None
+
+    def go_under(self, front: int, own: Any) -> None:
+        self.under.append((front, own))
 
     def size(self) -> tuple[int, int]:
         return self.screen
@@ -222,6 +385,11 @@ class FakeDesktop:
     def look(self, own: Any) -> View:
         self.own = own
         return self.view
+
+    def covered(self, hwnd: int, place: Any, by_any: bool) -> bool:
+        self.asked_over.append((hwnd, place))
+        self.by_any = by_any
+        return self.over
 
     def attach(self, _hwnd: int) -> bool:
         return self.ready
@@ -254,7 +422,7 @@ class FakeBar:
 
     def __init__(self, screen: tuple[int, int], order: list[Any]) -> None:
         self.screen, self.visible, self.closed = screen, False, False
-        self.still, self.accent = True, 0
+        self.still, self.accent, self.wide, self.high = True, 0, 0, 0.0
         self.order = order
         self.drawn: list[dict[str, Any]] = []
         self.done: list[Any] = []
@@ -271,8 +439,8 @@ class FakeBar:
         self.visible = False
         self.done.append("hide")
 
-    def to_top(self) -> None:
-        self.done.append("top")
+    def to_top(self, stay: bool) -> None:
+        self.done.append("top" if stay else "front")
 
     def leave_photo(self, out: bool) -> None:
         self.done.append(("photo", out))
@@ -299,9 +467,7 @@ class Stand:
             self.desktop,
             Style("ghiaccio", "nucleo"),
             new_brain=lambda size, style: self._kept(self.brains, brain(size), style),
-            new_bar=lambda screen, style, _on_key: self._kept(
-                self.bars, FakeBar(screen, self.order), style
-            ),
+            new_bar=self._new_bar,
             inbox=self.inbox,
             tell=self._tell,
             clock=lambda: self.now,
@@ -309,6 +475,12 @@ class Stand:
             idle=self._pass,
         )
         self.inbox.put(StateIs(state))
+
+    def _new_bar(self, screen: tuple[int, int], style: Style, on_key: Any) -> FakeBar:
+        bar = FakeBar(screen, self.order)
+        bar.hwnds = (8 + 10 * len(self.bars), 9 + 10 * len(self.bars))
+        self.press = on_key
+        return self._kept(self.bars, bar, style)
 
     def _kept(self, where: list[Any], one: Any, style: Style) -> Any:
         where.append(one)
@@ -366,14 +538,28 @@ def test_started_again_while_off_it_stays_grey() -> None:
     assert set(stand.brain.lights) == {0}
 
 
-def test_covered_at_rest_nothing_is_drawn() -> None:
+def test_covered_at_rest_the_brain_is_not_drawn_and_the_bar_four_times_a_second() -> None:
     stand = Stand("rest")
     stand.desktop.view = COVERED
-    stand.play(1)
+    stand.play(2)  # the ring and the wave come to a stop
     drawn, stand.waits = stand.brain.pictures, []
     stand.play(5)
     assert stand.brain.pictures == drawn
     assert len(stand.waits) <= 21  # and the processor sleeps: four looks a second
+    assert stand.bar.drawn[-1]["size"] == "small" and stand.bar.drawn[-1]["rest"]
+    stand.inbox.put(StateIs("listen"))
+    stand.play(0.3)
+    assert stand.bar.drawn[-1]["size"] == "normal" and not stand.bar.drawn[-1]["rest"]
+
+
+def test_it_goes_on_moving_until_the_ring_has_stopped() -> None:
+    stand = Stand("speak")
+    stand.desktop.view = COVERED
+    stand.play(1)
+    stand.inbox.put(StateIs("rest"))
+    before = len(stand.bar.drawn)
+    stand.play(1)
+    assert len(stand.bar.drawn) - before == pytest.approx(15, abs=2)
 
 
 def test_no_burst_after_the_pc_wakes_up() -> None:
@@ -398,11 +584,211 @@ def test_bar_on_top_again_every_second() -> None:
     stand = Stand("speak")
     stand.play(5.05)
     assert 4 <= stand.bar.done.count("top") <= 6
-    stand.inbox.put(StateIs("rest"))
+    stand.inbox.put(Size("hidden"))
     stand.play(1)
     before = stand.bar.done.count("top")
     stand.play(3)
     assert stand.bar.done.count("top") == before
+
+
+def test_the_wide_bar_comes_in_front_when_called_and_then_lets_others_over_it() -> None:
+    """the user, 22/12: the window clicked last is the one he is looking at."""
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(3)
+    assert stand.bar.done[-1] == "front"
+    assert stand.bar.done.count("front") == 1  # once, not every second
+    for state in ("listen", "think", "speak", "rest"):  # his name brings it back, once
+        stand.inbox.put(StateIs(state))
+        stand.play(1.5)
+    assert stand.bar.done.count("front") == 2
+    stand.inbox.put(Size("big"))  # the icon, or "apri la chat"
+    stand.play(1.5)
+    assert stand.bar.done.count("front") == 3
+    assert panels(stand) == [[0, 100, 3840, 2161]] * 3  # and every time the panel with it
+    stand.press(0)  # a click on the wide bar itself
+    assert stand.bar.done.count("front") == 4
+    stand.inbox.put(Size("normal"))
+    assert stand.show.turn()
+    assert stand.bar.done[-1] == "top"  # small and normal are always in sight, from now
+
+
+def test_a_click_in_the_window_already_in_front_covers_the_wide_bar() -> None:
+    """Windows brings up a window when it changes to it: the one he was writing in, with the
+    conversation over it, stayed behind (seen on the screen, 22/12)."""
+    stand = Stand("rest")
+    stand.desktop.view = COVERED
+    stand.desktop.pressed = 77  # long before, and only now asked about
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    assert stand.desktop.under == []
+    stand.desktop.pressed = 77
+    stand.play(0.11)  # he must not wait for it
+    assert stand.desktop.under == [(77, (8, 9))]
+    stand.desktop.over = True
+    stand.play(0.5)
+    stand.desktop.pressed = 77  # behind already
+    stand.play(0.5)
+    assert len(stand.desktop.under) == 1
+
+
+@pytest.mark.parametrize("covered", [True, False])
+def test_the_wide_bar_keeps_its_turn_when_the_window_in_front_goes(covered: bool) -> None:
+    """the user, 22/12: «dovrebbe mantenere l'ordine». Minimized or closed, the one over it leaves
+    the place to the bar, not to the window that was behind it."""
+    stand = Stand("rest")
+    stand.desktop.view = COVERED
+    stand.inbox.put(Size("big"))
+    stand.desktop.over = covered  # behind a window as large as the screen, or next to it
+    stand.play(1)
+    before = stand.bar.done.count("front")
+    stand.desktop.turn_lost, start = True, stand.now
+    times: list[float] = []
+    while stand.now < start + 1:
+        assert stand.show.turn()
+        if stand.bar.done.count("front") > before + len(times):
+            times.append(stand.now - start)
+    first, second = times  # at once; then for a window that takes its time to come up
+    assert first <= 0.15 and 0.06 <= second - first <= 0.25
+    assert panels(stand)[-1] == [0, 100, 3840, 2161]  # and the panel behind it
+
+
+def test_a_click_right_after_its_turn_counts_more() -> None:
+    stand = Stand("rest")
+    stand.desktop.view = COVERED
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    before = stand.bar.done.count("front")
+    stand.desktop.turn_lost = True
+    while stand.bar.done.count("front") == before:
+        assert stand.show.turn()
+    stand.desktop.pressed = 77
+    stand.play(1)
+    assert stand.desktop.under == [(77, (8, 9))]
+    assert stand.bar.done.count("front") == before + 1
+
+
+def test_after_a_game_the_wide_bar_has_its_turn_again() -> None:
+    """While it was away the windows have kept their order."""
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    stand.desktop.view = GAME
+    stand.play(1)
+    before = stand.bar.done.count("front")
+    stand.desktop.view, stand.desktop.turn_lost = COVERED, True
+    stand.play(1)
+    assert stand.bar.done.count("front") > before
+
+
+def test_the_small_bar_has_no_turn_to_keep() -> None:
+    stand = Stand("rest")
+    stand.play(1)
+    stand.desktop.turn_lost = True
+    stand.play(1)
+    assert stand.desktop.turn_lost  # nobody has asked
+
+
+def test_the_exact_command_stays_on_top_until_it_is_answered() -> None:
+    """A program that Claude has just opened comes in front by itself, a second later: over the
+    command that «confermo» would run (review, 22/12)."""
+    stand = Stand("think")
+    stand.desktop.view = COVERED
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    stand.play(3)
+    assert stand.bar.done[-1] == "top"
+    assert "front" not in stand.bar.done
+    assert stand.bar.done.count("top") == 3  # at once, then every second, like the small one
+    stand.desktop.pressed = 77  # nor does a click send it behind
+    stand.play(0.5)
+    assert stand.desktop.under == []
+    before = len(panels(stand))
+    stand.inbox.put(Hold(False))
+    stand.play(1.5)
+    assert stand.bar.done[-1] == "front"  # a window like the others again
+    assert stand.desktop.under == []  # and what he clicked meanwhile does not count
+    assert len(panels(stand)) == before + 1  # and the panel takes it from the bar
+
+
+def test_even_a_window_always_on_top_does_not_hide_the_exact_command() -> None:
+    """The first screen of a program, or an installation: often on top of everything."""
+    stand = Stand("think")
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    stand.play(1)
+    assert stand.desktop.by_any
+    before = len(panels(stand))
+    stand.play(0.5)
+    assert len(panels(stand)) == before
+    stand.desktop.over = True
+    stand.play(0.5)
+    assert before < len(panels(stand)) <= before + 3  # bar and panel, over it again
+    stand.desktop.over = False
+    stand.inbox.put(Hold(False))
+    stand.play(0.5)
+    assert not stand.desktop.by_any
+
+
+def test_called_as_a_film_begins_the_panel_leaves_all_the_same() -> None:
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    stand.desktop.view = GAME
+    stand.show._looked = float("-inf")  # the two in the same round
+    stand.inbox.put(StateIs("listen"))
+    stand.play(0.3)
+    assert panels(stand)[-1] is None
+
+
+def test_said_by_himself_at_rest_nothing_comes_in_front() -> None:
+    """The spending at 80%, another microphone: nobody has called him."""
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    before = stand.bar.done.count("front")
+    stand.inbox.put(StateIs("speak"))
+    stand.play(1)
+    stand.inbox.put(StateIs("rest"))
+    stand.play(1)
+    assert stand.bar.done.count("front") == before
+
+
+def test_a_click_never_sends_the_small_bar_behind() -> None:
+    stand = Stand("speak")
+    for _ in range(3):
+        stand.desktop.pressed = 77
+        stand.play(0.5)
+    assert stand.desktop.under == []
+
+
+def test_claudio_knows_when_a_window_is_over_the_wide_bar() -> None:
+    stand = Stand("rest")
+    stand.desktop.over = True
+    stand.play(1)
+    assert stand.desktop.asked_over == []  # the small one is always on top
+    stand.desktop.over = False
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    assert set(stand.desktop.asked_over) == {(8, (0, 100, 3840, 2261))}
+    stand.desktop.over = True
+    stand.play(1)
+    stand.desktop.over = False
+    stand.play(1)
+    assert [told for told in stand.told if "covered" in told] == [
+        {"covered": True},
+        {"covered": False},
+    ]
+
+
+def test_closed_while_covered_it_is_not_covered_any_more() -> None:
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.desktop.over = True
+    stand.play(1)
+    stand.inbox.put(Size("small"))
+    stand.play(1)
+    assert stand.told[-1] == {"covered": False}
 
 
 def test_own_windows_are_not_what_covers_the_desktop() -> None:
@@ -505,17 +891,28 @@ def test_bar_told_to_leave_fades_at_the_size_it_had() -> None:
     assert (stand.bar.drawn[-1]["on"], stand.bar.drawn[-1]["size"]) == (False, "normal")
 
 
+def test_bar_switched_off_at_rest_fades_as_small_as_it_was() -> None:
+    stand = Stand("rest")
+    stand.play(0.2)
+    stand.inbox.put(StateIs("off"))
+    stand.play(0.05)
+    assert (stand.bar.drawn[-1]["on"], stand.bar.drawn[-1]["size"]) == (False, "small")
+
+
 def test_style_changes_the_brain_and_the_bar_without_closing_them_both_dark() -> None:
     stand = Stand("speak")
     stand.play(1)
-    stand.inbox.put(Style("oro", "esagoni"))
+    stand.inbox.put(Style("oro", "esagoni", 50, 40.5))
+    assert stand.show.turn()
+    assert (stand.bar.accent, stand.bar.wide) == (PALETTES["oro"].accent, 50)
+    assert stand.bar.high == 40.5
     stand.play(0.1)
     assert (len(stand.brains), len(stand.bars)) == (1, 1)  # the same windows, never closed
     assert stand.brain.style == (PALETTES["oro"], "esagoni")
     assert stand.bar.accent == PALETTES["oro"].accent
     stand.desktop.screen = (2560, 1441)  # and what is made again is made like that
     stand.play(1.5)
-    assert set(stand.styles[2:]) == {Style("oro", "esagoni")}
+    assert set(stand.styles[2:]) == {Style("oro", "esagoni", 50, 40.5)}
 
 
 def test_style_without_a_brain_waits_for_the_next_one() -> None:
@@ -540,14 +937,19 @@ def panels(stand: Stand) -> list[Any]:
     return [told["panel"] for told in stand.told if "panel" in told]
 
 
-def test_big_bar_stays_at_rest_at_the_slow_rate() -> None:
+def test_big_bar_stays_at_rest_and_is_hardly_drawn() -> None:
     stand = Stand("rest")
     stand.desktop.view = COVERED
     stand.inbox.put(Size("big"))
+    stand.play(2)
+    before = len(stand.bar.drawn)
+    stand.play(2)
+    assert len(stand.bar.drawn) - before == pytest.approx(20, abs=1)  # it looks for a click
+    stand.desktop.over = True
     stand.play(1)
     before = len(stand.bar.drawn)
     stand.play(2)
-    assert len(stand.bar.drawn) - before == pytest.approx(30, abs=2)
+    assert len(stand.bar.drawn) - before == pytest.approx(20, abs=1)  # it may be its turn
     stand.bar.still = False  # widening, or fading: at 15 a second it would jerk
     stand.play(1)
     before = len(stand.bar.drawn)
@@ -586,6 +988,8 @@ def test_a_new_resolution_moves_the_panel() -> None:
     stand.desktop.screen = (2560, 1441)
     stand.play(1.5)
     assert panels(stand)[-1] == [0, 100, 2560, 1441]
+    assert stand.told[-1]["after"] == stand.bar.hwnds[0] == 18  # behind the new bar
+    assert "front" in stand.bar.done  # that was born on top of everything
 
 
 def test_stop_closes_the_windows() -> None:
@@ -615,3 +1019,23 @@ def test_claudio_dies_and_the_graphics_leaves_within_a_second() -> None:
         done.join(timeout=1)
         assert not done.is_alive()
         reader.join(timeout=1)
+
+
+def test_the_process_gives_the_bar_what_he_chose(monkeypatch: pytest.MonkeyPatch) -> None:
+    from claudio.presence import __main__ as process
+
+    made: dict[str, Any] = {}
+    chosen = ["--color", "oro", "--wide", "45", "--high", "40.5"]
+    monkeypatch.setattr(process.sys, "argv", ["presence", *chosen])
+    monkeypatch.setattr(process.w32.user32, "SetProcessDpiAwarenessContext", lambda _: 1)
+    monkeypatch.setattr(process, "read", lambda *_: None)
+    monkeypatch.setattr(process, "Bar", lambda *what: made.update(bar=what))
+    monkeypatch.setattr(
+        process,
+        "Show",
+        lambda *who, **parts: SimpleNamespace(run=lambda: made.update(parts, style=who[2])),
+    )
+    process.main()
+    assert made["style"] == Style("oro", "nucleo", 45, 40.5)
+    made["new_bar"]((3840, 2161), made["style"], "key")
+    assert made["bar"] == ((3840, 2161), PALETTES["oro"].accent, "key", 45, 40.5)

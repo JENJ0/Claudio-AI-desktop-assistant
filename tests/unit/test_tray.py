@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from claudio import __version__
+from claudio.chat.launcher import DOUBLE_CLICK_S, Clickable
 from claudio.system import OFF, ON, SHUTDOWN, SystemControl
 from claudio.tray import COLORS, Tray, icon_image, start_tray, tooltip, tray_state
 
@@ -77,12 +78,19 @@ class FakePystray:
     Icon, Menu, MenuItem = FakeIcon, FakeMenu, FakeItem
 
 
-class FakeChat:
+CHAT = "Apri o chiudi la chat"
+
+
+class FakeChat(Clickable):
     def __init__(self) -> None:
-        self.opened = 0
+        self.in_sight = False
 
     def open(self) -> bool:
-        self.opened += 1
+        self.in_sight = True
+        return True
+
+    def close(self) -> bool:
+        self.in_sight = False
         return True
 
 
@@ -133,8 +141,8 @@ def test_tooltip_and_colors() -> None:
 async def test_the_menu(shown: Any) -> None:
     _, _, _, icon = shown
     texts = [i.text for i in icon.menu.items]
-    assert texts == ["Spegni", "Apri la chat", "- - - -", "Chiudi CLAUDIO"]
-    assert item(icon, "Apri la chat").default  # a left click opens the chat
+    assert texts == ["Spegni", CHAT, "- - - -", "Chiudi CLAUDIO"]
+    assert item(icon, CHAT).default  # a left click opens the chat, the next one closes it
     assert icon.title == f"CLAUDIO {__version__}: acceso"
 
 
@@ -156,7 +164,7 @@ async def test_tray_menu_has_no_pause(shown: Any) -> None:
     _, _, _, icon = shown
     assert [i.text for i in icon.menu.items] == [
         "Spegni",
-        "Apri la chat",
+        CHAT,
         "- - - -",
         "Chiudi CLAUDIO",
     ]
@@ -165,8 +173,11 @@ async def test_tray_menu_has_no_pause(shown: Any) -> None:
 
 async def test_chat_and_close_from_the_menu(shown: Any) -> None:
     _, system, chat, icon = shown
-    await click(item(icon, "Apri la chat"))
-    assert chat.opened == 1
+    await click(item(icon, CHAT))
+    assert chat.in_sight
+    chat.clicked_at -= 2 * DOUBLE_CLICK_S  # a while later
+    await click(item(icon, CHAT))
+    assert not chat.in_sight
     await click(item(icon, "Chiudi CLAUDIO"))
     assert system.stopping
     assert icon.title.endswith("si chiude...")
@@ -230,7 +241,7 @@ async def test_starting_until_the_models_load() -> None:
     assert thread is not None
     try:
         assert icon.title.endswith("si avvia...")
-        assert "Apri la chat" not in [i.text for i in icon.menu.items]  # no chat window
+        assert CHAT not in [i.text for i in icon.menu.items]  # no chat window
         assert icon.running.wait(5)  # its loop runs in the "tray" thread
         icon_tray.set_ready()
         assert icon.title.endswith("acceso")

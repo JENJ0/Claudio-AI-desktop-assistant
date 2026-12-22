@@ -333,10 +333,13 @@ class PresenceSettings(BaseModel):
         "ghiaccio"
     )
     shape: Literal["nucleo", "esagoni"] = "nucleo"  # of the brain
+    # Of the wide bar with the conversation: percent of the screen (presence/messages.py, WIDTHS).
+    wide: int = Field(default=38, ge=25, le=55)
+    high: float = Field(default=56, ge=25, le=88)  # the conversation, of the height: HEIGHTS there
     # The wide bar closes by itself after this long without clicks, keys or requests (0 = never).
     panel_idle_s: float = Field(default=60.0, ge=0)
     # Pictures a second: waiting for his name, and while he listens, thinks or speaks.
-    fps_rest: int = Field(default=15, ge=1, le=60)
+    fps_rest: int = Field(default=30, ge=1, le=60)
     fps_active: int = Field(default=30, ge=1, le=60)
 
 

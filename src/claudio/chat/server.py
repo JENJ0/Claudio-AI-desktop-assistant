@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
 from claudio.chat.store import MAX_TYPED_CHARS, ChatStore
+from claudio.presence.messages import HEIGHTS, WIDTHS
 from claudio.presence.palette import PALETTES
 from claudio.presence.shape import SHAPES
 
@@ -44,19 +45,26 @@ class Typed(BaseModel):
 class FromPanel(BaseModel):
     """What the page under the wide bar says to the process that holds it (panel.py)."""
 
-    do: Literal["ready", "touched", "close", "style"]
+    do: Literal["ready", "touched", "clicked", "close", "style", "stretch"]
     color: str = Field("", max_length=50)
     shape: str = Field("", max_length=50)
+    wide: int = 0
+    high: float = 0
     token: str = Field(max_length=200)
 
     @model_validator(mode="after")
     def _known_style(self) -> FromPanel:
-        if self.do == "style" and not (self.color in PALETTES and self.shape in SHAPES):
+        known = self.color in PALETTES and self.shape in SHAPES
+        if self.do == "style" and not (known and WIDTHS[0] <= self.wide <= WIDTHS[1]):
             raise ValueError("unknown style")
+        if self.do in ("style", "stretch") and not HEIGHTS[0] <= self.high <= HEIGHTS[1]:
+            raise ValueError("height out of range")
         return self
 
     def answer(self) -> dict[str, Any]:
-        return {"style": [self.color, self.shape]} if self.do == "style" else {self.do: True}
+        if self.do == "style":
+            return {"style": [self.color, self.shape, self.wide, self.high]}
+        return {self.do: self.high if self.do == "stretch" else True}
 
 
 def _local_origin(origin: str | None) -> bool:

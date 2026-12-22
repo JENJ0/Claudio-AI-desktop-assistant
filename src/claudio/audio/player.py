@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -31,6 +33,9 @@ DUCK_RAMP_S = 0.08
 # a reopen meanwhile finds it not initialized, so it tries again every step for this long.
 REOPEN_WAIT_S = 1.0
 REOPEN_STEP_S = 0.05
+# Started at the login, CLAUDIO may be there before the PC's audio.
+START_WAIT_S = 20.0
+START_STEP_S = 0.5
 
 
 def resample(audio: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
@@ -78,6 +83,30 @@ class AudioPlayer:
         name = self.windows_default() if self.windows_default else None
         self._default_name = name
         self._open(pick_output(self.device, name))
+
+    def start_when_there(
+        self,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """`start`, waiting for an output that is not there yet; after START_WAIT_S its error.
+        Only before anything else uses PortAudio: looking for new devices restarts it."""
+        began, told = clock(), False
+        while True:
+            try:
+                return self.start()
+            except Exception as exc:  # PortAudio may fail in its import: no name for that yet
+                if clock() - began >= START_WAIT_S:
+                    raise
+                if not told:
+                    log.warning("Uscita audio non ancora pronta (%s): aspetto", exc)
+                    told = True
+            sleep(START_STEP_S)
+            if sd := sys.modules.get("sounddevice"):  # else the next import starts it
+                with contextlib.suppress(sd.PortAudioError):
+                    sd._terminate()
+                with contextlib.suppress(sd.PortAudioError):
+                    sd._initialize()
 
     def _open(self, index: int | None) -> None:
         import sounddevice as sd

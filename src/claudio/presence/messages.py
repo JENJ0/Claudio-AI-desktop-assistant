@@ -20,6 +20,8 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 SIZES = ("hidden", "small", "normal", "big")  # of the bar, one step apart
+WIDTHS = (25, 55)  # of the wide bar, the least and the most: percent of the screen's width
+HEIGHTS = (25, 88)  # of the panel under it, of the screen's height: the taskbar stays in sight
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,16 @@ class StateIs:
 class Say:
     text: str
     in_s: float  # when it will be heard: the loudspeaker is late
+
+
+@dataclass(frozen=True)
+class Word:
+    """The word being heard now. It says all there is to know: one that gets lost, or a graphics
+    that starts half way, leaves nothing wrong."""
+
+    text: str  # its sentence
+    at: int  # which one of `text.split()`
+    ahead: str = ""  # the first words of the next sentence
 
 
 @dataclass(frozen=True)
@@ -51,6 +63,15 @@ class Photo:
 class Style:
     color: str  # of palette.py
     shape: str  # of shape.py
+    wide: int = 38  # of the wide bar and its panel, see WIDTHS
+    high: float = 56  # of the panel, see HEIGHTS
+
+
+@dataclass(frozen=True)
+class Hold:
+    """The exact command waits for «confermo»: the wide bar stays over every other window."""
+
+    on: bool
 
 
 @dataclass(frozen=True)
@@ -58,7 +79,7 @@ class Stop:
     pass
 
 
-Message = StateIs | Say | Size | Style | Photo | Stop
+Message = StateIs | Say | Word | Size | Style | Photo | Hold | Stop
 
 
 def checked(value: Any, good: bool) -> Any:
@@ -86,6 +107,13 @@ def _state(fields: dict[str, Any]) -> StateIs:
     return StateIs(checked(state, state in STATES), text, left_s)
 
 
+def as_word(fields: dict[str, Any]) -> Word:
+    text, at = as_text(fields["text"]), fields["at"]
+    number = isinstance(at, int) and not isinstance(at, bool)
+    there = checked(at, number and 0 <= at < len(text.split()))
+    return Word(text, there, as_text(fields["ahead"]))
+
+
 def _size(fields: dict[str, Any]) -> Size:
     again = as_bool(fields.get("again", False))
     if "step" in fields:
@@ -94,16 +122,21 @@ def _size(fields: dict[str, Any]) -> Size:
 
 
 def as_style(fields: dict[str, Any]) -> Style:
-    color, shape = fields["color"], fields["shape"]
-    return Style(checked(color, color in PALETTES), checked(shape, shape in SHAPES))
+    color, shape, wide = fields["color"], fields["shape"], fields.get("wide", Style.wide)
+    checked(wide, type(wide) is int and WIDTHS[0] <= wide <= WIDTHS[1])
+    high = fields.get("high", Style.high)
+    checked(high, type(high) in (int, float) and HEIGHTS[0] <= high <= HEIGHTS[1])
+    return Style(checked(color, color in PALETTES), checked(shape, shape in SHAPES), wide, high)
 
 
 _MAKERS: dict[str, Callable[[dict[str, Any]], Message]] = {
     "state": _state,
     "say": lambda fields: Say(as_text(fields["text"]), _seconds(fields["in_s"])),
+    "word": as_word,
     "size": _size,
     "style": as_style,
     "photo": lambda fields: Photo(as_bool(fields["on"])),
+    "hold": lambda fields: Hold(as_bool(fields["on"])),
     "stop": lambda _: Stop(),
 }
 

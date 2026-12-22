@@ -1,6 +1,6 @@
 """The wide bar and the panel under it, held together: the graphics owns the size of the bar and
-says where the panel goes; the panel is a process of its own (chat/panel.py), started when the
-bar widens and closed when it shrinks. If it falls, the voice and the bar do not notice.
+says where the panel goes; the panel is a process of its own (chat/panel.py), kept ready far from
+the screen: starting it takes a second. If it falls, the voice and the bar do not notice.
 
 `ExtendedBar` opens and closes like the chat window it takes the place of (`ChatLauncher`)."""
 
@@ -15,12 +15,14 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from claudio.chat.launcher import ChatWindow
+from claudio.chat.launcher import ChatWindow, Clickable
 from claudio.presence import link
-from claudio.presence.link import Presence, answers, out_of_photo
+from claudio.presence.link import RESTARTS, RESTARTS_S, Presence, answers, out_of_photo
+from claudio.presence.messages import Word
 
 log = logging.getLogger(__name__)
 
@@ -28,14 +30,17 @@ BIG = "big"
 RESTING, ANSWERING = ("idle", "listening"), ("responding", "speaking")  # of `app.State`
 READY_WAIT_S = 15.0  # ready in 1-2 s (22/12); without WebView2 it never is
 END_WAIT_S = 10.0  # a panel closed while it starts first finishes starting
+READY_AFTER_S = 5.0  # not while Claudio says that he is ready
+REVIVE_AFTER_S = 1.0
 COMMAND_CHECK_S = 1.0  # nobody says when it is too late for «confermo»
 
 Answer = dict[str, Any]
 
 
-def panel_command(db: Path, *, color: str, shape: str) -> list[str]:
+def panel_command(db: Path, *, color: str, shape: str, wide: int, high: float) -> list[str]:
     command = [sys.executable, "-m", "claudio.chat.panel", "--db", str(db)]
-    return [*command, "--color", color, "--shape", shape]
+    command += ["--color", color, "--shape", shape]
+    return [*command, "--wide", str(wide), "--high", str(high)]
 
 
 class PanelProcess:
@@ -145,12 +150,13 @@ def _later(seconds: float, action: Callable[[], None]) -> None:
     timer.start()
 
 
-StartPanel = Callable[[Callable[[Answer], None], str, str], PanelProcess]
+StartPanel = Callable[[Callable[[Answer], None], str, str, int, float], PanelProcess]
 
 
-class ExtendedBar:
+class ExtendedBar(Clickable):
     """Everything that changes happens on the event loop, whoever asks for it and from
-    whatever thread: no locks. `start_panel(hear, color, shape)` starts the process."""
+    whatever thread: no locks. `start_panel(hear, color, shape, wide, high)` starts
+    the process."""
 
     def __init__(
         self,
@@ -160,22 +166,28 @@ class ExtendedBar:
         *,
         idle_s: float,
         loop: asyncio.AbstractEventLoop,
-        style: tuple[str, str],
+        style: tuple[str, str, int, float],
     ) -> None:
         self.waiting: Callable[[], bool] = lambda: False  # an action waits for a spoken yes
-        self.on_style: Callable[[str, str], None] = lambda _color, _shape: None
+        self.on_style: Callable[[str, str, int, float], None] = lambda *_style: None
         self._presence, self._start_panel, self._window = presence, start_panel, window
         self._idle_s, self._loop, self._style = idle_s, loop, style
         self._panel: PanelProcess | None = None
+        self._falls: list[float] = []  # when, in the last ten minutes
+        self._closing = False
         self._timer: asyncio.TimerHandle | None = None
         self._state = "idle"
-        self._saying = ""  # the answer being said: the archive has it only at the end
+        # The answer being said, that the archive has only at the end: the sentences before, and
+        # the word being heard.
+        self._said = ""
+        self._word: Word | None = None
         self._command = ""  # the exact one Claude asked about, until he is at rest again
         self._waits: Callable[[], bool] = lambda: False  # «confermo» would still run that one
         self._amber = ""  # what the panel shows of it
         self._check: asyncio.TimerHandle | None = None
         self._before = "normal"  # the size to go back to
         self._lent = False  # widened by a command, for its answer only: nobody uses it
+        self._covered = False  # open, but behind another window
         presence.subscribe(lambda answer: self._soon(self._graphics_said, answer))
 
     # ---------- like the chat window (any thread) ----------
@@ -185,14 +197,19 @@ class ExtendedBar:
         return self._presence.size == BIG or self._window.is_open
 
     @property
+    def in_sight(self) -> bool:
+        return self.is_open and not self._covered
+
+    @property
     def shows_command(self) -> bool:
-        return bool(self._amber) and self._presence.size == BIG
+        return bool(self._amber) and self._presence.size == BIG and not self._covered
 
     def open(self) -> bool:
-        """False when it was already open: over a game it is called back all the same."""
+        """Open, and in front of the other windows. False when it was there already: over a game
+        it is called back all the same."""
         if self._presence.given_up:
             return self._window.open()
-        was = self.is_open
+        was = self.in_sight
         self._presence.send(do="size", size=BIG)
         return not was
 
@@ -203,8 +220,13 @@ class ExtendedBar:
             self._go_back()
         return was
 
+    def get_ready(self) -> None:
+        """Claudio is ready: the panel can start, away from the screen."""
+        self._soon(self._start_later, READY_AFTER_S)
+
     def stop(self) -> None:
         """Claudio is closing."""
+        self._closing = True
         self._window.close()
         self._stop_minute()
         if self._panel:
@@ -223,8 +245,9 @@ class ExtendedBar:
     def state(self, state: str) -> None:
         self._soon(self._state_is, state)
 
-    def said(self, text: str) -> None:
-        self._soon(self._said, text)
+    def word(self, text: str, at: int, ahead: str) -> None:
+        """The word being heard: see `messages.Word`."""
+        self._soon(self._word_is, Word(text, at, ahead))
 
     @contextlib.contextmanager
     def photo(self) -> Iterator[None]:
@@ -240,8 +263,14 @@ class ExtendedBar:
             self._loop.call_soon_threadsafe(action, *arguments)
 
     def _graphics_said(self, answer: Answer) -> None:
-        if "panel" in answer and self._panel:
-            self._panel.send(do="place", rect=answer["panel"])
+        if "panel" in answer:
+            place = {k: answer[k] for k in ("after",) if k in answer}
+            if self._panel:
+                self._panel.send(do="place", rect=answer["panel"], **place)
+            if place:  # asked for, called or clicked: it has come in front
+                self._start_minute()
+        if "covered" in answer:
+            self._covered = answer["covered"]
         if "size" in answer:
             if answer["size"] == BIG:
                 self._widened()
@@ -249,65 +278,100 @@ class ExtendedBar:
                 self._shrunk()
 
     def _widened(self) -> None:
+        self._covered = False  # a graphics that fell while it was never says so
         self._start_minute()
-        if self._panel:  # a graphics that has started again says its size again
+        self._start()
+
+    def _start_later(self, seconds: float) -> None:
+        self._loop.call_later(seconds, self._start)
+
+    def _start(self) -> None:
+        """The panel's process, if it is not there already."""
+        if self._panel or self._closing or self._presence.given_up:
             return
         mine: list[PanelProcess] = []  # an old one, still closing, must not speak for the new
 
+        def heard(answer: Answer) -> None:
+            if self._panel in mine and not self._closing:
+                self._panel_said(answer)
+
         def hear(answer: Answer) -> None:
-            self._soon(lambda: self._panel_said(answer) if self._panel in mine else None)
+            self._soon(heard, answer)
 
         self._panel = self._start_panel(hear, *self._style)
         mine.append(self._panel)
-        if self._saying:
-            self._panel.send(do="say", text=self._saying)
+        if self._said:
+            self._panel.send(do="say", text=self._said)
+        if self._word:
+            self._panel.send(do="word", **asdict(self._word))
         if self._amber:
             self._panel.send(do="command", text=self._amber)
 
     def _shrunk(self) -> None:
         self._stop_minute()
-        self._before, self._lent = "normal", False
-        if self._panel:
+        self._before, self._lent, self._covered = "normal", False, False
+        if self._panel and self._presence.given_up:  # there is no bar left to hold it
             self._panel.stop()
             self._panel = None
+        elif self._panel:
+            self._panel.send(do="place", rect=None)  # at once: the graphics says it a little later
 
     def _panel_said(self, answer: Answer) -> None:
         if "touched" in answer:
             self._lent = False  # it must not go away under his fingers
             self._start_minute()
+        elif "front" in answer:  # clicked, over the window that covered both: the bar follows
+            if self._presence.size == BIG:
+                self._presence.send(do="size", size=BIG, again=True)
         elif "style" in answer:
-            color, shape = self._style = tuple(answer["style"])
-            self._presence.send(do="style", color=color, shape=shape)
-            self.on_style(color, shape)
+            color, shape, wide, high = self._style = tuple(answer["style"])
+            self._presence.send(do="style", color=color, shape=shape, wide=wide, high=high)
+            self.on_style(color, shape, wide, high)
         elif "close" in answer:
             self._go_back()
         elif "gone" in answer:
-            log.warning("Pannello caduto: la barra torna com'era")
             self._panel = None
-            self._go_back()
+            if self._presence.size == BIG:
+                self._go_back()
+            self._revive()
+
+    def _revive(self) -> None:
+        now = self._loop.time()
+        self._falls = [t for t in self._falls if now - t < RESTARTS_S] + [now]
+        if len(self._falls) <= RESTARTS:
+            log.warning("Pannello caduto: lo riavvio")
+            self._start_later(REVIVE_AFTER_S)
+        else:
+            log.warning("Pannello caduto %d volte in 10 minuti: solo a richiesta", len(self._falls))
 
     def _show_command(self, command: str, waits: Callable[[], bool]) -> None:
         self._command, self._waits = command, waits
         self._check_command()
-        # Wide without a panel, that one has just fallen: the bar is going back.
-        if not self._panel and self._presence.size != BIG:
+        if self._presence.size != BIG:
             self._before, self._lent = self._presence.size, True
-            self._presence.send(do="size", size=BIG, again=True)  # not over a game: nobody asked
+        elif not self._panel:  # just fallen: the bar is on its way back
+            return
+        # In front of the other windows, to be read; not over a game: nobody asked for it.
+        self._presence.send(do="size", size=BIG, again=True)
 
     def _state_is(self, state: str) -> None:
         was, self._state = self._state, state
         if state in RESTING:
-            self._saying = ""
+            self._said, self._word = "", None
             if self._panel:
                 self._panel.send(do="news")
         self._check_command()
         if self._timer and (was in ANSWERING or state in ANSWERING):  # not for any noise heard
             self._start_minute()
 
-    def _said(self, text: str) -> None:
-        self._saying = f"{self._saying} {text}".strip()
+    def _word_is(self, word: Word) -> None:
+        if self._state in RESTING:  # the loudspeaker is late: the answer is over
+            return
+        if word.at == 0 and self._word:
+            self._said = f"{self._said} {self._word.text}".strip()
+        self._word = word
         if self._panel:
-            self._panel.send(do="say", text=text)
+            self._panel.send(do="word", **asdict(word))
 
     def _check_command(self) -> None:
         """At every state, and now and then: «confermo» runs what is waiting now, so another
@@ -320,6 +384,8 @@ class ExtendedBar:
         amber = self._command if self._waits() else ""
         if amber != self._amber:
             self._amber = amber
+            # Over every other window, and it stays there: one may open while he is asking.
+            self._presence.send(do="hold", on=bool(amber))
             if self._panel:
                 self._panel.send(do="command", text=amber)
         if amber or self._state not in RESTING or self.waiting():

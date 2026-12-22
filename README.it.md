@@ -246,11 +246,12 @@ misurata.
 
 ## Finestra con la chat
 
-Con Claudio acceso (`uv run claudio`) di' **"apri la chat"**, "espandi" o "fammi scrivere", oppure
-premi "+" sulla barra finché è larga: la conversazione si apre lì sotto, in circa 1,2 s, e Claudio
-continua ad ascoltare. La chiudono "chiudi", "−" o Esc; subito dopo una domanda di Claude ("La
-chiudo?") "chiudi" è invece la risposta. Le frasi sono in `config/commands.toml`
-(`open_chat`, `expand_bar`, `close_chat`, `close_panel`), riconosciute in locale a costo zero.
+Con Claudio acceso (`uv run claudio`) di' **"apri la barra"**, "apri la chat" o "fammi scrivere",
+clicca la sua icona, oppure premi "+" sulla barra finché è larga: la conversazione si apre subito
+lì sotto, e Claudio continua ad ascoltare. La chiudono "chiudi la barra", "chiudi", "−", Esc o un
+altro clic sull'icona; subito dopo una domanda di Claude ("La chiudo?") "chiudi" da solo è invece
+la risposta. Le frasi sono in `config/commands.toml` (`open_chat`, `expand_bar`, `close_bar`,
+`close_chat`, `close_panel`), riconosciute in locale a costo zero.
 `uv run claudio --ui` apre la stessa pagina da sola in una finestra con la cornice (solo lettura,
 senza voce); lo fa anche "apri la chat" quando la grafica sullo schermo è spenta.
 
@@ -317,7 +318,7 @@ La velocità di Kokoro e Piper si regola con `CLAUDIO_TTS__LENGTH_SCALE`
 
 ## Avvio all'accesso
 
-CLAUDIO può partire da solo 30 s dopo l'accesso a Windows (Utilità di pianificazione, solo il
+CLAUDIO può partire da solo all'accesso a Windows (Utilità di pianificazione, solo il
 tuo utente, senza diritti di amministratore, senza finestra: `pythonw.exe`, log in `logs/`).
 Solo `install` lo registra; le altre righe lo controllano o lo annullano. Eseguile dalla
 cartella del progetto (`install` e `uninstall` si possono ripetere):
@@ -329,6 +330,27 @@ uv run python -m claudio.autostart status
 uv run python -m claudio.autostart uninstall
 ```
 
+Parte subito e a priorità normale (quella predefinita dell'Utilità di pianificazione è 7, lavoro in
+secondo piano): dall'accesso a "Sono pronto" 65-67 s invece di 88-123 (misurato su dodici accessi,
+22/12/2026). Il grosso resta il caricamento, circa 50 s al primo avvio dopo l'accensione contro 3-8
+più tardi: Windows Defender esamina ognuno di circa 5.400 file la prima volta che si apre, 3,6 ms
+l'uno. Per questo la libreria di Claude, 3.650 file, si importa da un archivio solo, `data/bundle`:
+CLAUDIO lo crea da sé in 3 s quando è pronto, e di nuovo quando la libreria cambia. Quanto fa
+risparmiare all'accesso non è ancora misurato. Quello che ancora manca si aspetta mentre il
+resto carica: l'uscita audio (circa 20 s al massimo), la rete (10), il microfono (sempre). Se hai
+registrato il task prima della v0.5.0, rilancia `install`.
+
+L'icona sul desktop e nel menu Start è un altro comando, con le stesse quattro forme:
+
+```powershell
+uv run python -m claudio.shortcuts install
+```
+
+Avvia CLAUDIO come fa il task. Cliccata mentre è acceso, lo riaccende se era spento e apre la
+conversazione, o la riporta davanti alla finestra che la copre; cliccata di nuovo la chiude. La
+apre e la chiude anche l'icona vicino all'orologio; lì, per riaccenderlo c'è il menu. Per la barra delle applicazioni: clic destro su "Claudio" nel menu Start, "Aggiungi
+alla barra delle applicazioni" (Windows non lascia che un programma lo faccia di nascosto).
+
 Il task esegue `python -m claudio.supervisor`, che avvia CLAUDIO e lo riavvia dopo un crash:
 dopo 5 s, 30 s e 60 s, poi si arrende se CLAUDIO è caduto 4 volte in 10 minuti (il motivo è in
 `logs/claudio.log.jsonl`, le righe del supervisore in `logs/supervisor.log.jsonl`). Lo fermano
@@ -338,7 +360,7 @@ uno che si chiude con un errore (provato sul PC il 30/10/2026).
 
 Gira un solo CLAUDIO alla volta (un mutex di Windows con nome): un secondo `uv run claudio`,
 lanciato mentre gira quello partito all'accesso, scrive "CLAUDIO è già acceso" nel log e si chiude
-con codice 3 prima di caricare qualsiasi cosa, così due CLAUDIO non si contendono il microfono.
+con codice 183 prima di caricare qualsiasi cosa, così due CLAUDIO non si contendono il microfono.
 
 ## System tray
 
@@ -354,26 +376,37 @@ Un cervello dietro le icone del desktop e una barra sottile in alto mostrano cos
 CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascolta, pensa, parla
 (ogni parola muove il suo punto del cervello), ed è grigio quando CLAUDIO è spento.
 
-- La barra compare quando sente il suo nome e sparisce quando ha finito. I clic la attraversano,
-  tranne sui due tasti piccoli, "−" e "+". A voce: "barra" (o "mostra la barra"), "togli la
-  barra", "rimpicciolisci la barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
+- La barra compare quando sente il suo nome; quando ha finito resta piccola, scura e ferma. I clic
+  la attraversano, tranne sui due tasti piccoli, "−" e "+": a riposo "+" apre la barra normale, con
+  l'ultima frase detta, per un minuto, poi la conversazione; "−" torna indietro, fino a toglierla.
+  A riposo è solo uno sguardo: la barra rimpicciolita a voce è di nuovo piccola quando sente il suo
+  nome.
+  A voce: "barra" (o "mostra la barra"), "togli la barra", "rimpicciolisci la
+  barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
   da cui si richiama quando è nascosta.
-- La grandezza massima ("espandi") contiene la conversazione (vedi "Finestra con la chat"), con sette
-  colori e due cervelli tra cui scegliere; la scelta resta in `data/presence.json`. Non prende mai la
-  tastiera finché non ci clicchi. Si chiude da sola dopo un minuto senza clic, tasti o richieste
+- Mentre parla, la parola che si sente è accesa e le tre dopo sono più tenui, nella barra e nella
+  conversazione. ElevenLabs dice quando pronuncia ogni parola; con le altre voci, e con le risposte
+  fisse tenute su disco, gli orari si stimano sulla durata dell'audio.
+- La grandezza massima ("apri la barra") contiene la conversazione (vedi "Finestra con la chat"), con
+  sette colori, due cervelli, la larghezza (25-55% dello schermo) e l'altezza (si trascina il bordo sotto) da scegliere; la scelta resta in
+  `data/presence.json`. Non prende mai la tastiera finché non ci clicchi. È una finestra come le
+  altre: quella cliccata per ultima le sta sopra, e lei torna davanti se la clicchi, se la chiedi o
+  se CLAUDIO sente il suo nome. La barra piccola e quella normale restano sempre in vista, e anche la
+  conversazione finché un comando aspetta "confermo". Si chiude da sola dopo un minuto senza clic, tasti o richieste
   (`panel_idle_s`), mai mentre CLAUDIO parla o aspetta un sì. Quando è aperta, "chiuditi" chiude lei e
   lascia acceso CLAUDIO. Un comando che aspetta "confermo" ("Claudio, confermo" dopo un
   silenzio) si legge lì in ambra, solo finché quella parola farebbe partire proprio quello; "chiudi"
   allora vale come un no, e manda via tutti e due.
-  È un processo in più, con circa 300 MB di memoria, solo finché è aperta.
+  È un processo in più, con circa 300 MB di memoria, tenuto pronto finché CLAUDIO è acceso.
 - Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
   quella finestra soltanto.
 - Barra e conversazione escono dalle foto dello schermo che guarda Claude; quella che non lo fa
   entro 0,3 s nella foto è coperta di nero. Il cervello ci resta, e Claude sa che è CLAUDIO.
 - È un processo a parte (`python -m claudio.presence`), con priorità sotto il normale: se cade,
-  CLAUDIO continua ad ascoltare e lo riavvia, al massimo tre volte in dieci minuti. Disegna 15
-  immagini al secondo a riposo e 30 quando è attivo, e nessuna quando del desktop non si vede
-  niente. Su uno schermo OLED nulla resta fermo: anche da spento si muove piano.
+  CLAUDIO continua ad ascoltare e lo riavvia, al massimo tre volte in dieci minuti. Disegna 30
+  immagini al secondo (`fps_rest`, `fps_active`); con il desktop coperto niente cervello, e la barra
+  a riposo quattro volte al secondo. Su uno schermo OLED il cervello non resta mai fermo: anche da
+  spento si muove piano.
 - Per il cervello servono Windows 11 24H2 o successivo (usa gli strati del suo desktop) e una
   scheda video con OpenGL; senza, resta solo la barra.
 

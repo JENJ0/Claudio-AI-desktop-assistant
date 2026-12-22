@@ -23,11 +23,12 @@ WS_POPUP = 0x80000000
 WS_EX_TOPMOST = 0x00000008
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000  # a button on the taskbar, whatever the others say
 WS_EX_LAYERED = 0x00080000
 WS_EX_NOREDIRECTIONBITMAP = 0x00200000
 WS_EX_NOACTIVATE = 0x08000000
-HWND_TOPMOST = -1
-SWP_NOSIZE, SWP_NOMOVE = 0x0001, 0x0002
+HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER = 0x0001, 0x0002, 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
 SWP_ASYNCWINDOWPOS = 0x4000  # only asks: never waits for the window's own thread
@@ -39,6 +40,7 @@ SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNA = 0, 4, 8
 ULW_ALPHA = 2
 WDA_NONE, WDA_EXCLUDEFROMCAPTURE = 0x00, 0x11
 IDC_ARROW = 32512
+VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, GA_ROOT = 0x01, 0x02, 0x04, 2
 WM_MOUSEACTIVATE, MA_NOACTIVATE = 0x0021, 3
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE = 0x0200, 0x0201, 0x02A3
 TME_LEAVE = 2
@@ -112,10 +114,13 @@ _USER32: _Table = {
     "EnumWindows": (W.BOOL, (EnumProc, W.LPARAM)),
     "FindWindowExW": (HWND, (HWND, HWND, W.LPCWSTR, W.LPCWSTR)),
     "FindWindowW": (HWND, (W.LPCWSTR, W.LPCWSTR)),
+    "GetAncestor": (HWND, (HWND, W.UINT)),
+    "GetAsyncKeyState": (W.SHORT, (_INT,)),
     "GetClassNameW": (_INT, (HWND, W.LPWSTR, _INT)),
     "GetCursorPos": (W.BOOL, (C.POINTER(W.POINT),)),
     "GetDC": (W.HDC, (HWND,)),
     "GetForegroundWindow": (HWND, ()),
+    "GetPropW": (W.HANDLE, (HWND, W.LPCWSTR)),
     "GetSystemMetrics": (_INT, (_INT,)),
     "GetWindowLongPtrW": (LONG_PTR, (HWND, _INT)),
     "GetWindowRect": (W.BOOL, (HWND, C.POINTER(W.RECT))),
@@ -159,6 +164,7 @@ _USER32: _Table = {
             W.DWORD,
         ),
     ),
+    "WindowFromPoint": (HWND, (W.POINT,)),
 }
 _GDI32: _Table = {
     "ChoosePixelFormat": (_INT, (W.HDC, C.POINTER(PixelFormat))),

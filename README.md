@@ -330,12 +330,12 @@ out loud ("La voce di Voice non è partita") and the reason is in
 
 ## Chat window
 
-With Claudio running (`uv run claudio`), say **"apri la chat"**, "espandi" or "fammi scrivere", or
-press "+" on the bar until it is wide: the conversation opens under it, in about 1.2 s, and
-Claudio keeps listening. "chiudi", "−" or Esc closes it; right after a question of Claude's ("La
-chiudo?") "chiudi" is the answer to it instead. The phrases are in
-`config/commands.toml` (`open_chat`, `expand_bar`, `close_chat`, `close_panel`), matched locally at
-no cost. `uv run claudio --ui` opens the same page alone in a framed window (read-only, no voice);
+With Claudio running (`uv run claudio`), say **"apri la barra"**, "apri la chat" or "fammi
+scrivere", click his icon, or press "+" on the bar until it is wide: the conversation opens under
+it at once, and Claudio keeps listening. "chiudi la barra", "chiudi", "−", Esc or the icon again
+closes it; right after a question of Claude's ("La chiudo?") "chiudi" alone is the answer to it
+instead. The phrases are in `config/commands.toml` (`open_chat`, `expand_bar`, `close_bar`,
+`close_chat`, `close_panel`), matched locally at no cost. `uv run claudio --ui` opens the same page alone in a framed window (read-only, no voice);
 so does "apri la chat" when the graphics on the screen is off.
 
 The page is one conversation, by day: older days load as you scroll up, the lens searches all of
@@ -345,6 +345,9 @@ saying is there while he says it. It reads `data/claudio.db`, so it works with C
 (30) are deleted when Claudio starts, and so are the older session logs (`logs/sessions/`), the
 recordings in `logs/audio/` with their notes (missed wake words too) and the rotated `logs/metrics.jsonl.*`.
 What was said at rest without the name (`logs/a-riposo.jsonl`) goes after 7 days.
+
+Drag its lower edge to make it higher or lower; the slider "Larghezza" changes the width. Both are
+kept in `data/presence.json`.
 
 You can also **write to Claudio** in the box at the bottom (Enter sends): with Claudio running,
 it answers in the chat, in silence (`[chat] speak_typed = true` to hear it too). Commands work
@@ -466,7 +469,7 @@ Kokoro and Piper (lower = faster; 0.77 = +30%, the shipped value; Voice's is `ja
 
 ## Start at login
 
-CLAUDIO can start by itself 30 s after you log in to Windows (Task Scheduler, your user only,
+CLAUDIO can start by itself when you log in to Windows (Task Scheduler, your user only,
 no admin rights, no console window: `pythonw.exe`, logs in `logs/`). Only `install`
 registers it; the other lines check or undo it. Run them from the project folder (`install` and
 `uninstall` are safe to run twice):
@@ -478,6 +481,27 @@ uv run python -m claudio.autostart status
 uv run python -m claudio.autostart uninstall
 ```
 
+It starts at once and at normal priority (Task Scheduler's own default is 7, background work):
+65-67 s from the login to "Sono pronto" instead of 88-123 (measured on twelve logins, 22/12/2026).
+Most of it is still the loading, about 50 s at the first start after the PC is switched on against
+3-8 later: Windows Defender looks at each of some 5,400 files the first time it is opened, 3.6 ms
+each. So Claude's library, 3,650 of them, is imported from one archive, `data/bundle`: CLAUDIO makes
+it by himself in 3 s once he is ready, and again when the library changes. What it saves at the login
+is not measured yet. What is not there yet is waited for while the rest loads: the audio
+output (about 20 s at most), the network (10), the microphone (for ever). If you installed the task
+before v0.5.0, run `install` again.
+
+The icon on the desktop and in the Start menu is another command, with the same four forms:
+
+```powershell
+uv run python -m claudio.shortcuts install
+```
+
+It starts CLAUDIO as the task does. Clicked while he is running, it turns him on again if he was
+off and opens the conversation, or brings it back in front of the window that covers it; clicked
+again it closes it. The tray icon opens and closes it too; there, turning him on is in the menu. For the taskbar: right click on "Claudio" in the Start menu, "Pin
+to taskbar" (Windows does not let a program do it unseen).
+
 The task runs `python -m claudio.supervisor`, which starts CLAUDIO and starts it again after a
 crash: 5 s, 30 s and 60 s later, then it gives up if CLAUDIO crashed 4 times in 10 minutes (the
 reason is in `logs/claudio.log.jsonl`, the supervisor's own lines in
@@ -487,7 +511,7 @@ start, never one that ends with an error (tried on the PC, 30/10/2026).
 
 Only one CLAUDIO runs at a time (a named Windows mutex): a second `uv run claudio`, typed while
 the one started at login is running, writes "CLAUDIO è già acceso" in the log and closes with
-exit code 3 before loading anything, so two of them never share the microphone.
+exit code 183 before loading anything, so two of them never share the microphone.
 
 ## System tray
 
@@ -504,26 +528,35 @@ A brain behind the desktop icons and a thin bar at the top show what CLAUDIO is 
 (`[presence]`; `enabled = false` turns both off): it starts, listens, thinks, speaks (each word
 moves its own place on the brain), and it is grey while CLAUDIO is off.
 
-- The bar comes when he hears his name and goes when he is done. Clicks go through it, except on
-  its two small keys, "−" and "+". By voice: "barra" (also "mostra la barra"), "togli la barra",
+- The bar comes when he hears his name; when he is done it stays small, dark and still. Clicks go
+  through it, except on its two small keys, "−" and "+": at rest "+" opens the normal bar, with the
+  last sentence said, for a minute, then the conversation; "−" goes back, down to no bar at all.
+  At rest they only give a look: a bar made small by voice is small again when he hears his name.
+  By voice: "barra" (also "mostra la barra"), "togli la barra",
   "rimpicciolisci la barra", "ingrandisci la barra"; also from the tray menu ("Barra"), where it
   can be called back when hidden.
-- The widest size ("espandi") holds the conversation (see "Chat window"), with seven colours and two
-  brains to choose from; the choice is kept in `data/presence.json`. It never takes the keyboard
-  until you click in it. It closes by itself after a minute without clicks, keys or requests
+- While he speaks the word being heard is lit and the next three come up fainter, in the bar and in
+  the conversation. ElevenLabs says when each word is spoken; with the other voices, and with the
+  fixed replies kept on the disk, the times are guessed on the length of the audio.
+- The widest size ("apri la barra") holds the conversation (see "Chat window"), with seven colours,
+  two brains and the width (25-55% of the screen) to choose from; the choice is kept in
+  `data/presence.json`. It never takes the keyboard until you click in it. It is a window like the
+  others: the one clicked last is over it, and it comes back in front when it is clicked, asked for,
+  or CLAUDIO hears his name. The small and the normal bar are always in sight, and so is the
+  conversation while a command in it waits for "confermo". It closes by itself after a minute without clicks, keys or requests
   (`panel_idle_s`), never while CLAUDIO speaks or waits for a yes. With it open "chiuditi" closes it
   and leaves CLAUDIO on. A command that waits for "confermo" ("Claudio, confermo" after a
   silence) is shown there in amber, only for as long as it would run that very command; "chiudi" is
-  then a no, and sends both away. It is one more process, with about 300 MB of memory, only while it
-  is open.
+  then a no, and sends both away. It is one more process, with about 300 MB of memory, kept ready
+  while CLAUDIO is on.
 - In front of a game or a video in full screen the bar is not there; "barra" calls it back over
   that window only.
 - The bar and the conversation step out of the pictures of the screen Claude looks at; one that
   does not in 0.3 s is painted black in the picture. The brain stays in them, and Claude knows it is CLAUDIO.
 - It is a process of its own (`python -m claudio.presence`), below normal priority: if it falls
-  CLAUDIO goes on listening and starts it again, at most three times in ten minutes. It draws 15
-  pictures a second at rest and 30 when active, and nothing at all when nothing of the desktop is
-  in sight. On an OLED screen nothing stays still: even off, it moves slowly.
+  CLAUDIO goes on listening and starts it again, at most three times in ten minutes. It draws 30
+  pictures a second (`fps_rest`, `fps_active`); with the desktop covered no brain, and the resting
+  bar four times a second. On an OLED screen the brain never stays still: even off, it moves slowly.
 - Windows 11 24H2 or later for the brain (it uses the layers of its desktop) and a graphics card
   with OpenGL; without them only the bar shows.
 

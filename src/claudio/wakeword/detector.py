@@ -6,7 +6,9 @@ model costs only its small classifier."""
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import numpy as np
 
@@ -50,8 +52,19 @@ def find_wakeword_model(model: str, wakeword_dir: Path) -> Path:
     )
 
 
+def _without_training() -> None:
+    """openWakeWord imports scikit-learn, 300 files, for a training that CLAUDIO never does: an
+    empty module takes the place of that one."""
+    name = "openwakeword.custom_verifier_model"
+    if name not in sys.modules:
+        empty = ModuleType(name)
+        empty.train_custom_verifier = None  # type: ignore[attr-defined]
+        sys.modules[name] = empty
+
+
 class OpenWakeWordDetector:
     def __init__(self, settings: WakeWordSettings, wakeword_dir: Path, frame_size: int = 1280):
+        _without_training()
         from openwakeword.model import Model
 
         paths = [find_wakeword_model(m.name, wakeword_dir) for m in settings.models]

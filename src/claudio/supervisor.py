@@ -7,7 +7,7 @@ apart, was not run again in 3 minutes).
 What CLAUDIO's exit code means here:
 - 0: closed on purpose ("chiuditi", the tray menu, Ctrl+C): the supervisor ends too;
 - 2: configuration error: it would fail the same way until the file is fixed;
-- 3: another CLAUDIO is already running (single_instance.py);
+- 183: another CLAUDIO is already running (single_instance.py);
 - anything else is a crash: CLAUDIO starts again after RESTART_DELAYS_S, at most that many
   times within WINDOW_S, so a crash at every start (no microphone) does not loop forever;
   except after a close asked by voice or from the tray (CLOSE_REQUESTED in the log folder,
@@ -31,7 +31,7 @@ from pathlib import Path
 
 from claudio.config import PROJECT_ROOT, ConfigError, load_settings
 from claudio.logging_setup import setup_logging
-from claudio.single_instance import EXIT_ALREADY_RUNNING
+from claudio.single_instance import EXIT_ALREADY_RUNNING, already_there
 from claudio.system import SHUTDOWN
 
 log = logging.getLogger("claudio.supervisor")
@@ -144,6 +144,10 @@ def supervise(
             delay,
         )
         sleep(delay)
+        if trusted and marker is not None and marker.exists():
+            # His icon was clicked meanwhile, and the CLAUDIO that started was told to close.
+            log.info("Chiusura chiesta mentre aspettavo: non lo riavvio")
+            return 0
 
 
 def logs_dir(config: Path | None) -> Path:
@@ -157,6 +161,8 @@ def logs_dir(config: Path | None) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if already_there():  # a click on his icon: he has been told, and opens the conversation
+        return EXIT_ALREADY_RUNNING
     args = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--config", type=Path)

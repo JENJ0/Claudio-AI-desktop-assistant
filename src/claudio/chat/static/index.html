@@ -8,7 +8,6 @@
   /* Two homes: the panel under the wide bar (?panel) and the framed window of `claudio --ui`. */
   :root { color-scheme: dark; --a: #4fd8ff; --b: #1467c9; --bg: #060a11; --ink: #e9f1f7; --dim: #93a3b3;
           --line: #16202c; --edge: #22303f; font-size: 15px; }
-  :root.panel { font-size: 2.13vw; }  /* 0.81% of the screen: the panel is 38% of it */
   * { box-sizing: border-box; min-width: 0; }
   [hidden] { display: none !important; }
   body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--ink);
@@ -45,6 +44,7 @@
   #looks button { width: 1.5em; height: 1.5em; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid var(--bg); }
   #looks button[aria-pressed=true] { border-color: #fff; }
   #looks label { margin-left: auto; display: flex; align-items: center; gap: .45em; }
+  #looks input { width: 7em; accent-color: var(--a); }
   #looks select { padding: .15em .4em; border: 1px solid #1d2836; border-radius: .45em; background: #0c131d; }
 
   main { flex: 1; overflow-y: auto; overflow-anchor: none; padding: .9em .9em 1.4em; scrollbar-width: thin;
@@ -54,9 +54,17 @@
   main .me { justify-self: end; padding: .5em .8em; border-radius: .9em .9em .2em .9em;
              background: color-mix(in srgb, var(--b) 45%, #0a121c); }
   main small { display: block; font-size: .82em; color: #a9bccd; }
-  main p:not(.me) small { position: absolute; top: 100%; left: 0; font-size: .7em; line-height: 1.1;
+  main p:not(.me) { padding: .5em .8em; border: 1px solid color-mix(in srgb, var(--a) 34%, #0c1520);
+                    border-radius: .9em .9em .9em .2em; background: color-mix(in srgb, var(--a) 4%, #0a0f17); }
+  main p:not(.me) small { position: absolute; top: 100%; left: .8em; font-size: .7em; line-height: 1.1;
                           white-space: nowrap; color: var(--dim); opacity: 0; transition: opacity .15s; }
   main p:not(.me):hover small { opacity: 1; }
+  #now span { transition: opacity .16s, color .16s; }
+  #now .on { color: var(--a); text-shadow: 0 0 .7em color-mix(in srgb, var(--a) 55%, transparent); }
+  #now .next1 { opacity: .49; }  /* like the bar's (caption.py) */
+  #now .next2 { opacity: .36; }
+  #now .next3 { opacity: .23; }
+  #now .later { display: none; }
   main h2 { margin: .3em 0; justify-self: center; font-size: .88em; font-weight: 500; color: var(--dim); }
   main mark { padding: 0 .1em; border-radius: .2em; background: color-mix(in srgb, var(--a) 85%, #fff); color: #03121a; }
   .searching :is(#mine, #now) { display: none; }
@@ -68,6 +76,11 @@
   #send input { flex: 1; padding: .5em .8em; border: 1px solid #1d2836; border-radius: .6em; background: #0c131d; }
   #send button { padding: .5em 1em; border: 1px solid #1d2836; border-radius: .6em; background: #0c131d; }
   #send button:hover { border-color: var(--a); }
+
+  #foot { position: absolute; inset: auto 0 0; height: .55em; cursor: ns-resize; touch-action: none; outline: 0; }
+  #foot::before { content: ""; position: absolute; left: calc(50% - 1.6em); bottom: .2em; width: 3.2em; height: .2em;
+                  border-radius: 99px; background: #566879; transition: background .15s; }
+  #foot:is(:hover, :focus-visible)::before { background: var(--a); }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -82,7 +95,9 @@
     <button type="button" id="unfind" aria-label="Chiudi la ricerca">✕</button>
   </form>
 </header>
-<div id="looks" hidden>Colore <label>Cervello
+<div id="looks" hidden>Colore
+  <label>Larghezza <input type="range" id="wide" min="25" max="55"></label>
+  <label>Cervello
   <select id="shape">
     <option value="nucleo">Rete con nucleo</option>
     <option value="esagoni">Esagoni</option>
@@ -98,6 +113,8 @@
   <input id="msg" autocomplete="off" maxlength="1000" aria-label="Scrivi a Claudio" placeholder="Scrivi a Claudio">
   <button>Invia</button>
 </form>
+<div id="foot" role="separator" aria-orientation="horizontal" aria-label="Altezza della finestra"
+     aria-valuemin="25" aria-valuemax="88" tabindex="0" hidden></div>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -105,6 +122,7 @@ const TOKEN = "__CLAUDIO_TOKEN__";  // put here by the local server: only this p
 const ASKED = new URLSearchParams(location.search);
 const PANEL = ASKED.has("panel");
 const PAGE = 60;                    // messages at a time, scrolling up
+const HEIGHTS = [25, 88];           // the least and the most: percent of the screen (messages.py)
 const COLORS = {                    // name, the bar's colour (palette.py), the bubbles'
   ghiaccio: ["Ghiaccio", "#4fd8ff", "#1467c9"],
   plasma: ["Plasma", "#d06bff", "#5a1fc4"],
@@ -120,7 +138,9 @@ let more = false;                   // there are older ones to load
 let query = "";
 let today = "";
 let over = true;                    // the reply being said has ended: the next words are a new one
+let said = "", sentence = "";       // of that reply: what was said before, and what is being said
 let pending = null;                 // {id, text, since}: written here, waiting for its answer
+let seen = !PANEL;                  // the panel is there all day, away from the screen till it opens
 let answered = "";                  // the last answer in the archive, letters only
 
 /** Text never becomes HTML: strings are appended as text nodes. */
@@ -208,12 +228,14 @@ function withDays(list, day) {
 }
 
 const toEnd = () => { log.scrollTop = log.scrollHeight; };
+const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+let atEnd = true;                   // before a new width: then it is too late to look
 
 /** Change what is shown and stay at the end, if one was there. */
 function change(how) {
-  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const was = isAtEnd();
   how();
-  if (atEnd) toEnd();
+  if (was) toEnd();
 }
 
 const letters = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
@@ -343,23 +365,54 @@ async function follow() {
 
 // ---------- what Claudio says to this page ----------
 
-let color = "ghiaccio";
+let color = "ghiaccio", high = 56;
 
-function dress(name, shape) {
+function dress(name, shape, wide, tall) {
   if (!Object.hasOwn(COLORS, name)) return;
   color = name;
   document.documentElement.style.setProperty("--a", COLORS[name][1]);
   document.documentElement.style.setProperty("--b", COLORS[name][2]);
   for (const b of $("looks").querySelectorAll("button")) b.setAttribute("aria-pressed", b.value === name);
   $("shape").value = shape;
+  $("wide").value = wide;
+  high = tall;
+  $("foot").ariaValueNow = Math.round(high);
 }
 
+const whole = () => `${said} ${sentence}`.trim();
+
 window.claudio = {
-  /** The sentence he is saying: the archive has it only when he has finished. */
+  /** What he has already said of this answer, for a page that opens half way. */
   say(text) {
+    said = text;
+    sentence = "";
     change(() => {
-      $("now").textContent = over ? text : `${$("now").textContent} ${text}`;
+      $("now").textContent = said;
       $("now").hidden = over = false;
+    });
+  },
+  /** The word being heard, among those of its sentence; `ahead` are the first of the next one. The
+      archive has the answer only when he has finished. */
+  word(words, at, ahead) {
+    const now = $("now"), text = words.join(" ");
+    const spans = (list) => list.map((w) => el("span", { textContent: now.textContent ? ` ${w}` : w }));
+    change(() => {
+      if (over || !at || text !== sentence) {
+        said = over ? "" : whole();
+        sentence = text;
+        now.replaceChildren(said);
+        for (const w of words) now.append(...spans([w]));
+      }
+      const after = [...now.children].slice(words.length);
+      if (after.map((e) => e.textContent.trim()).join(" ") !== ahead.join(" ")) {
+        after.forEach((e) => e.remove());
+        now.append(...spans(ahead));
+      }
+      [...now.children].forEach((e, i) => {
+        const kind = i < at ? "" : i === at ? "on" : i <= at + 3 ? `next${i - at}` : "later";
+        if (e.className !== kind) e.className = kind;  // written twice, the change would start again
+      });
+      now.hidden = over = false;
     });
   },
   /** The exact command that waits for «confermo»; "" takes it away. */
@@ -369,9 +422,22 @@ window.claudio = {
     $("command").hidden = !text;
     if (text) toEnd();
   },
+  /** On the screen, or away from it: there it reads nothing by itself. Said again every time the
+      panel comes in front: only from away does it go to the end, he may be reading higher up. */
+  seen(on) {
+    const back = on && !seen;
+    seen = on;
+    if (back) toEnd();
+    if (on) return;
+    below = null;                   // closed while he drags its edge: it is as if he had not
+    find(false);
+    document.activeElement.blur();
+    if (rows.childElementCount > 3 * PAGE) next(load);  // open for days, it would grow for ever
+  },
   style: dress,
   /** He has finished: read the archive now. */
   news() {
+    if (!over) $("now").textContent = whole();  // no word stays lit
     over = true;
     next(fresh);
   },
@@ -380,35 +446,85 @@ window.claudio = {
 // ---------- start ----------
 
 function choose(name, shape) {
-  dress(name, shape);
-  tell("style", { color: name, shape });
+  const wide = Number($("wide").value);
+  dress(name, shape, wide, high);
+  return tell("style", { color: name, shape, wide, high });
+}
+
+/** The window follows the mouse by itself, one step at a time: the last one counts, and `keep`
+    makes Claudio remember it. */
+let stretching = false, kept = true;
+async function stretch(tall, keep) {
+  high = Math.min(HEIGHTS[1], Math.max(HEIGHTS[0], Math.round(tall * 10) / 10));
+  if (keep) kept = false;
+  if (stretching) return;
+  stretching = true;
+  for (let told; told !== high || !kept;) {
+    told = high;
+    if (kept) await tell("stretch", { high });
+    else { kept = true; await choose(color, $("shape").value); }
+  }
+  stretching = false;
+}
+
+/** Its lower edge, like any window's; with the arrows too. */
+let below = null;                   // from the mouse to the edge, while he drags it
+function letStretch(foot) {
+  foot.hidden = false;
+  foot.onmousedown = (e) => e.preventDefault();  // what he was writing in keeps the keyboard
+  foot.onpointerdown = (e) => {
+    if (e.button) return;
+    foot.setPointerCapture(e.pointerId);
+    below = innerHeight - e.clientY;
+  };
+  foot.onpointermove = (e) => { if (below !== null) stretch((e.clientY + below) / screen.height * 100); };
+  foot.onlostpointercapture = () => { if (below !== null) { below = null; stretch(high, true); } };
+  foot.onkeydown = (e) => {
+    const step = { ArrowDown: 2, ArrowUp: -2 }[e.key];
+    if (step) stretch(high + step, true);
+  };
+}
+
+/** The letters go with the screen: a wider panel has more words in a line, not bigger ones. */
+function fit() {
+  document.documentElement.style.fontSize = `${screen.width * 0.0081}px`;
+  if (atEnd) toEnd();
 }
 
 if (PANEL) {
   document.documentElement.classList.add("panel");
   $("looks").hidden = false;
+  letStretch($("foot"));
+  fit();
+  addEventListener("resize", fit);
   for (const [key, [name, accent]] of Object.entries(COLORS)) {
     const b = el("button", { value: key, title: name, ariaLabel: name, onclick: () => choose(key, $("shape").value) });
     b.style.setProperty("--c", accent);
-    $("looks").lastElementChild.before(b);
+    $("wide").parentElement.before(b);
   }
-  $("shape").onchange = () => choose(color, $("shape").value);
+  // The width only when he lets go: the panel grows on both sides, and the thumb would run away.
+  $("shape").onchange = $("wide").onchange = () => choose(color, $("shape").value);
   let told = 0;
   for (const kind of ["pointerdown", "keydown", "wheel", "input"]) {
     addEventListener(kind, () => {
       if (Date.now() - told > 1000) { told = Date.now(); tell("touched"); }
     }, { passive: true, capture: true });
   }
+  // Every one, and at once: it is how the keyboard given to the panel is known to be wanted.
+  addEventListener("pointerdown", () => tell("clicked"), { passive: true, capture: true });
 }
-dress(ASKED.get("color") ?? color, ASKED.get("shape") ?? "nucleo");
+dress(ASKED.get("color") ?? color, ASKED.get("shape") ?? "nucleo", ASKED.get("wide") ?? 38, Number(ASKED.get("high") ?? high));
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (finding()) find(false);
   else tell("close");
 });
-log.addEventListener("scroll", () => { if (more && log.scrollTop < log.clientHeight) next(older); }, { passive: true });
+log.addEventListener("scroll", () => {
+  atEnd = isAtEnd();
+  if (more && log.scrollTop < log.clientHeight) next(older);
+}, { passive: true });
 next(load).then(() => setTimeout(() => tell("ready"), 50));  // no animation frame: away from the screen none may come
-setInterval(() => next(fresh), 2000);
+setInterval(() => { if (seen) next(fresh); }, 2000);
 setInterval(() => { if (pending) next(follow).then(() => next(fresh)); }, 500);
 </script>
 </body>

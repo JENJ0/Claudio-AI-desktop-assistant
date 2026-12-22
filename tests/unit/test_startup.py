@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import subprocess
 import sys
@@ -12,7 +13,23 @@ from typing import ClassVar
 import numpy as np
 import pytest
 
-from claudio.__main__ import jack_needed_now, jack_on_demand, load_all, startup_notices
+from claudio import bundle
+from claudio.__main__ import (
+    answer_click,
+    jack_needed_now,
+    jack_on_demand,
+    load_all,
+    startup_notices,
+)
+from claudio.chat.launcher import Clickable
+
+
+class FakeCalls:
+    def start(self, answer) -> None:
+        self.answer, self.closed = answer, 0
+
+    def close(self) -> None:
+        self.closed += 1
 
 
 def sleeper(value: str, seconds: float = 0.3):
@@ -147,11 +164,12 @@ async def test_the_screen_comes_alive_before_the_models_and_goes_with_claudio(
     monkeypatch.setattr(entry, "load_all", fake_load_all)
     monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
     monkeypatch.setattr(entry, "start_presence", fake_start)
+    monkeypatch.setattr(bundle, "use", lambda folder: events.append(folder.name))
     base = _with_engine("kokoro")
     settings = base.model_copy(update={"startup": base.startup.model_copy(update={"tray": False})})
     with pytest.raises(Stop):
         await entry.run_assistant(settings, tmp_path)
-    assert events == ["screen", "models", "closed"]
+    assert events == ["screen", "bundle", "models", "closed"]  # the library, before it is needed
 
 
 @pytest.mark.parametrize("with_window", [False, True])
@@ -171,11 +189,18 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
 
     ended: list[str] = []
     presence = SimpleNamespace(close=lambda: ended.append("screen"), photo=object())
-    wide = SimpleNamespace(stop=lambda: ended.append("panel"), photo=object(), waiting=None)
+    wide = SimpleNamespace(
+        stop=lambda: ended.append("panel"),
+        open=lambda: ended.append("opened"),
+        click=lambda only_open: ended.append("opened"),
+        photo=object(),
+        waiting=None,
+    )
     window = object() if with_window else None
     got: dict[str, object] = {}
+    calls = FakeCalls()
     speaker = SimpleNamespace(
-        synth=object(), player=SimpleNamespace(start=lambda: None, close=lambda: None)
+        synth=object(), player=SimpleNamespace(start_when_there=lambda: None, close=lambda: None)
     )
 
     def fake_load_all(given, parallel=True):
@@ -208,7 +233,7 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
         update={"data_dir": tmp_path / "data", "logs_dir": tmp_path / "logs"}
     )
     with pytest.raises(Stop):
-        await entry.run_assistant(settings, tmp_path, window)  # type: ignore[arg-type]
+        await entry.run_assistant(settings, tmp_path, window, calls=calls)  # type: ignore[arg-type]
     chat = wide if with_window else None
     assert got["responder"]["presence"] is presence  # type: ignore[index]
     assert got["responder"]["photo"] is (chat or presence).photo  # type: ignore[index]
@@ -220,6 +245,14 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
         assert got["wide"] == (presence, window, settings.presence, tmp_path / "data")
         assert wide.waiting is not None  # an action that waits for a yes keeps it open
     assert ended == (["panel", "screen"] if with_window else ["screen"])
+    calls.answer()  # from its own thread: it opens on the event loop, when that is free
+    await asyncio.sleep(0)
+    assert ended[2:] == (["opened"] if with_window else [])
+    system = got["tray"][1]  # type: ignore[index]
+    system.apply("off")
+    assert not calls.closed
+    system.apply("shutdown")  # from here on a click starts a new one
+    assert calls.closed
 
 
 def test_preload_lets_one_thread_import_at_a_time(monkeypatch) -> None:
@@ -509,7 +542,9 @@ async def test_run_assistant_loads_jack_at_start_only_when_the_online_voice_fail
 
     def fake_load_all(given, parallel=True):
         assert calls == []  # on demand: nothing started before the loaders
-        speaker = SimpleNamespace(synth=online(problem, False), player=SimpleNamespace(start=stop))
+        speaker = SimpleNamespace(
+            synth=online(problem, False), player=SimpleNamespace(start_when_there=stop)
+        )
         whisper = SimpleNamespace(vocabulary=None)
         return {"whisper": whisper, "wake word": (None, None), "voce": speaker, "claude": None}
 
@@ -752,7 +787,9 @@ async def test_the_tape_and_the_loopback_close_when_start_up_fails(monkeypatch, 
     def fake_load_all(given, parallel=True):
         speaker = SimpleNamespace(
             synth=online(None, False),
-            player=SimpleNamespace(start=lambda: None, output_name="", close=lambda: None),
+            player=SimpleNamespace(
+                start_when_there=lambda: None, output_name="", close=lambda: None
+            ),
         )
         whisper = SimpleNamespace(vocabulary=None, model_name="tiny", device="cpu")
         return {"whisper": whisper, "wake word": (None, None), "voce": speaker, "claude": None}
@@ -805,3 +842,43 @@ def test_tape_probes_read_the_live_objects() -> None:
     assert probes.gain_db() == pytest.approx(20 * math.log10(2.0))
     assert probes.microphone() == "Mic (Windows WASAPI)"
     assert probes.output() == "Speakers (Windows WASAPI)"
+
+
+class IconWindow(Clickable):
+    def __init__(self, in_sight: bool = False) -> None:
+        self.in_sight = in_sight
+        self.done: list[str] = []
+
+    def open(self) -> bool:
+        self.done.append("open")
+        return True
+
+    def close(self) -> bool:
+        self.done.append("close")
+        return True
+
+
+@pytest.mark.parametrize("off", [True, False])
+def test_the_second_click_on_his_icon_closes_the_conversation(off: bool) -> None:
+    """the user, 22/12. Off, the click is to have him back, not to send him away."""
+    from claudio.system import OFF, SystemControl
+
+    system, window = SystemControl(), IconWindow(in_sight=True)
+    if off:
+        system.apply(OFF)
+    answer_click(system, window)
+    assert (system.off, window.done) == (False, ["open" if off else "close"])
+
+
+@pytest.mark.parametrize("off", [True, False])
+def test_a_click_on_his_icon_wakes_him_and_opens_the_conversation(off: bool) -> None:
+    from claudio.system import OFF, SystemControl
+
+    system, window, changes = SystemControl(), IconWindow(), []
+    if off:
+        system.apply(OFF)
+    system.subscribe(changes.append)
+    answer_click(system, window)
+    assert (system.off, window.done) == (False, ["open"])
+    assert changes == (["on"] if off else [])  # already on, nobody is told
+    answer_click(system, None)  # without the chat

@@ -14,12 +14,21 @@ from typing import Any
 import pytest
 
 from claudio.chat import panel as panel_module
-from claudio.chat.panel import AWAY, Panel, PanelWindow, options, script_runner
+from claudio.chat.panel import (
+    AWAY,
+    BRIEFLY_S,
+    CLICK_WAIT_S,
+    Panel,
+    PanelWindow,
+    options,
+    script_runner,
+)
 from claudio.presence import WINDOW_CLASS
 from claudio.presence import win32 as w32
 from claudio.presence.extended import panel_command
 
-HWND = 1234
+HWND, BAR = 1234, 88
+AWAY_NOW = {"do": "place", "rect": None}
 QUIET = w32.SWP_NOACTIVATE | w32.SWP_ASYNCWINDOWPOS
 
 
@@ -28,7 +37,8 @@ class FakeWindows:
 
     def __init__(self) -> None:
         self.asked: list[tuple[Any, ...]] = []
-        self.extra = w32.WS_EX_NOACTIVATE
+        # WinForms adds the second one by itself (read from the real window, 22/12).
+        self.extra = w32.WS_EX_NOACTIVATE | w32.WS_EX_APPWINDOW
 
     def GetWindowLongPtrW(self, _hwnd: int, _which: int) -> int:
         return self.extra
@@ -73,7 +83,7 @@ def test_messages_before_ready_wait_in_order() -> None:
     stand.hear(
         {"do": "say", "text": 'Cancello «tre» "file".'},
         {"do": "command", "text": "del C:\\x\n</script>"},
-        {"do": "place", "rect": [1190, 110, 1459, 1209]},
+        {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR},
         {"do": "news"},
     )
     assert (stand.scripts, stand.windows.places()) == ([], [])
@@ -81,23 +91,73 @@ def test_messages_before_ready_wait_in_order() -> None:
     assert stand.scripts == [
         'claudio.say("Cancello \\u00abtre\\u00bb \\"file\\".")',
         'claudio.command("del C:\\\\x\\n</script>")',
+        "claudio.seen(true)",
         "claudio.news()",
     ]
-    assert len(stand.windows.places()) == 1
+    assert {place[1:5] for place in stand.windows.places()} == {(1190, 110, 1459, 1209)}
     assert stand.told == [{"ready": True}]
-    stand.hear({"do": "style", "color": "oro", "shape": "esagoni"})  # from now on, at once
-    assert stand.scripts[-1] == 'claudio.style("oro", "esagoni")'
+    stand.scripts.clear()
+    style = {"color": "oro", "shape": "esagoni", "wide": 45, "high": 40.5}
+    stand.hear({"do": "style", **style})  # at once, now
+    assert stand.scripts[-1] == 'claudio.style("oro", "esagoni", 45, 40.5)'
     stand.ready()  # said twice: nothing is done again
-    assert len(stand.scripts) == 4
+    assert len(stand.scripts) == 1
+
+
+def test_the_page_never_splits_a_sentence_by_itself() -> None:
+    """JavaScript and Python do not agree on what a space is, and `at` counts Python's words."""
+    stand = Stand()
+    stand.ready()
+    text = "Domani\x85\ufeffsole."
+    stand.hear({"do": "word", "text": text, "at": 1, "ahead": "Massima nove"})
+    assert stand.scripts == [
+        'claudio.word(["Domani", "\\ufeffsole."], 1, ["Massima", "nove"])',
+    ]
+
+
+def test_the_page_knows_when_it_is_seen() -> None:
+    """Away from the screen it reads nothing, for as long as it takes (it is there all day)."""
+    stand = Stand()
+    stand.ready()
+    stand.hear(
+        {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR},
+        {"do": "place", "rect": None},
+    )
+    assert stand.scripts == ["claudio.seen(true)", "claudio.seen(false)"]
+
+
+def test_only_the_last_place_counts_when_it_becomes_ready() -> None:
+    """«+» and at once «−»: it must not flash."""
+    stand = Stand()
+    stand.hear(
+        {"do": "place", "rect": [1, 2, 3, 4], "after": BAR},
+        {"do": "say", "text": "ciao"},
+        {"do": "place", "rect": None},
+    )
+    stand.ready()
+    assert {place[1:3] for place in stand.windows.places()} == {(AWAY, AWAY)}
+    assert 'claudio.say("ciao")' in stand.scripts
+
+
+@pytest.mark.parametrize("in_front", [True, False])
+def test_sent_away_it_gives_the_keyboard_back(in_front: bool) -> None:
+    """Far from the screen, but with the keyboard, it would take what the user writes."""
+    windows = FakeWindows()
+    windows.GetForegroundWindow = lambda: HWND if in_front else 5  # type: ignore[attr-defined]
+    PanelWindow(HWND, windows, windows).place(None)
+    windows.asked = [asked for asked in windows.asked if asked[0] != "SetWindowPos"]
+    shown = [asked[2] for asked in windows.asked if asked[0] == "ShowWindowAsync"]
+    assert shown == ([w32.SW_HIDE, w32.SW_SHOWNA] if in_front else [])
 
 
 def test_place_never_activates() -> None:
     stand = Stand()
     stand.ready()
-    stand.hear({"do": "place", "rect": [1190, 110, 1459, 1209]}, {"do": "place", "rect": None})
+    stand.hear({"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR}, AWAY_NOW)
+    away = QUIET | w32.SWP_NOSIZE | w32.SWP_NOZORDER
     assert stand.windows.places() == [
-        (w32.HWND_TOPMOST, 1190, 110, 1459, 1209, QUIET),
-        (w32.HWND_TOPMOST, AWAY, AWAY, 0, 0, QUIET | w32.SWP_NOSIZE),
+        (BAR, 1190, 110, 1459, 1209, QUIET),  # right behind the bar, wherever that is
+        (None, AWAY, AWAY, 0, 0, away),
     ]
 
 
@@ -112,37 +172,216 @@ def test_the_box_can_take_the_keyboard_after_ready() -> None:
     assert stand.page.focus is True
 
 
-@pytest.mark.parametrize(
-    ("pointer", "given_back"), [((500, 400), False), ((9, 400), True), ((1010, 400), True)]
-)
+class Pointed(FakeWindows):
+    """The panel in front, at 10-1010 and 20-820, with the pointer somewhere."""
+
+    def __init__(self, pointer: tuple[int, int]) -> None:
+        super().__init__()
+        self.pointer, self.front, self.button = pointer, HWND, 0
+
+    def GetAsyncKeyState(self, key: int) -> int:
+        return self.button if key == 1 else 0
+
+    def GetForegroundWindow(self) -> int:
+        return self.front
+
+    def GetCursorPos(self, point: Any) -> int:
+        point._obj.x, point._obj.y = self.pointer
+        return 1
+
+    def GetWindowRect(self, _hwnd: int, rect: Any) -> int:
+        found = rect._obj
+        found.left, found.top, found.right, found.bottom = 10, 20, 1010, 820
+        return 1
+
+
+class Activated:
+    """A panel that Windows brings in front; `wait` ends the time given to the page's word."""
+
+    def __init__(self, pointer: tuple[int, int] = (500, 400), button: int = 0) -> None:
+        self.windows, self.told, self.now = Pointed(pointer), [], 100.0
+        self.windows.button = button
+        self.later: list[tuple[float, Any]] = []
+        self.panel = Panel(
+            self.told.append,
+            clock=lambda: self.now,
+            later=lambda seconds, action: self.later.append((seconds, action)),
+        )
+        window = PanelWindow(HWND, self.windows, self.windows)
+        self.panel.meet(None, window, lambda _code: None)
+        window.place((10, 20, 1000, 800), BAR)
+        self.windows.asked.clear()
+
+    def wait(self) -> None:
+        for seconds, action in self.later:
+            self.now += seconds
+            action()
+        self.later.clear()
+
+    @property
+    def given_back(self) -> bool:
+        """The keyboard; and the panel is behind the bar again, not over who covered them."""
+        hidden = ("ShowWindowAsync", HWND, w32.SW_HIDE) in self.windows.asked
+        assert hidden == (self.windows.places()[-1:] == [(BAR, 0, 0, 0, 0, BEHIND)])
+        return hidden
+
+
+BEHIND = QUIET | w32.SWP_NOSIZE | w32.SWP_NOMOVE
+DOWN = -32768  # a button of the mouse, as GetAsyncKeyState says it
+
+
+@pytest.mark.parametrize(("pointer", "button"), [((9, 400), 0), ((1010, 400), DOWN)])
 def test_in_front_without_a_click_it_gives_the_keyboard_back(
-    pointer: tuple[int, int], given_back: bool
+    pointer: tuple[int, int], button: int
 ) -> None:
     """He used the panel, went to another window and closed it: Windows goes back to the last
-    one used, whatever its style (measured on the screen, 22/12). Only a click may do that."""
+    one used, whatever its style (seen on the screen, 22/12)."""
+    stand = Activated(pointer, button)
+    stand.panel.activated()
+    # At once, but never here: on the window's own thread the last order would come first, and
+    # leave the panel over the others (review, 22/12).
+    assert [seconds for seconds, _ in stand.later] == [0]
+    assert not stand.given_back
+    stand.wait()
+    assert stand.given_back
+    assert stand.told == []
 
-    class Windows(FakeWindows):
-        def GetCursorPos(self, point: Any) -> int:
-            point._obj.x, point._obj.y = pointer
-            return 1
 
-        def GetWindowRect(self, _hwnd: int, rect: Any) -> int:
-            found = rect._obj
-            found.left, found.top, found.right, found.bottom = 10, 20, 1010, 820
-            return 1
+@pytest.mark.parametrize("button", [0, 1], ids=["still", "pressed a moment ago"])
+def test_the_pointer_over_it_is_not_a_click(button: int) -> None:
+    """The window he closed was over the panel, and so is the pointer: what he writes next would
+    go in the box, and Enter would send it (review, 22/12). The click may have closed that one."""
+    stand = Activated(button=button)
+    stand.panel.activated()
+    assert not stand.given_back
+    stand.wait()
+    assert stand.given_back
 
-    windows = Windows()
-    PanelWindow(HWND, windows, windows).in_front()
-    hidden_and_back = [("ShowWindow", HWND, w32.SW_HIDE), ("ShowWindow", HWND, w32.SW_SHOWNA)]
-    assert windows.asked == (hidden_and_back if given_back else [])
+
+def test_a_quick_click_nobody_has_seen_waits_for_the_page() -> None:
+    """The graphics had already asked Windows about it: the keyboard went away at every click
+    (seen on the screen, 22/12)."""
+    stand = Activated(button=0)
+    stand.panel.activated()
+    assert [seconds for seconds, _ in stand.later] == [CLICK_WAIT_S]
+
+
+@pytest.mark.parametrize("click_first", [True, False])
+def test_a_click_keeps_it_in_front_and_brings_the_bar(click_first: bool) -> None:
+    """A quick one, over when Windows says that the panel is in front."""
+    stand = Activated(button=1)  # «pressed a moment ago»: at times said, at times not
+    if click_first:  # the page and Windows speak on two roads
+        stand.panel.from_page({"clicked": True})
+        stand.now += 0.01
+    stand.panel.activated()
+    if not click_first:
+        stand.now += CLICK_WAIT_S / 2
+        stand.panel.from_page({"clicked": True})
+    stand.wait()
+    assert not stand.given_back
+    assert stand.told == [{"front": True}]
+
+
+def test_with_the_button_still_down_the_page_need_not_say_it() -> None:
+    """On a busy PC its word may take longer than he does to start writing."""
+    stand = Activated(button=DOWN)
+    stand.panel.activated()
+    stand.wait()
+    assert not stand.given_back
+
+
+@pytest.mark.parametrize(("away", "kept"), [(BRIEFLY_S - 1, True), (BRIEFLY_S + 1, False)])
+def test_back_after_a_moment_he_goes_on_writing(away: float, kept: bool) -> None:
+    """The Start menu, a picture of the screen: he was writing here, and there is no click."""
+    stand = Activated(button=DOWN)
+    stand.panel.activated()
+    stand.now += 60
+    stand.panel.deactivated()
+    stand.now += away
+    stand.windows.button = 0
+    stand.panel.activated()
+    stand.wait()
+    assert stand.given_back != kept
+
+
+def test_a_keyboard_given_back_is_not_a_place_he_was_in() -> None:
+    stand = Activated()
+    for _ in range(2):  # the window behind is closed too, a moment later
+        stand.windows.asked.clear()
+        stand.panel.activated()
+        stand.wait()
+        assert stand.given_back
+        stand.panel.deactivated()
+        stand.now += 1
+
+
+def test_already_left_it_is_not_hidden_for_nothing() -> None:
+    stand = Activated()
+    stand.panel.activated()
+    stand.windows.front = 5
+    stand.wait()
+    assert not stand.given_back
+
+
+class OnScreen(FakeWindows):
+    def GetSystemMetrics(self, which: int) -> int:
+        return (3840, 2160)[which]
+
+
+def test_its_foot_follows_the_mouse_and_only_then_claudio_knows() -> None:
+    stand = Stand()
+    stand.windows = OnScreen()
+    stand.meet(stand.scripts.append)
+    stand.ready()
+    stand.told.clear()
+    place = {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR}
+    stand.hear(place)
+    stand.windows.asked.clear()
+    stand.panel.from_page({"stretch": 40.5})
+    stays = QUIET | w32.SWP_NOMOVE | w32.SWP_NOZORDER
+    assert stand.windows.places() == [(None, 0, 0, 1459, 874, stays)]
+    assert any(asked[0] == "SetWindowRgn" for asked in stand.windows.asked)  # the round corners
+    assert stand.told == []
+    stand.hear(place)  # the click on the foot has brought it in front: with the height of before
+    assert stand.windows.places()[-1] == (BAR, 1190, 110, 1459, 874, QUIET)
+    chosen = {"style": ["oro", "nucleo", 38, 40.5]}
+    stand.panel.from_page(chosen)
+    assert stand.told == [chosen]
+    stand.hear(place)  # from now on the bar decides again
+    assert stand.windows.places()[-1] == (BAR, 1190, 110, 1459, 1209, QUIET)
+
+
+def test_closed_while_he_drags_its_foot_it_opens_as_the_bar_says() -> None:
+    stand = Stand()
+    stand.windows = OnScreen()
+    stand.meet(stand.scripts.append)
+    stand.ready()
+    place = {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR}
+    stand.hear(place)
+    stand.panel.from_page({"stretch": 40.5})
+    stand.hear(AWAY_NOW)
+    before = len(stand.windows.asked)
+    stand.panel.from_page({"stretch": 50})  # it was already on its way
+    assert len(stand.windows.asked) == before
+    stand.hear(place)
+    assert stand.windows.places()[-1] == (BAR, 1190, 110, 1459, 1209, QUIET)
+
+
+def test_the_page_says_every_click_and_the_measures() -> None:
+    """Only its words say so: without the first the keyboard would leave him at every click."""
+    page = (Path(panel_module.__file__).parent / "static/index.html").read_text("utf-8")
+    assert 'addEventListener("pointerdown", () => tell("clicked")' in page
+    assert 'tell("style", { color: name, shape, wide, high })' in page
 
 
 def test_it_is_born_away_from_the_screen_and_off_the_taskbar() -> None:
+    """With both bits the button came at the first click: a second CLAUDIO, it seemed (22/12)."""
     windows = FakeWindows()
     PanelWindow(HWND, windows, windows).prepare((1459, 1209))
     assert windows.extra & w32.WS_EX_TOOLWINDOW
+    assert not windows.extra & w32.WS_EX_APPWINDOW
     assert windows.extra & w32.WS_EX_NOACTIVATE
-    assert windows.places() == [(w32.HWND_TOPMOST, AWAY, AWAY, 1459, 1209, QUIET)]
+    assert windows.places() == [(None, AWAY, AWAY, 1459, 1209, QUIET | w32.SWP_NOZORDER)]
     assert ("SetPropW", HWND, WINDOW_CLASS, 1) in windows.asked  # how the pictures know it
 
 
@@ -151,7 +390,7 @@ def test_it_is_born_out_of_the_photos() -> None:
     it may be seen again."""
     stand = Stand()
     PanelWindow(HWND, stand.windows, stand.windows).prepare((1459, 1209))
-    stand.hear({"do": "place", "rect": [1190, 110, 1459, 1209]})
+    stand.hear({"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR})
     stand.ready()
     how = [asked for asked in stand.windows.asked if asked[0] == "SetWindowDisplayAffinity"]
     assert how == [("SetWindowDisplayAffinity", HWND, w32.WDA_EXCLUDEFROMCAPTURE)]
@@ -183,7 +422,7 @@ def test_what_keeps_it_from_the_front_is_still_in_pywebview() -> None:
 
 def test_only_the_foot_is_round() -> None:
     windows = FakeWindows()
-    PanelWindow(HWND, windows, windows).place((10, 20, 1000, 800))
+    PanelWindow(HWND, windows, windows).place((10, 20, 1000, 800), BAR)
     made = next(asked for asked in windows.asked if asked[0] == "CreateRoundRectRgn")
     _, left, top, right, bottom, across, high = made
     assert (left, right, bottom) == (0, 1001, 801)
@@ -210,10 +449,13 @@ def test_out_of_the_photo_and_back() -> None:
         b'{"do": "dance"}',
         b'{"do": "say"}',
         b'{"do": "say", "text": 3}',
+        b'{"do": "word", "text": "ciao", "at": 1, "ahead": ""}',
         b'{"do": "place"}',
         b'{"do": "place", "rect": [1, 2, 3]}',
         b'{"do": "place", "rect": [1, 2, 3, "4"]}',
         b'{"do": "place", "rect": [1, 2, 0, 4]}',
+        b'{"do": "place", "rect": [1, 2, 3, 4]}',
+        b'{"do": "place", "rect": [1, 2, 3, 4], "after": "8"}',
         b'{"do": "photo", "on": "yes"}',
         b'{"do": "style", "color": "verde", "shape": "nucleo"}',
     ],
@@ -231,7 +473,7 @@ def test_a_page_that_fails_does_not_deafen_the_panel(caplog: pytest.LogCaptureFi
     stand.ready()
     stand.meet(lambda _script: 1 / 0)
     stand.hear({"do": "say", "text": "segreto"}, {"do": "place", "rect": None})
-    assert len(stand.windows.places()) == 1
+    assert stand.windows.places()
     assert caplog.records
     assert "segreto" not in caplog.text
 
@@ -281,7 +523,11 @@ def test_stop_ends_it_at_once_even_before_the_page_is_ready(ready: bool) -> None
 def test_a_panel_closed_before_it_is_ready_never_shows_up() -> None:
     """«+» and at once «−»: the page may become ready while the window closes."""
     stand = Stand()
-    lines = [{"do": "say", "text": "ciao"}, {"do": "place", "rect": [1, 2, 3, 4]}, {"do": "stop"}]
+    lines = [
+        {"do": "say", "text": "ciao"},
+        {"do": "place", "rect": [1, 2, 3, 4], "after": BAR},
+        {"do": "stop"},
+    ]
     stand.panel.hear(json.dumps(line).encode() for line in lines)
     stand.ready()
     assert stand.windows.places() == []
@@ -319,18 +565,21 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
             return self
 
     native: Any = FakeForm(None)
-    native.Handle, native.Activated = SimpleNamespace(ToInt64=lambda: HWND), Hook()
+    native.Handle = SimpleNamespace(ToInt64=lambda: HWND)
+    native.Activated, native.Deactivate = Hook(), Hook()
     events = SimpleNamespace(before_show=Hook())
 
-    def create_window(*_: Any, **options: Any) -> Any:
+    def create_window(_title: str, url: str, **options: Any) -> Any:
         order.append("window")
-        made.update(options)
+        made.update(options, url=url)
         return SimpleNamespace(events=events, native=native)
 
     class Window:
         def __init__(self, _hwnd: int) -> None:
-            self.prepare = lambda _size: order.append("prepared")
-            self.in_front = lambda: order.append("in front")
+            self.prepare = lambda size: made.update(size=size) or order.append("prepared")
+            self.pressed = lambda: order.append("asked who clicked") or True
+            self.pointed = lambda: True
+            self.leave_front = lambda: order.append("keyboard given back")
 
     webview = SimpleNamespace(create_window=create_window, start=lambda **_: order.append("start"))
     monkeypatch.setitem(panel_module.sys.modules, "webview", webview)
@@ -340,18 +589,26 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
     monkeypatch.setattr(panel_module, "serve_in_thread", lambda *_, **__: None)
     monkeypatch.setattr(panel_module, "_listen", lambda *_: None)
     monkeypatch.setattr(panel_module.w32.user32, "SetProcessDpiAwarenessContext", lambda _: 1)
-    monkeypatch.setattr(panel_module.sys, "argv", ["panel", "--db", str(tmp_path / "c.db")])
+    monkeypatch.setattr(
+        panel_module.sys,
+        "argv",
+        ["panel", "--db", str(tmp_path / "c.db"), "--wide", "45", "--high", "40.5"],
+    )
     monkeypatch.setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
     panel_module.main()
     assert os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] == "--no-proxy-server"
     assert order == ["quiet", "window", "start"]
+    assert "wide=45&high=40.5" in made["url"]
+    screen = [panel_module.w32.user32.GetSystemMetrics(i) for i in (0, 1)]
     asked = {name: made[name] for name in ("focus", "min_size", "x", "y")}
     assert asked == {"focus": False, "min_size": (0, 0), "x": AWAY, "y": AWAY}
     events.before_show.fire()
     native.Activated.fire(None, None)
     assert order[3:] == ["prepared"]  # in the middle of an activation Windows would not hear
     native.later.pop()()
-    assert order[3:] == ["prepared", "in front"]
+    assert order[3:] == ["prepared", "asked who clicked"]
+    assert made["size"] == (screen[0] * 45 // 100, int(screen[1] * 40.5 / 100))
+    native.Deactivate.fire(None, None)
 
 
 def test_the_panel_ends_with_claudio() -> None:
@@ -377,7 +634,8 @@ def test_what_the_page_says_goes_to_claudio() -> None:
 
 
 def test_its_command_is_understood(tmp_path: Any) -> None:
-    command = panel_command(tmp_path / "claudio.db", color="oro", shape="esagoni")
+    style = {"color": "oro", "shape": "esagoni", "wide": 45, "high": 40.5}
+    command = panel_command(tmp_path / "claudio.db", **style)
     assert command[1:3] == ["-m", "claudio.chat.panel"]
     chosen = options(command[3:])
-    assert vars(chosen) == {"db": tmp_path / "claudio.db", "color": "oro", "shape": "esagoni"}
+    assert vars(chosen) == {"db": tmp_path / "claudio.db", **style}
