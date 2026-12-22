@@ -191,12 +191,15 @@ class Heard:
 
 # Measured: copies of the prompt had 63-384 ms of voice for 5 words, said for real 928-1760 ms.
 PROMPT_COPY_MS_PER_WORD = 120
+# ... or far too much: 2,566 ms a word on a video (22/12). the user's slowest true request: 608.
+PROMPT_COPY_SLOW_MS_PER_WORD = 800
 
 
 def prompt_copy(text: str, heard: Heard) -> bool:
-    """Whisper wrote a sentence of its own prompt on near-silent audio (14/11: 0.8 s at -33 dBFS
-    became "Ehi Claudio, che ore sono?"): the voice is too short for those words. Nothing, or
-    the name alone, is never one: it still waits for the request."""
+    """Whisper wrote a sentence of its own prompt on audio that says something else: near-silent
+    (14/11: 0.8 s at -33 dBFS became "Ehi Claudio, che ore sono?") or 13 s of a video (22/12).
+    The voice is too short, or too long, for those words. Nothing, or the name alone, is never
+    one: it still waits for the request."""
     said = normalize(text, drop_fillers=False)
     sentences = {normalize(s, drop_fillers=False) for s in re.split(r"[.?!]", heard.prompt)}
     return (
@@ -204,8 +207,24 @@ def prompt_copy(text: str, heard: Heard) -> bool:
         and not only_wake_words(text)
         and said in sentences
         and heard.voice_ms is not None
-        and heard.voice_ms < PROMPT_COPY_MS_PER_WORD * words(text)
+        and not (
+            PROMPT_COPY_MS_PER_WORD
+            <= heard.voice_ms / words(text)
+            <= PROMPT_COPY_SLOW_MS_PER_WORD
+        )
     )
+
+
+# Whisper's no_speech_prob under this: somebody spoke. The noises written as words after a name
+# (seven, 01-22/12) had 0.129 or more, a true request with digits 0.006.
+SURELY_SPEECH = 0.05
+
+
+def surely_called(text: str, heard: Heard) -> bool:
+    """Whisper heard the name and is sure that somebody spoke: its doubt is about the words
+    ("Quanto fa 17x23?", 22/12), and Claude is told of it."""
+    named = heard.name_heard or heard.second_chance or heard_wake_word(text)
+    return named and all(s.no_speech_prob < SURELY_SPEECH for s in heard.segments)
 
 
 def answer_close(heard: Heard, noise: NoiseSettings) -> bool:
@@ -348,7 +367,9 @@ class RequestFilter:
             s.no_speech_prob > noise.no_speech_prob or s.avg_logprob < noise.avg_logprob
             for s in heard.segments
         )
-        return "unsure" if unsure and words(text) <= noise.max_words else ""
+        if unsure and words(text) <= noise.max_words and not surely_called(text, heard):
+            return "unsure"
+        return ""
 
     def _answer(self, text: str, heard: Heard) -> Decision:
         """The answer to "Confermi?": one said far from the microphone (the TV's "sì"), one whose
@@ -459,6 +480,17 @@ REQUEST_STARTS = (
             "trova",
             "leggi",
             "leggimi",
+            # What he does on the PC (22/12: "Premi invio." was dropped twice).
+            "premi",
+            "digita",
+            "incolla",
+            "copia",
+            "invia",
+            "sposta",
+            "esegui",
+            "avvia",
+            "lancia",
+            "salva",
             "mostrami",
             "fallo",
             "procedi",

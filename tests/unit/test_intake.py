@@ -132,6 +132,13 @@ def test_a_lone_request_verb_is_a_request_but_a_lone_question_word_is_not() -> N
     assert decide("Cosa?", f=f, wake_word=CONVERSATION).kind is Kind.NOT_REQUEST
 
 
+@pytest.mark.parametrize("text", ["Premi invio.", "Digita ciao."])
+def test_a_short_request_for_the_pc_needs_no_name_in_the_session(text: str) -> None:
+    """22/12 21:54: «Premi invio.» was dropped twice, in silence, with the session open."""
+    f = RequestFilter(claude_min_words=3, only_addressed=False)
+    assert decide(text, f=f, wake_word=CONVERSATION).kind is Kind.ANSWER
+
+
 def test_a_lone_question_word_after_a_question_from_claude_is_the_answer() -> None:
     f = RequestFilter(claude_min_words=3, only_addressed=False)
     responder = Commands()
@@ -203,6 +210,26 @@ def test_speech_is_not_noise() -> None:
     assert decide("Tremi un podcast").kind is Kind.ANSWER  # no figures: nothing to judge
     long = "che tempo farà domani a Milano secondo te"
     assert decide(long, segments=[UNSURE]).kind is Kind.ANSWER  # only short phrases
+
+
+DIGITS = Segment(0.006, -0.833)  # 22/12 21:57:19, «Quanto fa 17x23?»
+
+
+@pytest.mark.parametrize("called", [{"second_chance": True}, {"name_heard": True}])
+def test_a_request_after_the_name_that_is_surely_speech_is_not_noise(called) -> None:
+    """Whisper doubts how to write the digits, not that somebody spoke: it was thrown away
+    in silence after a «Claudio» heard at 0.95."""
+    text = "Quanto fa 17x23?"
+    assert decide(text, segments=[DIGITS], **called).kind is Kind.ANSWER
+    # The seven real noises after a name (01-22/12) had 0.129 or more.
+    noise = decide("Andiamo.", segments=[Segment(0.129, -0.824)], **called)
+    assert noise.kind is Kind.NOISE and noise.reason == "unsure"
+
+
+def test_without_the_name_the_same_doubt_is_still_noise() -> None:
+    f = RequestFilter(noise=NOISE, claude_min_words=3, only_addressed=False)
+    decision = decide("Quanto fa 17x23?", f=f, segments=[DIGITS], wake_word=CONVERSATION)
+    assert decision == Decision(Kind.NOISE, "Quanto fa 17x23?", "unsure")
 
 
 def test_quiet_phrase_is_noise() -> None:
@@ -420,8 +447,15 @@ def test_a_prompt_sentence_on_a_short_voice_is_noise(voice_ms: int) -> None:
     assert decision.dropped
 
 
-def test_the_same_sentence_said_whole_is_a_request() -> None:
-    assert decide(WHAT_TIME, voice_ms=1100, prompt=PROMPT) == Decision(Kind.ANSWER, WHAT_TIME)
+@pytest.mark.parametrize("voice_ms", [1024, 1248, 3000])  # 26/11, 30/11; the slowest: 608 a word
+def test_the_same_sentence_said_whole_is_a_request(voice_ms: int) -> None:
+    assert decide(WHAT_TIME, voice_ms=voice_ms, prompt=PROMPT) == Decision(Kind.ANSWER, WHAT_TIME)
+
+
+def test_a_prompt_sentence_for_a_voice_far_too_long_is_noise() -> None:
+    """22/12 22:06:39: 12.8 s of a video were written as those five words, and he told the time."""
+    decision = decide(WHAT_TIME, voice_ms=12832, prompt=PROMPT, wake_word=CONVERSATION)
+    assert decision == Decision(Kind.NOISE, WHAT_TIME, "prompt_copy")
 
 
 def test_unmeasured_voice_is_not_judged() -> None:
