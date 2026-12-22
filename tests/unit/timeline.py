@@ -279,6 +279,7 @@ class Scene:
             fallback=self.brain.ask,
             fallback_info=lambda: self.brain.last_call,
             fallback_awaiting=lambda: self.brain.awaiting,
+            fallback_question=lambda: self.brain.question_waiting,
             fallback_cancel=self.brain.cancel_pending,
             fallback_repeats=self.brain.repeats_waiting,
             fallback_stop=self.brain.stop_acting,

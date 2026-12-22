@@ -65,6 +65,7 @@ OPEN, COVERED, GAME, OTHER_GAME = View(True, 0), View(False, 0), View(False, 77)
             Style("oro", "nucleo", 55, 40.5),
         ),
         ('{"do": "hold", "on": true}', Hold(True)),
+        ('{"do": "state", "state": "ask", "words": "Dillo"}', StateIs("ask", words="Dillo")),
         ('{"do": "stop"}', Stop()),
     ],
 )
@@ -86,6 +87,7 @@ def test_every_message(line: str, message: Message) -> None:
         '{"do": "state", "state": "dance"}',
         '{"do": "state", "state": ["rest"]}',
         '{"do": "state", "state": "think", "text": 3}',
+        '{"do": "state", "state": "ask", "words": 3}',
         '{"do": "say", "text": "ciao"}',
         '{"do": "say", "text": "ciao", "in_s": "now"}',
         '{"do": "say", "text": "ciao", "in_s": NaN}',
@@ -360,6 +362,19 @@ def test_his_phrase_stays_in_sight_while_claudio_thinks() -> None:
     assert one.text == "Ti ascolto"
 
 
+def test_what_is_still_to_be_said_is_written_and_does_not_stay() -> None:
+    """After 4 s of silence "confermo" alone runs nothing: the bar says what does."""
+    one = stage("listen")
+    one.take(StateIs("ask"), 1.0)
+    assert one.text == "Confermi?"
+    one.take(StateIs("ask", words="Di' «Claudio, confermo»"), 5.0)  # the state is the same
+    assert one.text == "Di' «Claudio, confermo»"
+    one.take(StateIs("listen"), 60.0)
+    assert one.text == "Ti ascolto"
+    one.take(StateIs("rest"), 61.0)
+    assert one.text == "Di' «Claudio»"  # it is no sentence of his: at rest it is not the last one
+
+
 def test_the_line_goes_on_through_a_noise() -> None:
     """Every change of state is told, the time left only when it starts again."""
     one = stage("listen")
@@ -483,6 +498,7 @@ class Stand:
         self.brains: list[FakeBrain] = []
         self.styles: list[Style] = []  # the one each brain and bar was made with
         self.bars: list[FakeBar] = []
+        self.overs: list[FakeBar] = []  # the usual ones, over a window that covers the wide one
         self.told: list[dict[str, Any]] = []
         self.order: list[Any] = []
         self.now = 100.0
@@ -503,6 +519,9 @@ class Stand:
 
     def _new_bar(self, screen: tuple[int, int], style: Style, on_key: Any) -> FakeBar:
         bar = FakeBar(screen, self.order)
+        if on_key != self.show._key:
+            bar.hwnds, self.press_over = (508, 509), on_key
+            return self._kept(self.overs, bar, style)
         bar.hwnds = (8 + 10 * len(self.bars), 9 + 10 * len(self.bars))
         self.press = on_key
         return self._kept(self.bars, bar, style)
@@ -785,6 +804,141 @@ def test_a_click_never_sends_the_small_bar_behind() -> None:
         stand.desktop.pressed = 77
         stand.play(0.5)
     assert stand.desktop.under == []
+
+
+def covered(state: str = "rest") -> Stand:
+    """The conversation is open, and he has gone to another window."""
+    stand = Stand(state)
+    stand.desktop.view = COVERED
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    stand.desktop.over = True
+    stand.play(0.4)
+    return stand
+
+
+def test_covered_the_usual_bar_is_over_everything() -> None:
+    """the user, 22/12: at every moment he must see what Claudio is doing, and the time left."""
+    stand = covered()
+    (over,) = stand.overs
+    assert over.visible and over.done[0] == "top"
+    assert (over.drawn[-1]["size"], over.drawn[-1]["rest"]) == ("small", True)
+    assert stand.bar.drawn[-1]["bare"] and stand.bar.drawn[-1]["size"] == "big"
+    stand.inbox.put(StateIs("speak"))  # an announcement: nobody has called him
+    stand.inbox.put(Word("Sono le nove.", 0))
+    stand.play(1)
+    assert over.drawn[-1]["size"] == "normal"
+    assert over.drawn[-1]["word"] == Word("Sono le nove.", 0)
+    assert over.done.count("top") >= 2  # every second, like the small one
+    stand.desktop.over = False  # the other window has been moved
+    stand.play(0.4)
+    assert not over.visible
+    assert not stand.bar.drawn[-1]["bare"]
+    assert len(stand.overs) == 1  # kept for the next time
+
+
+def test_the_time_left_and_the_question_are_in_the_bar_in_sight() -> None:
+    stand = covered("listen")
+    stand.inbox.put(StateIs("ask", left_s=60))
+    stand.play(0.1)
+    drawn = stand.overs[0].drawn[-1]
+    assert drawn["ask"] and drawn["left"] > 0.9 and drawn["text"] == "Confermi?"
+
+
+def test_just_opened_it_is_not_covered_by_what_the_panel_has_still_to_pass() -> None:
+    """The panel is another process: for some hundredths of a second it is still behind."""
+    stand = Stand("rest")
+    stand.desktop.view, stand.desktop.over = COVERED, True
+    stand.inbox.put(Size("big"))
+    stand.play(0.3)
+    stand.desktop.over = False
+    stand.play(1)
+    assert stand.overs == []
+
+
+def test_plus_on_the_bar_over_the_others_brings_the_conversation_back() -> None:
+    stand = covered()
+    before = stand.bar.done.count("front")
+    stand.press_over(1)
+    assert stand.bar.done.count("front") == before + 1
+    stand.desktop.over = False
+    stand.play(0.3)
+    assert not stand.overs[0].visible and not stand.bar.drawn[-1]["bare"]
+    assert stand.show.stage.size == "big"
+
+
+@pytest.mark.parametrize(("state", "after"), [("listen", "small"), ("rest", "hidden")])
+def test_minus_there_makes_smaller_what_he_sees_and_closes_the_conversation(
+    state: str, after: str
+) -> None:
+    stand = covered(state)
+    stand.press_over(-1)
+    stand.play(0.3)
+    assert stand.show.stage.size == after
+    assert stand.told[-1] != {"covered": True} and panels(stand)[-1] is None
+    assert not stand.overs[0].visible
+
+
+def test_closed_while_covered_the_wide_bar_does_not_shrink_over_the_others() -> None:
+    stand = covered()
+    done = len(stand.bar.done)
+    stand.inbox.put(Size("normal", again=True))  # the minute is over
+    assert stand.show.turn()
+    assert "hide" in stand.bar.done[done:]  # it is back at once, as small as the usual one
+    stand.play(0.5)
+    assert not stand.overs[0].visible and stand.bar.drawn[-1]["size"] == "small"
+
+
+def test_over_a_game_not_even_that_one() -> None:
+    stand = covered("speak")
+    stand.desktop.view = GAME
+    stand.play(0.3)
+    assert stand.overs[0].done[-1] == "hide" and not stand.overs[0].visible
+
+
+def test_off_and_covered_there_is_no_bar() -> None:
+    stand = covered("speak")
+    stand.inbox.put(StateIs("off"))
+    stand.play(0.3)
+    assert not stand.overs[0].visible
+
+
+def test_with_the_exact_command_on_top_there_is_one_bar() -> None:
+    stand = Stand("think")
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    stand.play(1)
+    stand.desktop.over = True
+    stand.play(1)
+    assert stand.overs == []
+
+
+def test_both_bars_leave_the_photo() -> None:
+    stand = covered()
+    stand.inbox.put(Photo(True))
+    stand.play(0.1)
+    assert ("photo", True) in stand.bar.done and ("photo", True) in stand.overs[0].done
+    born = Stand("rest")  # and one that is born meanwhile
+    born.desktop.view = COVERED
+    born.inbox.put(Size("big"))
+    born.inbox.put(Photo(True))
+    born.play(1)
+    born.desktop.over = True
+    born.play(0.5)
+    assert born.overs[0].done[0] == ("photo", True)
+
+
+def test_both_bars_take_the_colour_and_go_with_the_screen() -> None:
+    stand = covered()
+    stand.inbox.put(Style("rubino", "nucleo"))
+    stand.play(0.1)
+    assert stand.overs[0].accent == stand.bar.accent == PALETTES["rubino"].accent
+    stand.desktop.screen = (2560, 1441)
+    stand.play(1.5)
+    assert stand.overs[0].closed and len(stand.overs) == 2
+    stand.inbox.put(Stop())
+    assert not stand.show.turn()
+    assert stand.styles[-1] == Style("rubino", "nucleo")
 
 
 def test_claudio_knows_when_a_window_is_over_the_wide_bar() -> None:

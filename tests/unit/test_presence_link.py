@@ -346,6 +346,25 @@ def test_a_question_of_his_is_amber_until_the_answer_is_said(followed: Any) -> N
     assert presence.state == "listen"
 
 
+def test_an_action_that_wants_the_name_is_written_in_the_bar() -> None:
+    presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
+    speaker = type("Speaker", (), {"on_sentence": None})()
+    wanted = ""
+    follow(presence, assistant, system, speaker, named=lambda: wanted)  # type: ignore[arg-type]
+    assistant.go(State.LISTENING)
+    assert presence.sent[-1] == {"do": "state", "state": "listen"}
+    wanted = "confermo"
+    assistant.go(State.LISTENING)
+    asks = {"do": "state", "state": "ask", "words": "Di' «Claudio, confermo»"}
+    assert presence.sent[-1] == asks
+    assistant.session(41.0)
+    assert presence.sent[-1] == {**asks, "left_s": 41.0}
+    assistant.go(State.TRANSCRIBING)
+    assert presence.sent[-1] == {"do": "state", "state": "think"}
+    system.apply(OFF)
+    assert presence.sent[-1] == {"do": "state", "state": "off"}
+
+
 def test_the_time_left_is_told_when_it_starts_and_when_it_ends(followed: Any) -> None:
     presence, assistant, system, _ = followed
     assistant.go(State.SPEAKING)

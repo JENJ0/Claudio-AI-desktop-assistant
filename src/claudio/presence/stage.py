@@ -42,7 +42,7 @@ class Stage:
 
     def take(self, message: Message, now: float) -> None:
         match message:
-            case StateIs(state, text, left_s):
+            case StateIs(state, text, left_s, asked):
                 self.mood.set(state, now)
                 changed = state != self.state
                 if changed:
@@ -56,7 +56,8 @@ class Stage:
                 else:
                     self._held_until = 0.0
                     # The same state, told again: what is written stays, his phrase too.
-                    if words := self._last if text else WORDS.get(state) if changed else None:
+                    usual = WORDS.get(state) if changed else None
+                    if words := self._last if text else asked or usual:
                         self.text, self.word = words, None
             case Say(text, in_s):
                 self.mood.say(text, in_s, now)
@@ -79,9 +80,14 @@ class Stage:
         return self.state in QUIET
 
     def shown(self, now: float) -> str:
-        """The size in sight: at rest the bar is small, unless somebody has just asked for more."""
-        if self.state != "rest" or self.size not in ONES_TO_CHOOSE:
-            return self.size
+        """The size in sight."""
+        return self.usual(now) if self.size in ONES_TO_CHOOSE else self.size
+
+    def usual(self, now: float) -> str:
+        """The bar without a conversation: at rest it is small, unless somebody has just asked for
+        more."""
+        if self.state != "rest":
+            return self._chosen
         return "normal" if now < self._held_until else "small"
 
     def _resize(self, asked: Size, now: float) -> None:

@@ -1279,7 +1279,7 @@ async def _run_assistant(
     if presence is not None:
         if wide is not None:
             wide.waiting = lambda: responder.needs_voice
-        follow(presence, assistant, system, speaker, wide)
+        follow(presence, assistant, system, speaker, wide, lambda: responder.yes_with_name)
     if tray is not None:
         tray.set_ready()
     log.info(

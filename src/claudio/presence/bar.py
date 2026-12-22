@@ -109,10 +109,11 @@ class Bar:
         rest: bool,
         ask: bool,
         left: float,
+        bare: bool = False,
     ) -> None:
         """One picture. `on` False fades it away; `word` is the one being heard, shown with its
         sentence in place of `text`; at `rest` nothing moves, and the small one is dark; `left` is
-        the part of the session to go."""
+        the part of the session to go; `bare`, only the title of the conversation is left of it."""
         passed, self._last = min(MAX_STEP_S, max(0.0, now - self._last)), now
         appears = on and not self._alpha
         if appears:
@@ -130,6 +131,11 @@ class Bar:
         self.sheet.clear()
         edge = _solid(AMBER if ask else _mix(accent, 0x0C1520))
         self.sheet.pill(x, width, 0xF20B121B, edge, square_foot=size == "big")
+        if bare:
+            self.sheet.push(self._alpha)
+            self.sheet.show(True)
+            self.keys.show(False)
+            return
         if not rest:
             self._orbit = look.orbit
         self._ring(look, x, accent)

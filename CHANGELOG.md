@@ -142,6 +142,13 @@
 - The brain keeps 30 pictures a second at rest too (`[presence] fps_rest`, it was 15: it looked
   jerky). The sound that ends the listening is the quiet brother of the one that opens it.
 - "Chiudi la barra" closes the conversation, and the bar is small again; both are matched locally.
+- What CLAUDIO is doing is always in sight: when another window covers the conversation, the usual
+  bar is over it, small at rest and normal while he listens, thinks or speaks. "+" there brings the
+  conversation back.
+- After a silence, when "confermo" alone is no longer enough, the bar says what is: "Di' «Claudio,
+  confermo»", in amber, with the time left.
+- CLAUDIO calls it the bar, no longer the chat ("il comando è nella barra", "Apro la barra."); "apri
+  la chat" still works.
 - The wide bar is a window like the others: the one clicked last is over it, and when that one is
   closed or minimized the bar has its turn again. It comes back in front when it is clicked, asked
   for, or CLAUDIO is called, and stays over all of them while a command in it waits for "confermo".

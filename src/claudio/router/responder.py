@@ -256,6 +256,20 @@ class LocalResponder:
         return self._pending_open() or self._proposal is not None or self._fallback_waits()
 
     @property
+    def yes_with_name(self) -> str:
+        """What the action that waits wants to hear after the name, once the name is needed: for
+        the bar, that says it. "" when the yes alone is enough, or nothing waits."""
+        if not self.name_needed:
+            return ""
+        level = LEVEL_CONFIRM
+        if self._pending is not None:
+            level = self._pending.level
+        elif self._proposal is None and self.fallback_question is not None:
+            asked = self.fallback_question()
+            level = asked[1] if asked is not None else level
+        return "confermo" if level >= LEVEL_EXPLICIT else "sì"
+
+    @property
     def name_needed(self) -> bool:
         """An action waits and its answer window went by in silence: from then on only a
         phrase said with the name confirms it (the TV's "sì" must not)."""

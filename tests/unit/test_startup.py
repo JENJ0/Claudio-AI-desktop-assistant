@@ -251,10 +251,12 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
         synth=object(), player=SimpleNamespace(start_when_there=lambda: None, close=lambda: None)
     )
 
+    responder = SimpleNamespace(yes_with_name="confermo")
+
     def fake_load_all(given, parallel=True):
         given["claude"]()
         whisper = SimpleNamespace(model_name="tiny", device="cpu", vocabulary=None)
-        return {"whisper": whisper, "wake word": (None, None), "voce": speaker, "claude": None}
+        return {"whisper": whisper, "wake word": (None, None), "voce": speaker, "claude": responder}
 
     def fake_follow(*args):
         got["follow"] = args
@@ -288,7 +290,8 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(
     assert got["chat"] is chat
     assert got["tray"][-2:] == (chat, presence)  # type: ignore[index]
     assert got["follow"][:2] == (presence, "assistant")  # type: ignore[index]
-    assert got["follow"][-2:] == (speaker, chat)  # type: ignore[index]
+    assert got["follow"][3:5] == (speaker, chat)  # type: ignore[index]
+    assert got["follow"][5]() == "confermo"  # type: ignore[index]
     if with_window:
         assert got["wide"] == (presence, window, settings.presence, tmp_path / "data")
         assert wide.waiting is not None  # an action that waits for a yes keeps it open

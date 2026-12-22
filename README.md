@@ -546,8 +546,9 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   two brains and the width (25-55% of the screen) to choose from; the choice is kept in
   `data/presence.json`. It never takes the keyboard until you click in it. It is a window like the
   others: the one clicked last is over it, and it comes back in front when it is clicked, asked for,
-  or CLAUDIO hears his name. The small and the normal bar are always in sight, and so is the
-  conversation while a command in it waits for "confermo". It closes by itself after a minute without clicks, keys or requests
+  or CLAUDIO hears his name. While it is covered the usual bar is over that window, small at rest and
+  normal while he works, so his state and the time left are always in sight; the conversation too,
+  while a command in it waits for "confermo". It closes by itself after a minute without clicks, keys or requests
   (`panel_idle_s`), never while CLAUDIO speaks or waits for a yes. With it open "chiuditi" closes it
   and leaves CLAUDIO on. A command that waits for "confermo" ("Claudio, confermo" after a
   silence) is shown there in amber, from its beginning, only for as long as it would run that very

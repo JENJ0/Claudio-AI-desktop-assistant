@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -105,15 +106,21 @@ def follow(
     system: SystemControl,
     speaker: StreamingSpeaker,
     wide: ExtendedBar | None = None,
+    named: Callable[[], str] = lambda: "",
 ) -> None:
-    """Called when Claudio is ready. Every call from him returns at once."""
+    """Called when Claudio is ready. Every call from him returns at once. `named`: the yes that an
+    action still wants, but only with his name now ("" = none)."""
 
     asking = False
 
     def show(_change: Any = None, **more: Any) -> None:
         # Off, he still listens for "accenditi": on the screen he stays asleep.
         state = "off" if system.off else STATES[assistant.state]
-        presence.send(do="state", state="ask" if asking and state == "listen" else state, **more)
+        if state == "listen" and asking:
+            state = "ask"
+        elif state == "listen" and (yes := named()):
+            state, more["words"] = "ask", f"Di' «Claudio, {yes}»"
+        presence.send(do="state", state=state, **more)
         if wide:
             wide.state("idle" if system.off else assistant.state)
 

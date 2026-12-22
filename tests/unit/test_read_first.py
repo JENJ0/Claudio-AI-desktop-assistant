@@ -13,9 +13,11 @@ import pytest
 
 from claudio.app import State
 from claudio.presence.extended import ExtendedBar
+from claudio.presence.follow import follow
 from claudio.safety.confirmation import CANCELLED, HERE_IT_IS, SEE_FIRST
 from tests.unit.test_extended_bar import BAR, DATE, PLACE, FakeGraphics, FakePanel, FakeWindow
 from tests.unit.test_pc_tools import FakeDesktop
+from tests.unit.test_presence_link import FakePresence
 from tests.unit.timeline import Scene, inline_to_thread
 
 ASK, RUN = "che ore sono sul pc secondo windows", ("command", "Get-Date")
@@ -119,6 +121,33 @@ async def test_he_may_read_for_as_long_as_he_likes(talk: Talk) -> None:
     await talk.silence()
     await talk.says("Claudio, confermo")
     assert talk.ran
+
+
+async def test_after_a_silence_the_bar_says_what_to_say(talk: Talk) -> None:
+    """In his test the user said "confermo" twice for nothing, under «Ti ascolto» (22/12, 21:39)."""
+    screen, responder = FakePresence(), talk.scene.responder
+    follow(
+        screen,  # type: ignore[arg-type]
+        talk.scene.assistant,
+        responder.actions.system,
+        talk.scene.speaker,
+        named=lambda: responder.yes_with_name,
+    )
+    talk.screen.game = False
+    await talk.says(ASK)
+    await talk.scene.until(lambda: screen.state == "ask", poll_s=0.002)
+    assert "words" not in screen.sent[-1]  # «Confermi?»: the word alone is enough
+    await talk.silence()
+    await talk.scene.advance(0.5)
+    said = [m for m in screen.sent if m["do"] == "state"][-1]
+    assert (said["state"], said["words"]) == ("ask", "Di' «Claudio, confermo»")
+    await talk.says("confermo")
+    await talk.scene.advance(0.5)
+    assert not talk.ran and screen.sent[-1].get("words") == said["words"]  # still there
+    await talk.says("Claudio, confermo")
+    await talk.scene.advance(0.5)
+    assert talk.ran and responder.yes_with_name == ""
+    assert "words" not in [m for m in screen.sent if m["do"] == "state"][-1]
 
 
 async def test_after_a_silence_a_voice_without_the_name_runs_nothing(talk: Talk) -> None:

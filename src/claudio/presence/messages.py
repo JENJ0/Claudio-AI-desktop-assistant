@@ -31,6 +31,7 @@ class StateIs:
     # What is left of the listening session, the line under the bar: told when it starts and when
     # it ends (0). None: as it was.
     left_s: float | None = None
+    words: str = ""  # like `text`, but no sentence of his or Claudio's: it does not stay at rest
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,8 @@ def as_bool(value: Any) -> bool:
 def _state(fields: dict[str, Any]) -> StateIs:
     state = as_text(fields["state"])
     left_s = _seconds(fields["left_s"]) if "left_s" in fields else None
-    return StateIs(checked(state, state in STATES), as_text(fields.get("text", "")), left_s)
+    text, words = (as_text(fields.get(name, "")) for name in ("text", "words"))
+    return StateIs(checked(state, state in STATES), text, left_s, words)
 
 
 def as_word(fields: dict[str, Any]) -> Word:

@@ -20,6 +20,7 @@ RAISE_S = 0.08  # Windows brings a window over the others some milliseconds afte
 CHECK_S = 1.0  # how often the windows themselves are checked
 SETTLE_S = 1.5  # at rest, ring and wave have stopped by then: a bar alone is hardly drawn
 AGAIN_S = 60.0  # how long after a graphics error the brain is tried again
+PASSING_S = 0.5  # the panel, another process, comes over the others a little after the bar
 
 
 class Show:
@@ -46,12 +47,16 @@ class Show:
         self._size, self._bar_size = (0, 0), "normal"
         self._brain: Any = None
         self._bar: Any = None
+        # The usual bar, while a window covers the wide one: what he does is always in sight (the user,
+        # 22/12). The wide one stays behind with the conversation, as its title.
+        self._over: Any = None
         # The place under the bar and the bar's window, as told to Claudio.
         self._panel: tuple[int, ...] | None = None
         self._again = False  # to be told once more: it comes behind the bar, wherever that is now
         self._hold = False  # the exact command is in the panel: over every other window
         self._covered = False  # the wide bar or its panel, by a window of others: as told
-        self._attached = self._told_error = False
+        self._attached = self._told_error = self._photo = False
+        self._fronted = float("-inf")  # when the wide bar has last come in front
         self._try_brain = float("-inf")
         self._second = float("inf")  # when to come in front once more
         self._looked = self._checked = self._next = float("-inf")
@@ -61,7 +66,7 @@ class Show:
             while self.turn():
                 pass
         finally:
-            for window in (self._brain, self._bar):
+            for window in (self._brain, self._bar, self._over):
                 if window:
                     window.close()
 
@@ -78,12 +83,16 @@ class Show:
         if now - self._looked >= LOOK_S:
             self._looked = now
             own = {*self._bar.hwnds, *((self._brain.hwnd,) if self._brain else ())}
+            own.update(self._over.hwnds if self._over else ())
             self.stage.see(self._desktop.look(own))
             self._tell_covered()
         plan = self.stage.plan(now)
-        if self.stage.view.fullscreen and not plan.bar and self._bar.visible:
-            self._bar.hide()  # over a game it does not fade: it goes
-        brain, bar = plan.brain and self._attached, plan.bar or self._bar.visible
+        if self.stage.view.fullscreen and not plan.bar:
+            for one in self._bars():  # over a game it does not fade: it goes
+                if one.visible:
+                    one.hide()
+        brain = plan.brain and self._attached
+        bar = plan.bar or any(one.visible for one in self._bars())
         if not brain and not bar:
             self._tell_panel()
             self.idle(LOOK_S)
@@ -94,26 +103,45 @@ class Show:
         if bar:
             if plan.bar:  # told to leave, it fades at the size it had
                 self._bar_size = self.stage.shown(now)
-            self._bar.draw(
-                look,
-                now,
-                on=plan.bar,
-                size=self._bar_size,
-                text=self.stage.text,
-                word=self.stage.word,
-                rest=self.stage.quiet,
-                ask=self.stage.state == "ask",
-                left=self.stage.left(now),
-            )
+            words = {
+                "text": self.stage.text,
+                "word": self.stage.word,
+                "rest": self.stage.quiet,
+                "ask": self.stage.state == "ask",
+                "left": self.stage.left(now),
+            }
+            behind = self._is_behind(now)
+            self._bar.draw(look, now, on=plan.bar, size=self._bar_size, bare=behind, **words)
+            self._draw_over(look, now, plan.bar and behind and self.stage.state != "off", words)
         self._tell_panel()
         settled = self.stage.quiet and now - self.stage.since >= SETTLE_S
-        if settled and not brain and self._bar.still:
+        still = self._bar.still and not (self._over and self._over.visible and not self._over.still)
+        if settled and not brain and still:
             self.idle(CLICK_S if self._panel else LOOK_S)  # the mouse over a key ends it
             return True
-        fps = self.stage.fps_active if bar and not self._bar.still else plan.fps
+        fps = self.stage.fps_active if bar and not still else plan.fps
         self._next = max(self._next + 1 / fps, now)  # after a pause: no burst to catch up
         self.sleep(max(0.0, self._next - self.clock()))
         return True
+
+    def _bars(self) -> list[Any]:
+        return [one for one in (self._bar, self._over) if one]
+
+    def _is_behind(self, now: float) -> bool:
+        """The wide bar and its conversation, behind a window he is using."""
+        covered = self.stage.size == "big" and self._covered
+        return covered and now - self._fronted >= PASSING_S
+
+    def _draw_over(self, look: Any, now: float, on: bool, words: dict[str, Any]) -> None:
+        if on and not self._over:
+            self._over = self._new_bar(self._size, self._style, self._key_over)
+            if self._photo:
+                self._over.leave_photo(True)
+        if not self._over or not (on or self._over.visible):
+            return
+        if on and not self._over.visible:
+            self._over.to_top(stay=True)
+        self._over.draw(look, now, on=on, size=self.stage.usual(now), **words)
 
     def _read(self, now: float) -> bool:
         while True:
@@ -124,7 +152,9 @@ class Show:
             if isinstance(message, Stop):
                 return False
             if isinstance(message, Photo):
-                self._bar.leave_photo(message.on)
+                self._photo = message.on
+                for one in self._bars():
+                    one.leave_photo(message.on)
                 if message.on:
                     self._tell({"done": "photo"})
             elif isinstance(message, Style):
@@ -138,13 +168,16 @@ class Show:
 
     def _dress(self, style: Style) -> None:
         self._style, palette = style, PALETTES[style.color]
-        self._bar.accent, self._bar.wide, self._bar.high = palette.accent, style.wide, style.high
+        for one in self._bars():
+            one.accent, one.wide, one.high = palette.accent, style.wide, style.high
         if self._brain:  # without one, the next is made like this
             self._brain.dress(palette, style.shape)
 
     def _take(self, message: Message, now: float) -> None:
-        before, quiet = self.stage.size, self.stage.quiet
+        before, quiet, behind = self.stage.size, self.stage.quiet, self._is_behind(now)
         self.stage.take(message, now)
+        if behind and self.stage.size != "big":
+            self._bar.hide()  # it takes the place of the one over the others, as small as that
         if self.stage.size != before:  # Claudio does not know where a step, or a click, leads
             self._tell({"size": self.stage.size})
         called = quiet and self.stage.state not in (*QUIET, "speak")  # an announcement is not
@@ -171,8 +204,8 @@ class Show:
         wide = self.stage.size == "big"
         self._bar.to_top(stay=self._hold or not wide)
         if wide:
-            self._again = True
-            self._desktop.turn(self.clock())  # what he clicked before does not count
+            self._again, self._fronted = True, self.clock()
+            self._desktop.turn(self._fronted)  # what he clicked before does not count
 
     def _tell_panel(self) -> None:
         """Here only the bar is moved among the others: the panel goes right behind it."""
@@ -186,6 +219,16 @@ class Show:
     def _key(self, key: int) -> None:
         """«−», «+», or 0: a click on the wide bar, that comes in front like any window."""
         self._take(Size(step=key) if key else Size("big", again=True), self.clock())
+
+    def _key_over(self, key: int) -> None:
+        """The same on the bar over the others: «+» is the conversation, in front again; «−», one
+        size less than what he sees, and no conversation behind."""
+        now = self.clock()
+        if key > 0:
+            self._take(Size("big"), now)
+        else:
+            self._take(Size("normal", again=True), now)
+            self._take(Size(step=-1), now)
 
     def _tell_covered(self) -> None:
         covered = False
@@ -204,9 +247,9 @@ class Show:
         if size != self._size:  # at the start, and when resolution or scale change
             self._size, self._try_brain = size, now
             self._drop_brain()
-            if self._bar:
-                self._bar.close()
-            self._bar = self._new_bar(size, self._style, self._key)
+            for one in self._bars():
+                one.close()
+            self._bar, self._over = self._new_bar(size, self._style, self._key), None
             if self.stage.size == "big":
                 self._to_front()  # it is born on top of everything
         if self._brain and not self._brain.alive():
@@ -226,6 +269,8 @@ class Show:
             self._attached = self._desktop.attach(self._brain.hwnd)
         if self.stage.plan(now).bar and (self._hold or self.stage.size != "big"):
             self._bar.to_top(stay=True)
+        if self._over and self._over.visible:
+            self._over.to_top(stay=True)
 
     def _drop_brain(self) -> None:
         if self._brain:

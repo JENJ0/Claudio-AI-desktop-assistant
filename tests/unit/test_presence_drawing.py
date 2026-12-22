@@ -291,6 +291,19 @@ def test_the_keys_do_not_blink_when_the_bar_goes_dark_and_comes_back(
 
 
 @needs_card
+def test_behind_a_window_only_the_title_strip_is_left(bar: Bar) -> None:
+    """What he does is in the bar over the others: twice, one over the other, it is a muddle."""
+    full = draw(bar, size="big", ask=True, left=0.8)
+    bare = draw(bar, size="big", ask=True, left=0.8, start=102.0, bare=True)
+    assert wide(bare) == wide(full)
+    inside = bare[8:-8, bar.sheet.width // 2 - 400 : bar.sheet.width // 2 + 400]
+    assert np.ptp(inside.reshape(-1, 4), axis=0).max() <= 2  # one colour
+    assert not bar.keys._shown
+    draw(bar, size="big", start=104.0)
+    assert bar.keys._shown
+
+
+@needs_card
 def test_the_conversation_is_not_dark_at_rest(bar: Bar) -> None:
     draw(bar, size="big", rest=True)
     assert not bar.dark

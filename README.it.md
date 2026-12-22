@@ -395,8 +395,9 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   sette colori, due cervelli, la larghezza (25-55% dello schermo) e l'altezza (si trascina il bordo sotto) da scegliere; la scelta resta in
   `data/presence.json`. Non prende mai la tastiera finché non ci clicchi. È una finestra come le
   altre: quella cliccata per ultima le sta sopra, e lei torna davanti se la clicchi, se la chiedi o
-  se CLAUDIO sente il suo nome. La barra piccola e quella normale restano sempre in vista, e anche la
-  conversazione finché un comando aspetta "confermo". Si chiude da sola dopo un minuto senza clic, tasti o richieste
+  se CLAUDIO sente il suo nome. Quando è coperta, sopra quella finestra c'è la barra solita, piccola a
+  riposo e normale mentre lavora: il suo stato e il tempo che resta si vedono sempre. Resta in vista anche
+  la conversazione, finché un comando aspetta "confermo". Si chiude da sola dopo un minuto senza clic, tasti o richieste
   (`panel_idle_s`), mai mentre CLAUDIO parla o aspetta un sì. Quando è aperta, "chiuditi" chiude lei e
   lascia acceso CLAUDIO. Un comando che aspetta "confermo" ("Claudio, confermo" dopo un
   silenzio) si legge lì in ambra, dall'inizio, solo finché quella parola farebbe partire proprio
