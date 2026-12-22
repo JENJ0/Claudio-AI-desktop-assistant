@@ -206,8 +206,10 @@ tray = true                # icon next to the clock: state by color, menu to tur
 
 [presence]                 # the brain behind the desktop icons and the bar at the top, in a process of their own
 enabled = true
-size = "normal"            # of the bar at startup: normal | small | hidden (by voice: "barra", "togli la barra", "rimpicciolisci / ingrandisci la barra")
-color = "ghiaccio"         # ghiaccio | plasma | neon | smeraldo | oro | argento | rubino
+size = "normal"            # of the bar at startup: normal | small | hidden (by voice: "barra", "togli la barra", "rimpicciolisci / ingrandisci la barra", "espandi", "chiudi")
+color = "ghiaccio"         # colour and shape chosen in the wide bar (data/presence.json) win over these: ghiaccio | plasma | neon | smeraldo | oro | argento | rubino
+shape = "nucleo"           # of the brain: nucleo (a net around a core of cubes) | esagoni (hexagonal cells)
+panel_idle_s = 60          # the wide bar closes by itself after this long without clicks, keys or requests (0 = never)
 fps_rest = 15              # pictures a second while he waits for his name (0 when nothing of the desktop is in sight)
 fps_active = 30            # and while he listens, thinks or speaks
 

@@ -44,6 +44,8 @@ def test_launcher_opens_once_reopens_after_user_close_and_closes() -> None:
     started[0].returncode = 0  # the user closed it with the X
     assert chat.open() and len(started) == 2
     assert chat.close() and not chat.is_open
+    chat.show_command("del *.tmp", lambda: True)  # the framed window reads it from the archive
+    assert chat.is_open
     assert started[1].returncode == 0
 
 

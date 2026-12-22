@@ -27,7 +27,7 @@ dependencies = [
     "httpx2==2.14.0",  # the SDK's transport: its errors come raw during a reply (brain/claude.py)
     "fastapi>=0.115",  # local server behind the chat window (later also the iPhone, Phase 6)
     "uvicorn>=0.32",
-    "pywebview>=5.3; sys_platform == 'win32'",  # the chat window (Windows WebView2)
+    "pywebview>=6.2.1; sys_platform == 'win32'",  # the chat window (Windows WebView2)
     "pywinauto>=0.6.9; sys_platform == 'win32'",  # reads and drives windows (UI Automation, Phase 3)
     # pc/windows.py imports pywin32 directly (win32gui, win32process, win32com, pythoncom, win32clipboard).
     "pywin32>=312; sys_platform == 'win32'",

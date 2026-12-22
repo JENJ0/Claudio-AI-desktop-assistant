@@ -214,20 +214,20 @@ def reply_words(b: Any) -> str:
 async def test_command_asks_for_confermo_and_shows_the_command(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    opened: list[bool] = []
+    opened: list[str] = []
     client = ScriptedClient(
         ([], "tool_use", [command()]),
         (["Chrome usa più memoria."], "end_turn", []),
     )
     b = acting_brain(pricing, client, tools)
-    b.on_show = lambda: opened.append(True)
+    b.on_show = lambda command, _waits: opened.append(command)
     reply = await ask(b, "quali programmi usano più memoria?")
     assert reply == (
         "Legge soltanto. Per vedere i programmi che usano più memoria: il comando è nella chat. "
         "Dì confermo per procedere."
     )
     assert LIST not in reply  # never read aloud
-    assert b.last_call["shown"] == f"PS> {LIST}" and opened == [True]
+    assert b.last_call["shown"] == f"PS> {LIST}" and opened == [f"PS> {LIST}"]
     assert b.awaiting and not [d for d in desk.done if d[0] == "command"]
     assert await ask(b, "confermo") == "Eseguo. Chrome usa più memoria."
     assert ("command", LIST) in desk.done
@@ -235,13 +235,25 @@ async def test_command_asks_for_confermo_and_shows_the_command(
     assert result["content"].startswith("Exit code 0.") and "is_error" not in result
 
 
+async def test_the_exact_command_reaches_the_panel_before_the_question_is_said(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [command()])), tools)
+    order: list[str] = []
+    b.on_show = lambda command, _waits: order.append(command)
+    async for words in b.ask("quali programmi usano più memoria?"):
+        order.append(words)
+    assert order[0] == f"PS> {LIST}"
+    assert "confermo" in "".join(order[1:])
+
+
 async def test_a_cut_at_the_question_keeps_the_words_and_the_action(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    opened: list[bool] = []
+    opened: list[str] = []
     client = ScriptedClient((["Controllo. "], "tool_use", [text("Controllo. "), command()]))
     b = acting_brain(pricing, client, tools)
-    b.on_show = lambda: opened.append(True)
+    b.on_show = lambda command, _waits: opened.append(command)
     stream = b.ask("quali programmi usano più memoria?")
     # Task 10: "Controllo. " was held, and goes out with the question
     first = await anext(stream)
@@ -249,7 +261,7 @@ async def test_a_cut_at_the_question_keeps_the_words_and_the_action(
         "per procedere."
     )
     # Ready by the time the voice says it: the command in the chat, the answer awaited.
-    assert opened == [True] and b.awaiting
+    assert opened == [f"PS> {LIST}"] and b.awaiting
     await stream.aclose()
     question, reply = b._history[-1]
     assert question == "quali programmi usano più memoria?"

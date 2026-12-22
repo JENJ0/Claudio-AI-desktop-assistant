@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 
 import pytest
 
@@ -35,6 +36,29 @@ def test_250_nodes_around_a_core_of_cubes() -> None:
 def test_same_seed_same_shape() -> None:
     assert build(7) == build(7)
     assert build(7) != build(8)
+
+
+def test_the_core_brain_is_unchanged() -> None:
+    """The numbers of 21/12, the ones the user chose: a second shape must not move a node."""
+    for numbers, count, mark in zip(
+        build(7, "nucleo"), (7496, 61620), (-4048531.0708170296, 153063852.46492118), strict=True
+    ):
+        assert len(numbers) == count
+        assert math.fsum(i * v for i, v in enumerate(numbers)) == pytest.approx(mark, rel=1e-9)
+
+
+def test_every_hexagon_wire_joins_two_neighbours() -> None:
+    shape = build(7, "esagoni")
+    ends = [
+        tuple(tuple(round(c, 6) for c in shape.wires[at + k : at + k + 3]) for k in (0, 3))
+        for at in range(0, len(shape.wires), 13 * 6)
+    ]
+    assert len(ends) == 1470  # 980 triangles, three sides each, every side shared by two
+    assert max(math.dist(a, b) for a, b in ends) < 0.12  # none crosses the brain
+    assert set(Counter(point for pair in ends for point in pair).values()) == {3}
+    sizes = shape.dots[7::8]
+    assert 150 < len(sizes) < 300
+    assert max(sizes) < 0  # cubes, never dots
 
 
 def test_wires_join_two_points() -> None:

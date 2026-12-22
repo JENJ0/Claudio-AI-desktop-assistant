@@ -30,6 +30,25 @@
   (it was `between_tools_models`) names the switch of each model that has one. Any other model gets
   none, and the room for its thinking in the reply cap even with `thinking = false`.
 
+### Added: the wide bar, with the conversation under it
+- "Espandi", "ingrandisci la barra", "apri la chat", "+" or the tray menu widen the bar to 38% of the
+  screen and open the conversation under it, in place of the old chat window: one conversation by
+  day, search, the sentence being said, a box to write in. `claudio --ui` shows the same page.
+- A command that waits for "confermo" widens the bar by itself, never over a game, and shows its
+  exact text before the question is said, only for as long as "confermo" would run that very
+  command; after the answer the bar goes back as it was, unless somebody is using it.
+- It never takes the keyboard by itself, closes after a minute without touches or requests
+  (`[presence] panel_idle_s`), and leaves the pictures of the screen Claude looks at. A window of
+  CLAUDIO's still in sight when the picture is taken is painted black in it.
+- "Chiudi" closes it, and "spegniti" too; "chiuditi" closes it first and CLAUDIO the second time.
+  With nothing open "chiudi" now asks "Cosa devo chiudere?" locally instead of going to Claude.
+  With the exact command in sight it is a no: nothing runs and the bar goes back as it was. Over any
+  other "Confermi?", or within 45 s of another question of Claude's, "chiudi" is still the answer
+  to it, and "chiudi..." left halfway waits for the rest.
+- Seven colours and a second brain, of hexagons (`[presence] shape`), chosen in it and kept in
+  `data/presence.json`. The line under the bar is brighter, amber while he asks.
+- `data/claudio.db` says whether a request was spoken or written (`messages.source`).
+
 ### Added: brain and bar on the screen
 - A brain behind the desktop icons and a bar at the top follow CLAUDIO's states and the words he
   says (`[presence]`), in a process of their own that never holds the voice: messages wait in a

@@ -57,11 +57,11 @@ class Stage:
             self._called_over = 0
 
     def plan(self) -> Draw:
-        quiet = self.state in QUIET
+        quiet, big = self.state in QUIET, self.size == "big"  # big, somebody is reading
         free = self.view.fullscreen == self._called_over  # both 0: nothing is full screen
         return Draw(
             brain=self.view.visible,
-            bar=free and not quiet and self.size != "hidden",
+            bar=free and (big or not quiet) and self.size != "hidden",
             fps=self.fps_rest if quiet else self.fps_active,
         )
 

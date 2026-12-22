@@ -1,11 +1,15 @@
+import re
+import sqlite3
 import time
 
 import pytest
 from fastapi.testclient import TestClient
 
-from claudio.chat.server import create_app
+from claudio.chat.server import STATIC, create_app
 from claudio.chat.store import ChatStore
 from claudio.metrics import MetricsWriter
+from claudio.presence.palette import PALETTES
+from claudio.presence.shape import SHAPES
 
 
 @pytest.fixture
@@ -106,6 +110,12 @@ def test_server_serves_the_page_and_the_data(store) -> None:
     assert client.get("/api/today").json()["cost"] == pytest.approx(0.5)
 
 
+def test_no_other_page_can_hold_ours_in_a_frame(store) -> None:
+    """A page open in a browser could put it under his clicks."""
+    client = TestClient(create_app(store), base_url="http://127.0.0.1:8000")
+    assert "frame-ancestors 'none'" in client.get("/").headers["Content-Security-Policy"]
+
+
 def test_server_refuses_foreign_host_headers(store) -> None:
     client = TestClient(create_app(store), base_url="http://evil.example")
     assert client.get("/api/messages").status_code == 403
@@ -201,3 +211,108 @@ def test_the_window_is_raised_without_staying_on_top() -> None:
     broken = SimpleNamespace(native=SimpleNamespace(Handle=None))
     bring_to_front(broken, user32)  # never raises
     assert len(calls) == 2
+
+
+# --- the panel under the wide bar ------------------------------------------------------
+
+
+def test_older_messages_come_before_an_id(store) -> None:
+    for i in range(5):
+        store.add(row(f"domanda {i}", f"risposta {i}"))
+    newest = store.messages(limit=4)
+    older = store.messages(before_id=newest[0]["id"], limit=4)
+    assert [m["text"] for m in older] == ["domanda 1", "risposta 1", "domanda 2", "risposta 2"]
+    client = TestClient(create_app(store), base_url="http://127.0.0.1:8000")
+    asked = {"before_id": older[0]["id"], "limit": 4}
+    assert [m["text"] for m in client.get("/api/messages", params=asked).json()] == [
+        "domanda 0",
+        "risposta 0",
+    ]
+    assert client.get("/api/messages", params={"before_id": -1}).status_code == 422
+
+
+def test_a_request_says_if_it_was_spoken_or_written(store) -> None:
+    store.add(row("ciao", "Ciao.", wake_word="hey_claudio"))
+    store.add(row("che ore sono", "Le dieci.", wake_word="typed"))
+    assert [(m["text"], m["source"]) for m in store.messages() if m["role"] == "user"] == [
+        ("ciao", "voice"),
+        ("che ore sono", "typed"),
+    ]
+
+
+def test_an_old_database_gets_the_source_column(tmp_path) -> None:
+    with sqlite3.connect(tmp_path / "c.db") as db:
+        db.execute(
+            "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL,"
+            " session TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, route TEXT,"
+            " model TEXT, cost REAL, input_tokens INTEGER, output_tokens INTEGER, m2_ms REAL)"
+        )
+        db.execute("INSERT INTO messages (ts, session, role, text) VALUES (1, 's', 'user', 'x')")
+    db.close()
+    for _ in range(2):  # the second time it is already there
+        store = ChatStore(tmp_path / "c.db", "s")
+    store.add(row("nuovo", "ok", wake_word="typed"))
+    assert [m["source"] for m in store.messages()] == [None, "typed", None]
+
+
+def test_the_page_never_writes_html_from_messages() -> None:
+    page = (STATIC / "index.html").read_text("utf-8")
+    for way in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "Function(",
+    ):
+        assert way not in page, way
+
+
+def test_the_page_has_the_colors_and_the_brains_of_the_graphics() -> None:
+    page = (STATIC / "index.html").read_text("utf-8")
+    colors = re.findall(r'(\w+): \["\w+", "#(\w{6})", "#\w{6}"\]', page)
+    assert {name: int(accent, 16) for name, accent in colors} == {
+        name: palette.accent for name, palette in PALETTES.items()
+    }
+    assert tuple(re.findall(r'<option value="(\w+)">', page)) == SHAPES
+
+
+def panel_client(store, heard: list) -> TestClient:
+    app = create_app(store, token="T", on_panel=heard.append)
+    return TestClient(app, base_url="http://127.0.0.1:8000")
+
+
+@pytest.mark.parametrize(
+    ("said", "heard"),
+    [
+        ({"do": "ready"}, {"ready": True}),
+        ({"do": "touched"}, {"touched": True}),
+        ({"do": "close"}, {"close": True}),
+        ({"do": "style", "color": "oro", "shape": "esagoni"}, {"style": ["oro", "esagoni"]}),
+    ],
+)
+def test_the_panel_hears_its_page(store, said, heard) -> None:
+    got: list = []
+    assert panel_client(store, got).post("/api/panel", json={**said, "token": "T"}).is_success
+    assert got == [heard]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "status"),
+    [
+        ({"json": {"do": "close", "token": "wrong"}}, 403),
+        ({"json": {"do": "close", "token": "T"}, "headers": {"origin": "https://evil.it"}}, 403),
+        ({"json": {"do": "dance", "token": "T"}}, 422),
+        ({"json": {"do": "style", "color": "verde", "shape": "nucleo", "token": "T"}}, 422),
+        ({"json": {"do": "style", "token": "T"}}, 422),
+    ],
+)
+def test_the_panel_hears_nobody_else(store, kwargs, status) -> None:
+    got: list = []
+    assert panel_client(store, got).post("/api/panel", **kwargs).status_code == status
+    assert got == []
+
+
+def test_the_framed_window_has_no_panel_to_talk_to(store) -> None:
+    client = TestClient(create_app(store, token="T"), base_url="http://127.0.0.1:8000")
+    assert client.post("/api/panel", json={"do": "close", "token": "T"}).status_code == 404

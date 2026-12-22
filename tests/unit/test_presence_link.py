@@ -3,6 +3,7 @@ only a real pipe fills up and stops whoever writes in it."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import subprocess
@@ -16,12 +17,15 @@ import pytest
 
 from claudio.app import State
 from claudio.config import PresenceSettings
+from claudio.presence import extended
 from claudio.presence.__main__ import options
-from claudio.presence.follow import follow, start_presence
+from claudio.presence.extended import panel_command
+from claudio.presence.follow import follow, load_style, save_style, start_presence, wide_bar
 from claudio.presence.link import Presence, graphics_command
 from claudio.presence.link import _popen as real_popen  # conftest.py takes it away from the tests
 from claudio.presence.messages import SIZES, parse
 from claudio.presence.palette import PALETTES
+from claudio.presence.shape import SHAPES
 from claudio.system import OFF, ON, SystemControl
 
 DEAF = "import time; time.sleep(60)"
@@ -125,12 +129,15 @@ def test_bar_comes_back_even_if_the_photo_fails(link: Any, heard: Any) -> None:
 
 
 def test_it_starts_again_as_it_was(link: Any, heard: Any) -> None:
-    sizes: list[str] = []
-    one = link(GOOD, on_size=sizes.append)
+    said: list[dict[str, Any]] = []
+    one = link(GOOD)
+    one.subscribe(said.append)
+    one.subscribe(lambda _answer: 1 / 0)  # whoever listens never stops the others
+    one.subscribe(said.append)
     one.send(do="state", state="speak")
     one.send(do="size", step=-1)
-    until(lambda: one.size == "small")
-    assert sizes == ["small"]
+    until(lambda: len(said) == 2)
+    assert (said, one.size) == ([{"size": "small"}] * 2, "small")
     before = len(heard())
     one.send(do="die")
     until(lambda: len(heard()) >= before + 3)
@@ -138,6 +145,18 @@ def test_it_starts_again_as_it_was(link: Any, heard: Any) -> None:
         {"do": "size", "size": "small", "again": True},
         {"do": "state", "state": "speak"},
     ]
+    assert said[2:4] == [{"panel": None}] * 2  # without the bar, the panel has no place
+
+
+def test_a_restarted_graphics_keeps_the_style(link: Any, heard: Any) -> None:
+    """Its command still has the colour of the start."""
+    one = link(GOOD)
+    one.send(do="style", color="oro", shape="nucleo")
+    one.send(do="style", color="rubino", shape="esagoni")
+    until(lambda: len(heard()) == 2)
+    one.send(do="die")
+    until(lambda: len(heard()) >= 4)
+    assert heard()[3:] == [{"do": "style", "color": "rubino", "shape": "esagoni"}]
 
 
 def test_three_restarts_in_ten_minutes_and_no_more(
@@ -151,8 +170,12 @@ def test_three_restarts_in_ten_minutes_and_no_more(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
 
-    one = link(DYING, popen=counted)
+    said: list[dict[str, Any]] = []
+    one = link(DYING, popen=counted, size="big")
+    one.subscribe(said.append)
     until(lambda: one.given_up)
+    until(lambda: said[-1:] == [{"size": "hidden"}])  # there is no bar any more
+    assert one.size == "hidden"
     assert len(started) == 4
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
     one.send(do="state", state="listen")  # and nobody minds
@@ -185,10 +208,18 @@ def test_what_it_says_goes_to_the_log(link: Any, caplog: pytest.LogCaptureFixtur
 
 
 def test_command_is_understood_by_the_graphics() -> None:
-    command = graphics_command(color="oro", size="small", fps_rest=10, fps_active=20)
+    command = graphics_command(
+        color="oro", shape="esagoni", size="small", fps_rest=10, fps_active=20
+    )
     assert command[:3] == [sys.executable, "-m", "claudio.presence"]
     chosen = options(command[3:])
-    assert vars(chosen) == {"color": "oro", "size": "small", "fps_rest": 10, "fps_active": 20}
+    assert vars(chosen) == {
+        "color": "oro",
+        "shape": "esagoni",
+        "size": "small",
+        "fps_rest": 10,
+        "fps_active": 20,
+    }
 
 
 def test_odd_words_do_not_deafen_the_listener(link: Any, caplog: pytest.LogCaptureFixture) -> None:
@@ -236,6 +267,86 @@ def followed() -> tuple[FakePresence, FakeAssistant, SystemControl, Any]:
     speaker = type("Speaker", (), {"on_sentence": None})()
     follow(presence, assistant, system, speaker)  # type: ignore[arg-type]
     return presence, assistant, system, speaker
+
+
+def test_the_wide_bar_follows_too() -> None:
+    presence, assistant, system = FakePresence(), FakeAssistant(), SystemControl()
+    speaker = type("Speaker", (), {"on_sentence": None})()
+    seen: list[str] = []
+    close = staticmethod(lambda: seen.append("closed"))
+    wide = type("Wide", (), {"state": seen.append, "said": seen.append, "close": close})
+    follow(presence, assistant, system, speaker, wide)  # type: ignore[arg-type]
+    assistant.go(State.RESPONDING)
+    speaker.on_sentence("È sereno.", 0.1)
+    assistant.go(State.LISTENING)
+    assert seen == ["idle", "responding", "È sereno.", "listening"]
+    seen.clear()
+    system.apply(OFF)
+    assert seen == ["idle", "closed"]  # nobody left to read or to write to
+    seen.clear()
+    assistant.go(State.TRANSCRIBING)  # off, he hears the whole room: it is not for him
+    system.apply(ON)
+    assert seen == ["idle", "transcribing"]
+
+
+# ---------- the style chosen in the panel ----------
+
+
+def test_saved_style_wins_at_startup(tmp_path: Path) -> None:
+    file = tmp_path / "presence.json"
+    ours = PresenceSettings(color="oro", size="small")
+    assert load_style(file, ours) == ours  # never chosen
+    save_style(file, "rubino", "esagoni")
+    save_style(file, "plasma", "esagoni")
+    assert load_style(file, ours) == PresenceSettings(color="plasma", shape="esagoni", size="small")
+    assert [f.name for f in tmp_path.iterdir()] == ["presence.json"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "{", "[]", "{}", '{"color": "oro"}', '{"color": "verde", "shape": "nucleo"}', "\x00"],
+)
+def test_a_broken_style_file_is_ignored(
+    tmp_path: Path, text: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    file = tmp_path / "presence.json"
+    file.write_text(text, "utf-8")
+    assert load_style(file, PresenceSettings(color="oro")) == PresenceSettings(color="oro")
+    assert len(caplog.records) == 1
+
+
+def test_a_style_that_cannot_be_saved_is_only_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    save_style(tmp_path / "missing" / "presence.json", "oro", "nucleo")
+    assert len(caplog.records) == 1
+
+
+async def test_the_wide_bar_starts_its_panel_and_keeps_the_style(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[Any] = []
+
+    class Process:
+        def __init__(self, command: list[str], hear: Any) -> None:
+            started.append((command, hear))
+
+        def send(self, **_message: Any) -> None: ...
+
+        def stop(self) -> None: ...
+
+    monkeypatch.setattr(extended, "PanelProcess", Process)
+    presence = Presence(["nothing"], size="normal")
+    look = PresenceSettings(color="oro", panel_idle_s=0)
+    bar = wide_bar(presence, None, look, tmp_path)  # type: ignore[arg-type]
+    presence._tell({"size": "big"})
+    await asyncio.sleep(0)
+    command, hear = started[0]
+    assert command == panel_command(tmp_path / "claudio.db", color="oro", shape="nucleo")
+    hear({"style": ["rubino", "esagoni"]})
+    await asyncio.sleep(0)
+    assert load_style(tmp_path / "presence.json", look).color == "rubino"
+    assert bar.waiting() is False
 
 
 def test_every_state_of_claudio_has_its_own_on_the_screen(followed: Any) -> None:
@@ -290,16 +401,20 @@ def test_the_goodbye_of_off_leaves_it_off(followed: Any) -> None:
 def test_settings_reach_the_graphics(monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[Any] = []
     monkeypatch.setattr(Presence, "start", lambda self: started.append(self))
-    chosen = PresenceSettings(size="small", color="oro", fps_rest=10, fps_active=20)
+    chosen = PresenceSettings(
+        size="small", color="oro", shape="esagoni", fps_rest=10, fps_active=20
+    )
     one = start_presence(chosen)
     assert one is not None
     assert started == [one]
     assert one.size == "small"
-    assert options(one.command[3:]).color == "oro"
+    asked = options(one.command[3:])
+    assert (asked.color, asked.shape) == ("oro", "esagoni")
     assert start_presence(PresenceSettings(enabled=False)) is None
 
 
 def test_settings_offer_what_the_graphics_has() -> None:
     schema = PresenceSettings.model_json_schema()["properties"]
     assert set(schema["color"]["enum"]) == set(PALETTES)
-    assert set(schema["size"]["enum"]) == set(SIZES)
+    assert set(schema["shape"]["enum"]) == set(SHAPES)
+    assert {*schema["size"]["enum"], "big"} == set(SIZES)  # wide only when asked, not at startup

@@ -43,7 +43,7 @@ def bring_to_front(window: Any, user32: Any = None) -> None:
         log.warning("Finestra della chat non portata in primo piano", exc_info=True)
 
 
-def open_window(db_path: Path) -> None:
+def open_window(db_path: Path, color: str) -> None:
     import webview  # Windows only: imported here so the tests and the assistant do not need it
 
     store = ChatStore(db_path)
@@ -51,7 +51,11 @@ def open_window(db_path: Path) -> None:
     server = serve_in_thread(store, port)
     try:
         window = webview.create_window(
-            "Claudio", f"http://127.0.0.1:{port}/", width=980, height=720
+            "Claudio",
+            f"http://127.0.0.1:{port}/?color={color}",
+            width=980,
+            height=720,
+            text_select=True,
         )
         if window is not None:
             window.events.shown += lambda: bring_to_front(window)

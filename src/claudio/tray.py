@@ -88,7 +88,7 @@ class Tray:
         self.chat = chat
         self.presence = presence  # the graphics: the bar's size is one more menu
         if presence is not None:
-            presence.on_size = lambda _size: self._later(self._redraw_menu)
+            presence.subscribe(self._bar_changed)
         self.ready = False  # set once the models have loaded
         self._backend = backend  # the pystray module; None: imported by start()
         self._icon: Any = None
@@ -145,6 +145,10 @@ class Tray:
         except Exception:  # the tray must never break a voice command
             log.exception("Icona nella system tray non aggiornata")
 
+    def _bar_changed(self, answer: dict[str, Any]) -> None:
+        if "size" in answer:
+            self._later(self._redraw_menu)
+
     def _redraw_menu(self) -> None:
         if self._icon is not None:
             with contextlib.suppress(Exception):  # an old tick is no reason to stop
@@ -173,7 +177,12 @@ class Tray:
         if self.chat is not None:
             items.append(item("Apri la chat", self._open_chat, default=True))
         if self.presence is not None:
-            sizes = (("Normale", "normal"), ("Piccola", "small"), ("Nascosta", "hidden"))
+            sizes = (
+                ("Estesa", "big"),
+                ("Normale", "normal"),
+                ("Piccola", "small"),
+                ("Nascosta", "hidden"),
+            )
             items.append(item("Barra", pystray.Menu(*(self._bar_item(item, *s) for s in sizes))))
         items += [separator, item("Chiudi CLAUDIO", self._close)]
         return pystray.Menu(*items)

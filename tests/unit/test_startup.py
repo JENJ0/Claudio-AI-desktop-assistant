@@ -142,7 +142,7 @@ async def test_the_screen_comes_alive_before_the_models_and_goes_with_claudio(
 
     def fake_start(settings):
         events.append("screen")
-        return SimpleNamespace(close=lambda: events.append("closed"))
+        return SimpleNamespace(close=lambda: events.append("closed"), photo=None)
 
     monkeypatch.setattr(entry, "load_all", fake_load_all)
     monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
@@ -154,9 +154,12 @@ async def test_the_screen_comes_alive_before_the_models_and_goes_with_claudio(
     assert events == ["screen", "models", "closed"]
 
 
-async def test_the_screen_is_wired_to_everything_that_needs_it(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("with_window", [False, True])
+async def test_the_screen_is_wired_to_everything_that_needs_it(
+    tmp_path, monkeypatch, with_window: bool
+) -> None:
     """Each wire is one argument that nothing else would miss: voice commands and pictures,
-    the tray's menu, the states."""
+    the tray's menu, the states. Where a chat window can open, the wide bar takes its place."""
     from types import SimpleNamespace
 
     from claudio import __main__ as entry
@@ -166,7 +169,10 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(tmp_path, monkeyp
     class Stop(Exception):
         pass
 
-    presence = SimpleNamespace(close=lambda: None)
+    ended: list[str] = []
+    presence = SimpleNamespace(close=lambda: ended.append("screen"), photo=object())
+    wide = SimpleNamespace(stop=lambda: ended.append("panel"), photo=object(), waiting=None)
+    window = object() if with_window else None
     got: dict[str, object] = {}
     speaker = SimpleNamespace(
         synth=object(), player=SimpleNamespace(start=lambda: None, close=lambda: None)
@@ -185,7 +191,10 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(tmp_path, monkeyp
     monkeypatch.setattr(entry, "load_all", fake_load_all)
     monkeypatch.setattr(entry, "build_tracker", lambda settings: None)
     monkeypatch.setattr(entry, "build_vocabulary", lambda settings: SimpleNamespace(text=""))
-    monkeypatch.setattr(entry, "build_responder", lambda *a, **kw: got.update(responder=kw))
+    monkeypatch.setattr(
+        entry, "build_responder", lambda *a, **kw: got.update(responder=kw, chat=a[3])
+    )
+    monkeypatch.setattr(entry, "wide_bar", lambda *args: got.update(wide=args) or wide)
     monkeypatch.setattr(tray, "start_tray", lambda *args: got.update(tray=args))
     monkeypatch.setattr(entry, "build_echo", lambda *args: (None, None))
     monkeypatch.setattr(
@@ -199,11 +208,18 @@ async def test_the_screen_is_wired_to_everything_that_needs_it(tmp_path, monkeyp
         update={"data_dir": tmp_path / "data", "logs_dir": tmp_path / "logs"}
     )
     with pytest.raises(Stop):
-        await entry.run_assistant(settings, tmp_path)
+        await entry.run_assistant(settings, tmp_path, window)  # type: ignore[arg-type]
+    chat = wide if with_window else None
     assert got["responder"]["presence"] is presence  # type: ignore[index]
-    assert got["tray"][-1] is presence  # type: ignore[index]
+    assert got["responder"]["photo"] is (chat or presence).photo  # type: ignore[index]
+    assert got["chat"] is chat
+    assert got["tray"][-2:] == (chat, presence)  # type: ignore[index]
     assert got["follow"][:2] == (presence, "assistant")  # type: ignore[index]
-    assert got["follow"][-1] is speaker  # type: ignore[index]
+    assert got["follow"][-2:] == (speaker, chat)  # type: ignore[index]
+    if with_window:
+        assert got["wide"] == (presence, window, settings.presence, tmp_path / "data")
+        assert wide.waiting is not None  # an action that waits for a yes keeps it open
+    assert ended == (["panel", "screen"] if with_window else ["screen"])
 
 
 def test_preload_lets_one_thread_import_at_a_time(monkeypatch) -> None:

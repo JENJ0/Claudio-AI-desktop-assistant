@@ -25,7 +25,14 @@ from claudio.config import (
 )
 from claudio.gpu import GpuMemory, GpuSampler, has_room, read_gpu
 from claudio.logging_setup import enable_crash_log, setup_logging
-from claudio.presence.follow import follow, start_presence
+from claudio.presence.follow import (
+    CHAT_DB,
+    STYLE_FILE,
+    follow,
+    load_style,
+    start_presence,
+    wide_bar,
+)
 from claudio.session_log import drop_old_lines
 
 if TYPE_CHECKING:
@@ -40,7 +47,7 @@ if TYPE_CHECKING:
     from claudio.audio.tape import TapeRecorder
     from claudio.audio.vad import SileroVad, VoiceMeter
     from claudio.brain.claude import ClaudeBrain
-    from claudio.chat.launcher import ChatLauncher
+    from claudio.chat.launcher import ChatWindow
     from claudio.cost.tracker import CostTracker
     from claudio.memory.store import MemoryStore
     from claudio.memory.tools import MemoryTools
@@ -62,7 +69,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("claudio")
 
-CHAT_DB = "claudio.db"  # in data_dir: every conversation, shown by `claudio --ui`
+Photo = Callable[[], contextlib.AbstractContextManager[None]]
 BARGE_LEAD_MS = 250  # kept before a voice heard over the reply: its soft first sound
 CLOSE_POLL_S = 0.5  # how often close_when_idle looks for "chiuditi"
 CLOSE_GRACE_S = 1.0  # a microphone sends a frame every 80 ms: this long means none is coming
@@ -114,7 +121,7 @@ def build_responder(
     settings: Settings,
     ctx: ActionContext,
     system: SystemControl | None = None,
-    chat: ChatLauncher | None = None,
+    chat: ChatWindow | None = None,
     tracker: CostTracker | None = None,
     client: Any | None = None,
     desktop: Desktop | None = None,
@@ -122,6 +129,7 @@ def build_responder(
     memory_clock: Callable[[], float] | None = None,
     clock: Callable[[], float] | None = None,
     presence: Presence | None = None,
+    photo: Photo | None = None,
 ) -> LocalResponder:
     """`tracker`: open it on the thread that runs the requests (its SQLite connection only
     works there) when this runs in a loader thread. `client`, `desktop`, `home` and
@@ -155,7 +163,7 @@ def build_responder(
         desktop=desktop,
         home=home,
         clock=clock,
-        presence=presence,
+        photo=photo,
     )
     if brain is not None:  # off, Claude asks no question
         brain.silenced = lambda: actions.system.off
@@ -202,13 +210,13 @@ def build_pc_tools(
     memory: MemoryTools | None = None,
     desktop: Desktop | None = None,
     home: Path | None = None,
-    presence: Presence | None = None,
+    photo: Photo | None = None,
 ) -> PcTools | None:
     """The tools Claude acts on the PC with: Windows only, and only with [pc] enabled.
     `commands`: Claudio's own commands (volume, chat, off...) as one more tool; `memory`:
     "remember" and "forget". `desktop` and `home`: a fake desktop and home (the replay gate);
-    None: Windows and the user's folder. `presence`: the bar on the screen, that leaves the
-    pictures Claude looks at."""
+    None: Windows and the user's folder. `photo`: inside it Claudio's own windows
+    leave the pictures Claude looks at."""
     if not settings.pc.enabled:
         log.info("Azioni sul PC spente ([pc] enabled = false)")
         return None
@@ -220,7 +228,7 @@ def build_pc_tools(
     if desktop is None:
         from claudio.pc.windows import WindowsDesktop
 
-        desktop = WindowsDesktop(photo=presence.photo) if presence else WindowsDesktop()
+        desktop = WindowsDesktop(photo=photo) if photo else WindowsDesktop()
     tools = PcTools(desktop, settings.pc, home=home, commands=commands, memory=memory)
     log.info(
         "Azioni sul PC: %d strumenti, cartelle %s, %d tasti senza conferma",
@@ -234,14 +242,14 @@ def build_pc_tools(
 def build_brain(
     settings: Settings,
     tracker: CostTracker,
-    chat: ChatLauncher | None = None,
+    chat: ChatWindow | None = None,
     commands: CommandTool | None = None,
     memory: MemoryStore | None = None,
     client: Any | None = None,
     desktop: Desktop | None = None,
     home: Path | None = None,
     clock: Callable[[], float] | None = None,
-    presence: Presence | None = None,
+    photo: Photo | None = None,
 ) -> ClaudeBrain | None:
     """Claude for what no command understands; None when it is switched off. A missing key
     still builds it: Claudio then says where the key goes instead of "I can't do that".
@@ -281,12 +289,12 @@ def build_brain(
             MemoryTools(memory, remember.learn) if memory is not None and remember.tools else None,
             desktop=desktop,
             home=home,
-            presence=presence,
+            photo=photo,
         ),
         pc=settings.pc,
         clock=clock if clock is not None else time.monotonic,
         personality=personality,
-        on_show=chat.open if chat is not None else None,  # a command is read in the chat
+        on_show=chat.show_command if chat is not None else None,  # read before «confermo»
         memory=(
             MemoryPrompt(memory, remember.block_chars, remember.relevant)
             if memory is not None
@@ -1055,7 +1063,7 @@ async def echo_stats_every(
 async def run_assistant(
     settings: Settings,
     session: Path,
-    chat_window: ChatLauncher | None = None,
+    chat_window: ChatWindow | None = None,
     tape_on: bool = False,
 ) -> None:
     # The tape and the loopback are born early in _run_assistant and registered here: whatever
@@ -1067,7 +1075,7 @@ async def run_assistant(
 async def _run_assistant(
     settings: Settings,
     session: Path,
-    chat_window: ChatLauncher | None,
+    chat_window: ChatWindow | None,
     tape_on: bool,
     cleanup: contextlib.ExitStack,
 ) -> None:
@@ -1101,9 +1109,17 @@ async def _run_assistant(
     system = SystemControl()
     # Before the tray, which can close CLAUDIO while it loads: the supervisor must know.
     system.subscribe(close_marker(settings.resolve(settings.logs_dir)))
-    presence = start_presence(settings.presence)  # "Mi sto avviando…" on the screen
+    data = settings.resolve(settings.data_dir)
+    look = load_style(data / STYLE_FILE, settings.presence)
+    presence = start_presence(look)  # "Mi sto avviando…" on the screen
+    wide, photo = None, None
     if presence is not None:
         cleanup.callback(presence.close)
+        photo = presence.photo
+        if chat_window is not None:
+            chat_window = wide = wide_bar(presence, chat_window, look, data)
+            cleanup.callback(wide.stop)
+            photo = wide.photo
     tray = start_tray(settings.startup.tray, system, chat_window, presence)  # blue while loading
     tracker = build_tracker(settings)  # SQLite: opened on the thread that uses it
     loaded = load_all(
@@ -1119,7 +1135,13 @@ async def _run_assistant(
             ),
             "voce": after_preload(lambda: build_speaker(settings, jack, start_player=False)),
             "claude": lambda: build_responder(
-                settings, ActionContext.real(), system, chat_window, tracker, presence=presence
+                settings,
+                ActionContext.real(),
+                system,
+                chat_window,
+                tracker,
+                presence=presence,
+                photo=photo,
             ),
         },
         parallel=settings.startup.parallel,
@@ -1218,7 +1240,9 @@ async def _run_assistant(
     )
     late["assistant"] = assistant
     if presence is not None:
-        follow(presence, assistant, system, speaker)
+        if wide is not None:
+            wide.waiting = lambda: responder.needs_voice
+        follow(presence, assistant, system, speaker, wide)
     if tray is not None:
         tray.set_ready()
     log.info(
@@ -1388,7 +1412,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.ui:
         from claudio.chat.window import open_window
 
-        open_window(settings.resolve(settings.data_dir) / CHAT_DB)
+        data = settings.resolve(settings.data_dir)
+        open_window(data / CHAT_DB, load_style(data / STYLE_FILE, settings.presence).color)
         return 0
     session = None
     instance = None

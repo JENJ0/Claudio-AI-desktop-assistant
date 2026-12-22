@@ -23,6 +23,7 @@ _GDIPLUS = w32.typed(
     {
         "GdiplusStartup": (_I, (C.POINTER(C.c_size_t), _P, _P)),
         "GdipAddPathArc": (_I, (_P, _F, _F, _F, _F, _F, _F)),
+        "GdipAddPathLine": (_I, (_P, _F, _F, _F, _F)),
         "GdipClosePathFigure": (_I, (_P,)),
         "GdipCreateBitmapFromScan0": (_I, (_I, _I, _I, _I, _P, _OUT)),
         "GdipCreateFont": (_I, (_P, _F, _I, _I, _OUT)),
@@ -182,12 +183,15 @@ class Sheet:
         )
         _GDIPLUS.GdipDeletePen(pen)
 
-    def pill(self, x: float, width: float, fill: int, edge: int) -> None:
-        """As high as the window, round at both ends."""
-        across = self.height - 2
+    def pill(self, x: float, width: float, fill: int, edge: int, *, square_foot: bool) -> None:
+        """As high as the window, round at both ends, or only at the top to stand on something."""
+        across, right, foot = self.height - 2, x + width - 1, self.height - 1
         path = _made("GdipCreatePath", 0)
-        _GDIPLUS.GdipAddPathArc(path, x + 1, 1, across, across, 90, 180)
-        _GDIPLUS.GdipAddPathArc(path, x + width - 1 - across, 1, across, across, 270, 180)
+        start, sweep = (180, 90) if square_foot else (90, 180)
+        _GDIPLUS.GdipAddPathArc(path, x + 1, 1, across, across, start, sweep)
+        _GDIPLUS.GdipAddPathArc(path, right - across, 1, across, across, 270, sweep)
+        if square_foot:
+            _GDIPLUS.GdipAddPathLine(path, right, foot, x + 1, foot)
         _GDIPLUS.GdipClosePathFigure(path)
         brush, pen = _made("GdipCreateSolidFill", fill), _made("GdipCreatePen1", edge, 1.5, 2)
         _GDIPLUS.GdipFillPath(self._pencil, brush, path)

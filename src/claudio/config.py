@@ -316,6 +316,9 @@ class PresenceSettings(BaseModel):
     color: Literal["ghiaccio", "plasma", "neon", "smeraldo", "oro", "argento", "rubino"] = (
         "ghiaccio"
     )
+    shape: Literal["nucleo", "esagoni"] = "nucleo"  # of the brain
+    # The wide bar closes by itself after this long without clicks, keys or requests (0 = never).
+    panel_idle_s: float = Field(default=60.0, ge=0)
     # Pictures a second: waiting for his name, and while he listens, thinks or speaks.
     fps_rest: int = Field(default=15, ge=1, le=60)
     fps_active: int = Field(default=30, ge=1, le=60)

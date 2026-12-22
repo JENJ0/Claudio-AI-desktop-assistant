@@ -23,9 +23,12 @@ PHOTO_WAIT_S = 0.3
 END_WAIT_S = 1.0
 
 
-def graphics_command(*, color: str, size: str, fps_rest: int, fps_active: int) -> list[str]:
-    command = [sys.executable, "-m", "claudio.presence", "--color", color, "--size", size]
-    return [*command, "--fps-rest", str(fps_rest), "--fps-active", str(fps_active)]
+def graphics_command(
+    *, color: str, shape: str, size: str, fps_rest: int, fps_active: int
+) -> list[str]:
+    command = [sys.executable, "-m", "claudio.presence", "--color", color, "--shape", shape]
+    fluid = ["--fps-rest", str(fps_rest), "--fps-active", str(fps_active)]
+    return [*command, "--size", size, *fluid]
 
 
 def _popen(command: Sequence[str]) -> subprocess.Popen[bytes]:
@@ -40,6 +43,38 @@ def _popen(command: Sequence[str]) -> subprocess.Popen[bytes]:
     )
 
 
+def answers(process: subprocess.Popen[bytes], who: str) -> Iterator[dict[str, Any]]:
+    """What the process says, until it ends. Always to be read: a program whose words nobody
+    reads stops after a few of them. What is no answer, its log or an error, goes to the log."""
+    assert process.stdout
+    for line in process.stdout:
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            answer = None
+        if isinstance(answer, dict):
+            yield answer
+        else:
+            log.info("%s: %s", who, line.decode(errors="replace").rstrip())
+
+
+@contextlib.contextmanager
+def out_of_photo(
+    send: Callable[..., None], is_out: threading.Event, asked: bool, who: str
+) -> Iterator[None]:
+    """A window of ours is left out of the pictures of the screen taken in here."""
+    if asked:
+        is_out.clear()
+        send(do="photo", on=True)
+        if not is_out.wait(PHOTO_WAIT_S):
+            log.info("%s: potrebbe restare nella foto (nessuna risposta)", who)
+    try:
+        yield
+    finally:
+        if asked:
+            send(do="photo", on=False)
+
+
 class Presence:
     def __init__(
         self,
@@ -47,15 +82,14 @@ class Presence:
         popen: Callable[[Sequence[str]], subprocess.Popen[bytes]] | None = None,
         *,
         size: str = "",
-        on_size: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.size = size  # of the bar: the one it starts with, then what the graphics says
-        self.on_size = on_size  # called on the thread that listens to the graphics
+        self._listeners: list[Callable[[dict[str, Any]], None]] = []
         self.given_up = False
         self.command, self._popen, self._clock = command, popen or _popen, clock
         self._queue: deque[dict[str, Any]] = deque(maxlen=QUEUE)
-        self._state: dict[str, Any] | None = None
+        self._last: dict[str, dict[str, Any]] = {}  # the last state and the last style sent
         self._news = threading.Condition()
         self._process: subprocess.Popen[bytes] | None = None
         self._bar_is_out = threading.Event()
@@ -65,6 +99,20 @@ class Presence:
     def start(self) -> None:
         self._thread.start()
 
+    def subscribe(self, listener: Callable[[dict[str, Any]], None]) -> None:
+        """Called, on the thread that listens to the graphics, when the bar changes size
+        (`{"size": ...}`) and when the place under it changes (`{"panel": [x, y, width, height]}`,
+        None: no place). Without the graphics the place is None; once it has given up, the size
+        is "hidden"."""
+        self._listeners.append(listener)
+
+    def _tell(self, answer: dict[str, Any]) -> None:
+        for listener in self._listeners:
+            try:
+                listener(answer)
+            except Exception:  # whoever listens never stops the others
+                log.exception("Avviso della grafica non riuscito")
+
     @property
     def alive(self) -> bool:
         return self._process is not None and self._process.poll() is None
@@ -72,25 +120,14 @@ class Presence:
     def send(self, **message: Any) -> None:
         """Returns at once, from any thread, whatever the graphics is doing."""
         with self._news:
-            if message["do"] == "state":
-                self._state = message
+            if message["do"] in ("state", "style"):
+                self._last[message["do"]] = message
             self._queue.append(message)
             self._news.notify()
 
-    @contextlib.contextmanager
-    def photo(self) -> Iterator[None]:
+    def photo(self) -> contextlib.AbstractContextManager[None]:
         """The bar is left out of the pictures of the screen taken in here."""
-        asked = self.alive
-        if asked:
-            self._bar_is_out.clear()
-            self.send(do="photo", on=True)
-            if not self._bar_is_out.wait(PHOTO_WAIT_S):
-                log.info("Grafica: la barra potrebbe restare nella foto (nessuna risposta)")
-        try:
-            yield
-        finally:
-            if asked:
-                self.send(do="photo", on=False)
+        return out_of_photo(self.send, self._bar_is_out, self.alive, "Barra")
 
     def close(self) -> None:
         with self._news:
@@ -128,16 +165,19 @@ class Presence:
             self._write(process, gone)
             _end(process)
             log.info("Grafica chiusa (codice %s)", process.returncode)
-        self.given_up = not self._closing
+        if not self._closing:
+            self.given_up, self.size = True, "hidden"
+            self._tell({"size": self.size})
 
     def _as_it_was(self) -> None:
-        """Old messages are stale: a new graphics only needs the size and the state."""
+        """Old messages are stale: a new graphics only needs size, style and state."""
         with self._news:
             self._queue.clear()
             if self.size:
                 self._queue.append({"do": "size", "size": self.size, "again": True})
-            if self._state:
-                self._queue.append(self._state)
+            self._queue.extend(
+                self._last[kind] for kind in ("style", "state") if kind in self._last
+            )
 
     def _write(self, process: subprocess.Popen[bytes], gone: threading.Event) -> None:
         assert process.stdin
@@ -154,21 +194,13 @@ class Presence:
                 return
 
     def _listen(self, process: subprocess.Popen[bytes], gone: threading.Event) -> None:
-        """Always reading: a program whose words nobody reads stops after a few of them."""
-        assert process.stdout
-        for line in process.stdout:
-            try:
-                answer = json.loads(line)
-            except ValueError:
-                answer = None
-            if not isinstance(answer, dict):  # its log, or an error
-                log.info("Grafica: %s", line.decode(errors="replace").rstrip())
-            elif answer.get("done") == "photo":
+        for answer in answers(process, "Grafica"):
+            if answer.get("done") == "photo":
                 self._bar_is_out.set()
-            elif "size" in answer:
-                self.size = answer["size"]
-                if self.on_size:
-                    self.on_size(self.size)
+                continue
+            self.size = answer.get("size", self.size)
+            self._tell(answer)
+        self._tell({"panel": None})
         with self._news:
             gone.set()
             self._news.notify()

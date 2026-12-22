@@ -8,7 +8,8 @@ from collections.abc import Callable
 from typing import Any
 
 from claudio.presence.brain import GraphicsError
-from claudio.presence.messages import Message, Photo, Size, Stop
+from claudio.presence.messages import Message, Photo, Size, Stop, Style
+from claudio.presence.palette import PALETTES
 from claudio.presence.stage import Stage
 
 log = logging.getLogger(__name__)
@@ -26,9 +27,10 @@ class Show:
         self,
         stage: Stage,
         desktop: Any,
+        style: Style,
         *,
-        new_brain: Callable[[tuple[int, int]], Any],
-        new_bar: Callable[[int, Callable[[int], None]], Any],
+        new_brain: Callable[[tuple[int, int], Style], Any],
+        new_bar: Callable[[tuple[int, int], Style, Callable[[int], None]], Any],
         inbox: queue.SimpleQueue[Message],
         tell: Callable[[dict[str, Any]], None],
         clock: Callable[[], float],
@@ -36,11 +38,12 @@ class Show:
         idle: Callable[[float], None],
     ) -> None:
         self.stage, self._desktop, self._inbox, self._tell = stage, desktop, inbox, tell
-        self._new_brain, self._new_bar = new_brain, new_bar
+        self._style, self._new_brain, self._new_bar = style, new_brain, new_bar
         self.clock, self.sleep, self.idle = clock, sleep, idle
         self._size, self._bar_size = (0, 0), "normal"
         self._brain: Any = None
         self._bar: Any = None
+        self._panel: list[int] | None = None  # the place under the bar, as told to Claudio
         self._attached = self._told_error = False
         self._try_brain = float("-inf")
         self._looked = self._checked = self._next = float("-inf")
@@ -71,6 +74,7 @@ class Show:
             self._bar.hide()  # over a game it does not fade: it goes
         brain, bar = plan.brain and self._attached, plan.bar or self._bar.visible
         if not brain and not bar:
+            self._tell_panel()
             self.idle(LOOK_S)
             return True
         look = self.stage.mood.step(now)
@@ -88,7 +92,8 @@ class Show:
                 ask=self.stage.state == "ask",
                 left=self.stage.left(now),
             )
-        fps = self.stage.fps_active if bar else plan.fps
+        self._tell_panel()
+        fps = self.stage.fps_active if bar and not self._bar.still else plan.fps
         self._next = max(self._next + 1 / fps, now)  # after a pause: no burst to catch up
         self.sleep(max(0.0, self._next - self.clock()))
         return True
@@ -105,14 +110,29 @@ class Show:
                 self._bar.leave_photo(message.on)
                 if message.on:
                     self._tell({"done": "photo"})
+            elif isinstance(message, Style):
+                self._dress(message)
             else:
                 self._take(message, now)
+
+    def _dress(self, style: Style) -> None:
+        self._style, palette = style, PALETTES[style.color]
+        self._bar.accent = palette.accent
+        if self._brain:  # without one, the next is made like this
+            self._brain.dress(palette, style.shape)
 
     def _take(self, message: Message, now: float) -> None:
         before = self.stage.size
         self.stage.take(message, now)
         if self.stage.size != before:  # Claudio does not know where a step, or a click, leads
             self._tell({"size": self.stage.size})
+
+    def _tell_panel(self) -> None:
+        under = self._bar.under()
+        place = list(under) if under else None
+        if place != self._panel:
+            self._panel = place
+            self._tell({"panel": place})
 
     def _check_windows(self, now: float) -> None:
         size = self._desktop.size()
@@ -121,13 +141,15 @@ class Show:
             self._drop_brain()
             if self._bar:
                 self._bar.close()
-            self._bar = self._new_bar(size[0], lambda key: self._take(Size(step=key), self.clock()))
+            self._bar = self._new_bar(
+                size, self._style, lambda key: self._take(Size(step=key), self.clock())
+            )
         if self._brain and not self._brain.alive():
             log.info("Finestra del cervello chiusa da Windows (Esplora risorse): la rifaccio")
             self._drop_brain()
         if not self._brain and now >= self._try_brain:
             try:
-                self._brain = self._new_brain(size)
+                self._brain = self._new_brain(size, self._style)
                 self._brain.draw(self.stage.mood.step(now))  # never seen empty
                 self._told_error = False
             except (GraphicsError, OSError) as exc:

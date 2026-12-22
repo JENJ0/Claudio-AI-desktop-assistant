@@ -67,6 +67,7 @@ log = logging.getLogger(__name__)
 END_SESSION = "end_session"  # the stop command that also closes the listening session
 # The routes whose reply Claude is told about (not the memory, a guess, repeat or stop).
 NOTED_ROUTES = frozenset({"local", "confirm", "confirmed", "refused"})
+ALSO_AN_ANSWER = "close_panel"  # "chiudi" after a question of Claude's ("La chiudo?") is for him
 ANSWER_WINDOW_S = 45.0  # then the question is old: a phrase without the name is not its answer
 
 # Asked with the request: Claude's reply, streamed.
@@ -499,6 +500,8 @@ class LocalResponder:
         match = self.matcher.match(text) or self._stop_match(text)  # also "basta, basta"
         if match and match.command.action == "resume" and not self._has_rest():
             match = None  # nothing to say again: "continua" is a request like any other
+        if match and match.command.id == ALSO_AN_ANSWER and self.answer_expected:
+            match = None
         if self.actions.system.off and not _turns_on(match):
             self.last_route = {"route": "off"}
             log.info("Spento, ignoro: %r", HIDDEN, extra={"route": "off"})
@@ -763,10 +766,15 @@ class LocalResponder:
             match is not None
             and match.score == 100.0
             and match.command.action != "repeat"  # "ripeti": Claude says its question again
+            and (match.command.id != ALSO_AN_ANSWER or self._command_in_sight())
             # Nothing to resume: _respond would send "continua" to Claude anyway, as a new request.
             and not (match.command.action == "resume" and not self._has_rest())
             and not (self.fallback_repeats is not None and self.fallback_repeats(text))
         )
+
+    def _command_in_sight(self) -> bool:
+        """Claude's question is on the screen, with the exact command: "chiudi" is a no to it."""
+        return self.actions.chat is not None and self.actions.chat.shows_command
 
     async def _cancel_by_name(
         self, text: str, what: str, waiting: Pending | None = None

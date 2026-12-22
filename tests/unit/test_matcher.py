@@ -135,6 +135,16 @@ POSITIVE = [
     ("Puoi accenderti?", "on"),
     ("Torna ad ascoltare", "on"),
     ("Claudio, smetti di ascoltare.", "off"),
+    ("Chiudi", "close_panel"),  # alone; "Chiudi Chrome" is Claude's
+    ("Claudio, chiudi.", "close_panel"),
+    ("Chiudi!", "close_panel"),
+    ("Hey Claudio, chiudi", "close_panel"),
+    ("Chiudi, per favore.", "close_panel"),
+    ("Espandi", "expand_bar"),
+    ("Claudio, espandi.", "expand_bar"),
+    ("Espandi la barra", "expand_bar"),
+    ("Claudio, espandi la barra.", "expand_bar"),
+    ("Espandi la barra, per favore", "expand_bar"),
 ]
 
 NEGATIVE = [
@@ -143,7 +153,6 @@ NEGATIVE = [
     "Spegni",  # close to "spegniti", but shutting down needs the exact phrase
     "Spegniti il...",
     "Spegni la luce",
-    "Chiudi",
     "Pausa",
     "Prenota un volo per Roma",
     "Apri il frigorifero",

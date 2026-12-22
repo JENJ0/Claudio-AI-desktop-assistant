@@ -15,15 +15,15 @@ import pytest
 
 import claudio.presence
 from claudio.presence import win32 as w32
-from claudio.presence.bar import Bar
+from claudio.presence.bar import PANEL_HIGH, TOP, WIDE, WIDEN_S, Bar
 from claudio.presence.brain import Brain
 from claudio.presence.mood import Look, Mood
-from claudio.presence.palette import PALETTES
+from claudio.presence.palette import AMBER, PALETTES
 from claudio.presence.sheet import Sheet
 
 needs_card = pytest.mark.skipif("CI" in os.environ, reason="no graphics card")
 SIZE = (640, 361)
-SCREEN_W = 3840
+SCREEN_W, SCREEN_H = 3840, 2160
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_MOUSEACTIVATE = 0x200, 0x201, 0x2A3, 0x21
 
 
@@ -86,6 +86,25 @@ def test_brain_is_lit_and_moves(brain: Brain) -> None:
 
 
 @needs_card
+def test_the_brain_changes_dress_in_its_own_window(brain: Brain) -> None:
+    look = look_after("listen", 4.0)
+    brain.draw(look)
+    ice = picture(brain)
+    brain.dress(PALETTES["ghiaccio"], "esagoni")
+    brain.draw(look)
+    cells = picture(brain)
+    assert np.abs(cells - ice).max() > 100
+    assert cells[100:260, 220:420].max() > 150
+    brain.dress(PALETTES["rubino"], "nucleo")
+    brain.draw(look)
+    red = picture(brain)[100:260, 220:420]
+    assert red[..., 0].mean() > 1.5 * red[..., 2].mean()
+    brain.dress(PALETTES["ghiaccio"], "nucleo")
+    brain.draw(look)
+    assert np.array_equal(picture(brain), ice)
+
+
+@needs_card
 def test_streams_reach_the_edges(brain: Brain) -> None:
     brain.draw(look_after("listen", 4.0))
     edge = picture(brain)[:, :100]
@@ -136,7 +155,7 @@ def clicks() -> list[int]:
 
 @pytest.fixture
 def bar(shown: dict[int, bool], clicks: list[int]) -> Iterator[Bar]:
-    one = Bar(SCREEN_W, PALETTES["ghiaccio"].accent, clicks.append)
+    one = Bar((SCREEN_W, SCREEN_H), PALETTES["ghiaccio"].accent, clicks.append)
     yield one
     one.close()
 
@@ -185,12 +204,102 @@ def test_amber_when_he_asks(bar: Bar) -> None:
 
 
 @needs_card
+def test_the_bar_takes_another_color(bar: Bar) -> None:
+    draw(bar)
+    bar.accent = PALETTES["rubino"].accent
+    ring = draw(bar, start=101)[:, : bar.sheet.width // 2]
+    assert (ring[..., 2] - ring[..., 0] > 80).sum() > 100
+    assert not (ring[..., 0] - ring[..., 2] > 80).any()
+
+
+@needs_card
 def test_line_of_the_time_left(bar: Bar) -> None:
     def line(left: float) -> int:
         return int((draw(bar, left=left)[-4, :, 0] > 150).sum())
 
     assert line(0.0) == 0
     assert 0.4 < line(0.5) / line(1.0) < 0.6
+
+
+@needs_card
+def test_the_line_is_brighter_than_the_bar_and_amber_when_he_asks(bar: Bar) -> None:
+    def line(ask: bool) -> int:
+        blue, green, red, _alpha = draw(bar, left=1.0, ask=ask)[-4, bar.sheet.width // 2]
+        return int(red << 16 | green << 8 | blue)
+
+    accent, lit = PALETTES["ghiaccio"].accent, line(ask=False)
+    for shift in (16, 8):  # its blue is already full
+        assert lit >> shift & 0xFF > accent >> shift & 0xFF
+    assert line(ask=True) == AMBER
+
+
+# ---------- the wide bar, with the panel under it ----------
+
+
+def at(bar: Bar, now: float, size: str = "big") -> np.ndarray:
+    """One picture at that moment."""
+    bar.draw(look_after("listen", 1.0), now, on=True, size=size, text="", ask=False, left=0.0)
+    return pixels(bar.sheet)
+
+
+@needs_card
+def test_the_panel_has_a_place_only_when_the_bar_is_wide_and_still(bar: Bar) -> None:
+    draw(bar)
+    assert bar.under() is None
+    widths = [wide(at(bar, 102.0 + i * WIDEN_S / 10)) for i in range(10)]
+    assert widths == sorted(widths)
+    steps = np.diff(widths)
+    assert steps[0] < steps[4] > steps[-1]  # it leaves and arrives softly
+    at(bar, 102.34)
+    assert bar.under() is None
+    assert not bar.still
+    assert wide(at(bar, 102.36)) == pytest.approx(SCREEN_W * WIDE["big"], abs=4)
+    assert bar.still
+    x, y, width, high = bar.under() or (0, 0, 0, 0)
+    assert 2 * x + width == pytest.approx(SCREEN_W, abs=2)  # in the middle, like the bar
+    assert width == pytest.approx(SCREEN_W * WIDE["big"], abs=2)
+    assert y == int(SCREEN_W * TOP) + bar.sheet.height  # it touches it
+    assert high == int(SCREEN_H * PANEL_HIGH)
+
+
+@needs_card
+def test_the_panel_waits_for_a_bar_that_is_still_coming_up(bar: Bar) -> None:
+    """Asked for from the icon while the bar is away: it comes up already wide."""
+    assert wide(draw(bar, seconds=0.1, size="big")) > SCREEN_W * 0.37
+    assert bar.under() is None
+    draw(bar, seconds=0.2, start=100.14, size="big")
+    assert bar.under()
+
+
+@needs_card
+def test_the_panel_goes_before_the_bar_shrinks(bar: Bar) -> None:
+    full = wide(draw(bar, size="big"))
+    assert bar.under()
+    assert wide(at(bar, 101.0, "normal")) == full
+    assert bar.under() is None  # said now, while the bar has not moved yet
+    assert wide(at(bar, 101.09, "normal")) == full
+    assert wide(at(bar, 101.3, "normal")) < full
+    assert wide(at(bar, 101.5, "normal")) == pytest.approx(SCREEN_W / 4, abs=4)
+
+
+@needs_card
+def test_changing_his_mind_half_way_the_bar_turns_back_from_where_it_is(bar: Bar) -> None:
+    draw(bar)
+    at(bar, 102.0)
+    half = wide(at(bar, 102.2))
+    assert wide(at(bar, 102.21, "normal")) == pytest.approx(half, abs=60)
+    assert wide(at(bar, 102.6, "normal")) == pytest.approx(SCREEN_W / 4, abs=4)
+    assert bar.under() is None
+
+
+@needs_card
+def test_the_wide_bar_has_a_straight_foot(bar: Bar) -> None:
+    round_, straight = draw(bar), draw(bar, start=102, seconds=1, size="big")
+    for image, foot in ((round_, False), (straight, True)):
+        row = image[image.shape[0] // 2, :, 3] > 100
+        left = int(row.argmax()) + 3
+        assert (image[-3, left, 3] > 100) == foot
+        assert not image[2, left, 3] > 100  # the top stays round
 
 
 @needs_card
@@ -254,10 +363,13 @@ def test_keys_take_the_click_and_never_the_focus(bar: Bar, clicks: list[int]) ->
 
 
 @needs_card
-def test_plus_is_off_until_there_is_a_bigger_bar(bar: Bar, clicks: list[int]) -> None:
+def test_plus_is_off_when_there_is_no_bigger_bar(bar: Bar, clicks: list[int]) -> None:
     draw(bar, size="normal")
     send(bar.keys.hwnd, WM_LBUTTONDOWN, bar.keys.width * 3 // 4)
-    assert clicks == []
+    assert clicks == [1]
+    draw(bar, size="big")
+    send(bar.keys.hwnd, WM_LBUTTONDOWN, bar.keys.width * 3 // 4)
+    assert clicks == [1]
 
 
 @needs_card

@@ -208,7 +208,7 @@ Dalla v0.3.2: nel Blocco note scrive senza chiedere (`free_typing`), il testo lu
 incollato (Ctrl+V, gli appunti tornano come prima), una cartella detta per nome viene cercata in
 Scrivania, Documenti e Download, e prima di un'azione lenta dice "Ci guardo". Se una finestra
 non si legge come testo, Claude guarda uno screenshot piccolo (1024 px, ~0,002 USD su Sonnet con
-uno schermo 16:9, mai salvato). Comandi PowerShell: sempre livello 3, scopo detto a voce, comando esatto nella chat,
+uno schermo 16:9, mai salvato). Comandi PowerShell: sempre livello 3, scopo detto a voce, comando esatto sotto la barra, che si allarga da sola,
 eseguito solo dopo "confermo" detto a voce; mai da amministratore, stop dopo 30 s, lista nera
 in `src/claudio/pc/terminal.py` (formattare, cancellare dischi o cartelle di sistema, registro
 di sistema, Defender e firewall, scaricare ed eseguire). La lista nera è una rete di
@@ -226,15 +226,17 @@ misurata.
 
 ## Finestra con la chat
 
-Con Claudio acceso (`uv run claudio`) di' **"apri la chat"**, "chat" o "fammi scrivere": la
-finestra si apre e Claudio continua ad ascoltare. "chiudi la chat" la chiude, e si chiude anche
-quando si spegne Claudio. Le frasi sono in `config/commands.toml` (`open_chat`, `close_chat`),
-riconosciute in locale a costo zero. `uv run claudio --ui` apre la stessa finestra da sola (solo
-lettura, senza voce).
+Con Claudio acceso (`uv run claudio`) di' **"apri la chat"**, "espandi" o "fammi scrivere", oppure
+premi "+" sulla barra finché è larga: la conversazione si apre lì sotto, in circa 1,2 s, e Claudio
+continua ad ascoltare. La chiudono "chiudi", "−" o Esc; subito dopo una domanda di Claude ("La
+chiudo?") "chiudi" è invece la risposta. Le frasi sono in `config/commands.toml`
+(`open_chat`, `expand_bar`, `close_chat`, `close_panel`), riconosciute in locale a costo zero.
+`uv run claudio --ui` apre la stessa pagina da sola in una finestra con la cornice (solo lettura,
+senza voce); lo fa anche "apri la chat" quando la grafica sullo schermo è spenta.
 
-La finestra mostra le conversazioni: scegli una sessione a sinistra,
-cerca in tutte dalla barra in alto, vedi quanto è costata ogni risposta. Legge `data/claudio.db`,
-quindi funziona con Claudio acceso (si aggiorna da sola) o spento. I messaggi più vecchi di
+La pagina è una conversazione sola, divisa per giorno: i giorni vecchi si caricano scorrendo in su,
+la lente cerca in tutta, il mouse su una risposta mostra modello, costo e tempo. La frase che
+Claudio sta dicendo compare mentre la dice. Legge `data/claudio.db`, quindi funziona con Claudio acceso (si aggiorna da sola) o spento. I messaggi più vecchi di
 `logging.retention_days` (30) vengono cancellati all'avvio di Claudio, insieme ai log delle
 sessioni più vecchi (`logs/sessions/`), alle registrazioni in `logs/audio/` con le loro note (anche le wake word
 mancate) e ai vecchi `logs/metrics.jsonl.*`.
@@ -335,10 +337,17 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   tranne sui due tasti piccoli, "−" e "+". A voce: "barra" (o "mostra la barra"), "togli la
   barra", "rimpicciolisci la barra", "ingrandisci la barra"; anche dal menu dell'icona ("Barra"),
   da cui si richiama quando è nascosta.
+- La grandezza massima ("espandi") contiene la conversazione (vedi "Finestra con la chat"), con sette
+  colori e due cervelli tra cui scegliere; la scelta resta in `data/presence.json`. Non prende mai la
+  tastiera finché non ci clicchi. Si chiude da sola dopo un minuto senza clic, tasti o richieste
+  (`panel_idle_s`), mai mentre CLAUDIO parla o aspetta un sì. Quando è aperta, "chiuditi" chiude lei e
+  lascia acceso CLAUDIO. Un comando che aspetta "confermo" si legge lì in ambra, solo finché
+  "confermo" farebbe partire proprio quello; "chiudi" allora vale come un no, e manda via tutti e due.
+  È un processo in più, con circa 300 MB di memoria, solo finché è aperta.
 - Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
   quella finestra soltanto.
-- La barra esce dalle foto dello schermo che guarda Claude (se la grafica non risponde entro
-  0,3 s la foto si fa lo stesso). Il cervello ci resta, e Claude sa che è CLAUDIO.
+- Barra e conversazione escono dalle foto dello schermo che guarda Claude; quella che non lo fa
+  entro 0,3 s nella foto è coperta di nero. Il cervello ci resta, e Claude sa che è CLAUDIO.
 - È un processo a parte (`python -m claudio.presence`), con priorità sotto il normale: se cade,
   CLAUDIO continua ad ascoltare e lo riavvia, al massimo tre volte in dieci minuti. Disegna 15
   immagini al secondo a riposo e 30 quando è attivo, e nessuna quando del desktop non si vede

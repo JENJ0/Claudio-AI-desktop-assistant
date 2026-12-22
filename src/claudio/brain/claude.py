@@ -163,6 +163,10 @@ def _called_tools(final: Any) -> list[str]:
     ]
 
 
+# The exact command, and whether «confermo» would still run that very one.
+OnShow = Callable[[str, Callable[[], bool]], object]
+
+
 class ClaudeBrain:
     """Ask Claude, keep a short history, count every token.
 
@@ -177,7 +181,7 @@ class ClaudeBrain:
         wall: Callable[[], datetime] = datetime.now,
         tools: PcTools | None = None,
         pc: PcSettings | None = None,
-        on_show: Callable[[], object] | None = None,
+        on_show: OnShow | None = None,
         personality: str = "",
         memory: MemoryPrompt | None = None,
     ) -> None:
@@ -199,7 +203,7 @@ class ClaudeBrain:
         self.system = system_prompt(tools is not None, personality)
         self.pc = pc or PcSettings()
         self._action: _Action | None = None  # a level 2-3 tool call waiting for its yes
-        self.on_show = on_show  # opens the chat window, where the exact command is written
+        self.on_show = on_show  # opens the chat window and gives it the exact command
         # How sure Whisper was of the next request: set before every reply, read once.
         self._hearing = Hearing()
         # What the user asked Claudio to remember: a block after the system prompt, cached, and
@@ -762,8 +766,9 @@ class ClaudeBrain:
         self.last_call["shown"] = shown
         log.info("Comando proposto: %s", shown, extra={"route": "confirm"})
         if self.on_show is not None:
+            action = self._action
             try:
-                self.on_show()
+                self.on_show(shown, lambda: self._action is action and self.awaiting)
             except Exception:
                 log.exception("Finestra della chat non aperta")
 

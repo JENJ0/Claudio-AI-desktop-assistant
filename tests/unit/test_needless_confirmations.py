@@ -16,13 +16,23 @@ from claudio.config import PcSettings
 from claudio.cost.pricing import load_pricing
 from claudio.intake import Kind
 from claudio.pc.tools import DEFINITIONS, LEVELS, PcTools, Window
+from claudio.router.actions import ActionRunner
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import ANSWER_WINDOW_S, LocalResponder
-from tests.unit.test_claude_brain import FakeClient, Monotonic, brain, hybrid, say
+from claudio.safety.confirmation import CANCELLED
+from tests.unit.test_actions import Recorder
+from tests.unit.test_claude_brain import (
+    FakeClient,
+    Monotonic,
+    ScriptedClient,
+    brain,
+    hybrid,
+    say,
+)
 from tests.unit.test_conversation import build, talk
 from tests.unit.test_cost import PRICES
 from tests.unit.test_intake import Commands, decide
-from tests.unit.test_pc_tools import FakeDesktop, call
+from tests.unit.test_pc_tools import FakeDesktop, acting_brain, call, use
 
 
 @pytest.fixture
@@ -257,3 +267,79 @@ async def test_a_window_that_never_comes_types_nothing(tmp_path: Path) -> None:
     )
     assert not any(d[0] in ("keys", "paste") for d in desk.done)  # not into the editor in front
     assert clock.t - start <= 3.5  # waited about WINDOW_WAIT_S, not forever
+
+
+# --- "chiudi" alone: the answer to Claude, or the conversation on the screen --------------------
+
+
+class Conversation:
+    """The wide bar, open."""
+
+    is_open, shows_command = True, False
+
+    def close(self) -> bool:
+        self.is_open, was = False, self.is_open
+        return was
+
+
+async def test_chiudi_after_a_question_of_claudes_is_its_answer(matcher: CommandMatcher) -> None:
+    replies = ("Chrome è ancora aperto: lo chiudo?", "Fatto.", "Che altro?")
+    client = ScriptedClient(*(([reply], "end_turn", []) for reply in replies))
+    r = hybrid(matcher, brain(load_pricing(PRICES), client))
+    r.actions.chat = screen = Conversation()
+    r.clock = clock = Monotonic()
+    await say(r, "chrome è aperto?")
+    assert await say(r, "chiudi") == "Fatto."
+    assert screen.is_open
+    assert await say(r, "chiudi") == ""  # no question any more: it is the conversation
+    assert not screen.is_open
+    await say(r, "raccontami qualcosa")
+    screen.is_open = True
+    clock.t += ANSWER_WINDOW_S + 1  # an old question
+    assert await say(r, "chiudi") == ""
+    assert not screen.is_open
+
+
+async def test_chiudi_over_confermi_never_cancels_it(
+    matcher: CommandMatcher, tools: PcTools
+) -> None:
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="Word")]))
+    b = acting_brain(load_pricing(PRICES), client, tools)
+    r = LocalResponder(
+        matcher,
+        ActionRunner(Recorder().ctx()),
+        fallback=b.ask,
+        fallback_awaiting=lambda: b.awaiting,
+        fallback_cancel=b.cancel_pending,
+    )
+    r.actions.chat = screen = Conversation()
+    await say(r, "chiudi word")
+    assert b.awaiting
+    said = await say(r, "chiudi")
+    assert b.awaiting  # not a yes and not a no: he asks once more
+    assert "Cosa devo chiudere" not in said and CANCELLED not in said
+    assert screen.is_open
+
+
+async def test_chiudi_with_the_exact_command_in_sight_is_a_no(
+    matcher: CommandMatcher, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """the user, 22/12: the bar opened by itself to show it, and "chiudi" sends both away."""
+    ask_first = use("run_command", command="Get-Date", purpose="vedere l'ora")
+    client = ScriptedClient(([], "tool_use", [ask_first]))
+    b = acting_brain(load_pricing(PRICES), client, tools)
+    r = LocalResponder(
+        matcher,
+        ActionRunner(Recorder().ctx()),
+        fallback=b.ask,
+        fallback_awaiting=lambda: b.awaiting,
+        fallback_cancel=b.cancel_pending,
+    )
+    r.actions.chat = screen = Conversation()
+    screen.shows_command = True
+    await say(r, "che ore sono sul pc, secondo windows?")
+    assert b.awaiting
+    assert (await say(r, "chiudi")).strip() == CANCELLED
+    assert not b.awaiting and not screen.is_open
+    assert not [done for done in desk.done if done[0] == "command"]
+    assert len(client.calls) == 1  # nothing more is asked of Claude
