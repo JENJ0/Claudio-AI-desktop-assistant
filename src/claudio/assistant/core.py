@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
 
@@ -20,6 +20,8 @@ from claudio.metrics import Interaction, MetricsWriter
 from claudio.protocols import LevelControl, Responder, Speaker, Transcriber, WakeWordDetector
 from claudio.stt.recovery import CommandRecovery, SecondHearing
 from claudio.system import SystemControl
+
+T = TypeVar("T")
 
 
 class Core:
@@ -118,6 +120,9 @@ class Core:
     _warned_quiet: bool
     state: State
     _state_listeners: list[Callable[[State], None]]
+    _heard_listeners: list[Callable[[str], None]]
+    _asking_listeners: list[Callable[[bool], None]]
+    _asking: bool
     _interaction: Interaction | None
     _heard_on: str | None
     _heard_gain: float
@@ -129,6 +134,7 @@ class Core:
     if TYPE_CHECKING:  # defined by one part, called by another
 
         def _set_state(self, state: State) -> None: ...
+        def _tell(self, listeners: list[Callable[[T], None]], value: T) -> None: ...
 
         def _listen_while_thinking(self) -> None: ...
 

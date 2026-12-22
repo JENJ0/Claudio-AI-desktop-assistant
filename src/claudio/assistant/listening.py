@@ -387,6 +387,8 @@ class Listening(Core):
             return _fixed_reply(decision.text)
         if not self.system.off:  # off: nothing goes to Claude, no n-best pass for it
             await self._tell_hearing(audio, decision.text, segments, inter)
+        if not self.system.off:  # read again: the tray may have switched it off meanwhile
+            self._tell(self._heard_listeners, decision.text)
         return self.responder.respond(decision.text, named=decision.named)
 
     def _reply_outcome(self, outcome: str) -> str:

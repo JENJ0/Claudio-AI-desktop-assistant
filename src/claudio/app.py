@@ -8,7 +8,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 
@@ -61,6 +61,7 @@ from claudio.audio.ring_buffer import RingBuffer
 from claudio.audio.vad import Endpointer
 from claudio.config import NoiseSettings
 from claudio.intake import (
+    FOLLOW_UP,
     Doubt,
     Hearing,
     Recovery,
@@ -80,6 +81,7 @@ from claudio.stt.recovery import CommandRecovery, SecondHearing
 from claudio.system import SystemControl
 
 log = logging.getLogger(__name__)
+T = TypeVar("T")
 
 
 class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
@@ -309,6 +311,9 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         self._warned_quiet = False
         self.state = State.IDLE
         self._state_listeners: list[Callable[[State], None]] = []
+        self._heard_listeners: list[Callable[[str], None]] = []
+        self._asking_listeners: list[Callable[[bool], None]] = []
+        self._asking = False  # the answer window is open and its listeners were told
         self._interaction: Interaction | None = None
         # The microphone the request is heard on: the capture may move to another one before
         # the reply ends, and the phrase's level must not be credited to that one.
@@ -326,6 +331,25 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         return at once (the on-screen presence hands the state to its own process)."""
         self._state_listeners.append(listener)
 
+    def subscribe_heard(self, listener: Callable[[str], None]) -> None:
+        """Call `listener(text)` once for every spoken phrase that reaches the router, never
+        while off. On the event loop thread, as `subscribe`."""
+        self._heard_listeners.append(listener)
+
+    def subscribe_asking(self, listener: Callable[[bool], None]) -> None:
+        """Call `listener(True)` when the window for the answer to CLAUDIO's question listens,
+        `listener(False)` as soon as it stops (phrase ended, silence), before the answer is
+        transcribed. It listens again, with a new `True`, after the name alone or a phrase
+        left halfway. On the event loop thread, as `subscribe`."""
+        self._asking_listeners.append(listener)
+
+    def _tell(self, listeners: list[Callable[[T], None]], value: T) -> None:
+        for listener in listeners:
+            try:
+                listener(value)
+            except Exception:  # whoever watches never stops the listening
+                log.exception("Avviso alla presenza non riuscito")
+
     def _set_state(self, state: State) -> None:
         if state != self.state:
             log.debug("Stato: %s -> %s", self.state, state)
@@ -335,6 +359,15 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
                     listener(state)
                 except Exception:  # whoever watches never stops the listening
                     log.exception("Avviso del cambio di stato non riuscito")
+            inter = self._interaction  # every way into and out of the answer window
+            asking = (
+                state is State.LISTENING
+                and inter is not None
+                and inter.info.get("wake_word") == FOLLOW_UP
+            )
+            if asking != self._asking:
+                self._asking = asking
+                self._tell(self._asking_listeners, asking)
 
     @property
     def checking_wake(self) -> bool:
