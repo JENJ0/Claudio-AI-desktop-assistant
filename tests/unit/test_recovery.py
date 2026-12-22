@@ -22,6 +22,7 @@ from claudio.stt.recovery import (
     SecondHearing,
     command_prompt,
     judge,
+    recoverable,
 )
 from claudio.wakeword.verifier import after_clipped_name
 from tests.conftest import COMMANDS_FILE
@@ -65,9 +66,9 @@ def test_the_prompt_has_the_first_phrase_of_every_command_worth_proposing() -> N
     prompt = command_prompt(commands)
     assert prompt.startswith("Claudio, Apri chrome. Apri la cartella download.")
     assert "Chiudi la chat." in prompt and "Spegniti." in prompt and prompt.endswith("Chiuditi.")
-    # Awake and on, "accenditi" changes nothing: never proposed.
+    # Awake and on, "accenditi" changes nothing: never proposed. Nor what closes the session.
     assert "Accenditi." not in prompt
-    assert prompt.count(".") == len(commands) - 1
+    assert prompt.count(".") == len(commands) - 2
 
 
 @pytest.mark.parametrize(
@@ -702,3 +703,12 @@ async def test_the_helper_for_other_phrases(fake_vad, vad_settings, matcher) -> 
     assert decision == Decision(Kind.ANSWER, "Chiudi la chat.", "recovered")
     assert inter.info["recovered_from"] == "Chi ce l'ha fatta?"
     assert await assistant._recover_command(AUDIO, "Apri Chrome.", inter) is None
+
+
+def test_the_second_opinion_never_proposes_to_close_the_session() -> None:
+    """Its prompt is what Whisper falls back on when it hears noise: "Abbiamo finito." there
+    would close the session by itself."""
+    commands = load_commands(COMMANDS_FILE)
+    (closing,) = [cmd for cmd in commands if cmd.id == "end_session"]
+    assert not recoverable(closing)
+    assert "finito" not in command_prompt(commands) and "Basta." in command_prompt(commands)

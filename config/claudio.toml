@@ -220,9 +220,10 @@ error_reply = "Non ci sono riuscito."
 [conversation]
 # The listening session (0 = off): after a reply CLAUDIO listens this long without the wake word.
 # Each request, or the name alone, starts it again; the TV or noise neither end it nor move its
-# end, in silence. It closes on silence, "basta" or "spegniti".
+# end, in silence. It closes on silence, "ok, grazie", "abbiamo finito", "fermati", "spegniti", or
+# "basta" said while CLAUDIO is silent.
 window_s = 60.0
-barge_in = true            # talking while CLAUDIO speaks interrupts it: "basta" ends, anything else is the next request
+barge_in = true            # talking while CLAUDIO speaks interrupts it: "basta" only stops, "fermati" also ends, anything else is the next request
 barge_in_max_s = 1.2       # speech heard while speaking is checked for "basta" every this many seconds of voice; the whole phrase is judged when it ends
 barge_in_mode = "duck"     # duck: lower the reply at once, stop on real words | stop: stop at once | confirm: wait for words
 barge_in_min_dbfs = -42.0  # the voice must be this loud BEFORE the microphone's gain (30/10: the user -22..-31, the echo -47 at most; the old -30 at +12 dB)

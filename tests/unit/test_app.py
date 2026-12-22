@@ -97,6 +97,9 @@ class FakeResponder:
     def is_stop(self, text: str) -> bool:
         return False
 
+    def closes_session(self, text: str) -> bool:
+        return False
+
     def is_resume(self, text: str) -> bool:
         return False
 

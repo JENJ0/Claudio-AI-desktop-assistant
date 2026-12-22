@@ -53,16 +53,21 @@ class Session(Core):
         elif follow_up:
             self._listen_for_answer(going=going)
         elif self._keeps_conversation(outcome):
-            self._listen_for_answer(conversation=True, restart=outcome == "ok")
+            restart = outcome == "ok" or self._stop_closes is False
+            self._listen_for_answer(conversation=True, restart=restart)
         else:
+            if self._stop_closes and not self.system.off:  # closed by a word over the request
+                self._beep("cancel")
             self._set_session(0.0)
 
     def _keeps_conversation(self, outcome: str) -> bool:
         """After a reply the session is open. A phrase dropped inside it (the TV, noise) is
-        listened past, until the session's end."""
+        listened past, until the session's end. A stop word heard over the request decides."""
         system = self.system
         if self.conversation_s <= 0 or system.off or system.stopping:
             return False
+        if self._stop_closes is not None:
+            return not self._stop_closes
         return outcome == "ok" or (self._dropped_in_session and self._session_until is not None)
 
     @property

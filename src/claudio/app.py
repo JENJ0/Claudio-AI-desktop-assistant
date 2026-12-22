@@ -243,6 +243,9 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         self._listens_while_thinking = False
         # "basta" was heard before the first word: the request ends as stopped.
         self._stop_before_reply = False
+        # A stop word heard over this request, in a session: True it closes it, False the
+        # session starts again. None: none heard.
+        self._stop_closes: bool | None = None
         # The phrase the listener is hearing began while Whisper worked on the request: it is
         # not a new request, only a "basta" in it counts.
         self._phrase_stop_only = False
@@ -423,6 +426,7 @@ class Assistant(Waking, Listening, Session, BargingIn, Speaking, Records):
         """Arm the listener over the reply for a request being transcribed or answered."""
         self._listens_while_thinking = self.barge_in is not None
         self._stop_before_reply = False
+        self._stop_closes = None
         self._phrase_stop_only = False
         self._barge_pending = None
         self._reset_barge_listener()

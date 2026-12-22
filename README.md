@@ -86,7 +86,8 @@ gets a second chance to hear the name (see `wakeword.second_chance`).
 | "chiudi la finestra" | closes the window in front, after "Confermi?" and a "sì" |
 | "metti in pausa la musica", "canzone successiva", "canzone precedente" | media keys: play/pause, next, previous (Spotify, YouTube...) |
 | "ripeti", "non ho capito" | says the last reply again |
-| "basta", "stop", "non parlare" | ends the conversation; said while CLAUDIO speaks, cuts it short; also at the end of a phrase that names Claudio ("No, Claudio, non parlare. Claudio, stop."), with no API call |
+| "basta", "stop", "non parlare" | closes the listening session; said while CLAUDIO speaks, only cuts it short (it keeps listening); also at the end of a phrase that names Claudio ("No, Claudio, non parlare. Claudio, stop."), with no API call |
+| "ok, grazie", "abbiamo finito", "ho finito", "fermati" | closes the listening session, also said while CLAUDIO speaks ("grazie" or "ok" alone do not) |
 
 The phrases live in [config/commands.toml](config/commands.toml): adding more needs no code.
 Every other request goes to Claude; with `[claude] enabled = false` it gets "Questo non lo so
@@ -105,14 +106,17 @@ count as a yes.
 After a reply CLAUDIO keeps listening for 60 seconds without the wake word (a beep says so):
 another command needs no "Hey Claudio", and each one starts the 60 seconds again, as the name
 alone does. What is not a request (the TV, someone else talking, noise) gets no reply and no
-sound, and neither ends the session nor extends it. The session closes on silence or on "basta",
-with a low beep. After "Confermi?", silence or noise gives that beep too, but the session goes
-on. Noise cancels the action; after silence it waits for 60 s from the question, and only an
+sound, and neither ends the session nor extends it. The session closes on silence, on "ok, grazie",
+"abbiamo finito", "ho finito", "fermati" or "spegniti", with a low beep. The other stop words
+("basta", "stop", "zitto", "silenzio"...) close it only when CLAUDIO is silent: said over a
+reply, they stop it and the 60 seconds start again. At a "Confermi?", "ok, grazie" is no yes:
+the question is asked once more. After "Confermi?", silence or noise gives that beep too, but the
+session goes on. Noise cancels the action; after silence it waits for 60 s from the question, and only an
 answer with the name ("Claudio, confermo") runs it: a yes without the name does nothing.
 While it speaks, CLAUDIO keeps listening. A voice close to the microphone (`barge_in_min_dbfs`,
 measured before the microphone's gain, at least 0.3 s) lowers the reply at once; when Whisper hears words the reply stops and what you
 said becomes the next request if it starts with the name ("Claudio, che ore sono") or is a
-command ("basta" / "stop" only stops; `barge_in_needs_name = false` takes any phrase); once it
+command ("basta" / "stop" only stops, see above; `barge_in_needs_name = false` takes any phrase); once it
 is answered, the cut reply goes on ("Dicevo: ...", `resume_s`) if it was a long one (a story,
 `resume_min_chars`), not a question nor the answer to a phrase Whisper doubted. Noise brings
 the volume back. Its own voice coming back through speakers is ignored, also when Whisper

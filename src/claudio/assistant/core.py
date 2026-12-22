@@ -83,6 +83,7 @@ class Core:
     _interrupted: bool
     _listens_while_thinking: bool
     _stop_before_reply: bool
+    _stop_closes: bool | None
     _phrase_stop_only: bool
     _takeover: tuple[np.ndarray, list[np.ndarray]] | None
     _reply_parts: list[str]

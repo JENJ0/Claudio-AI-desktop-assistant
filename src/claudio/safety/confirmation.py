@@ -134,6 +134,14 @@ def _closes(words: list[str]) -> bool:
     return "grazie" in said and said <= CLOSING_WORDS
 
 
+def says_ok_grazie(text: str) -> bool:
+    """ "Ok, grazie" closes the listening session. The "ok" is required: Whisper makes up a lone
+    "Grazie." or "Ok." on noise."""
+    heard = normalize(text, drop_fillers=False).split()
+    ok = not {"ok", "okay"}.isdisjoint(heard)
+    return ok and not has_question_mark(text) and _closes(heard)
+
+
 def _greeting_after_yes(heard: list[str]) -> bool:
     """A yes word, then a greeting ("Certo. Hey Claudio."): it is a new call, not an answer."""
     first = next((i for i, w in enumerate(heard) if w in GREETINGS), None)

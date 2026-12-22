@@ -111,6 +111,10 @@ class Responder(Protocol):
         CLAUDIO speaks, it interrupts."""
         ...
 
+    def closes_session(self, text: str) -> bool:
+        """`text` closes the listening session: "ok, grazie", "abbiamo finito", "fermati"."""
+        ...
+
     def is_resume(self, text: str) -> bool:
         """`text` is "continua" / "riprendi": said while CLAUDIO speaks, it asks to go on."""
         ...

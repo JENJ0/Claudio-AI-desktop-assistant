@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 from claudio.config import NoiseSettings
 from claudio.protocols import Responder
 from claudio.router.normalizer import heard_wake_word, normalize, only_wake_words
-from claudio.safety.confirmation import Answer, parse_answer
+from claudio.safety.confirmation import Answer, parse_answer, says_ok_grazie
 from claudio.wakeword.verifier import unclear, wake_confirmed
 
 CONVERSATION = "conversation"  # the wake_word of a phrase heard in the conversation window
@@ -260,11 +260,13 @@ class RequestFilter:
             return self._answer(text, heard)
         if heard.name_scored and not heard.relistened and unclear(text):  # the request is next
             return Decision(Kind.RELISTEN, text)
-        if only_wake_words(text) and self._relistens(text, heard, responder):
+        # "Ok, grazie, Claudio." closes the session: only courtesies before the name, yet no call.
+        only_name = only_wake_words(text) and not says_ok_grazie(text)
+        if only_name and self._relistens(text, heard, responder):
             return Decision(Kind.RELISTEN, text)
-        if only_wake_words(text) and self._false_wake(text, heard, responder):  # a lone "Ehi!"
+        if only_name and self._false_wake(text, heard, responder):  # a lone "Ehi!"
             return Decision(Kind.FALSE_WAKE, text, "name_not_heard")
-        if not text or only_wake_words(text):
+        if not text or only_name:
             return Decision(Kind.EMPTY, text)
         if self._false_wake(text, heard, responder):
             return Decision(Kind.FALSE_WAKE, text, "name_not_heard")

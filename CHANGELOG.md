@@ -10,6 +10,9 @@
 - After "Confermi?" the session goes on too. Noise cancels the action, with the beep; after
   silence the action waits up to 60 s from the question, and only a phrase with the name
   ("Claudio, confermo") runs it. The name alone gives the usual short time for the answer.
+- "Ok, grazie", "abbiamo finito", "ho finito" and "fermati" close the session, also said over a
+  reply; "basta", "stop", "zitto" and the other stop words close it only when CLAUDIO is silent,
+  over a reply they just stop it and the session starts again.
 - `Assistant.subscribe_session` tells the on-screen presence the time left.
 - A session nobody is speaking in holds nothing up: typed messages and announcements go at once
   (it then goes on to the same end), the microphone can change, and "Esci" or off from the tray

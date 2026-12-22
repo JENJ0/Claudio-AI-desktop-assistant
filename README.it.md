@@ -89,7 +89,8 @@ possibilità di sentire il nome (vedi `wakeword.second_chance`).
 | "chiudi la finestra" | chiude la finestra in primo piano, dopo "Confermi?" e un "sì" |
 | "metti in pausa la musica", "canzone successiva", "canzone precedente" | tasti media: play/pausa, successivo, precedente (Spotify, YouTube...) |
 | "ripeti", "non ho capito" | ripete l'ultima risposta |
-| "basta", "stop" | chiude la conversazione; detto mentre Claudio parla, lo interrompe |
+| "basta", "stop" | chiude la sessione d'ascolto; detto mentre Claudio parla, lo interrompe soltanto (resta in ascolto) |
+| "ok, grazie", "abbiamo finito", "ho finito", "fermati" | chiude la sessione d'ascolto, anche mentre Claudio parla ("grazie" o "ok" da soli no) |
 
 Le frasi stanno in [config/commands.toml](config/commands.toml): aggiungerne non richiede codice.
 Tutte le altre richieste vanno a Claude; con `[claude] enabled = false` ricevono "Questo non lo so
@@ -102,22 +103,24 @@ capisce) la annulla. Il livello 3 legge un riepilogo di cosa succederà e solo "
 esegue. Ogni domanda e risposta finisce nel log.
 
 Dopo una risposta Claudio resta in ascolto per 60 secondi senza wake word (lo dice un bip): un
-altro comando non richiede "Hey Claudio", e ognuno fa ripartire i 60 secondi, come anche il nome
-da solo. Quello che non è una richiesta (la TV, qualcun altro che parla, un rumore) non ha
-risposta né suono, e non chiude né allunga la sessione. La sessione si chiude con il silenzio o
-con "basta", con un bip basso. Dopo "Confermi?" anche il silenzio o un rumore danno quel bip, ma
-la sessione continua. Il rumore annulla l'azione; dopo il silenzio l'azione aspetta fino a 60
-secondi dalla domanda, e la esegue solo una risposta con il nome ("Claudio, confermo"): un sì
-senza il nome non fa niente. Mentre parla, Claudio continua ad
-ascoltare. Una voce vicina al microfono (`barge_in_min_dbfs`, misurata prima del
-guadagno del microfono, almeno 0,3 s) abbassa subito la
+altro comando non richiede "Hey Claudio", e ognuno fa ripartire i 60 secondi, come anche il nome da
+solo. Quello che non è una richiesta (la TV, qualcun altro che parla, un rumore) non ha risposta né
+suono, e non chiude né allunga la sessione. La sessione si chiude con il silenzio, con "ok,
+grazie", "abbiamo finito", "ho finito", "fermati" o "spegniti", con un bip basso. Le altre parole
+di arresto ("basta", "stop", "zitto", "silenzio"...) la chiudono solo se Claudio è zitto: dette
+sopra una risposta la fermano e i 60 secondi ripartono. A "Confermi?" un "ok, grazie" non è un sì:
+la domanda viene ripetuta una volta. Dopo "Confermi?" anche il silenzio o un rumore danno quel bip,
+ma la sessione continua. Il rumore annulla l'azione; dopo il silenzio l'azione aspetta fino a 60
+secondi dalla domanda, e la esegue solo una risposta con il nome ("Claudio, confermo"): un sì senza
+il nome non fa niente. Mentre parla, Claudio continua ad ascoltare. Una voce vicina al microfono
+(`barge_in_min_dbfs`, misurata prima del guadagno del microfono, almeno 0,3 s) abbassa subito la
 risposta; quando Whisper sente parole la risposta si ferma e quello che hai detto diventa la
-richiesta successiva, senza "Hey Claudio" ("basta" / "stop" ferma e basta); dopo averle risposto
-riprende la risposta interrotta ("Dicevo: ...", `resume_s`) se era lunga (una storia,
-`resume_min_chars`), non una domanda né la risposta a una frase capita male. Se era rumore il
-volume torna normale. La sua voce che rientra dalle casse viene riconosciuta e ignorata, ma con
-le cuffie va meglio. Tutto sta in `[conversation]` (`window_s = 0` spegne la finestra,
-`barge_in = false` l'ascolto mentre parla, `barge_in_mode` come reagisce).
+richiesta successiva, senza "Hey Claudio" ("basta" / "stop" ferma soltanto, vedi sopra); dopo
+averle risposto riprende la risposta interrotta ("Dicevo: ...", `resume_s`) se era lunga (una
+storia, `resume_min_chars`), non una domanda né la risposta a una frase capita male. Se era rumore
+il volume torna normale. La sua voce che rientra dalle casse viene riconosciuta e ignorata, ma con
+le cuffie va meglio. Tutto sta in `[conversation]` (`window_s = 0` spegne la finestra, `barge_in =
+false` l'ascolto mentre parla, `barge_in_mode` come reagisce).
 
 ## Claude (domande)
 

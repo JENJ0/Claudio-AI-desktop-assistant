@@ -1080,3 +1080,329 @@ async def test_the_microphone_can_change_in_the_session(
     await room.run(room.first_request(), switch)
 
     assert seen == [True, ("headset", 12.0), False]
+
+
+# --- what closes the session -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Ok, grazie.",
+        "Ah, okay, grazie mille Claudio.",
+        "Ok, grazie, Claudio.",
+        "Claudio, ok grazie.",
+        "Abbiamo finito.",
+        "Ho finito.",
+        "Fermati.",
+        "Claudio, fermati.",
+        "Basta, basta.",
+        "Zitto.",
+        "Spegniti.",
+    ],
+)
+async def test_the_stop_words_that_close(
+    fake_vad, vad_settings, make_frames, matcher, phrase: str
+) -> None:
+    """Said when Claudio is silent, each of them closes the session, and none is Claude's."""
+    room, assistant, _, responder = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", phrase]
+    )
+    asked: list[str] = []
+
+    async def claude(text: str) -> AsyncIterator[str]:
+        asked.append(text)
+        yield "Prego."
+
+    responder.fallback = claude
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1))
+
+    assert told == [WINDOW_S, 0.0] and assistant.state is State.IDLE and asked == []
+
+
+@pytest.mark.parametrize("phrase", ["Ok, grazie.", "Abbiamo finito.", "Ho finito."])
+async def test_a_closing_phrase_beeps_low_and_rests(
+    fake_vad, vad_settings, make_frames, matcher, phrase: str
+) -> None:
+    room, assistant, speaker, responder = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", phrase]
+    )
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1))
+
+    assert outcomes(assistant) == ["ok", "stopped"]
+    assert speaker.beeps == ["wake", "wake", "cancel"]
+    assert responder.last_route["command"] == "end_session"
+
+
+@pytest.mark.parametrize("phrase", ["Grazie.", "Grazie a tutti.", "Ok.", "Ok, grazie?"])
+async def test_grazie_or_ok_alone_never_closes(
+    fake_vad, vad_settings, make_frames, matcher, phrase: str
+) -> None:
+    room, assistant, _, responder = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", phrase]
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[list[float]] = []
+
+    async def note():
+        seen.append(list(told))
+        return
+        yield
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1), note)
+
+    assert not responder.closes_session(phrase)
+    assert 0.0 not in seen[0]
+
+
+async def test_no_correction_makes_a_closing_phrase(
+    fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """Whisper invents "Grazie." on noise: its closed list never turns it into "Ok, grazie."."""
+    room, assistant, _, _ = setup(
+        fake_vad, vad_settings, make_frames, matcher, ["che ore sono", "Grazie."]
+    )
+    assistant.closed_list = lambda audio: ["Grazie.", "Ok, grazie.", "Abbiamo finito."]
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[list[float]] = []
+
+    async def note():
+        seen.append(list(told))
+        return
+        yield
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1), note)
+
+    assert seen == [[WINDOW_S]] and outcomes(assistant)[1] == "conversation_end"
+
+
+class SecondLongSpeaker(LongSpeaker):
+    """The long sentence is the second reply's: the one of a request said in the session."""
+
+    replies = 0
+
+    async def speak(self, text_stream, on_first_audio=None) -> None:
+        self.replies += 1
+        await super().speak(text_stream, on_first_audio)
+
+    async def _during_sentence(self) -> None:
+        if self.replies == 2:
+            await super()._during_sentence()
+
+
+@pytest.mark.parametrize(
+    ("said", "closes"),
+    [
+        ("Fermati.", True),
+        ("Claudio, fermati.", True),
+        ("Ho finito.", True),
+        ("Abbiamo finito.", True),
+        ("sono le quattordici fermati", True),  # written together with the reply's echo
+        ("Basta!", False),
+        ("Basta, basta.", False),
+        ("Stop.", False),
+        ("Zitto.", False),
+        ("Silenzio.", False),
+        ("sono le quattordici basta", False),
+    ],
+)
+async def test_a_stop_word_over_the_reply(
+    fake_vad, vad_settings, make_frames, matcher, said: str, closes: bool
+) -> None:
+    """Every stop word interrupts; only some close the session, the others start it again."""
+    speaker = SecondLongSpeaker()
+    room, assistant, _, _ = setup(
+        fake_vad,
+        vad_settings,
+        make_frames,
+        matcher,
+        ["che ore sono", "che ore sono"],
+        speaker=speaker,
+        barge_in=barge(vad_settings, [said]),
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[tuple] = []
+
+    async def over_the_reply():
+        async for f in room.until(room.rows_at[0] + 0.4):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: assistant.state is State.SPEAKING):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.rows(2):
+            yield f
+        await asyncio.sleep(0.01)  # the beep is a task
+        seen.append((list(told), assistant.state, list(speaker.beeps)))
+
+    await room.run(room.first_request(), over_the_reply)
+
+    assert speaker.cut and outcomes(assistant)[1] == "interrupted"
+    if closes:
+        assert seen == [([WINDOW_S, 0.0], State.IDLE, ["wake", "wake", "cancel"])]
+    else:
+        assert seen == [([WINDOW_S, WINDOW_S], State.LISTENING, ["wake", "wake", "wake"])]
+
+
+@pytest.mark.parametrize(("said", "closes"), [("Basta.", False), ("Fermati.", True)])
+async def test_basta_before_the_first_word_keeps_listening(
+    fake_vad, vad_settings, make_frames, matcher, said: str, closes: bool
+) -> None:
+    speaker = LongSpeaker()
+    room, assistant, _, responder = setup(
+        fake_vad,
+        vad_settings,
+        make_frames,
+        matcher,
+        ["che ore sono", "ripeti"],
+        speaker=speaker,
+        barge_in=barge(vad_settings, [said]),
+    )
+    go = asyncio.Event()
+    original = responder.respond
+
+    async def slow(text: str, named: bool = False) -> AsyncIterator[str]:
+        if text == "ripeti":
+            await go.wait()
+        async for chunk in original(text, named=named):
+            yield chunk
+
+    responder.respond = slow
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[tuple] = []
+
+    async def over_the_thinking():
+        async for f in room.until(room.rows_at[0] + 0.4):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: assistant.state is State.RESPONDING):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: speaker.cut):
+            yield f
+        go.set()
+        async for f in room.rows(2):
+            yield f
+        await asyncio.sleep(0.01)  # the beep is a task
+        seen.append((list(told), assistant.state, speaker.beeps[-1], speaker.beeps.count("cancel")))
+
+    await room.run(room.first_request(), over_the_thinking)
+
+    assert outcomes(assistant)[1] == "stopped"
+    if closes:
+        assert seen == [([WINDOW_S, 0.0], State.IDLE, "cancel", 1)]
+    else:
+        assert seen == [([WINDOW_S, WINDOW_S], State.LISTENING, "wake", 0)]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_ok_grazie_at_confirmi_is_asked_again_and_keeps_the_session(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, ["Ok, grazie.", "sì"]
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[tuple] = []
+
+    async def note():
+        seen.append((ran(), assistant.responder.needs_voice, 0.0 in told))
+        return
+        yield
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1), note, then_say(room, 0.4, 2))
+
+    assert seen == [(0, True, False)] and ran() == 1
+
+
+@pytest.mark.parametrize("phrase", ["Ok, grazie, Claudio.", "Claudio, ok grazie."])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_ok_grazie_with_the_name_at_confirmi_cancels_and_closes(
+    fake_vad, vad_settings, make_frames, matcher, kind: str, phrase: str
+) -> None:
+    """The name over a question is a new call: the action goes, and what was said is done."""
+    room, assistant, ran = asking(fake_vad, vad_settings, make_frames, matcher, kind, [phrase])
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+
+    await room.run(room.first_request(), then_say(room, 0.4, 1))
+
+    assert ran() == 0 and not assistant.responder.needs_voice
+    assert told[-1] == 0.0 and assistant.state is State.IDLE
+
+
+@pytest.mark.parametrize("phrase", ["Ok, grazie.", "Abbiamo finito."])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_ok_grazie_after_the_silence_cancels_the_action_and_closes(
+    fake_vad, vad_settings, make_frames, matcher, kind: str, phrase: str
+) -> None:
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, [phrase, "Claudio, confermo"]
+    )
+    told: list[float] = []
+    assistant.subscribe_session(told.append)
+    seen: list[tuple] = []
+
+    async def wake_again():
+        seen.append((assistant.state, told[-1], assistant.responder.needs_voice))
+        assistant.wake.fire_on.add(assistant.wake.calls + 1)
+        return
+        yield
+
+    await room.run(
+        room.first_request(),
+        room.rows(2),
+        then_say(room, 0.4, 2),
+        wake_again,
+        then_say(room, 0.4, 3),
+    )
+
+    assert seen == [(State.IDLE, 0.0, False)] and ran() == 0
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_basta_over_the_question_cancels_it_and_keeps_listening(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    speaker = LongSpeaker()
+    room, assistant, ran = asking(
+        fake_vad,
+        vad_settings,
+        make_frames,
+        matcher,
+        kind,
+        ["sì"],
+        speaker=speaker,
+        barge_in=barge(vad_settings, ["Basta."]),
+    )
+    seen: list[tuple] = []
+
+    async def over_the_question():
+        for f in make_frames("silence", 240):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.quiet(lambda: assistant.state is State.SPEAKING):
+            yield f
+        async for f in room.say():
+            yield f
+        async for f in room.rows(1):
+            yield f
+        seen.append((assistant.state, assistant.responder.awaiting))
+
+    await room.run(over_the_question, then_say(room, 0.4, 1))
+
+    assert speaker.cut and seen == [(State.LISTENING, False)] and ran() == 0

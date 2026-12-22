@@ -246,7 +246,8 @@ class Listening(Core):
             self._pending_rest = resume if self._story_rest(resume) else None
             if self._stop_before_reply:  # "basta" while Whisper worked: nothing is asked or said
                 outcome = "stopped"
-                await self._beep_now("cancel")
+                if self._stop_closes is None:  # else the session's end decides the beep
+                    await self._beep_now("cancel")
                 return  # the reply is not started: the router and Claude never run
             cut = None
             self._set_state(State.RESPONDING)  # the listener armed at TRANSCRIBING goes on
@@ -254,7 +255,7 @@ class Listening(Core):
                 reply, inter, on_first_audio=lambda: self._on_first_audio(inter)
             )
             outcome = self._reply_outcome(outcome)  # before the beep: it may be cancelled
-            if outcome == "stopped":
+            if outcome == "stopped" and self._stop_closes is None:
                 await self._beep_now("cancel")
             # A confirmation question ("Confermi?"): the answer comes without the wake word.
             # A question that needs the name gets no window that does without it.
@@ -402,8 +403,8 @@ class Listening(Core):
         route = self.responder.last_route
         if route.get("route") == "off":
             return "off"  # only "accenditi" is answered, without a sound otherwise
-        if route.get("command") == "stop" or self._stop_before_reply:
-            return "stopped"  # "basta": the conversation is over
+        if route.get("command") in ("stop", "end_session") or self._stop_before_reply:
+            return "stopped"  # "basta" to a silent Claudio, or before the first word
         return "interrupted" if self._interrupted else outcome
 
     async def _decide(
@@ -711,8 +712,9 @@ class Listening(Core):
         return found
 
     def _corrects(self, text: str, candidate: str) -> bool:
-        """`candidate` is understood and keeps the verb of `text`."""
-        if not self.responder.understands(candidate):
+        """`candidate` is understood and keeps the verb of `text`. A correction never closes
+        the session: Whisper makes up "Grazie." on noise."""
+        if not self.responder.understands(candidate) or self.responder.closes_session(candidate):
             return False
         if self.responder.keeps_verb(text, candidate):
             return True

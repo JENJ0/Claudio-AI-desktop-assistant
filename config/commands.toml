@@ -197,8 +197,8 @@ level = 3
 confirm = "Cancello tutti i ricordi, per sempre. Dì confermo per procedere."
 params = { do = "wipe", unavailable = "La memoria è spenta." }
 
-# Conversation: "ripeti" says the last reply again; "basta" ends the conversation (CLAUDIO
-# stops listening without the wake word) and, said while CLAUDIO speaks, interrupts it.
+# Conversation: "ripeti" says the last reply again; "basta" said to a silent CLAUDIO closes the
+# listening session and, said while CLAUDIO speaks, only interrupts it.
 # exact = true: "basta" must be all that was said, so a longer request is never cut short.
 [[command]]
 id = "repeat"
@@ -219,7 +219,16 @@ reply = ""
 
 [[command]]
 id = "stop"
-phrases = ["basta", "basta cosi", "stop", "zitto", "stai zitto", "fermati", "silenzio", "smettila", "ho finito", "lascia stare", "niente", "non parlare"]
+phrases = ["basta", "basta cosi", "stop", "zitto", "stai zitto", "silenzio", "smettila", "lascia stare", "niente", "non parlare"]
+action = "stop"
+exact = true
+reply = ""
+
+# A stop that also closes the listening session, when said over the reply too. "Ok, grazie" closes
+# it as well: normalisation drops both words, so safety/confirmation.py knows it, not a command.
+[[command]]
+id = "end_session"
+phrases = ["abbiamo finito", "ho finito", "fermati"]
 action = "stop"
 exact = true
 reply = ""

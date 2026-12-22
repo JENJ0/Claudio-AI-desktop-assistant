@@ -53,6 +53,7 @@ from claudio.safety.confirmation import (
     has_question_mark,
     parse_answer,
     question,
+    says_ok_grazie,
 )
 from claudio.system import HIDDEN, ON
 from claudio.tts.sentence_splitter import joined_reply
@@ -63,6 +64,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+END_SESSION = "end_session"  # the stop command that also closes the listening session
 # The routes whose reply Claude is told about (not the memory, a guess, repeat or stop).
 NOTED_ROUTES = frozenset({"local", "confirm", "confirmed", "refused"})
 ANSWER_WINDOW_S = 45.0  # then the question is old: a phrase without the name is not its answer
@@ -171,9 +173,11 @@ class LocalResponder:
         match = self.matcher.match(text)
         if self.actions.system.off:
             return _turns_on(match)
+        if says_ok_grazie(text):
+            return True
         if memory and self.memory is not None and self.memory.understands(text):
             return True
-        return match is not None
+        return match is not None or self.is_stop(text)  # also "basta, basta"
 
     def keeps_verb(self, heard: str, candidate: str) -> bool:
         """A closed list correction never changes the verb: the command `candidate` matches
@@ -190,13 +194,24 @@ class LocalResponder:
         """`text` is only "basta" / "stop", or a phrase to Claudio ending with
         it (the matcher's rule): said while CLAUDIO speaks, it interrupts. Repeated words count
         once ("basta, basta")."""
+        return self._stop_match(text) is not None
+
+    def closes_session(self, text: str) -> bool:
+        """`text` closes the listening session, also when said over the reply: "ok, grazie", or
+        a stop of the `end_session` command ("fermati"). Any other stop only interrupts there."""
+        if says_ok_grazie(text):
+            return True
+        match = self._stop_match(text)
+        return match is not None and match.command.id == END_SESSION
+
+    def _stop_match(self, text: str) -> Match | None:
         words = normalize(text, drop_fillers=False).split()
         deduped = " ".join(w for i, w in enumerate(words) if i == 0 or w != words[i - 1])
         for candidate in {text, deduped}:
             match = self.matcher.match(candidate)
             if match is not None and match.command.action == "stop":
-                return True
-        return False
+                return match
+        return None
 
     def is_resume(self, text: str) -> bool:
         """`text` is "continua" / "riprendi" (exact phrases): said while CLAUDIO speaks, it asks
@@ -227,9 +242,10 @@ class LocalResponder:
 
     def confirms(self, text: str) -> bool:
         """`text`, said without the name, could be taken for the yes of the waiting action:
-        a yes word first, a clear yes, or its command said again."""
+        a yes word first, a clear yes, or its command said again. What closes the session
+        never does ("ok, grazie" starts with a yes word)."""
         answer = parse_answer(text)
-        if answer is Answer.NO:
+        if answer is Answer.NO or self.closes_session(text):
             return False
         words = strip_wake_words(normalize(text, drop_fillers=False).split())
         if not words or words[0] in YES_WORDS or answer is Answer.YES:
@@ -480,7 +496,7 @@ class LocalResponder:
             async for chunk in answer:
                 yield chunk
             return
-        match = self.matcher.match(text)
+        match = self.matcher.match(text) or self._stop_match(text)  # also "basta, basta"
         if match and match.command.action == "resume" and not self._has_rest():
             match = None  # nothing to say again: "continua" is a request like any other
         if self.actions.system.off and not _turns_on(match):
@@ -488,6 +504,9 @@ class LocalResponder:
             log.info("Spento, ignoro: %r", HIDDEN, extra={"route": "off"})
             return  # off: not even a beep, only "accenditi" is answered
         addressed, self._addressed = self._addressed, True
+        if says_ok_grazie(text):  # no command matches it, and it is never Claude's
+            self.last_route = {"route": "local", "command": END_SESSION}
+            return
         said = self._memory_reply(text, match, addressed)
         if said is not None:
             if said:
@@ -756,8 +775,10 @@ class LocalResponder:
         (Claude's or the router's) is cancelled and the words after the name are answered as a
         request of their own, router first. Nothing after the name: only the cancel. The same
         command said again with the name: no cancel, only the question again (`waiting`)."""
-        # The name only in the wake audio, not in the words: the whole phrase is the request.
-        rest = after_wake_word(text) if heard_wake_word(text) else text
+        # The name only in the wake audio, not in the words: the whole phrase is the request. So
+        # is "ok, grazie, Claudio": nothing follows the name.
+        whole = not heard_wake_word(text) or says_ok_grazie(text)
+        rest = text if whole else after_wake_word(text)
         again = self.matcher.match(rest) if rest else None
         if waiting is not None and again is not None and _same_command(again, waiting.match):
             self._pending = replace(waiting, asked=self.clock(), heard=True)

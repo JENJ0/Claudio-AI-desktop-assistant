@@ -361,9 +361,13 @@ class BargingIn(Core):
             self._listens_while_thinking and self.state in (State.TRANSCRIBING, State.RESPONDING)
         )
 
-    def _stop_reply(self, text: str, with_echo: bool = False) -> None:
-        """ "basta" was heard over the reply: it stops, and the conversation with it.
-        `with_echo`: "stop" said over the reply, written together with the reply's echo."""
+    def _stop_reply(self, text: str, with_echo: Sequence[str] = ()) -> None:
+        """A stop word was heard over the reply: it stops. Only some close the session too
+        (closes_session), after the others it starts again.
+        `with_echo`: the stop words of a phrase written together with the reply's echo."""
+        if self.conversation_s > 0:  # without a session there is nothing to close or keep
+            closes = any(map(self.responder.closes_session, with_echo or (text,)))
+            self._stop_closes = closes or bool(self._stop_closes)
         if with_echo:
             log.info("Interrotto a voce (insieme alla mia eco): %r", self._kept(text))
         else:
@@ -416,8 +420,8 @@ class BargingIn(Core):
         elif self._answers_question(text, dbfs, piece) or self._is_talking_to_me(text):
             # An answer over the question skips the check on its words: it is the echo's.
             self._take_over(audio, text)
-        elif self._says_stop(text):
-            self._stop_reply(text, with_echo=True)
+        elif words := self._says_stop(text):
+            self._stop_reply(text, with_echo=words)
         else:
             if self.barge_in is not None:  # before _left_alone gives the phrase to ReplyEcho
                 self._learn_echo(dbfs, self.barge_in)
@@ -597,16 +601,17 @@ class BargingIn(Core):
             return False
         return True
 
-    def _says_stop(self, text: str) -> bool:
-        """A stop word ("stop", "basta", "zitto"...) somewhere in `text` that the reply itself
+    def _says_stop(self, text: str) -> list[str]:
+        """The stop words ("stop", "basta", "zitto"...) in `text` that the reply itself
         does not say: the user's voice mixed with the echo, which Whisper writes as one phrase."""
         reply = "".join(self._reply_parts)
         said = set(normalize(reply, drop_fillers=False).split())
         said |= set(normalize(" ".join(self.speaker.played), drop_fillers=False).split())
-        return any(
-            w not in said and self.responder.is_stop(w)
+        return [
+            w
             for w in normalize(text, drop_fillers=False).split()
-        )
+            if w not in said and self.responder.is_stop(w)
+        ]
 
     def _echo_free(self) -> bool:
         """The microphone and output in use now are a pair with a measured echo, and that output's

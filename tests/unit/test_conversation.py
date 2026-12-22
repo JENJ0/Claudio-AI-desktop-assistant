@@ -532,7 +532,7 @@ async def test_a_line_for_others_keeps_the_session(
     assert speaker.beeps == ["wake", "wake", "cancel"] and assistant.state is State.IDLE
 
 
-async def test_basta_ends_the_conversation(fake_vad, vad_settings, make_frames, matcher) -> None:
+async def test_basta_when_silent_closes(fake_vad, vad_settings, make_frames, matcher) -> None:
     assistant, speaker, _, _ = build(fake_vad, vad_settings, matcher, ["che ore sono", "basta"])
     await talk(assistant, make_frames, speaker, requests=2)
     assert [r["outcome"] for r in assistant.history] == ["ok", "stopped"]
@@ -617,7 +617,7 @@ async def speak_over(
     await assistant.run(gen())
 
 
-async def test_basta_while_speaking_interrupts(
+async def test_basta_while_speaking_interrupts_and_keeps_listening(
     fake_vad, vad_settings, make_frames, matcher
 ) -> None:
     speaker = LongSpeaker()
@@ -633,8 +633,8 @@ async def test_basta_while_speaking_interrupts(
     assert speaker.cut
     row = assistant.history[0]
     assert row["outcome"] == "interrupted" and row["barge_in"] == "Basta!"
-    assert len(assistant.history) == 1  # "basta" also closes the conversation
-    assert assistant.state is State.IDLE
+    # no second request: the session only listens, until its silence
+    assert [r["outcome"] for r in assistant.history][1:] == ["timeout"]
 
 
 async def test_a_stop_ending_a_phrase_while_speaking_interrupts_with_no_call_to_claude(
@@ -653,8 +653,9 @@ async def test_a_stop_ending_a_phrase_while_speaking_interrupts_with_no_call_to_
     r.fallback = fallback
     await speak_over(assistant, make_frames, speaker)
     assert speaker.cut and asked == []
-    (row,) = assistant.history  # no second request: the conversation is over
+    row, after = assistant.history
     assert row["outcome"] == "interrupted" and row["barge_in"] == SAID_ON_01_11
+    assert after["outcome"] == "timeout"  # no second request: the session only listens
 
 
 async def test_own_voice_while_speaking_does_not_interrupt(
@@ -689,7 +690,8 @@ async def test_basta_cancels_a_question_being_asked(
     )
     await speak_over(assistant, make_frames, speaker)
     assert speaker.cut and not r.awaiting and rec.closed == []
-    assert len(assistant.history) == 1
+    # the question is gone, the session listens on until its silence
+    assert [row["outcome"] for row in assistant.history][1:] == ["timeout"]
 
 
 # --- v0.3.2: any request said over the reply stops it and is heard ----------------------
