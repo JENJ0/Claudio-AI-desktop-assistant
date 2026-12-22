@@ -182,6 +182,7 @@ def replay(
     import asyncio
 
     import claudio.app as app
+    import claudio.assistant.waking as waking
     from claudio.__main__ import build_responder
     from claudio.audio.vad import Endpointer, SileroVad
     from claudio.router.actions import ActionContext
@@ -196,9 +197,9 @@ def replay(
     if not wavs:
         raise SystemExit(f"Nessuna richiesta salvata in {audio_dir} con le sue metriche")
     if lead_in == "full":
-        app.LEAD_IN_S = app.PREWAKE_S
+        waking.LEAD_IN_S = app.PREWAKE_S
     elif lead_in is not None:
-        app.LEAD_IN_S = 0.0 if lead_in == "none" else float(lead_in)
+        waking.LEAD_IN_S = 0.0 if lead_in == "none" else float(lead_in)
     update: dict[str, object] = {"beam_size": beam} if beam else {}
     if model:
         update["model"] = model
@@ -225,7 +226,7 @@ def replay(
             pass
 
     beam_size = stt_settings.beam_size
-    print(f"lead-in {app.LEAD_IN_S:.2f} s, beam {beam_size}, {stt.model_name} su {stt.device}")
+    print(f"lead-in {waking.LEAD_IN_S:.2f} s, beam {beam_size}, {stt.model_name} su {stt.device}")
     changed = understood = 0
     stt_ms: list[float] = []
     for wav in wavs:

@@ -2,6 +2,11 @@
 
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
+### Changed: the assistant split by state
+- `app.py` (2,977 lines) keeps `Assistant` in 392; its states live in `src/claudio/assistant/`
+  (waking, listening, the session, barging in, speaking, records), with no change in behaviour:
+  every moved method kept its text, and every name still imports from `claudio.app`.
+
 ### Changed: Sonnet 5.6 is the main model
 - `claude-sonnet-5-6` takes the place of `claude-sonnet-5-5`, at the same prices, still with
   adaptive thinking at low effort. The 5.5 prices stay for what was already spent.
