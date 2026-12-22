@@ -177,8 +177,10 @@ def test_tell_spend_without_and_with_a_counter(matcher, rec) -> None:
 
 
 class FakeChat:
+    hides_command = False
+
     def __init__(self, open_now: bool = False) -> None:
-        self.open_now = open_now
+        self.open_now, self.in_sight = open_now, True
         self.calls: list[str] = []
 
     @property
@@ -268,6 +270,15 @@ def test_chiuditi_closes_the_panel_first_and_claudio_second(matcher, rec) -> Non
     assert (chat.open_now, system.stopping) == (False, False)
     assert runner.execute(match) == "A presto."
     assert system.stopping
+
+
+def test_chiuditi_says_so_when_what_it_closes_was_behind_a_window(matcher, rec) -> None:
+    """In silence it looked as if he had not heard (the user's choice, 22/12)."""
+    chat, system = FakeChat(open_now=True), SystemControl()
+    chat.in_sight = False
+    runner = ActionRunner(rec.ctx(), system=system, chat=chat)  # type: ignore[arg-type]
+    assert runner.execute(matcher.match("chiuditi")) == "Ho chiuso la conversazione."
+    assert (chat.open_now, system.stopping) == (False, False)
 
 
 @pytest.mark.parametrize("phrase", ["spegniti", "accenditi"])

@@ -301,10 +301,12 @@ class ActionRunner:
 
     def _system(self, match: Match) -> str | None:
         """The command's reply when something changed, params["already"] when not (switching
-        off while already off). "Chiuditi" with the conversation open closes only that."""
+        off while already off). "Chiuditi" with the conversation open closes only that, and
+        says so when it was behind a window: nothing would be seen."""
         if match.command.params["do"] == SHUTDOWN and self.chat is not None and self.chat.is_open:
+            seen = self.chat.in_sight
             self.chat.close()
-            return ""
+            return "" if seen else "Ho chiuso la conversazione."
         changed = self.system.apply(match.command.params["do"])
         return None if changed else str(match.command.params.get("already") or "")
 
