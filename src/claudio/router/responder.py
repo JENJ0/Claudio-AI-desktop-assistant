@@ -9,7 +9,7 @@ import sqlite3
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from claudio.config import (
     ERROR_REPLY,
@@ -34,6 +34,7 @@ from claudio.router.normalizer import (
     after_wake_word,
     extract_number,
     heard_wake_word,
+    is_wake_word,
     normalize,
     said_in,
     strip_wake_words,
@@ -71,8 +72,13 @@ NOTED_ROUTES = frozenset({"local", "confirm", "confirmed", "refused"})
 ALSO_AN_ANSWER = "close_panel"  # "chiudi" after a question of Claude's ("La chiudo?") is for him
 ANSWER_WINDOW_S = 45.0  # then the question is old: a phrase without the name is not its answer
 
-# Asked with the request: Claude's reply, streamed.
-Fallback = Callable[[str], AsyncGenerator[str, None]]
+
+class Fallback(Protocol):
+    """Asked with the request: Claude's reply, streamed. `confirmed`: the user already said yes."""
+
+    def __call__(self, text: str, confirmed: bool = ...) -> AsyncGenerator[str, None]: ...
+
+
 # Claude's guess of what the user said (brain/guess.py), given the closest commands.
 GuessCall = Callable[[Doubt, Sequence[Near]], Awaitable[Guess | None]]
 
@@ -95,9 +101,11 @@ class Asked:
     """The last question about an action. "Ho detto X" about the same one is its yes, also when
     the yes itself was lost and the question is over (the user, 22/12)."""
 
-    match: Match
-    target: Target | None  # the window it was about
+    match: Match | None  # the local command; None: an action of Claude's
+    request: str  # what was asked for, as understood
+    level: int
     at: float
+    target: Target | None = None  # the window a local command was about
     name_needed: bool = False  # silence followed: from then on only with the name
 
 
@@ -282,9 +290,10 @@ class LocalResponder:
             return self.fallback_question()
         return None
 
-    def _note_asked(self, match: Match | None, target: Target | None = None) -> None:
-        """A question about `match` is being asked. None: about nothing the router knows."""
-        self._last_asked = Asked(match, target, self.clock()) if match is not None else None
+    def _note_asked(self, match: Match, target: Target | None) -> None:
+        """A question about the local command `match` is being asked."""
+        phrase, level = match.command.phrases[0], match.command.level
+        self._last_asked = Asked(match, phrase, level, self.clock(), target)
 
     def _said_again(self, text: str) -> bool:
         """`text` is "ho detto X" and X is what the last question was about: a yes to it. Never at
@@ -294,12 +303,18 @@ class LocalResponder:
             asked is None
             or not said
             or has_question_mark(text)
-            or asked.match.command.level >= LEVEL_EXPLICIT
+            or asked.level >= LEVEL_EXPLICIT
             or self.clock() - asked.at >= ACTION_TTL_S
+            or parse_answer(text) is Answer.NO
         ):
             return False
         match = self.matcher.match(said)
-        return match is not None and _same_command(match, asked.match)
+        if match is not None or asked.match is not None:
+            return (
+                match is not None and asked.match is not None and _same_command(match, asked.match)
+            )
+        # The very words: "ho detto scrivi a Marta" puts right a "scrivi a Marco".
+        return _words(said) == _words(asked.request)
 
     def _yes_after_all(self, text: str, named: bool) -> bool:
         """`text` says again what a question now over was about, and nothing changed since: the
@@ -307,7 +322,7 @@ class LocalResponder:
         asked = self._last_asked
         if asked is None or not self._said_again(text):
             return False
-        now = self.actions.target(asked.match)
+        now = self.actions.target(asked.match) if asked.match is not None else None
         same = (now and now.handle) == (asked.target and asked.target.handle)
         return same and (not asked.name_needed or self._addressed or named or heard_wake_word(text))
 
@@ -444,8 +459,8 @@ class LocalResponder:
         question = DID_YOU_SAY.format(text=quoted(text))
         self.claude_replied = False  # a reply of its own, which never goes through respond()
         self._proposal = Proposal(text, question)
-        match = self.matcher.match(text)
-        self._note_asked(match, self.actions.target(match) if match is not None else None)
+        if (match := self.matcher.match(text)) is not None:
+            self._note_asked(match, self.actions.target(match))
         self._name_needed = False  # just asked: an earlier silence is not about it
         self.last_route = {"route": "guess", "guess": text}
         log.info("Chiedo conferma della richiesta dedotta: %r", text, extra={"route": "guess"})
@@ -569,7 +584,7 @@ class LocalResponder:
             return
         if match is None and self.fallback is not None:
             log.info("Non è un comando, chiedo a Claude: %r", text, extra={"route": "claude"})
-            async for chunk in self._ask_fallback(text):
+            async for chunk in self._ask_fallback(text, confirmed):
                 yield chunk
             return
         if match is None:
@@ -604,6 +619,9 @@ class LocalResponder:
         if self._proposal is not None:
             return self._answer_proposal(text)
         if self._fallback_waits():
+            if self._said_again(text):
+                log.info("Richiesta ripetuta: vale come sì", extra={"route": "claude"})
+                return self._ask_fallback(text, confirmed=True)
             if self._name_over_question(text, named):
                 return self._cancel_by_name(text, "claude")
             if self._command_over_question(text):
@@ -728,17 +746,36 @@ class LocalResponder:
         log.info("Richiesta dedotta rifiutata: %r", proposal.text, extra={"route": "guess"})
         yield NOT_THAT if answer is Answer.NO else NOT_UNDERSTOOD
 
-    async def _ask_fallback(self, text: str) -> AsyncIterator[str]:
+    async def _ask_fallback(self, text: str, confirmed: bool = False) -> AsyncIterator[str]:
+        """`confirmed`: the user already said yes to this, or `text` is his yes."""
         assert self.fallback is not None
         self.claude_replied = True
         self.last_route = {"route": "claude"}
+        waited = self._fallback_waits()
+        asked = self.fallback(text, confirmed=True) if confirmed else self.fallback(text)
         try:
-            async with contextlib.aclosing(self.fallback(text)) as reply:
+            async with contextlib.aclosing(asked) as reply:
                 async for chunk in reply:
                     yield chunk
         finally:
             if self.fallback_info is not None:
                 self.last_route.update(self.fallback_info())
+            self._note_claude_asked(text, waited, confirmed)
+
+    def _note_claude_asked(self, text: str, waited: bool, confirmed: bool) -> None:
+        """Claude answered `text`: is there a question of his that "ho detto X" may answer?
+        `waited`: `text` was the answer to one."""
+        asks = self.fallback_question() if self.fallback_question is not None else None
+        if not waited:
+            if asks is not None:
+                request = after_i_said(text) or text
+                self._last_asked = Asked(None, request, asks[1], self.clock())
+            return
+        level = self._last_asked.level if self._last_asked is not None else LEVEL_CONFIRM
+        if confirmed or parse_answer(text, level) is not Answer.UNCLEAR:
+            self._last_asked = None  # answered: a question after it is about something else
+        elif asks is not None and self._last_asked is not None:
+            self._last_asked = replace(self._last_asked, at=self.clock())  # asked once more
 
     def _mark(self, match: Match) -> str:
         try:
@@ -935,6 +972,11 @@ def quoted(text: str) -> str:
     case ("Spegniti." -> "spegniti") unless the word is an acronym ("PC")."""
     text = text.strip().rstrip(".?!")
     return text[:1].lower() + text[1:] if text[1:2].islower() else text
+
+
+def _words(request: str) -> list[str]:
+    """What a request asks for, without courtesies nor the name."""
+    return [w for w in normalize(request).split() if not is_wake_word(w)]
 
 
 def _same_command(a: Match, b: Match) -> bool:

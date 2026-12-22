@@ -344,9 +344,11 @@ class ClaudeBrain:
         if self._asked_at < start:
             self._rtt = (_ms_since(start, self.clock()), new, start)
 
-    async def ask(self, text: str) -> AsyncGenerator[str, None]:
+    async def ask(self, text: str, confirmed: bool = False) -> AsyncGenerator[str, None]:
         """Claude's reply to `text`, as it arrives. Problems become one short
-        spoken sentence: Claudio never goes silent and never crashes because of the API."""
+        spoken sentence: Claudio never goes silent and never crashes because of the API.
+        `confirmed`: the user already said yes to it, or `text` is his yes ("ho detto X"): the level
+        2 action that waits runs, and without one what Claude types needs no other yes."""
         self.last_call = {}
         self._asked_at = self.clock()
         rtt, self._rtt = self._rtt, None
@@ -369,28 +371,28 @@ class ClaudeBrain:
             yield BUDGET_WARNING.format(percent=status.percent) + " "
         # aclosing: when "basta" closes this generator, the API stream closes too, at once,
         # and its tokens are recorded now (not whenever the garbage collector gets to it).
-        async with contextlib.aclosing(self._answer(text)) as stream:
+        async with contextlib.aclosing(self._answer(text, confirmed)) as stream:
             async for chunk in stream:
                 yield chunk
 
-    async def _answer(self, text: str) -> AsyncGenerator[str, None]:
+    async def _answer(self, text: str, confirmed: bool) -> AsyncGenerator[str, None]:
         start = self.clock()
-        reply = self._route(text, start)
+        reply = self._route(text, start, confirmed)
         async with contextlib.aclosing(reply) as stream:
             async for chunk in stream:
                 yield chunk
 
-    def _route(self, text: str, start: float) -> AsyncGenerator[str, None]:
+    def _route(self, text: str, start: float, confirmed: bool) -> AsyncGenerator[str, None]:
         """Who answers `text`, not started yet: an action waiting for its answer comes first;
         anything else is a new request."""
         action = self._pending_action(text)
         if action is not None:
-            return self._confirm(action, text, start)
+            return self._confirm(action, text, start, confirmed)
         messages = self._messages(text)
         if self.tools is not None:
             # Text read from a window or a file earlier in this conversation may still be in
             # Claude's own words: a memory it saves then needs the user's yes too.
-            self.tools.begin_request(self._read_outside(), text)
+            self.tools.begin_request(self._read_outside(), text, confirmed)
         turn = _Turn(messages[-1]["content"])
         return self._loop(messages, start, turn, 0)
 
@@ -600,13 +602,18 @@ class ClaudeBrain:
         turn.parts.append(said)
         return said
 
-    async def _confirm(self, action: _Action, text: str, start: float) -> AsyncGenerator[str, None]:
+    async def _confirm(
+        self, action: _Action, text: str, start: float, confirmed: bool
+    ) -> AsyncGenerator[str, None]:
         """The answer to "Confermi?": yes runs the calls and Claude goes on; anything else
-        cancels (a TV in the background never confirms an action)."""
+        cancels (a TV in the background never confirms an action). `confirmed`: `text` is a yes
+        said another way, never enough at level 3."""
         self._turn = action.turn
         action.turn.stopped = False  # a phrase said over the question is its answer: calls may run
         self._fold_cut(action.turn)
-        answer = Answer.YES if self._repeats(action, text) else parse_answer(text, action.level)
+        said_yes = confirmed and action.level < LEVEL_EXPLICIT
+        yes = said_yes or self._repeats(action, text)
+        answer = Answer.YES if yes else parse_answer(text, action.level)
         self.last_call["confirm"] = answer.value
         unheard = not action.heard
         if unheard and not action.said_unheard and answer is not Answer.UNCLEAR:

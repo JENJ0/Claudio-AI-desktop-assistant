@@ -98,6 +98,13 @@ BROWSERS = {
 }
 # Tools that may take a while: Claudio says "Ci guardo" first when Haiku said nothing yet.
 SLOW = frozenset({"search_files", "read_window", "look_at_screen", "run_command"})
+# Where a new line runs a command. Part of the process, or of the name Claude gave.
+# shortcut: a terminal inside another program (VS Code) has that program's name; upgrade when the
+# focused control can be asked.
+TERMINALS = (
+    *("terminal", "powershell", "pwsh", "cmd", "conhost", "openconsole", "wsl", "bash"),
+    *("mintty", "alacritty", "wezterm", "putty", "prompt dei comandi", "command prompt"),
+)
 # Tools that bring text from outside (windows, the screen, files, a command) into the request:
 # after one, a memory Claude saves needs the user's yes (memory/tools.py). open_app, open_path
 # and type_text report the text of the window they acted on, so they count too (not as SLOW).
@@ -364,6 +371,10 @@ def _holds_name(window: Window | None, name: str) -> bool:
     return name in window.title.casefold() or name in window.process.casefold()
 
 
+def _is_terminal(name: str) -> bool:
+    return any(part in name.casefold() for part in TERMINALS)
+
+
 def _keys_ask_for_a_window(call: ToolCall) -> bool:
     """Keys whose question names the window they go to."""
     return call.name == "type_text" or keys_for_the_front(call)
@@ -483,6 +494,10 @@ class PcTools:
         self._launched: App | None = None  # the last app started in this request
         self._launch_failed = False  # the last open_app of this request did not start
         self._free: set[str] = set()  # type_text calls `prepare` expects in a free_typing window
+        # the user said yes before Claude chose the calls ("ho detto scrivi..."): it covers the
+        # typing alone, until text of a window, the screen or a file is read. `_agreed`: its calls.
+        self._said_yes = False
+        self._agreed: set[str] = set()
         # The window each question named for keys with no window of their own (by call id): the
         # yes must find that same window in front, or nothing is typed.
         self._named: dict[str, _Expect] = {}
@@ -520,11 +535,15 @@ class PcTools:
     def definitions(self) -> list[dict[str, Any]]:
         return self._definitions
 
-    def begin_request(self, outside_text: bool = False, said: str = "") -> None:
+    def begin_request(
+        self, outside_text: bool = False, said: str = "", confirmed: bool = False
+    ) -> None:
         """A new request from the user (not the answer to "Confermi?"). `outside_text`: the
         conversation it continues already read a window, the screen, files or a command
-        (Claude's earlier words may repeat that text). `said`: the user's words."""
+        (Claude's earlier words may repeat that text). `said`: the user's words. `confirmed`: he
+        already said yes to them."""
         self._outside_text = outside_text
+        self._said_yes = confirmed
         self._said = said
         self._launched = None  # the answer to "Confermi?" is not a new request: it keeps it
         self._launch_failed = False
@@ -583,7 +602,7 @@ class PcTools:
         if call.name == "open_website":
             return self._site_level(str(call.args.get("url", "")))
         base = LEVELS.get(call.name, LEVEL_SAFE)  # unknown tools fail without doing anything
-        if call.name == "type_text" and call.id in self._free:
+        if call.name == "type_text" and call.id in self._free | self._agreed:
             return LEVEL_SAFE
         if call.name != "press_keys":
             return base
@@ -617,6 +636,7 @@ class PcTools:
         and it can be wrong: `_type` checks the real window before any key. Returns the calls
         refused before any question (id -> why): keys that would ask, with no window to name."""
         self._free.clear()  # only this reply's calls
+        self._agreed.clear()
         self._reply = list(calls)
         self._ran_into.clear()
         for i, call in enumerate(calls):
@@ -625,6 +645,8 @@ class PcTools:
             where = await self._expected_target(str(call.args.get("window") or ""), calls[:i])
             if self._names_free(where):
                 self._free.add(call.id)
+            elif self._said_yes and where and not _is_terminal(where):
+                self._agreed.add(call.id)
         refused: dict[str, str] = {}
         for call in calls:
             if _keys_ask_for_a_window(call) and self.level(call) > LEVEL_SAFE:
@@ -822,6 +844,7 @@ class PcTools:
                 done = self._memory_call(call)  # quick, and the same thread as the router's
             else:
                 self._outside_text = self._outside_text or call.name in OUTSIDE_TEXT
+                self._said_yes = self._said_yes and call.name not in SLOW
                 done = await self._call(self._dispatch, call)
             outcome = done if isinstance(done, ToolOutcome) else ToolOutcome(done)
         except (ToolFailed, PathRefused, keys.BadKey, CommandRefused) as exc:
@@ -1339,7 +1362,10 @@ class PcTools:
         # shortcut: the check is one instant; a program that takes the front later still gets the
         # keys: after a close_window of the same reply, from a call of an earlier round, or from
         # the user's own alt+tab. Upgrade if a live session shows it.
-        if free and (window is None or not self._names_free(window.process)):
+        lost = call_id in self._agreed and (window is None or _is_terminal(window.process))
+        if lost:
+            self._said_yes = False  # the next try asks
+        if lost or (free and (window is None or not self._names_free(window.process))):
             raise ToolFailed(
                 "Not typed: that window needs the user's yes. Call type_text again naming the window."
             )
