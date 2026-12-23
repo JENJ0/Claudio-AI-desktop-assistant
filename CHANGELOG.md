@@ -56,7 +56,7 @@
   level 3 too: they want "confermo". A terminal inside another program, as in VS Code, is not seen.
 
 ### Fixed: what the hand test of 22/12 showed
-- An answer begun as soon as the question ends is heard. the user's own voice over the question was
+- An answer begun as soon as the question ends is heard. The user's own voice over the question was
   measured as its echo, and the answers he gave at once were thrown away as heard in part (five in a
   row, 21:53). What the cancellation leaves after a reply is now known per pair of microphone and
   output (`[echo] tail_level_by_pair`, -36 dBFS for the webcam with the monitor); in the headset, where
@@ -389,11 +389,11 @@ No API call was spent on this work: every test uses a fake client.
 ## [Unreleased] - IT-1
 
 Iteration 1: seven threads merged locally on the `it-1` branch (31/10): memory, misheard
-commands, listening, Voice's voice, Voice's pronunciation, latency, always on.
+commands, listening, the local voice, its pronunciation, latency, always on.
 
 ### Long-term memory (Phase 4, IT-1 handoff 6.4)
 
-the user's choices (30/10): A1 hybrid prompt, B1 Claude learns by itself, C1 rules in the
+The user's choices (30/10): A1 hybrid prompt, B1 Claude learns by itself, C1 rules in the
 database, D1 conversation summaries later.
 
 #### Added
@@ -445,7 +445,7 @@ first word 0.6-1.1 s (1.5 s with `remember`); about 0.0013-0.0014 $ a run.
   `falsi` column. Commands right on the two sets: 40/48 live, 43/48 with `recupero`, 0 false.
 
 #### Changed
-- the user's decisions (IT-1): a "basta" guessed between 50 and 80 % stops at once instead of
+- The user's decisions (IT-1): a "basta" guessed between 50 and 80 % stops at once instead of
   asking (not right after a question of Claude's: there it is asked); pausing, "spegniti" and
   "chiuditi" are always asked, by Haiku's guess and by the second opinion alike.
 - A reply cut by a new request is resumed ("Dicevo: ...") only when it is at least
@@ -494,7 +494,7 @@ first word 0.6-1.1 s (1.5 s with `remember`); about 0.0013-0.0014 $ a run.
 
 Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a test.
 
-### Voice's voice (IT-1 handoff 3.1-3.7)
+### The local voice (IT-1 handoff 3.1-3.7)
 
 #### Added
 - Level guard (`tts/loudness.py`, ITU BS.1770 loudness, numpy and scipy only): every take at
@@ -506,7 +506,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   (raw take more than 6 dB over the target, or clipped) or babbling (under 12 or over 24
   characters a second) is generated again with the next seed (`jack_take_retries` = 2). The
   opening piece is judged on its first chunk (`jack_first_retries` = 1): +30 ms when good,
-  +0.5-0.8 s when generated again (the user 30/10: 1a).
+  +0.5-0.8 s when generated again (30/10: 1a).
 - Seeds per text (`tts/takes.py`, `data/jack_takes.json`): a text said well once starts from
   the same seed again, a bad seed is never tried first again; the key includes the voice
   profile (checkpoint, sampling, speed, `jack_lufs`, `TAKES_VERSION`).
@@ -516,7 +516,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   `data/jack_cache/` with no TTS, also while the worker loads.
 
 #### Changed
-- `jack_group_chars` 220 -> 170 (A/B, the user 31/10): 220 made pieces of 13-13.5 s, too long
+- `jack_group_chars` 220 -> 170 (A/B, 31/10): 220 made pieces of 13-13.5 s, too long
   to keep one tone.
 - Pitch by FFT YIN over all frames (the same values, 11 times faster), voicing threshold 0.3,
   "f0 n/d" under 20 voiced frames; the log has LUFS, peak and the take's raw level.
@@ -529,10 +529,10 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   fermo qui: se vuoi, continuo."; "ripeti" and "Dicevo: ..." drop it too. The system prompt
   keeps a long reply under about 150 words.
 
-### Voice's pronunciation (IT-1 handoff 4.1-4.2)
+### The local voice's pronunciation (IT-1 handoff 4.1-4.2)
 
 #### Added
-- Voice writes the stress on sdrucciole (accènditi, riaccèndermi, dìmmelo) from a lexicon built
+- Qwen3-TTS writes the stress on sdrucciole (accènditi, riaccèndermi, dìmmelo) from a lexicon built
   once from Wiktionary (data/stress_it.tsv, CC BY-SA 4.0); regular words stay as written.
   "Per riaccendermi di' Claudio, accenditi.": "accenditi" heard right 1/3 -> 3/3.
 - English words outside [tts.jack_words] are logged once as candidates, with a proposal from
@@ -541,7 +541,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
 
 #### Changed
 - `[tts.jack_words]`: on, off, offline, link, app, chat, software, weekend, meeting, team,
-  backup, server, update, cloud (the user 31/10, all 14 proposals).
+  backup, server, update, cloud (31/10, all 14 proposals).
 - At the end of a sentence a respelling of the table ending in a vowel and d, t, p, k, b or g
   doubles that consonant ("Apro clòdd.", "Apri la ciàtt."): alone it became "clado" 2 times
   out of 5.
@@ -550,7 +550,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
 
 #### Changed
 - With PC tools the first words no longer wait for every call: the brain ends Claude's
-  sentence before running the tools, and Voice's first piece leaves once Claude's text has
+  sentence before running the tools, and Qwen3-TTS's first piece leaves once Claude's text has
   stopped for `[tts] jack_group_pause_ms` (200 ms) instead of waiting for 40 characters
   (with the sentence the splitter was still holding). The text after the tools is grouped
   again. Replay of 30/10 14:07 (three calls): "TTS prima frase" 1972-2026 ms -> 293-311 ms.
@@ -562,7 +562,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   other tools, or with a Sonnet request in the same reply, Claude goes on as before. Real
   Haiku, 30/10: a lone garbled "quanto ho speso" -> `last=true`, 1 call; "quanto ho speso
   e che giorno è domani" -> `last=false`, 2 calls, both answered.
-- Replies wait for Voice's loading worker until one deadline from its start
+- Replies wait for Qwen3-TTS's loading worker until one deadline from its start
   (`jack_first_wait_s`), not `jack_first_wait_s` again for every piece, and a reply begun
   in the fallback voice ends in it.
 
@@ -573,8 +573,8 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   made for. Measured 30/10: first token 470-610 ms warm (~1030 ms on a cache write),
   network ~220 ms.
 - `[tts] jack_min_free_vram_mb` (6000): at start, with less free graphics memory (a game),
-  replies do not wait for Voice (the fallback voice speaks until he is ready), the console
-  says why, and the spoken notice mentions the full card if Voice does not start. A worker
+  replies do not wait for Qwen3-TTS (the fallback voice speaks until it is ready), the console
+  says why, and the spoken notice mentions the full card if Qwen3-TTS does not start. A worker
   that timed out on a full card is tried again once the card has room. Read with
   `nvidia-smi` (`src/claudio/gpu.py`, first card only), no new dependency.
 
@@ -624,9 +624,9 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
 - Whisper's second opinion skips a memory request ("dimenticalo", "cosa ricordi di Anna?"):
   it only knows the commands, and the memory phrases are the router's.
 - While off a memory request is not understood either: only "accenditi" counts.
-- Voice's grouped pieces drop the fragment of a reply cut at `max_tokens` too (`group_stream`
+- Qwen3-TTS's grouped pieces drop the fragment of a reply cut at `max_tokens` too (`group_stream`
   reads Claude's chunks itself since the latency work); a worker that timed out on a full
-  graphics card is a `WorkerTimeout`, so Voice starts again once the card has room.
+  graphics card is a `WorkerTimeout`, so Qwen3-TTS starts again once the card has room.
 - The ducking log also gives the voice's level before the gain, the one
   `barge_in_min_dbfs` is compared with.
 - From the user's live test of the merge (31/10, two wakes with nobody talking, both
@@ -666,7 +666,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 ### The microphone level stops garbling requests
 
 #### Changed
-- `[stt] model` default `large-v3` instead of `large-v3-turbo` (the user 29/10): on the 40 test
+- `[stt] model` default `large-v3` instead of `large-v3-turbo` (29/10): on the 40 test
   sentences, with the fixes below, 16.0% of the words wrong instead of 28.7% with the headset
   and 35.6% instead of 59.6% with the webcam (commands right 9/12 instead of 8/12 and 10/12
   instead of 6/12), for about 195 ms per sentence instead of 100 on the RTX 5070 Ti and about
@@ -736,7 +736,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - The player measures how long its sound is still coming out (`queued_s`: what is queued plus
   the device latency, logged at start-up as "Uscita audio: ... (latenza N ms)"), so HDMI and
   Bluetooth speakers get a longer deafness than headphones.
-- the user's own phrases in the conversation window are no longer taken for CLAUDIO's echo once
+- The user's own phrases in the conversation window are no longer taken for CLAUDIO's echo once
   the room is quiet: the letter-by-letter echo check now applies only to a short phrase
   heard at once (`listened_ms` <= 300 and at most 1 s of voice, `voice_ms`; both new in
   metrics.jsonl). On 28/10 "apri la chat" after "Chiudo la chat." was dropped (said 1.1 s
@@ -768,26 +768,26 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - `scripts/replay_guess.py`: the dropped phrases of `logs/metrics.jsonl` through the same steps
   (`--dry`: closeness only, free).
 
-### Smoother replies, one Voice
+### Smoother replies, one local voice
 
 #### Changed
-- Voice's first piece starts as soon as Claude has written `[tts] jack_group_first_chars` (40)
-  characters, or the reply is over; the rest of the reply, written while Voice speaks, follows
-  in one piece. Before, Voice waited for 220 characters: "TTS prima frase" took 0.8-1.65 s on
+- Qwen3-TTS's first piece starts as soon as Claude has written `[tts] jack_group_first_chars` (40)
+  characters, or the reply is over; the rest of the reply, written while Qwen3-TTS speaks, follows
+  in one piece. Before, Qwen3-TTS waited for 220 characters: "TTS prima frase" took 0.8-1.65 s on
   long replies (29/10 log), now about 0.25-0.45 s.
 - `[tts] jack_seed` (7) is set before every piece and `jack_top_p` (0.9) cuts Qwen3's rarest
-  codes: Voice keeps one timbre between replies. A/B on 6 replies (`scripts/jack_variants.py
+  codes: the voice keeps one timbre between replies. A/B on 6 replies (`scripts/jack_variants.py
   --only R K`, 29/10): Whisper's WER 0.021 instead of 0.087, no octave jumps instead of 4,
   timbre spread 0.030 instead of 0.052. `jack_seed = -1` brings back a new draw each time.
 
 #### Added
-- `[logging] save_voice`: every piece Voice says is kept in `logs/sessions/<run>/jack/NNN.wav`
-  (last 200) and its pitch is logged ("Voce Voice NNN.wav: f0 ..."); a take too high, with
+- `[logging] save_voice`: every piece Qwen3-TTS says is kept in `logs/sessions/<run>/jack/NNN.wav`
+  (last 200) and its pitch is logged ("Voce Qwen3-TTS NNN.wav: f0 ..."); a take too high, with
   octave jumps or a flat melody is a WARNING naming the file (`tts/voice_check.py`).
 - `scripts/jack_variants.py`: variants `R` (before) and `K` (seed + top_p), `--seeds` to pick
   the seed by ear.
 
-## [0.4.0] - Voice keeps one voice in a reply
+## [0.4.0] - The local voice stays the same in a reply
 
 ### Changed
 - `[tts] jack_checkpoint` default `voices/jack/ft/1.7B-calmo/checkpoint-epoch-7`: a new
@@ -795,38 +795,38 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
    long generation could slide into
   a high register the codec renders robotic and stay there. The new one keeps its tone:
   
-  whole paragraphs now stay steady. the user's pick by ear, 29/10.
-- Voice says a reply's sentences together (`[tts] jack_group_chars` 220, about 11 s
+  whole paragraphs now stay steady. The user's pick by ear, 29/10.
+- Qwen3-TTS says a reply's sentences together (`[tts] jack_group_chars` 220, about 11 s
   at most; past it the tone fades. 0 = one by one): each
-  sentence generated on its own drew a slightly different Voice, so the tone changed between
-  sentences (the user 28/10). Measured on 3 long paragraphs x 2 seeds (`jack_tone.py`): same-voice
+  sentence generated on its own drew a slightly different voice, so the tone changed between
+  sentences (28/10). Measured on 3 long paragraphs x 2 seeds (`jack_tone.py`): same-voice
   score 0.69 whole vs 0.63 sentence by sentence, pitch spread 3.2 vs 5.5 semitones; talker
   temperature, a fixed seed, the code predictor's temperature and the streaming chunk
   boundaries made no steady difference. Long replies start a little later.
-- `jack_speed` back to 1.0 (the user 28/10: no slowing).
-- The Voice sentence timeout counts from the last audio received. The worker gives each piece
+- `jack_speed` back to 1.0 (28/10: no slowing).
+- The Qwen3-TTS sentence timeout counts from the last audio received. The worker gives each piece
   frames in proportion to its text (24 + 1.5 per character, at most 2000): a live check caught
   "Chrome è aperto. Prego." babbling on for 6.7 s, which the old fixed 300 frames allowed.
 
-## [0.4.0] - Voice on Qwen3-TTS 1.7B
+## [0.4.0] - The local voice on Qwen3-TTS 1.7B
 
 ### Changed
 - `[tts] jack_checkpoint` default `voices/jack/ft/1.7B/checkpoint-epoch-7`: Qwen3-TTS 1.7B
   fine-tuned (8-bit
-  AdamW). the user's pick by ear, 28/10. First audio ~225 ms as with 0.6B; the worker loads
+  AdamW). The user's pick by ear, 28/10. First audio ~225 ms as with 0.6B; the worker loads
   slower and uses more VRAM.
 
-## [0.4.0] - Voice at his pace without RVC
+## [0.4.0] - The local voice at its pace without RVC
 
 ### Added
 - `jack_speed` works with `jack_rvc = "none"` too: a streaming WSOLA time stretch in the
   worker (`TimeStretch`) slows Qwen3's audio (0.9 = 10% slower) and keeps its pitch, chunk by
   chunk, with no extra wait for the first audio.
 
-## [0.4.0] - Voice speaks with Qwen3 alone
+## [0.4.0] - The local voice with Qwen3 alone
 
 ### Changed
-- `[tts] jack_rvc` default `"none"` (new value): Qwen3 alone, no RVC. the user's A/B (28/10,
+- `[tts] jack_rvc` default `"none"` (new value): Qwen3 alone, no RVC. The user's A/B (28/10,
   `jack_variants.py` C/F/T/Q): only Q had the right stress and melody on every sentence; RVC
   (even with `jack_pitch_fix`) brought the robotic tone and the wrong stresses. The timbre is
   changed and `jack_speed` does not apply (RVC did the slowing) for now.
@@ -843,7 +843,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - The echo no longer lowers (duck) or stops (stop mode) the reply over and over: Claudio
   remembers how loud its own echo came back and only a voice 3 dB louder acts before Whisper
   has listened.
-- the user 28/10 02:40: Claudio woke by itself three times in a row. The low beep that closes a
+- 28/10 02:40: Claudio woke by itself three times in a row. The low beep that closes a
   conversation, from the speakers, fired the "claudio" model (0.6-0.8, Whisper heard nothing).
   The wake word is now never fed CLAUDIO's own sounds: deaf while a beep plays and for
   `echo_tail_ms` (now 400) after it or after a reply, then reset.
@@ -903,7 +903,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 
 ### Fixed (logs of 26/10 evening)
 - CLAUDIO's own voice coming back into the microphone stopped the reply when Whisper misheard
-  it ("ciao capitore" for "Ciao, capitano", "dell'università e lì" for "dell'universo è in
+  it ("dell'università e lì" for "dell'universo è in
   linea", "Ah, che grande vista" for "Ah, il grande mistero"). The echo check now compares the
   sounds of the words (`intake.echo_of`), not only identical words; a phrase with the name is
   never echo unless the reply says the name.
@@ -933,7 +933,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   the list has nothing (a folder made after the last read, files). `open_path` with a wrong
   folder name uses the same list.
 
-## [0.4.0] - Sonnet only when needed, "Claudio" wake word, Voice less robotic
+## [0.4.0] - Sonnet only when needed, "Claudio" wake word, local voice less robotic
 
 ### Changed
 - `ask_sonnet` tool text: Sonnet is a rare exception (hard maths or logic, code, long
@@ -943,7 +943,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   and Haiku answers (log "Sonnet chiesto per una storia", metric `escalated = skipped`).
 
 ### Added
-- `[tts] jack_pitch_fix` (off until the user's A/B): RVC pitch cleanup against Voice's
+- `[tts] jack_pitch_fix` (off until the user's A/B): RVC pitch cleanup against Qwen3-TTS's
   occasional robotic tone. Streamed first sentence: Applio 3.7.0's realtime pipeline bucketed
   the pitch with Hz limits on mel values (~6 buckets, ~2 semitones above training), now the
   training scale. Whole sentences: octave errors folded back, 1-2 frame unvoiced holes in a
@@ -1014,10 +1014,10 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 ## [Unreleased] - faster startup
 
 ### Changed
-- Claudio listens much sooner (the user: "ci mette troppo tempo ad avviarsi"). Voice's worker
+- Claudio listens much sooner (the user: "ci mette troppo tempo ad avviarsi"). The Qwen3-TTS worker
   (8-30 s) starts first and loads in the background instead of blocking everything; Whisper,
   wake word, voice and Claude load at the same time (`[startup] parallel`). A reply asked
-  while Voice is still loading waits for him up to `[tts] jack_first_wait_s` (30 s), then the
+  while Qwen3-TTS is still loading waits for it up to `[tts] jack_first_wait_s` (30 s), then the
   fallback voice speaks it; "basta" stops the wait.
 - Once everything is loaded Claudio says "Sono pronto" (`[startup] announce_ready`), with the
   notices of a degraded start before it, between two requests, never over one.
@@ -1058,7 +1058,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   400 ms. `max_utterance_s` 8 -> 15 s.
 
 ### Added
-- A reply cut by a new request goes on after it is answered (the user, 25/10): "raccontami una
+- A reply cut by a new request goes on after it is answered (25/10): "raccontami una
   storia" ... "che ore sono?" ... "Sono le 19 e 44. Dicevo: ..." from the sentence that was cut.
   The cut reply is still read to its end from Claude (at most `max_tokens`, no extra call); not
   resumed after "basta", after a closer ("ok, va bene, grazie"), after a question it was asking
@@ -1094,21 +1094,21 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 
 ## [Unreleased] - 0.3.1
 
-### Voice's pronunciation (after the user's test, 23/10)
-- Italian only for now (the user, 24/10): `[stt] languages = ["it"]` (no language detection, no
+### The local voice's pronunciation (after the user's test, 23/10)
+- Italian only for now (24/10): `[stt] languages = ["it"]` (no language detection, no
   English replies; the English voices are commented out), and Qwen3 is always told "Italian"
   (with "Auto" it guessed the language per sentence: Spanish/English stresses).
 - `[tts] jack_temperature` (Qwen3 sampling) and `jack_rvc`:
   "blocks" (as before), "sentence" (Applio's offline pipeline on the whole sentence, rmvpe:
   fewer mangled words) or "auto" (blocks for a reply's first sentence, whole for the rest).
-- Text for Voice goes through `tts/spoken_text.py`: symbols (%, €, °, &, +), acronyms (PC, USB,
+- Text for Qwen3-TTS goes through `tts/spoken_text.py`: symbols (%, €, °, &, +), acronyms (PC, USB,
   PDF), Markdown, links and emoji become Italian words before the numbers.
 - The speaker renders up to 16 pieces ahead of playback (was 2), so whole-sentence RVC is
   ready before the sentence is due.
 - `scripts/jack_variants.py`: the same replies in 5 settings, with WER, first audio and pauses;
   `--words` speaks candidate spellings of hard words.
-- the user's pick by ear (24/10, variant C): `jack_temperature = 0.7`, `jack_rvc = "auto"`.
-- `[tts.jack_words]`: respellings for words Voice said wrong ("PC" heard as "pace", English
+- The user's pick by ear (24/10, variant C): `jack_temperature = 0.7`, `jack_rvc = "auto"`.
+- `[tts.jack_words]`: respellings for words Qwen3-TTS said wrong ("PC" heard as "pace", English
   words like "file" read in English): `PC = "pì cì"`, `file = "fàiil"`, `download = "dàunlòud"` (the user's picks by ear), `Claude = "clòd"`, `desktop = "dèsk-top"` (25/10, from the user's real replies replayed with `--from-log`), ...
 - Fixed: the whole-sentence RVC warm-up on silence gave a NaN pitch and a CUDA assert at worker
   startup; the pitch is now clamped (NaN = unvoiced).
@@ -1123,7 +1123,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - Safety levels fixed in code: level 1 runs at once; level 2 (type, close, move, any key not in
   `safe_keys`) makes Claudio say exactly what will run and ask "Confermi?"; the answer goes
   through the same checks as a local command's (short yes, voice near the microphone, voice
-  only). the user's choice "Equilibrata": harmless keys without asking, apps from the Start menu,
+  only). The user's choice "Equilibrata": harmless keys without asking, apps from the Start menu,
   files only inside the user folder (`roots`), never overwritten, no programs opened as files,
   password managers never read.
 - Every action is logged with level, outcome and `tool_ms`; `metrics.jsonl` gets `tools`,
@@ -1135,7 +1135,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   confirm_below` (0.45) wakes only if Whisper hears the name or a local command.
 - "Spiegami in dettaglio..." was answered by Haiku: `[claude] offer_phrases` propose Sonnet
   at once ("Lo uso?"), without a Haiku call; the tool description mentions detail too.
-- Voice is the default voice (`engine = "jack"`, `effect = "none"`), 10% slower
+- Qwen3-TTS is the default voice (`engine = "jack"`, `effect = "none"`), 10% slower
   (`[tts] jack_speed = 0.9`: stretched before RVC, RVC raises the pitch back).
 - Microphone: `input_device = "auto"` listens to every microphone for 0.6 s and uses the one
   that hears the most (Windows' own unless another is 10 dB louder or it is silent). After
@@ -1184,7 +1184,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 ### Fixed (the user's test, 23/10)
 - After Haiku's "Ci penso un attimo." the voice waited for Sonnet (no space between the two
   replies kept the first sentence open).
-- Sonnet never runs without a yes (the user, 23/10): Haiku proposes it with `ask_sonnet`, Claudio
+- Sonnet never runs without a yes (23/10): Haiku proposes it with `ask_sonnet`, Claudio
   asks "Lo uso?"; "sì" -> Sonnet answers the original question, "no" -> Haiku does. "pensaci
   bene" still asks Sonnet directly (that is the request). Haiku keeps short or unclear requests.
 - In the conversation window every phrase of 3+ words is answered until "basta" or silence
@@ -1212,16 +1212,16 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   scrivere" (and "chiudi la chat"), local commands at no cost (`action = "chat"`,
   `src/claudio/chat/launcher.py`). The window is `claudio --ui` in a child process and closes
   with Claudio; `--ui` alone still works, read-only. It logs to `logs/chat-window.log.jsonl`.
-- Spoken notice at startup when Claudio runs degraded: Voice's worker did not start, or Whisper
+- Spoken notice at startup when Claudio runs degraded: the Qwen3-TTS worker did not start, or Whisper
   fell back to the CPU.
 
 ### Fixed
-- Voice's worker died at startup (`ImportError: cannot import name 'Number' from 'numbers'`):
+- The Qwen3-TTS worker died at startup (`ImportError: cannot import name 'Number' from 'numbers'`):
   `tts/numbers.py` shadowed the standard library for the worker script, so Claudio spoke with
   Kokoro. Renamed to `tts/number_words.py`; a test keeps stdlib names out of `tts/`.
 - The CUDA libraries are a default dependency group (`gpu`): a plain `uv sync` removed the old
   `--extra gpu` and Whisper ran on the CPU (STT 1.5-2.9 s instead of 0.1-0.3 s). CI skips them.
-- Voice read some numbers in Spanish ("22", "51" with language Auto): digits are now spelled out
+- Qwen3-TTS read some numbers in Spanish ("22", "51" with language Auto): digits are now spelled out
   in Italian before the worker (`tts/number_words.py`).
 
 ## 0.2.0
@@ -1234,7 +1234,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - "go" alone no longer counts as a yes.
 
 ### Added
-- Voice's voice (`engine = "jack"` in `[tts]`): Qwen3-TTS 0.6B fine-tuned for
+- The local voice (`engine = "jack"` in `[tts]`): Qwen3-TTS 0.6B fine-tuned for
   Italian + RVC, in a separate worker process (`src/claudio/tts/jack_worker.py`, own venv
   built by `scripts/setup_jack_worker.ps1`: torch stays out of Claudio's venv). The audio is
   played as it is generated (first chunk ~0.3 s). If the worker cannot start, dies or does not

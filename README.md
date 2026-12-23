@@ -9,7 +9,7 @@ understands and speaks Italian.
 
 ```
 Microphone ─► openWakeWord ("Hey Claudio", "Claudio") ─► beep
-           └─► Silero VAD (end of speech) ─► faster-whisper (GPU) ─► local router or Claude ─► voice (ElevenLabs; Voice, then Kokoro, on the PC if it fails)
+           └─► Silero VAD (end of speech) ─► faster-whisper (GPU) ─► local router or Claude ─► voice (ElevenLabs; Qwen3-TTS, then Kokoro, on the PC if it fails)
 ```
 
 Status: **v0.4.1** (05/11/2026). Since then, for the next version (see the
@@ -187,7 +187,7 @@ after the beep: it can run the action.
 3. Try it without the microphone: `uv run claudio --text "chi era Leonardo da Vinci"`.
 
 Local commands always come first and cost nothing; Claude answers the rest, streamed
-(Voice speaks it in groups of sentences). Each call is logged with its tokens (cache included) and cost in `data/spend.db`;
+(Qwen3-TTS speaks it in groups of sentences). Each call is logged with its tokens (cache included) and cost in `data/spend.db`;
 `[cost] daily_budget` (2.58 USD) is announced at 80 % and blocks Claude at 100 %. In the listening
 session (no wake word) a phrase that may be for somebody else goes to Claude with a note, until the
 first one he is silent on (see "Usage"); `[conversation] only_addressed = true` sends him only
@@ -296,16 +296,17 @@ placeholder: put your own from the ElevenLabs library. What Claudio says goes to
 ElevenLabs. Each request's credits are kept in `data/spend.db`; at 80 % of the month's credits
 Claudio says so once, and when they are over the local voice speaks until they are back.
 
-When the network or the key fails, Voice speaks (below), then Kokoro, then Piper. Voice's worker is
+When the network or the key fails, Qwen3-TTS speaks (below), then Kokoro, then Piper. The Qwen3-TTS worker is
 loaded only on the first failure (`jack_on_demand`) and closes once the online voice is back and he
 has been silent for `jack_idle_close_s`. `CLAUDIO_TTS__ENGINE=kokoro` needs no key and no network.
 
-## Voice's voice (local; model not included)
+## The local voice (Qwen3-TTS; model not included)
 
-With `engine = "jack"` in `[tts]`, or when the online voice fails, speaks a Qwen3-TTS model of your own (RVC is loaded but not applied, `jack_rvc = "none"`: the worker still needs Applio and
+With `engine = "jack"` in `[tts]`, or when the online voice fails, speaks a Qwen3-TTS model fine-tuned for
+Italian (RVC is loaded but not applied, `jack_rvc = "none"`: the worker still needs Applio and
 the RVC model from step 1). It needs an NVIDIA
 GPU (~1.2 GB VRAM) and runs in a **separate worker process** with its own venv, so Claudio itself
-does not depend on torch. Without the model Claudio says "La voce di Voice non è partita"
+does not depend on torch. Without the model Claudio says "La voce locale non è partita"
 at start and Kokoro speaks; `engine = "kokoro"` skips the attempt.
 
 1. The voice model is not in the repo. Put it under `models/voices/jack/`: the Qwen3
@@ -320,12 +321,12 @@ at start and Kokoro speaks; `engine = "kokoro"` skips the attempt.
    The keys: `jack_temperature` (lower = steadier), `jack_rvc` (`"none"` in the shipped config; or
    `"blocks"`, `"sentence"`, `"auto"`). Qwen3 is always told "Italian" (with "Auto" it guessed the language per sentence).
 
-Before Voice speaks, symbols, acronyms, Markdown and emoji become Italian words ("50%" ->
+Before Qwen3-TTS speaks, symbols, acronyms, Markdown and emoji become Italian words ("50%" ->
 "cinquanta per cento") and the words in `[tts.jack_words]` are respelled ("file" -> "fàiil"):
-`src/claudio/tts/spoken_text.py`. Add a word there when Voice says it wrong. Voice also writes
+`src/claudio/tts/spoken_text.py`. Add a word there when Qwen3-TTS says it wrong. Qwen3-TTS also writes
 the stress on sdrucciole ("accènditi", "dìmmelo"; lexicon `data/stress_it.tsv` from Wiktionary,
 CC BY-SA 4.0), never on the other words, and an English word not in the table is logged once
-("Voice: parola sconosciuta"); `scripts/jack_variants.py --words WORD...` lets you hear the
+("Qwen3-TTS: parola sconosciuta"); `scripts/jack_variants.py --words WORD...` lets you hear the
 options.
 
 Every take is brought to `jack_lufs` (-24 LUFS, peaks limited) and checked before it plays:
@@ -334,18 +335,18 @@ and the seed of a good take is kept for that text (`data/jack_takes.json`). The 
 (commands, confirmations, "Sono pronto.") can be made in advance, with the GPU free and
 Claudio closed: `uv run python scripts/jack_takes.py --from-logs 3` (about 10 minutes, report
 in `logs/jack-takes/report.md`); they then play from `data/jack_cache/` with no TTS. Run it
-again after changing `[tts.jack_words]` or Voice's checkpoint.
+again after changing `[tts.jack_words]` or Qwen3-TTS's checkpoint.
 
 As the main voice, the worker loads at start in 10-30 s, in the background: Claudio listens as soon as Whisper and the
-wake word are loaded, and a reply asked meanwhile waits for Voice until `jack_first_wait_s`
+wake word are loaded, and a reply asked meanwhile waits for Qwen3-TTS until `jack_first_wait_s`
 after the worker started (30 s, Claudio's own loading included; 0 = the fallback speaks at
 once). With less than `jack_min_free_vram_mb` (6000 MB) free on the graphics card at start,
-a game for instance, replies do not wait at all: the fallback speaks until Voice is ready, and
-a worker that timed out is tried again once the card has room. When Voice is ready Claudio
+a game for instance, replies do not wait at all: the fallback speaks until Qwen3-TTS is ready, and
+a worker that timed out is tried again once the card has room. When Qwen3-TTS is ready Claudio
 says "Sono pronto" (`[startup] announce_ready`). Kokoro (Piper if Kokoro is missing) is the fallback for any sentence
 the worker cannot speak. If the worker does not start, Claudio says so
-out loud ("La voce di Voice non è partita") and the reason is in
-`console.log` (`Voice non disponibile (...)`). The same happens when Whisper cannot use the GPU.
+out loud ("La voce locale non è partita") and the reason is in
+`console.log` (`Qwen3-TTS non disponibile (...)`). The same happens when Whisper cannot use the GPU.
 
 ## Chat window
 
@@ -485,11 +486,11 @@ Language: Whisper always transcribes in Italian: there is no language detection 
 transcription in another language. Its prompt, the sentences it reads as the words said just
 before, is `[stt] initial_prompt`; while a question waits for a yes or a no, `answer_prompt`.
 
-The voice is online (see "The online voice"), then Voice; the last fallback is Nicola (Kokoro, male), and Paola (Piper)
+The voice is online (see "The online voice"), then Qwen3-TTS; the last fallback is Nicola (Kokoro, male), and Paola (Piper)
 when Kokoro does not load. `CLAUDIO_TTS__ENGINE=kokoro` or `piper` makes one of them the main
 voice (`CLAUDIO_TTS__VOICE=it_IT-riccardo-x_low` for Riccardo with Piper, male and the fastest).
 `CLAUDIO_TTS__LENGTH_SCALE` sets the speed of
-Kokoro and Piper (lower = faster; 0.77 = +30%, the shipped value; Voice's is `jack_speed`).
+Kokoro and Piper (lower = faster; 0.77 = +30%, the shipped value; Qwen3-TTS's is `jack_speed`).
 
 ## Start at login
 
@@ -595,12 +596,12 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
 
 Whisper, the wake word, the voice and Claude load at the same time (`[startup] parallel`;
 `false` = one after the other, if a model misbehaves when loaded so). `console.log` shows what
-each one took and when everything, Voice included, was ready:
+each one took and when everything, Qwen3-TTS included, was ready:
 
 ```
 Avvio: whisper 3.1 s, wake word 0.4 s, voce 1.2 s, claude 0.6 s (in parallelo: sì)
 Modelli caricati in 3.4 s. Di' "Hey Claudio" per iniziare (Ctrl+C per uscire).
-Worker Voice pronto in 14.2 s (VRAM GPU 1200 MB)
+Worker Qwen3-TTS pronto in 14.2 s (VRAM GPU 1200 MB)
 Avvio completo in 15.0 s
 ```
 

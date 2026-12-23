@@ -10,7 +10,7 @@ Capisce e parla italiano.
 
 ```
 Microfono ─► openWakeWord ("Hey Claudio", "Claudio") ─► bip
-         └─► Silero VAD (fine frase) ─► faster-whisper (GPU) ─► router locale o Claude ─► voce (ElevenLabs; se non va, sul PC Voice e poi Kokoro)
+         └─► Silero VAD (fine frase) ─► faster-whisper (GPU) ─► router locale o Claude ─► voce (ElevenLabs; se non va, sul PC Qwen3-TTS e poi Kokoro)
 ```
 
 Stato: **v0.4.1** (05/11/2026). Da allora, per la prossima versione (vedi il
@@ -151,7 +151,7 @@ false` l'ascolto mentre parla, `barge_in_mode` come reagisce).
 3. Provalo senza microfono: `uv run claudio --text "chi era Leonardo da Vinci"`.
 
 I comandi locali vengono sempre prima e non costano nulla; Claude risponde al resto in
-streaming (Voice lo dice a gruppi di frasi). Ogni chiamata è registrata con token (cache inclusa) e costo in `data/spend.db`;
+streaming (Qwen3-TTS lo dice a gruppi di frasi). Ogni chiamata è registrata con token (cache inclusa) e costo in `data/spend.db`;
 `[cost] daily_budget` (2,58 USD) avvisa all'80 % e blocca Claude al 100 %. Nella sessione
 d'ascolto (senza wake word) una frase forse detta ad altri va a Claude con una nota, fino alla prima
 su cui tace (vedi "Uso"); `[conversation] only_addressed = true` gli manda solo le domande,
@@ -320,13 +320,13 @@ prima, è `[stt] initial_prompt`; mentre una domanda aspetta un sì o un no, `an
 La voce è online, ElevenLabs: la chiave va in `.env` (`ELEVENLABS_API_KEY`) e la voce si sceglie con
 `eleven_voice_id` (quella nella configurazione è un segnaposto: metti la tua).
 Quello che Claudio dice va a ElevenLabs. All'80 % dei crediti del mese lo dice una volta; quando
-finiscono parla la voce locale fino al rinnovo. Se la rete o la chiave non vanno parla Voice
+finiscono parla la voce locale fino al rinnovo. Se la rete o la chiave non vanno parla Qwen3-TTS
 (Qwen3-TTS, in un processo separato sulla GPU, caricato solo allora). Il suo modello addestrato non
 è nel repo: se manca parla Nicola (Kokoro, maschile), o Paola (Piper) se Kokoro non si carica. Come
-installarlo: README inglese, sezione "Voice's voice". `CLAUDIO_TTS__ENGINE=kokoro` o `piper` ne fa la voce principale
+installarlo: README inglese, sezione "The local voice". `CLAUDIO_TTS__ENGINE=kokoro` o `piper` ne fa la voce principale
 (`CLAUDIO_TTS__VOICE=it_IT-riccardo-x_low` per Riccardo con Piper, maschile e la più veloce).
 La velocità di Kokoro e Piper si regola con `CLAUDIO_TTS__LENGTH_SCALE`
-(più basso = più veloce, 0.77 = +30%, il valore di serie); quella di Voice con `jack_speed`.
+(più basso = più veloce, 0.77 = +30%, il valore di serie); quella di Qwen3-TTS con `jack_speed`.
 
 ## Avvio all'accesso
 
