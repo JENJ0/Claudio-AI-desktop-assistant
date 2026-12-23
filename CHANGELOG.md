@@ -40,8 +40,10 @@
   Marco": the words must be the same.
 - Writing and sending are one question: "Scrivo "ciao" in WhatsApp, poi do l'invio. Confermi?". It
   reads the whole text, up to 300 characters; a longer one is written first and its sending asked on
-  its own. Nothing is sent when the writing failed or the window does not show the text. In a
-  terminal every command still takes its own "confermo".
+  its own. Nothing is sent when the writing failed, or when a whole read of the window
+  does not find the text (12 characters or more). "Ho detto X" is no yes to it: X may say nothing of
+  the sending. In a terminal every command still takes its own "confermo", and a line written there,
+  in a folder or in Start is read out whole; over 300 characters it is refused.
 - A text with a new line is only pasted: where the paste fails nothing is typed, as key by key it
   would be an Enter. Into a terminal it never goes: there it runs, and commands are level 3.
 - A yes given before Claude writes is for one window: the one the question named, else the first he

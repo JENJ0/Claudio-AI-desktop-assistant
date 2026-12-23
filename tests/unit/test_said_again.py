@@ -328,6 +328,22 @@ async def test_i_said_it_over_claudes_question_runs_those_very_calls(
     assert len(typed(desk)) == 1 and len(client.calls) == 2  # one before the yes, one after it
 
 
+async def test_i_said_it_is_no_yes_to_a_sending_he_did_not_ask(
+    matcher: CommandMatcher, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """ "Ho detto scrivi ciao" says nothing of the Enter that Claude added."""
+    both = [INTO_CHROME, use("press_keys", keys=["enter"])]
+    r, _ = acting(matcher, tools, ([], "tool_use", both), DONE)
+    asked = await say(r, WRITE)
+    assert asked.endswith("poi do l'invio. Confermi?")
+
+    again = await say(r, WRITE_AGAIN)
+
+    assert "poi do l'invio" in again and again.endswith("?") and not typed(desk)
+    assert await say(r, "sì") == "Scritto."
+    assert len(typed(desk)) == 2
+
+
 def with_a_bar(r: LocalResponder) -> FakeChat:
     """The conversation open under the wide bar."""
     chat = FakeChat(open_now=True)

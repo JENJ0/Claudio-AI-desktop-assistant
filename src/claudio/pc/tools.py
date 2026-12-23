@@ -117,6 +117,19 @@ LONG_TEXT_SENT = (
     "Not done: that text is too long to be read out before it is sent. Call it again, on its own, "
     "after the result of the calls before it: Claudio asks the user."
 )
+LINE_TOO_LONG = (
+    "Nothing was typed: in a terminal, a folder, Run or the Start menu the user must hear the whole "
+    "line, and this one is too long. Use run_command, or a shorter one."
+)
+# The result of a call after a refused or failed one of the same reply: it would go elsewhere.
+NO_FOCUS_RESULT = (
+    "Not run: an earlier call failed, or the window it needed did not come to the front, so "
+    "nothing was typed by this one. Say so to the user, or name the window again."
+)
+TEXT_LOST_RESULT = (
+    "Not run: the text of an earlier call was refused, or is not where it should be. Read that "
+    "result first, and do not write again what was written."
+)
 ONE_COMMAND_EACH = (
     'Not done: each "confermo" runs one command. Put the keys of one command in one press_keys, '
     "with one Enter, and call the next one after this result."
@@ -577,16 +590,30 @@ def _text_said(call: ToolCall, whole: bool) -> str:
 
 
 def _sends(call: ToolCall) -> bool:
+    return _presses(call, keys.sends)
+
+
+def _sends_or_runs(call: ToolCall) -> bool:
     """Keys that can send, open or run what is written, whatever the window."""
-    return _presses(call, lambda c: keys.sends(c) or keys.runs_a_line(c) or keys.opens_or_runs(c))
+    return _sends(call) or _presses(call, lambda c: keys.runs_a_line(c) or keys.opens_or_runs(c))
 
 
 def _sends_a_long_text(call: ToolCall, calls: Sequence[ToolCall]) -> bool:
     """Writing and sending share a yes (the user, 23/12) when the question can say the whole text."""
     before = calls[: next((i for i, c in enumerate(calls) if c is call), 0)]
-    return _sends(call) and any(
-        c.name == "type_text" and len(str(c.args.get("text", ""))) > SENT_TEXT_CHARS for c in before
-    )
+    texts = (str(c.args.get("text", "")) for c in before if c.name == "type_text")
+    return _sends(call) and sum(map(len, texts)) > SENT_TEXT_CHARS
+
+
+def not_after(failed: Collection[str], call: ToolCall) -> str | None:
+    """Why `call` does not run after the calls of the same reply, by name, that were refused or
+    failed; None when it may. A window it names itself is reached all the same, but not for a text
+    that follows a lost one: the keys between them, which chose its field, were not pressed."""
+    if "type_text" in failed and call.name in ("type_text", "press_keys"):
+        return TEXT_LOST_RESULT
+    if {"focus_window", "open_app", "press_keys"} & set(failed) and keys_for_the_front(call):
+        return NO_FOCUS_RESULT
+    return None
 
 
 def _keys_ask_for_a_window(call: ToolCall) -> bool:
@@ -829,6 +856,22 @@ class PcTools:
             return "Claudio is running as administrator: commands are never run like this"
         return None
 
+    def not_after(self, failed: Collection[str], call: ToolCall) -> str | None:
+        return not_after(failed, call)
+
+    def refuse_the_rest(self, calls: Sequence[ToolCall], refused: dict[str, str]) -> None:
+        """Adds to `refused` the calls that will not run because of those in it: the question
+        never promises them."""
+        failed: set[str] = set()
+        for call in calls:
+            if call.id not in refused and (why := not_after(failed, call)):
+                refused[call.id] = why
+            if call.id in refused:
+                failed.add(call.name)
+
+    def writes_and_sends(self, calls: Sequence[ToolCall]) -> bool:
+        return any(c.name == "type_text" for c in calls) and any(map(_sends_or_runs, calls))
+
     def shown(self, calls: Sequence[ToolCall]) -> str:
         """What the chat window shows besides the spoken question: the exact command or address."""
         lines = [
@@ -926,7 +969,7 @@ class PcTools:
                 and not await self._call(self._many_named, call, calls[:i])  # he must hear which
             ):
                 self._agreed.add(call.id)
-        if any(map(_sends, calls)):  # one question for both: it must say the text
+        if any(map(_sends_or_runs, calls)):  # one question for both: it must say the text
             self._free.clear()
             self._agreed.clear()
         asks = any(self.level(call) > LEVEL_SAFE for call in calls)
@@ -948,12 +991,15 @@ class PcTools:
                 name = there.window.process if there.window is not None else there.title
                 runs = _runs_what_is_written(name, call)
                 writes = call.name == "type_text" and (_is_terminal(name) or _opens_things(name))
+                if writes and len(str(call.args.get("text", ""))) > SENT_TEXT_CHARS:
+                    refused.setdefault(call.id, LINE_TOO_LONG)
                 lines = sum(map(keys.enters_a_line, _combos(call)))
                 if (ran and (runs or writes)) or (_is_terminal(name) and lines > 1):
                     refused[call.id] = ONE_COMMAND_EACH
                 elif runs:
                     self._runs.add(call.id)
                     ran = True
+        self.refuse_the_rest(calls, refused)
         self._refused = frozenset(refused)
         return refused
 
@@ -1137,7 +1183,9 @@ class PcTools:
                 if away and call.args.get("window"):
                     away = False  # it comes back in front for the text
                     after = _SAY["changed"].format(place=place) if window in changed else ""
-                said = _text_said(call, whole=any(map(_sends, rest)))
+                # Whole when it is sent, or where the next Enter runs it.
+                runs = kind not in (keys.Place.OTHER, keys.Place.UNKNOWN)
+                said = _text_said(call, whole=runs or any(map(_sends, rest)))
                 into = _SAY["type_into"].format(text=said, place=where_said())
                 parts.append(into.rstrip())
                 self._in_question.add(call.id)
@@ -1480,13 +1528,15 @@ class PcTools:
             if runs and call.id not in self._runs:
                 raise ToolFailed(KEYS_RUN)  # nobody said "confermo" for it
             handle = front.handle if front is not None else 0
+            before = {h: list(free) for h, free in self._unsaid.items()}
             self._keep_unsaid(call, combos, handle)
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
             self._front_moved_at = self.clock()
             now = self._active_or_none()
             if not self._adrift and (now.handle if now is not None else 0) != handle:
                 # It changed while they were pressed: nobody knows which one got them.
-                self._unsaid.setdefault(0, []).extend(self._unsaid.pop(handle, []))
+                self._unsaid = before
+                self._keep_unsaid(call, combos, 0)
             self._note_ran_into(now)
             return "Pressed " + ", ".join(combos) + "."
         if call.name == "type_text":
@@ -1973,7 +2023,7 @@ class PcTools:
         done = f"Typed {len(text)} characters.{seen}"
         ids = [c.id for c in self._reply]
         later = self._reply[ids.index(call_id) + 1 :] if call_id in ids else []
-        if seen.startswith(READ_BACK_MISSING) and any(map(_sends, later)):
+        if seen.startswith(READ_BACK_MISSING) and any(map(_sends_or_runs, later)):
             raise ToolFailed(done)  # an error stops the keys after it: they would send it
         return done
 
@@ -2039,9 +2089,6 @@ class PcTools:
 
     def says_itself(self, call: ToolCall) -> bool:
         return says_itself(call)
-
-    def keys_for_the_front(self, call: ToolCall) -> bool:
-        return keys_for_the_front(call)
 
     def _active_or_none(self) -> Window | None:
         return next((w for w in self.desktop.windows() if w.active), None)

@@ -119,12 +119,12 @@ def parse_combos(keys: list[str]) -> list[str]:
 
 def sends(combo: str) -> bool:
     """A canonical combination that can send what is written: Enter, alone or with Ctrl or Alt
-    (Shift+Enter is a new line), Space (it presses the button in focus) and Alt with a letter or
-    a digit (Alt+S in Outlook)."""
+    (Shift+Enter is a new line), its control codes, Space (it presses the button in focus) and
+    Alt with a letter or a digit (Alt+S in Outlook)."""
     *mods, key = combo.split("+")
     if key == "enter":
         return "shift" not in mods
-    return key == "space" or ("alt" in mods and len(key) == 1)
+    return key == "space" or ("alt" in mods and len(key) == 1) or combo in ("ctrl+m", "ctrl+j")
 
 
 def runs_a_line(combo: str) -> bool:
@@ -149,8 +149,9 @@ def opens_or_runs(combo: str) -> bool:
 
 
 def deletes(combo: str) -> bool:
-    """A canonical combination that deletes or cuts, where the cursor is."""
-    return combo.split("+")[-1] in ("delete", "backspace") or combo == "ctrl+x"
+    """A canonical combination that deletes or cuts, where the cursor is (Ctrl+D: a mail, in
+    Outlook)."""
+    return combo.split("+")[-1] in ("delete", "backspace") or combo in ("ctrl+x", "ctrl+d")
 
 
 def leaves_window(combo: str) -> bool:

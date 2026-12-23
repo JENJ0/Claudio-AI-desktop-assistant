@@ -113,7 +113,8 @@ the name. If Claude has to answer X again, that yes covers what he types, not a 
 file moved or a key pressed; and not in a terminal, nor after he read a window, the screen or a
 file. Writing and sending share one question, which reads the whole text: "Scrivo "ciao" in WhatsApp,
 poi do l'invio. Confermi?". Over 300 characters the sending is asked on its own, once the text is on
-the screen; if the window does not show the text, nothing is sent. A text with a
+the screen; if a read of the window shows that the text (12 characters
+or more) is not there, nothing is sent. A text with a
 new line is only pasted, never typed as Enter, and never goes into a terminal, where it would run.
 There Enter, or a paste, is level 3, and every command takes its own "confermo". Known limit: a terminal inside another program (VS Code) counts
 as that program.

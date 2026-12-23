@@ -97,14 +97,9 @@ STOPPED_WHY = "a new request came first"
 NOT_CONFIRMED_WHY = "the user did not confirm it"
 NOT_HEARD_WHY = "the question was not heard"
 SILENCED_WHY = "Claudio was switched off"
-NO_FOCUS_WHY = "the window did not come to the front"
+NO_FOCUS_WHY = "an earlier action failed, or its window did not come to the front"
 # The result of a call that a new request stopped: every tool_use still needs one.
 STOPPED_RESULT = "Not run: the user said something else over the reply."
-# The result of keys that follow a call that failed to reach its window: they would go elsewhere.
-NO_FOCUS_RESULT = (
-    "Not run: the window an earlier call needed did not come to the front, so nothing was typed. "
-    "Say so to the user, or name the window again."
-)
 WARM_EVERY_S = 15.0  # an idle connection older than this may be closed: open a fresh one
 RTT_FRESH_S = 30.0  # a warm-up's round trip belongs to a request asked this soon after it
 # The bridges: said aloud, never in the history (Haiku copied them, 05/11).
@@ -508,6 +503,7 @@ class ClaudeBrain:
                 refused = {
                     c.id: why for c in leg.calls if (why := self.tools.refusal(c, leg.calls))
                 }
+                self.tools.refuse_the_rest(leg.calls, refused)
                 active = [c for c in leg.calls if c.id not in refused]
                 late = await self.tools.prepare(active) or {}  # keys with no window to name
                 refused.update(late)
@@ -663,7 +659,9 @@ class ClaudeBrain:
         self._turn = action.turn
         action.turn.stopped = False  # a phrase said over the question is its answer: calls may run
         self._fold_cut(action.turn)
-        said_yes = confirmed and action.level < LEVEL_EXPLICIT
+        # "Ho detto scrivi ciao" says nothing of a sending that Claude put beside it.
+        sends = self.tools is not None and self.tools.writes_and_sends(action.calls)
+        said_yes = confirmed and action.level < LEVEL_EXPLICIT and not sends
         yes = said_yes or self._repeats(action, text)
         answer = Answer.YES if yes else parse_answer(text, action.level)
         self.last_call["confirm"] = answer.value
@@ -787,20 +785,21 @@ class ClaudeBrain:
         assert self.tools is not None
         results = []
         own: list[str] | None = []
-        lost = False  # a call before this one did not reach the window it named (or its keys)
+        failed: set[str] = set()  # the names of the calls refused or failed before this one
         for call in calls:
-            lost = lost or (call.id in refused and _reaches_a_window(call))
             if call.id in refused:
+                failed.add(call.name)
                 own = None
                 self._note_tools([call], "refused")
                 results.append(_failed_result(call, refused[call.id]))
                 continue
-            if lost and self.tools.keys_for_the_front(call):
+            if why := self.tools.not_after(failed, call):
+                failed.add(call.name)
                 own = None
                 self._note_tools([call], "not_run_focus")
                 turn.not_run_why = NO_FOCUS_WHY
                 turn.note_not_run([call.name])
-                results.append(_failed_result(call, NO_FOCUS_RESULT))
+                results.append(_failed_result(call, why))
                 continue
             if turn.stopped:  # it came while the call before this one was running
                 own = None
@@ -817,7 +816,8 @@ class ClaudeBrain:
                 own = None
             elif own is not None:
                 own.append(outcome.spoken)
-            lost = lost or (outcome.error and _reaches_a_window(call))
+            if outcome.error:
+                failed.add(call.name)
             self._note_tools([call], "error" if outcome.error else "ok", outcome.ms)
             turn.ran(call.name, "failed" if outcome.error else "ok")
             block: dict[str, Any] = {
@@ -1451,12 +1451,6 @@ def _cut_line(turn: _Turn) -> str:
     if turn.heard and turn.complete and " ".join(said.split()) == " ".join(read.split()):
         note = ""  # nothing was left unheard
     return " ".join(part for part in (said, note, _notes(turn)) if part)
-
-
-def _reaches_a_window(call: ToolCall) -> bool:
-    """A call that brings a window up or sends keys to one: when it fails, the keys after it
-    (with no window of their own) would go to a window nobody named."""
-    return call.name in ("focus_window", "open_app", "type_text", "press_keys")
 
 
 def _failed(messages: list[dict[str, Any]], first: int) -> bool:

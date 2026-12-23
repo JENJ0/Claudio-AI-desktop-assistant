@@ -4486,6 +4486,111 @@ async def test_an_enter_after_a_text_the_window_does_not_show_is_not_pressed(
     assert "not found" in last_results(client)[0]["content"]
 
 
+async def test_a_field_after_a_text_the_window_does_not_show_is_not_written(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The Tab to it was not pressed: it would go into the field of before."""
+    fields = [
+        use("type_text", text="Mario Rossi Bianchi", window="chrome"),
+        _key("tu_1", "tab"),
+        use("type_text", text="via Roma 12 Torino", window="chrome"),
+        _key("tu_2", "enter"),
+    ]
+    client = ScriptedClient(([], "tool_use", fields), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "compila e invia")
+    desk.echo = False
+    await ask(b, "sì")
+    assert typed(desk) == [("keys", "Mario Rossi Bianchi")]
+    results = last_results(client)
+    assert all(r["is_error"] for r in results)
+    assert "nothing was typed" not in str(results)  # Claude would write it again
+
+
+@pytest.mark.parametrize("program", ["powershell.exe", "explorer.exe", "SearchHost.exe"])
+async def test_a_line_where_it_can_run_is_read_out_whole(
+    tools: PcTools, desk: FakeDesktop, program: str
+) -> None:
+    """The next question says only that it runs what is written."""
+    line = "Get-ChildItem ~/Downloads -Recurse -Filter *.tmp -ErrorAction Stop | Remove-Item -Force"
+    desk.open_windows = [Window(1, "Lì", program, active=True)]
+    write = call("type_text", text=line)
+    await tools.prepare([write])
+    assert line in await tools.question([write])
+    long = call("type_text", text="Remove-Item a; " * 30)
+    assert long.id in await tools.prepare([long])
+
+
+@pytest.mark.parametrize(
+    ("front", "calls", "asked"),
+    [
+        (
+            "powershell.exe",
+            [use("type_text", text="dir\n"), _key("tu_1", "enter")],
+            "Scritto.",
+        ),
+        (
+            "winword.exe",
+            [
+                use("type_text", text="parola " * 60),
+                _key("tu_1", "enter"),
+                _key("tu_2", "ctrl+s"),
+            ],
+            "Confermi?",
+        ),
+        (
+            "powershell.exe",
+            [
+                *(_key("tu_1", "enter"), _key("tu_2", "enter")),
+                *(use("focus_window", window="chrome"), _key("tu_3", "ctrl+s")),
+            ],
+            "Eseguo quello che è scritto sulla riga in Lì. Dì confermo per procedere.",
+        ),
+        (
+            "chrome.exe",
+            [
+                *(_key("tu_1", "alt+tab", "enter"), _key("tu_2", "ctrl+w")),
+                use("type_text", text="ciao", window="chrome"),
+            ],
+            'Scrivo "ciao" in Lì. Confermi?',
+        ),
+    ],
+    ids=["new line", "long text", "two commands", "named after"],
+)
+async def test_a_question_says_only_what_the_yes_will_do(
+    pricing: Pricing,
+    tools: PcTools,
+    desk: FakeDesktop,
+    front: str,
+    calls: list[Any],
+    asked: str,
+) -> None:
+    """After a refused call the keys are not pressed."""
+    desk.open_windows = [Window(1, "Lì", front, active=True)]
+    if front == "powershell.exe":
+        desk.open_windows.append(CHROME)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    said = await ask(b, "x")
+    assert said.endswith(asked) and "salvo" not in said and "chiudo" not in said.casefold()
+
+
+@pytest.mark.parametrize("edits", ["ctrl+v", "ctrl+o", "shift+enter"])
+def test_a_long_text_goes_with_keys_that_send_nothing(tools: PcTools, edits: str) -> None:
+    calls = [
+        call("type_text", text="parola " * 60, window="chrome"),
+        call("press_keys", keys=[edits]),
+    ]
+    assert [tools.refusal(c, calls) for c in calls] == [None, None]
+
+
+def test_the_texts_read_out_whole_are_counted_together(tools: PcTools) -> None:
+    calls = [
+        *(call("type_text", text="parola " * 30, window="chrome") for _ in range(2)),
+        call("press_keys", keys=["enter"]),
+    ]
+    assert tools.refusal(calls[-1], calls)
+
+
 async def test_a_text_that_is_sent_is_read_out_whole(tools: PcTools) -> None:
     """Nobody sees it on the screen before the yes, as with two questions."""
     text = "ti scrivo per la riunione di domani " * 6 + "fine"
@@ -4912,7 +5017,7 @@ async def test_a_window_that_vanishes_before_the_yes_stops_the_keys_after_it(
     await ask(b, "sì")
     assert not typed(desk)  # the keys did not go to the Notepad in front
     typing, enter = last_results(client)
-    assert typing["is_error"] and enter["is_error"] and "nothing was typed" in enter["content"]
+    assert typing["is_error"] and enter["is_error"] and "Not run" in enter["content"]
 
 
 async def test_a_window_opened_by_the_same_reply_may_be_named_before_it_exists(
@@ -5651,6 +5756,7 @@ RUNS_IT = "eseguo quello che è scritto sulla riga"  # an Enter in a terminal, w
                 ("backspace", "cancello all'indietro"),
                 ("ctrl+x", "taglio quello che è selezionato"),
                 ("ctrl+backspace", "uso la scorciatoia control backspace"),
+                ("ctrl+d", "uso la scorciatoia control D"),  # a mail, in Outlook
             )
         ),
         (
@@ -6078,6 +6184,63 @@ async def test_an_arrow_while_the_window_changes_is_of_nobody_knows_which(
     desk.send_keys = slow  # type: ignore[method-assign]
     said = await rounds(pricing, tools, [_key("tu_1", "up")], [_key("tu_2", "enter")])
     assert "ichiamo un comando di prima" in said[0]
+
+
+@pytest.mark.parametrize(
+    ("key", "program", "does"),
+    [
+        ("enter", "powershell.exe", "ichiamo un comando di prima"),
+        ("delete", "olk.exe", "posto il cursore"),
+    ],
+)
+async def test_an_arrow_with_no_window_in_front_is_not_lost(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, key: str, program: str, does: str
+) -> None:
+    """The desktop or the taskbar was in front: no window of the list is."""
+    desk.open_windows = [Window(1, "Lì", program)]
+    send = desk.send_keys
+
+    def slow(sequence: str) -> None:
+        in_front(desk, 1)
+        send(sequence)
+
+    desk.send_keys = slow  # type: ignore[method-assign]
+    said = await rounds(pricing, tools, [_key("tu_1", "up")], [_key("tu_2", key)])
+    assert does in said[0]
+
+
+async def test_a_tab_while_the_window_changes_is_said_once(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [CHROME_FRONT[1], replace(SHELL_FRONT, active=False)]
+    send = desk.send_keys
+
+    def changing(sequence: str) -> None:
+        send(sequence)
+        in_front(desk, 1)
+
+    desk.send_keys = changing  # type: ignore[method-assign]
+    back = use("focus_window", window="chrome")
+    said = await rounds(pricing, tools, [_key("tu_1", "tab")], [back, _key("tu_2", "enter")])
+    assert said[0].startswith("Passo al campo dopo e do l'invio")
+
+
+async def test_an_old_arrow_stays_with_its_window_when_that_one_closes(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [CHROME_FRONT[1], replace(SHELL_FRONT, active=False)]
+    send = desk.send_keys
+
+    def closing(sequence: str) -> None:
+        send(sequence)
+        if sequence == "^w":
+            desk.open_windows = [SHELL_FRONT]
+
+    desk.send_keys = closing  # type: ignore[method-assign]
+    said = await rounds(
+        pricing, tools, [_key("tu_1", "down")], [_key("tu_2", "ctrl+w")], [_key("tu_3", "enter")]
+    )
+    assert "ichiamo" not in said[1]
 
 
 OUTLOOK = Window(1, "Posta in arrivo - Outlook", "olk.exe", active=True)
@@ -6515,7 +6678,7 @@ async def test_a_window_brought_up_between_the_keys_is_named_again(
 async def test_a_refused_key_is_not_in_the_question(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """ "Poi salvo", and nothing was saved before the close."""
+    """Nor what comes after it, which is not pressed either."""
     calls = [
         CLOSE_CHROME,
         _key("tu_1", "ctrl+s"),  # nobody knows what is in front by then
@@ -6524,7 +6687,7 @@ async def test_a_refused_key_is_not_in_the_question(
     ]
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
     asked = await ask(b, "chiudi, salva e invia")
-    assert asked == "Chiudo YouTube, poi do l'invio in Senza nome. Confermi?"
+    assert asked == "Chiudo YouTube. Confermi?"
 
 
 async def test_a_private_window_is_never_found_by_its_title(
