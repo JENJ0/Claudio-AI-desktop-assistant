@@ -16,7 +16,10 @@ SPLIT_DESKTOP = 0x052C  # an undocumented message: Explorer puts icons and wallp
 EXPLORER_WAIT_MS = 1000
 DESKTOP = ("Progman", "WorkerW")
 # In front, over the whole screen, but not a game nor a video: desktop, taskbar, Alt+Tab.
-SHELL = (*DESKTOP, "Shell_TrayWnd", "XamlExplorerHostIslandWindow")
+TASKBAR = "Shell_TrayWnd"
+SWITCHER = "XamlExplorerHostIslandWindow"  # Alt+Tab and Win+Tab
+SHELL = (*DESKTOP, TASKBAR, SWITCHER)
+STAGING = "ForegroundStaging"  # in front for an instant, from one window to another
 START = "Windows.UI.Core.CoreWindow"  # the Start menu and the search: they go at the first click
 GONE_S = 0.5  # after a window has gone, or a click, for what follows to be its doing
 
@@ -158,6 +161,8 @@ class Desktop:
         gone = self._front and not self._there(self._front) and now - self._seen <= GONE_S
         its_turn = gone and front and front == self._next and not chosen
         self._before = front
+        if gone and not chosen and front and self._api.GetPropW(front, WINDOW_CLASS):
+            return None  # Windows' next is the panel, that gives the keyboard back: not over yet
         self._remember(front, now)
         if its_turn:
             return 0
@@ -246,6 +251,44 @@ class Desktop:
         ):
             self._api.GetWindowRect(hwnd, C.byref(rect))
         return rect.left, rect.top, rect.right, rect.bottom
+
+
+class Fronts:
+    """Who was in front before the window `own`. Windows gives it the keyboard when he chooses it
+    (Alt+Tab, Win+Tab, its button on the taskbar), and when the one he was using has gone and it
+    is the next: it never says which."""
+
+    def __init__(self, own: int, api: Any = w32.user32, dwm: Any = w32.dwmapi) -> None:
+        self._own, self._windows = own, Desktop(api, dwm)
+        self._kind = ""  # of the last one in front
+        self._used = 0  # the last one that is not Windows' own: 0, none or gone since a while
+
+    def came(self, hwnd: int) -> None:
+        kind = self._windows._class(hwnd)
+        if hwnd == self._own or kind == STAGING:
+            return
+        if self.gone:
+            self._used = 0
+        self._kind = kind
+        if kind not in (TASKBAR, SWITCHER, START):
+            self._used = hwnd
+
+    def left(self) -> None:
+        """He was in `own`, and goes elsewhere."""
+        self._kind, self._used = "", self._own
+
+    @property
+    def gone(self) -> bool:
+        """The one he was using was there a moment ago, and is not any more."""
+        return self._used not in (0, self._own) and not self._windows._there(self._used)
+
+    @property
+    def chosen(self) -> bool:
+        if self._kind == SWITCHER:
+            return True
+        if self._used in (0, self._own):  # from the empty desktop's taskbar
+            return self._kind == TASKBAR
+        return self._kind != START and not self.gone
 
 
 def cut(rects: list[Rect], hole: Rect) -> list[Rect]:

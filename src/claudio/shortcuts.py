@@ -15,6 +15,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from claudio.autostart import ARGUMENTS, TaskSpec, default_spec
+from claudio.presence import APP_ID
 from claudio.presence.palette import PALETTES
 
 LINK, ICON = "Claudio.lnk", Path("data") / "claudio.ico"
@@ -90,12 +91,17 @@ def _link() -> tuple[Any, Any]:
 
 
 def write_shortcut(file: Path, shortcut: Shortcut) -> None:
+    from win32com.propsys import propsys, pscon
+
     link, on_disk = _link()
     link.SetPath(str(shortcut.target))
     link.SetArguments(shortcut.arguments)
     link.SetWorkingDirectory(str(shortcut.folder))
     link.SetIconLocation(str(shortcut.icon), 0)
     link.SetDescription("CLAUDIO, l'assistente vocale")
+    named = link.QueryInterface(propsys.IID_IPropertyStore)
+    named.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(APP_ID))
+    named.Commit()
     on_disk.Save(str(file), True)
 
 

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from claudio.presence import win32 as w32
-from claudio.presence.desktop import Desktop, cut
+from claudio.presence.desktop import Desktop, Fronts, cut
 from claudio.presence.win32 import (
     SWP_ASYNCWINDOWPOS,
     SWP_NOACTIVATE,
@@ -356,11 +356,13 @@ def test_the_desktop_brought_in_front_covers_it(desktop: Desktop, win: FakeWindo
 
 
 def test_its_own_panel_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> None:
-    add(win, PLACE)
+    add(win, PLACE, ex=0)  # in Alt+Tab's list, like the windows of others
     win.marked.add(OTHER)
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
-    assert not desktop.covered(BAR, PLACE, False)
+    assert not desktop.covered(BAR, PLACE, True)
+    assert not desktop.between
+    assert not desktop.hidden
 
 
 def test_a_list_that_drops_down_from_the_panel_does_not_cover_it(
@@ -627,6 +629,100 @@ def test_the_wide_bar_was_the_next_and_not_the_one_windows_says(
     desktop.covered(BAR, PLACE, False)  # looked at in between: the next is the one of before
     assert desktop.turn(1.1) == 0
     assert desktop.turn(1.2) is None  # once
+
+
+def test_windows_passes_through_the_conversation(desktop: Desktop, win: FakeWindows) -> None:
+    """In Alt+Tab's list it gets the keyboard when it is the next, and gives it back: the window
+    that has it then is not one he has chosen."""
+    in_line(desktop, win)
+    win.wins[OTHER].visible = False
+    win.front = PANEL
+    assert desktop.turn(1.1) is None
+    win.front = FIRST
+    assert desktop.turn(1.2) == 0
+    assert desktop.turn(1.3) is None
+
+
+def test_chosen_while_a_window_is_there_the_order_starts_again(
+    desktop: Desktop, win: FakeWindows
+) -> None:
+    in_line(desktop, win)
+    win.front = PANEL
+    assert desktop.turn(1.1) is None
+    win.wins[OTHER].visible = False
+    win.front = FIRST
+    assert desktop.turn(1.2) is None
+
+
+# ---------- why the panel has come in front ----------
+
+SWITCHER, MENU, STAGING = 61, 62, 63
+
+
+@pytest.fixture
+def fronts(win: FakeWindows) -> Fronts:
+    in_line(Desktop(win, win), win)
+    win.wins[SWITCHER] = Win("XamlExplorerHostIslandWindow")
+    win.wins[MENU] = Win("Windows.UI.Core.CoreWindow")
+    win.wins[STAGING] = Win("ForegroundStaging", visible=False)
+    return Fronts(PANEL, win, win)
+
+
+def test_nobody_known_before_is_not_a_choice(fronts: Fronts) -> None:
+    assert (fronts.chosen, fronts.gone) == (False, False)
+
+
+@pytest.mark.parametrize(
+    "way", [(), (SWITCHER,), (STAGING,), (STAGING, SWITCHER), (TASKBAR,), (PANEL,)]
+)
+def test_the_window_before_is_still_there_it_is_a_choice(
+    fronts: Fronts, way: tuple[int, ...]
+) -> None:
+    """A quick Alt+Tab shows no list at all."""
+    for hwnd in (OTHER, *way):
+        fronts.came(hwnd)
+    assert (fronts.chosen, fronts.gone) == (True, False)
+
+
+@pytest.mark.parametrize("how", ["visible", "iconic", "cloaked"])
+@pytest.mark.parametrize("way", [(), (TASKBAR,), (STAGING,)])
+def test_the_window_before_has_gone_it_is_not(
+    fronts: Fronts, win: FakeWindows, how: str, way: tuple[int, ...]
+) -> None:
+    """Closed, or minimized from its button on the taskbar."""
+    for hwnd in (OTHER, *way):
+        fronts.came(hwnd)
+    setattr(win.wins[OTHER], how, how != "visible")
+    assert (fronts.chosen, fronts.gone) == (False, True)
+
+
+@pytest.mark.parametrize("way", [PROGMAN, TASKBAR, SWITCHER])
+def test_with_no_window_left_it_can_be_chosen(fronts: Fronts, win: FakeWindows, way: int) -> None:
+    fronts.came(OTHER)
+    win.wins[OTHER].visible = False
+    fronts.came(way)
+    assert (fronts.chosen, fronts.gone) == (True, False)
+
+
+def test_the_start_menu_that_closes_is_not_a_choice(fronts: Fronts) -> None:
+    """He was in the conversation: whether he still is, the panel knows by the time gone by."""
+    fronts.came(OTHER)
+    fronts.left()
+    assert (fronts.chosen, fronts.gone) == (False, False)
+    fronts.came(MENU)
+    assert (fronts.chosen, fronts.gone) == (False, False)
+    fronts.came(SWITCHER)
+    assert fronts.chosen
+
+
+def test_from_the_start_menu_only_the_window_before_counts(
+    fronts: Fronts, win: FakeWindows
+) -> None:
+    fronts.came(OTHER)
+    fronts.came(MENU)
+    assert (fronts.chosen, fronts.gone) == (False, False)
+    win.wins[OTHER].visible = False
+    assert (fronts.chosen, fronts.gone) == (False, True)
 
 
 def test_between_the_two_nobody_is_in_front(desktop: Desktop, win: FakeWindows) -> None:

@@ -294,8 +294,10 @@ class ExtendedBar(Clickable):
         if "panel" in answer:
             self._placed = answer["panel"] is not None
             place = {k: answer[k] for k in ("after",) if k in answer}
+            # Away over a game, but open: Alt+Tab still goes back to it.
+            listed = {} if self._placed else {"listed": self._presence.size == BIG}
             if self._panel:
-                self._panel.send(do="place", rect=answer["panel"], **place)
+                self._panel.send(do="place", rect=answer["panel"], **place, **listed)
             if place:  # asked for, called or clicked: it has come in front
                 self._start_minute()
         if answer.get("up") == self._number:

@@ -10,6 +10,7 @@ from PIL import Image
 
 from claudio import shortcuts
 from claudio.autostart import TaskSpec
+from claudio.presence import APP_ID
 from claudio.shortcuts import ICON_SIZES, app_icon, main, read_shortcut
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts")
@@ -47,6 +48,16 @@ def test_installed_twice_and_removed_twice(places: list[Path], tmp_path: Path) -
         assert main(["uninstall"]) == 0
         assert not any(link.exists() for link in links)
     assert not (project / "data" / "claudio.ico").exists()
+
+
+@windows_only
+def test_the_button_on_the_taskbar_is_the_same_as_the_chat(places: list[Path]) -> None:
+    """Without the name, the open chat would have a button of its own next to his."""
+    from win32com.propsys import propsys, pscon
+
+    assert main(["install"]) == 0
+    store = propsys.SHGetPropertyStoreFromParsingName(str(places[0] / "Claudio.lnk"))
+    assert store.GetValue(pscon.PKEY_AppUserModel_ID).GetValue() == APP_ID
 
 
 @windows_only

@@ -5,8 +5,8 @@ goes, in any way, the standard input closes.
 
 It must never take the keyboard away from what the user is writing. So it is born far from the
 screen, without ever coming to the front (`_quiet_form`), it is shown and hidden only by moving
-it (`show()` of pywebview would activate it), and only a click keeps it in front
-(`Panel.activated`)."""
+it (`show()` of pywebview would activate it), and only a click, or choosing it among the open
+windows (Alt+Tab, Win+Tab, the taskbar), keeps it in front (`Panel.activated`)."""
 
 from __future__ import annotations
 
@@ -29,8 +29,9 @@ from typing import Any
 
 from claudio.chat.server import free_port, serve_in_thread
 from claudio.chat.store import ChatStore
-from claudio.presence import WINDOW_CLASS
+from claudio.presence import APP_ID, WINDOW_CLASS
 from claudio.presence import win32 as w32
+from claudio.presence.desktop import Fronts
 from claudio.presence.messages import (
     WIDTHS,
     Photo,
@@ -55,6 +56,7 @@ AWAY = -20_000  # far from any screen
 ROUND = 0.0237  # of its width: the round corners of the foot, like the page's border
 END_WAIT_S = 5.0
 CLICK_WAIT_S = 0.7  # from a click in the page to the word of it: 5-20 ms with the PC at rest
+CHOICE_S = 0.15  # for a window that is closing to be gone: only then he has chosen this one
 BRIEFLY_S = 5.0  # away for less, he is still writing here: the Start menu, a picture of the screen
 MOUSE = (w32.VK_LBUTTON, w32.VK_RBUTTON, w32.VK_MBUTTON)
 
@@ -76,6 +78,7 @@ def options(arguments: list[str] | None = None) -> argparse.Namespace:
 class Place:
     rect: Rect | None  # None: away from the screen
     after: int = 0  # the bar's window, to be right behind
+    listed: bool = True  # among the open windows, for Alt+Tab: the chat is open
 
 
 @dataclass(frozen=True)
@@ -92,7 +95,7 @@ def _call(function: str, *arguments: str | int | list[str]) -> Script:
 def _place(fields: dict[str, Any]) -> Place:
     rect = fields["rect"]
     if rect is None:
-        return Place(None)
+        return Place(None, listed=as_bool(fields.get("listed", False)))
     left, top, width, high = (checked(n, isinstance(n, int)) for n in rect)
     after = checked(fields["after"], type(fields["after"]) is int)
     return Place((left, top, checked(width, width > 0), checked(high, high > 0)), after)
@@ -126,6 +129,8 @@ class PanelWindow:
 
     def __init__(self, hwnd: int, user32: Any = w32.user32, gdi32: Any = w32.gdi32) -> None:
         self._hwnd, self._user32, self._gdi32 = hwnd, user32, gdi32
+        self.fronts = Fronts(hwnd, user32)
+        self._listed = False
         self._after = 0  # the bar's window: it is she who goes over the others, or under
         self._width = 0  # away from the screen
         self._dragged = 0  # the height he is giving it with the mouse, that no place undoes
@@ -142,7 +147,19 @@ class PanelWindow:
         self._round_foot(*size)
         self._set(None, (AWAY, AWAY, *size), w32.SWP_NOZORDER)
 
-    def place(self, rect: Rect | None, after: int = 0) -> None:
+    def _list(self, on: bool) -> None:
+        """Among the open windows (Alt+Tab, Win+Tab, the taskbar), or not. Windows looks at the
+        style only when a window is hidden or shown, so each step must be over before the next."""
+        if on == self._listed:
+            return
+        self._listed = on
+        self._user32.ShowWindow(self._hwnd, w32.SW_HIDE)
+        extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)
+        extra = extra & ~w32.WS_EX_TOOLWINDOW if on else extra | w32.WS_EX_TOOLWINDOW
+        self._user32.SetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE, extra)
+        self._user32.ShowWindow(self._hwnd, w32.SW_SHOWNA)
+
+    def place(self, rect: Rect | None, after: int = 0, listed: bool = True) -> None:
         """Under the bar, and among the other windows right behind hers, `after`: on top of
         everything if she is. None: away, and without the keyboard if it had it.
 
@@ -152,9 +169,13 @@ class PanelWindow:
         if rect is None:
             self._width = self._dragged = 0
             self._set(None, (AWAY, AWAY, 0, 0), w32.SWP_NOSIZE | w32.SWP_NOZORDER)
+            self._list(listed)
             if self.has_keyboard:
                 self.leave_front()
             return
+        self._list(True)
+        if self._user32.IsIconic(self._hwnd):  # with all the others: no place would bring it back
+            self._user32.ShowWindowAsync(self._hwnd, w32.SW_SHOWNOACTIVATE)
         left, top, self._width, high = rect
         self._after, high = after, self._dragged or high
         self._round_foot(self._width, high)
@@ -252,6 +273,7 @@ class Panel:
         self.ready = threading.Event()  # the page has shown the conversation
         self._waiting: list[Place | Script | Photo] = []
         self._lock = threading.Lock()  # one message at a time, in order
+        self.ending = False
 
     def meet(self, page: Any, window: PanelWindow, run: Callable[[str], None]) -> None:
         self._page, self._window, self._run = page, window, run
@@ -262,6 +284,7 @@ class Panel:
         for line in lines:
             if not self.take(line):
                 break
+        self.ending = True
         with self._lock:
             self._waiting.clear()  # ready only now, it must not show up
         if self._window:
@@ -283,9 +306,10 @@ class Panel:
         return True
 
     def activated(self) -> None:
-        """Windows has given it the keyboard. By a click; or the window in front has closed, and
-        Windows goes back to the last one used, even with WS_EX_NOACTIVATE: then what he writes
-        must not end up in the box, unless he was writing there a moment ago."""
+        """Windows has given it the keyboard. By a click, or chosen among the open windows; or the
+        window in front has closed, and Windows goes on to the next in line or back to the last one
+        used, even with WS_EX_NOACTIVATE: then what he writes must not end up in the box, unless he
+        was writing there a moment ago."""
         assert self._window
         now, here = self._clock(), self._window.pointed()
         back = self._kept and now - self._left < BRIEFLY_S
@@ -293,13 +317,29 @@ class Panel:
         self._kept = back or now - self._clicked < CLICK_WAIT_S or (here and self._window.pressed())
         if self._kept:
             return
-        if here:  # clicked, or only left there: the page knows
+        fronts = self._window.fronts
+        if fronts.chosen:
+            self._later(CHOICE_S, self._if_chosen)
+        elif here and not fronts.gone:  # clicked, or only left there: the page knows
             self._later(CLICK_WAIT_S, self._unless_clicked)
         else:
             self._later(0, self._window.leave_front)
 
     def deactivated(self) -> None:
+        assert self._window
         self._left = self._clock()
+        self._window.fronts.left()
+
+    def _if_chosen(self) -> None:
+        assert self._window
+        if self._kept or not self._window.has_keyboard:
+            return
+        if not self._window.fronts.chosen:
+            self._window.leave_front()
+            return
+        self._kept = True
+        self._tell({"front": True})  # like a click: the bar comes too
+        self._tell({"touched": True})
 
     def _unless_clicked(self) -> None:
         assert self._window
@@ -335,9 +375,9 @@ class Panel:
     def _do(self, message: Place | Script | Photo) -> None:
         assert self._window
         match message:
-            case Place(rect, after):
+            case Place(rect, after, listed):
                 self._do(Script(f"claudio.seen({json.dumps(rect is not None)})"))
-                self._window.place(rect, after)
+                self._window.place(rect, after, listed)
             case Photo(on):
                 self._window.leave_photo(on)
                 if on:
@@ -387,6 +427,18 @@ def keep_the_page(view: Any, leave: Callable[[int], None] = os._exit) -> None:
             view.CoreWebView2.ProcessFailed += fallen
 
     view.CoreWebView2InitializationCompleted += born
+
+
+def close_only_the_chat(panel: Panel) -> Callable[[Any, Any], None]:
+    """For `FormClosing`. The X in the list of the windows, or Alt+F4, does what the page's own
+    key does; the process stays. Claudio that ends it, or Windows that shuts down, may."""
+
+    def closing(_form: Any, how: Any) -> None:
+        if str(how.CloseReason) == "UserClosing" and not panel.ending:
+            how.Cancel = True
+            panel.from_page({"close": True})
+
+    return closing
 
 
 def _teller() -> Callable[[dict[str, Any]], None]:
@@ -440,6 +492,7 @@ def main() -> None:
     chosen = options()
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
     w32.user32.SetProcessDpiAwarenessContext(w32.DPI_PER_MONITOR_V2)  # the bar's own pixels
+    w32.name_app(APP_ID)
     # The page is on this PC: looking for the network's proxy held it back by a second, 6 times
     # out of 9 (22/12).
     os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--no-proxy-server"
@@ -473,13 +526,16 @@ def main() -> None:
         window = PanelWindow(int(native.Handle.ToInt64()))
         width, high = (w32.user32.GetSystemMetrics(i) for i in (0, 1))
         window.prepare((width * chosen.wide // 100, int(high * chosen.high / 100)))
+        native.BeginInvoke(Action(lambda: w32.watch_front(window.fronts.came)))
+        native.FormClosing += close_only_the_chat(panel)
         native.Activated += lambda *_: native.BeginInvoke(Action(panel.activated))
         native.Deactivate += lambda *_: panel.deactivated()
         panel.meet(page, window, script_runner(native, Action))
 
     page.events.before_show += born
     threading.Thread(target=_listen, args=(panel, page), name="claudio", daemon=True).start()
-    webview.start(gui="edgechromium")
+    # Made with his shortcuts; without them, Python's.
+    webview.start(gui="edgechromium", icon=str(chosen.db.parent / "claudio.ico"))
 
 
 if __name__ == "__main__":
