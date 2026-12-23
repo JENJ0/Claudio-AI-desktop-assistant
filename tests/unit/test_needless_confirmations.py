@@ -32,7 +32,7 @@ from tests.unit.test_claude_brain import (
 from tests.unit.test_conversation import build, talk
 from tests.unit.test_cost import PRICES
 from tests.unit.test_intake import Commands, decide
-from tests.unit.test_pc_tools import FakeDesktop, acting_brain, call, use
+from tests.unit.test_pc_tools import FakeDesktop, acting_brain, ask, call, use
 
 
 @pytest.fixture
@@ -343,3 +343,31 @@ async def test_chiudi_with_the_exact_command_in_sight_is_a_no(
     assert not b.awaiting and not screen.is_open
     assert not [done for done in desk.done if done[0] == "command"]
     assert len(client.calls) == 1  # nothing more is asked of Claude
+
+
+async def test_the_contact_the_message_and_enter_are_one_question(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """23/12: "scrivi a Marta su WhatsApp e invia" asked twice. In one reply, one yes does it all,
+    in order; that it goes to the first result, unseen, is the user's own choice."""
+    desk.open_windows = [Window(1, "WhatsApp", "WhatsApp.Root.exe", active=True)]
+    calls = [
+        use("press_keys", keys=["ctrl+f"]),
+        use("type_text", text="Marta", window="WhatsApp"),
+        use("press_keys", keys=["enter"]),
+        use("type_text", text="arrivo", window="WhatsApp"),
+        use("press_keys", keys=["enter"]),
+    ]
+    for n, each in enumerate(calls):
+        each.id = f"tu_{n}"
+    client = ScriptedClient(([], "tool_use", calls), (["Inviato."], "end_turn", []))
+    b = acting_brain(load_pricing(PRICES), client, tools)
+    question = await ask(b, "scrivi a Marta su WhatsApp che arrivo e invia")
+    assert '"Marta"' in question and '"arrivo"' in question
+    assert question.count("Confermi?") == 1 and not pressed(desk)
+    assert (await ask(b, "sì")).endswith("Inviato.") and not b.awaiting
+    assert pressed(desk) == ["^f", "Marta", "{ENTER}", "arrivo", "{ENTER}"]
+
+
+def pressed(desk: FakeDesktop) -> list[str]:
+    return [what for kind, what in desk.done if kind == "keys"]

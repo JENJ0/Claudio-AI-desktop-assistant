@@ -356,7 +356,11 @@ DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "type_text",
-        "description": "Type text at the cursor, in the given window or the active one.",
+        "description": "Type text at the cursor, in the given window or the active one. When the "
+        "user also asks to send it, or to run it in a terminal, call press_keys with enter right "
+        "after it in this same reply: Claudio asks one question for both. The same when a chat "
+        "program must first find the contact: its search keys, the name, enter, the message and "
+        "enter are all calls of one reply.",
         "input_schema": _schema({"text": _STR, "window": _WINDOW}, ["text"]),
     },
     {
