@@ -932,7 +932,7 @@ class PcTools:
                 self._closing[call.id] = await self._call(self._open_now, bound) or bound
                 return
             taken = {w.handle for w in self._closing.values()}
-            window = await self._call(self._find_window, query)
+            window = await self._call(self._find_window, query, (), True)
             self._closing[call.id] = window
             if window.handle in taken:
                 self._closing[call.id] = await self._call(self._find_window, query, taken, True)
@@ -940,7 +940,7 @@ class PcTools:
     async def _window_title(self, query: str) -> str:
         """The title of the window that would be used (so the user hears the real one)."""
         try:
-            window = await self._call(self._find_window, query)
+            window = await self._call(self._find_window, query, (), True)
         except Exception:
             return query or _SAY["active"]
         return self._spoken(window)
@@ -1313,6 +1313,8 @@ class PcTools:
         q = query.casefold().strip()
 
         def named(w: Window) -> bool:
+            if exact:  # as list_windows shows it: the title and the program
+                return q in self._listed(w).casefold()
             if self._private(w):  # only by its program, never by its title
                 return q in w.process.casefold()
             return q in w.title.casefold() or q == w.process.casefold()

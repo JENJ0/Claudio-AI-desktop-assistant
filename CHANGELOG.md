@@ -89,6 +89,7 @@
 - "Chiudo la finestra X. Confermi?" closes X, also when another window is in front at the yes; asked
   again it says the title of now, and two windows with one name are both named and both closed.
   With no name it is the one in front at the question, and only as the first thing of the reply.
+  A title that is no longer there closes nothing: before, the window most like it (VS Code).
 - "Ho detto X" written in the chat is no yes to a question asked aloud, like a written "sì"; said
   aloud it is no yes to a request that was only written.
 - Of two actions of the same kind in one reply, the one that failed is said though the other worked.

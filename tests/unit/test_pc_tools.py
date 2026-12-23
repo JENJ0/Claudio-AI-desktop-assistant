@@ -3975,6 +3975,34 @@ async def test_a_window_not_open_at_the_question_is_closed_only_by_its_name(
     assert not [d for d in desk.done if d[0] == "close"]
 
 
+@pytest.mark.parametrize("gone", ["Posta - Google Chrome", "Tesi - Word", "Posta - Outlook"])
+async def test_a_title_that_is_no_longer_there_closes_nothing_like_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, gone: str
+) -> None:
+    """The tab changed: Visual Studio Code was the nearest title, and after "Confermi?" alone
+    the user did not hear it."""
+    desk.open_windows.append(Window(4, "tools.py - ascolto - Visual Studio Code", "Code.exe"))
+    said = [text(f"Chiudo {gone}. "), use("close_window", window=gone)]
+    b = acting_brain(
+        pricing, ScriptedClient(([f"Chiudo {gone}. "], "tool_use", said), WRITTEN), tools
+    )
+    await ask(b, "chiudila")
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+@pytest.mark.parametrize("name", ["notepad", "appunti - Blocco note (notepad.exe)"])
+async def test_a_window_is_closed_by_its_program_or_by_its_row_in_the_list(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, name: str
+) -> None:
+    desk.open_windows[0] = Window(1, "appunti - Blocco note", "notepad.exe", active=True)
+    client = ScriptedClient(([], "tool_use", [use("close_window", window=name)]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi gli appunti")
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "appunti - Blocco note")]
+
+
 async def test_a_failed_look_at_the_second_question_does_not_lose_it(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
