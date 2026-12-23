@@ -53,7 +53,10 @@ def promises_action(text: str, ran: bool = False) -> bool:
 def without_promises(text: str) -> str:
     """`text` without what announces an action, also as a question ("Lo chiudo?"). What comes
     before it in the same sentence stays ("Perdi le modifiche: chiudo Word.")."""
-    kept = (_before_the_promise(s.strip()) for s in _SENTENCE.findall(text))
+    sentences = [s.strip() for s in _SENTENCE.findall(text)]
+    kept = [_before_the_promise(s) for s in sentences]
+    if kept != sentences:  # "Sì. Chiudo Chrome.": no yes of Claudio's before his own question
+        kept = [s for s in kept if parse_answer(s) is not Answer.YES]
     return " ".join(s for s in kept if s)
 
 
@@ -63,6 +66,4 @@ def _before_the_promise(sentence: str) -> str:
         if cut < 0:
             return ""
         sentence = sentence[:cut].rstrip() + "."
-        if parse_answer(sentence) is Answer.YES:
-            return ""  # "Sì, chiudo Chrome.": no yes before the question
     return sentence

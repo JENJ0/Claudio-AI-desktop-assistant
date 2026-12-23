@@ -88,6 +88,8 @@ def test_after_a_tool_ran_past_forms_do_not_count(reply: str, expected: bool) ->
         ("Chiudo Chrome, poi chiudo Word.", ""),
         ("Sì, chiudo Chrome.", ""),  # a yes of Claudio's before his own question
         ("Va bene, lo chiudo.", ""),
+        ("Sì. Chiudo Chrome.", ""),
+        ("Sì. Sono le tre.", "Sì. Sono le tre."),
         ("Ho aperto Boot.dev. Non chiudo altro.", "Ho aperto Boot.dev. Non chiudo altro."),
     ],
 )

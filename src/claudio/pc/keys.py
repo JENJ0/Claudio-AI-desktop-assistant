@@ -131,18 +131,20 @@ def runs_a_line(combo: str) -> bool:
     return combo.split("+")[-1] == "enter" or combo in RUN_A_LINE
 
 
-def presses_enter(combo: str) -> bool:
-    """A canonical combination that is an Enter: with any other key, or its control codes."""
-    return combo.split("+")[-1] == "enter" or combo in ("ctrl+m", "ctrl+j")
+def opens_or_runs(combo: str) -> bool:
+    """A canonical combination that in Explorer, Run or the Start menu opens what is selected or
+    runs what is written: Enter, with any other key, its control codes, and Space, which presses
+    the button in focus."""
+    return combo.split("+")[-1] == "enter" or combo in ("ctrl+m", "ctrl+j", "space")
 
 
 def leaves_window(combo: str) -> bool:
     """A canonical combination after which another window is in front, and nobody knows which.
-    Windows with an arrow only moves or resizes the same one."""
+    Windows+Up only makes the same one wider; with another arrow it may go away."""
     *mods, key = combo.split("+")
     return (
         combo == "alt+f4"
-        or (combo.startswith("win") and key not in _MOVES)
+        or ("win" in (*mods, key) and combo != "win+up")
         or (key == "tab" and "alt" in mods)
         or (key == "escape" and bool(mods))
     )
@@ -262,31 +264,35 @@ _SPOKEN = {
     "space": "spazio",
     "enter": "invio",
     "delete": "canc",
+    "up": "freccia su",
+    "down": "freccia giù",
+    "left": "freccia sinistra",
+    "right": "freccia destra",
 }
 
 
 def shows_another_page(combo: str, where: Place) -> bool:
     """After it the same window may show another tab, page or folder: its title is of before."""
-    if leaves_window(combo) or _is_silent(combo) or _selects(combo) or combo == "ctrl+a":
+    if leaves_window(combo) or is_silent(combo) or _selects(combo) or combo == "ctrl+a":
         return False
     return _opens(combo, where) or combo in _LEAVES or not _own(combo, where)
 
 
 def _opens(combo: str, where: Place) -> bool:
     """Another folder, or a program, is in front after it."""
-    return (where in (Place.FOLDER, Place.START) and presses_enter(combo)) or (
+    return (where in (Place.FOLDER, Place.START) and opens_or_runs(combo)) or (
         where is Place.FOLDER and combo == "backspace"
     )
 
 
 def _own(combo: str, where: Place) -> str:
     """Its sentence in that kind of window, "" when it has none."""
-    if where in (Place.FOLDER, Place.START) and presses_enter(combo):
+    if where in (Place.FOLDER, Place.START) and opens_or_runs(combo):
         return _OPENS_OR_RUNS
     return _BY_PLACE.get(where, {}).get(combo) or DOES.get(combo, "")
 
 
-def _is_silent(combo: str) -> bool:
+def is_silent(combo: str) -> bool:
     """It only moves the cursor, leaves a menu or changes the zoom."""
     *mods, key = combo.split("+")
     return combo in _SILENT or (key in _MOVES and set(mods) <= {"ctrl"})
@@ -351,7 +357,7 @@ def said(
         unselected = False
 
     for combo in combos:
-        if _is_silent(combo):
+        if is_silent(combo):
             moves.append(combo)
             unselected = unselected or bool(it)
             it = ""

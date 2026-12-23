@@ -35,7 +35,7 @@ from claudio.config import DEFAULT_CONFIG, ClaudeSettings, PcSettings, load_sett
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.intake import Hearing
 from claudio.pc.files import Found
-from claudio.pc.keys import parse_combos, to_send_keys
+from claudio.pc.keys import canonical, parse_combos, to_send_keys
 from claudio.pc.privacy import Layer
 from claudio.pc.terminal import CommandResult
 from claudio.pc.tools import DEFINITIONS, LEVELS, App, PcTools, ToolCall, Window
@@ -3072,6 +3072,18 @@ async def test_a_move_that_waits_for_the_one_before_says_its_new_name(tools: PcT
     )
 
 
+async def test_a_file_that_follows_a_folder_with_a_new_name_goes_inside_it(
+    tools: PcTools,
+) -> None:
+    (tools.policy.home / "Downloads" / "Lavoro").mkdir()
+    there = "~/Documents/Archivio"
+    moves = [
+        ToolCall("a", "move_file", {"source": "~/Downloads/Lavoro", "destination": there}),
+        call("move_file", source="~/Downloads/fattura.pdf", destination=there),
+    ]
+    assert (await tools.question(moves)).endswith("poi sposto fattura.pdf in Archivio. Confermi?")
+
+
 async def test_a_file_that_follows_its_folder_goes_inside_it(tools: PcTools) -> None:
     (tools.policy.home / "Downloads" / "Lavoro").mkdir()
     moves = [
@@ -5548,6 +5560,7 @@ async def test_a_yes_already_given_asks_when_two_windows_have_that_name(
         ),
         (["ctrl+w", "enter"], "Chiudo la scheda in YouTube e do l'invio nella scheda che resta"),
         (["ctrl+2"], "Uso la scorciatoia control 2 in YouTube"),
+        (["win+down"], "Uso la scorciatoia Windows freccia giù"),
         (["f11", "enter"], "Uso il tasto F11 in YouTube e do l'invio lì"),
         (["shift+delete"], "Cancello per sempre quello che è selezionato in YouTube"),
     ],
@@ -5570,8 +5583,8 @@ async def test_keys_are_asked_about_by_what_they_do(
         ),
         *(
             (program, [enter], "Apro quello che è selezionato o eseguo quello che è scritto in Lì")
-            for program in ("explorer.exe", "SearchHost.exe", "StartMenuExperienceHost.exe")
-            for enter in ("enter", "shift+enter", "ctrl+shift+enter", "ctrl+m")
+            for program in ("Explorer.EXE", "SearchHost.exe", "StartMenuExperienceHost.exe")
+            for enter in ("enter", "shift+enter", "ctrl+shift+enter", "ctrl+m", "ctrl+j", "space")
         ),
         ("SearchHost.exe", ["backspace"], "Cancello all'indietro in Lì"),
         ("SearchHost.exe", ["down", "ctrl+s"], "Sposto il cursore e salvo in Lì"),
@@ -5722,10 +5735,149 @@ async def test_nor_in_the_calls_after_it_until_one_names_its_window(
     assert tools.refusal(named[-1], named) is None
 
 
-@pytest.mark.parametrize("moves", ["win+up", "win+left", "win+shift+right"])
-async def test_a_window_only_resized_is_still_the_same(tools: PcTools, moves: str) -> None:
-    pressed = call("press_keys", keys=[moves, "ctrl+v"])
+async def test_a_window_made_wide_is_still_the_same(tools: PcTools) -> None:
+    pressed = call("press_keys", keys=["win+up", "ctrl+v"])
     assert tools.refusal(pressed, [pressed]) is None
+
+
+@pytest.mark.parametrize(
+    "leaves",
+    [
+        *("win+down", "win+left", "ctrl+win+right", "alt+win+d", "shift+win+m"),
+        *("ctrl+f4", "ctrl+shift+w", "ctrl+q"),
+    ],
+)
+@pytest.mark.parametrize("runs", ["enter", "ctrl+o"])
+async def test_a_window_put_away_is_not_the_same(tools: PcTools, leaves: str, runs: str) -> None:
+    pressed = call("press_keys", keys=[canonical(leaves), runs])
+    assert tools.refusal(pressed, [pressed])
+    nameless = [pressed, call("focus_window", window=" "), call("press_keys", keys=["enter"])]
+    assert tools.refusal(nameless[-1], nameless)
+
+
+SHELL_FRONT = Window(1, "Windows PowerShell", "powershell.exe", active=True)
+DOWNLOAD = Window(1, "Download", "explorer.exe", active=True)
+
+
+async def rounds(
+    pricing: Pricing, tools: PcTools, *replies: list[Any], yes: str = "confermo"
+) -> list[str]:
+    """What Claudio asks at every reply of Claude's in one request, each answered `yes`."""
+    client = ScriptedClient(*(([], "tool_use", r) for r in replies), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    said = [await ask(b, "x")]
+    while b.awaiting:
+        said.append((await ask(b, yes)).strip())
+    return said
+
+
+@pytest.mark.parametrize(
+    "free", [["up"], ["up", "tab"], ["escape", "up", "ctrl+plus"]], ids="-".join
+)
+async def test_an_arrow_of_the_reply_before_is_said_before_the_enter(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, free: list[str]
+) -> None:
+    """The arrow needs no yes and was pressed already: the Enter runs the command of before."""
+    desk.open_windows = [SHELL_FRONT]
+    said = await rounds(pricing, tools, [_key("tu_1", *free)], [_key("tu_2", "enter")])
+    assert "ichiamo un comando di prima" in said[0] and "do l'invio" in said[0]
+
+
+async def test_an_arrow_after_the_text_is_in_the_next_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    write = use("type_text", text="dir", window="powershell")
+    said = await rounds(
+        pricing, tools, [write, _key("tu_1", "up"), _key("tu_2", "enter")], [_key("tu_3", "enter")]
+    )
+    assert said[0] == 'Scrivo "dir" in Windows PowerShell. Confermi?'
+    assert said[1] == "Richiamo un comando di prima e do l'invio. Dì confermo per procedere."
+
+
+async def test_keys_already_said_are_not_said_again(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "up")],
+        [_key("tu_2", "enter")],
+        [_key("tu_3", "enter")],
+        [_key("tu_4", "enter", "up")],
+        [_key("tu_5", "enter")],
+    )
+    assert "ichiamo" in said[0] and "ichiamo" not in said[1] + said[2]
+    assert "ichiamo" in said[3]  # the last arrow was in no question
+
+
+async def test_a_move_in_another_window_waits_for_its_own_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [DOWNLOAD, CHROME]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "down")],
+        [use("type_text", text="ciao", window="chrome")],
+        [use("focus_window", window="download"), _key("tu_2", "shift+delete")],
+    )
+    assert "cursore" not in said[0]
+    assert said[1] == (
+        "Sposto il cursore e cancello per sempre quello che è selezionato in Download. Confermi?"
+    )
+
+
+async def test_an_arrow_in_a_window_nobody_knows_waits_for_a_question_that_says_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT, CHROME]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "alt+tab", "up")],
+        [use("type_text", text="ciao", window="chrome")],
+        [use("focus_window", window="powershell"), _key("tu_2", "enter")],
+    )
+    assert said[1].startswith("Richiamo un comando di prima e do l'invio in Windows PowerShell")
+
+
+async def test_a_new_request_forgets_the_free_keys(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    client = ScriptedClient(
+        *(([], "tool_use", [_key("tu_1", "up")]), WRITTEN),
+        *(([], "tool_use", [_key("tu_2", "enter")]), WRITTEN),
+    )
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "freccia su")
+    assert (await ask(b, "invio")).startswith("Do l'invio in Windows PowerShell")
+
+
+async def test_after_a_free_change_of_tab_the_window_is_said_again(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    said = await rounds(
+        pricing, tools, [WRITE], [_key("tu_1", "ctrl+tab")], [PRESS_ENTER], yes="sì"
+    )
+    assert said[1] == "Do l'invio in YouTube. Confermi?"
+
+
+async def test_two_windows_with_one_name_are_both_said(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [
+        Window(1, "Posta in arrivo - Google Chrome", "chrome.exe", active=True),
+        Window(2, "Posta in arrivo - Microsoft Edge", "msedge.exe"),
+    ]
+    calls = [_key("tu_1", "delete"), use("type_text", text="ciao", window="edge")]
+    said = await rounds(pricing, tools, calls, yes="sì")
+    assert said[0] == (
+        "Cancello quello che è selezionato in Posta in arrivo, "
+        'poi scrivo "ciao" in Posta in arrivo. Confermi?'
+    )
 
 
 async def test_the_moves_and_the_kind_of_window_are_said_over_two_calls(
@@ -5759,9 +5911,12 @@ async def test_a_key_after_another_window_came_in_front_is_not_said_as_in_the_fo
 
 
 @pytest.mark.parametrize(
-    "program", ["explorer.exe", "SearchHost.exe", "StartMenuExperienceHost.exe"]
+    "program",
+    ["Explorer.EXE", "SearchHost.exe", "StartMenuExperienceHost.exe", "SearchApp.exe"],
 )
-@pytest.mark.parametrize("pressed", [["enter"], ["ctrl+l", "ctrl+v", "shift+enter"]], ids="-".join)
+@pytest.mark.parametrize(
+    "pressed", [["enter"], ["ctrl+l", "ctrl+v", "shift+enter"], ["tab", "space"]], ids="-".join
+)
 async def test_an_enter_where_it_can_run_what_is_written_wants_confermo(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, program: str, pressed: list[str]
 ) -> None:
