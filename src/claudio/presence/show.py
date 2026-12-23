@@ -60,6 +60,7 @@ class Show:
         self._attached = self._told_error = False
         self._fronted = float("-inf")  # when the wide bar has last come in front
         self._called, self._calls = float("-inf"), 0  # the panel: when, and how often in vain
+        self._told_up = False  # that the command is in sight, since the panel was last told
         self._try_brain = float("-inf")
         self._second = float("inf")  # when to come in front once more
         self._looked = self._checked = self._next = float("-inf")
@@ -210,6 +211,7 @@ class Show:
         place = (*under, self._bar.hwnds[0]) if under else None
         if place != self._panel or (place and self._again):
             self._panel, self._again, self._called = place, False, self.clock()
+            self._told_up = False
             behind = {"after": place[4]} if place else {}
             self._tell({"panel": list(place[:4]) if place else None, **behind})
 
@@ -224,6 +226,9 @@ class Show:
             left, top, width, high, _ = self._panel
             place = (left, top, left + width, top + high)
             covered = self._desktop.covered(self._bar.hwnds[0], place, self._hold)
+            if self._hold and not self._told_up and not self._desktop.hidden:
+                self._told_up = True  # looked at, not only told where to go: he can read it
+                self._tell({"up": True})
             if self._left_behind():
                 return
             if covered and self._hold:

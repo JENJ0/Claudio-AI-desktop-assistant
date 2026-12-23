@@ -400,11 +400,14 @@ def test_a_panel_left_behind_is_seen_with_what_is_in_between(
     win.wins[panel] = Win("WindowsForms10", PLACE)
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
     win.marked.add(panel)
-    assert desktop.covered(BAR, PLACE, False)
-    assert desktop.between == ["Chrome_WidgetWin_1"]
+    assert desktop.covered(BAR, PLACE, True)
+    assert desktop.between == ["Chrome_WidgetWin_1"] and desktop.hidden
+    win.wins[code].ex = WS_EX_TOPMOST  # it touches, or covers: he could not get it away
+    assert desktop.covered(BAR, PLACE, True) and not desktop.hidden
+    win.wins[code].ex = 0
     win.wins[code] = win.wins.pop(code)  # now under the panel
     desktop.covered(BAR, PLACE, False)
-    assert desktop.between == []
+    assert desktop.between == [] and not desktop.hidden
 
 
 def test_a_panel_just_clicked_is_not_left_behind(desktop: Desktop, win: FakeWindows) -> None:

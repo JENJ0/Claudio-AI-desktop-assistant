@@ -37,6 +37,7 @@ class Desktop:
         self._next = 0  # whose turn it is after it, for Windows, if that is behind the wide bar
         self._chosen, self._chosen_at = 0, 0.0  # the last one he has clicked in
         self.between: list[str] = []  # what kind of windows: see `covered`
+        self.hidden = False
 
     def size(self) -> tuple[int, int]:
         """The brain's window: one pixel taller than the screen, or Windows takes it for a
@@ -93,7 +94,8 @@ class Desktop:
     def covered(self, hwnd: int, place: Rect, by_any: bool) -> bool:
         """Is a window of others over the bar `hwnd` or over its panel, which has our mark,
         somewhere in `place`? One that is always on top counts only `by_any`: a click on his icon
-        would not uncover it. `between` is left with those under the bar and over the panel."""
+        would not uncover it. `between` is left with those under the bar and over the panel, and
+        `hidden` says if one that is not always on top is over them."""
         others: list[int] = []  # Windows lists them from the top
         above = 0  # how many of them come before the last of ours
         over_bar = 0  # and before the bar
@@ -112,7 +114,10 @@ class Desktop:
         if self._api.GetForegroundWindow() == self._front:  # else the order has just changed
             self._next = next(filter(self._has_turns, others[above:]), 0)
         self.between = [self._class(h) for h in others[over_bar:above] if self._covers(h)]
-        return any(self._is_over(other, place, by_any) for other in others[:above])
+        self.hidden = any(self._is_over(other, place, False) for other in others[:above])
+        return self.hidden or (
+            by_any and any(self._is_over(other, place, True) for other in others[:above])
+        )
 
     def _is_over(self, hwnd: int, place: Rect, by_any: bool) -> bool:
         if self._class(hwnd) in DESKTOP:  # Win+D: over the windows, that are all still there

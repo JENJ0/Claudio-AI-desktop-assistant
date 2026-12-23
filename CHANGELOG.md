@@ -212,7 +212,7 @@
   or with empty lines in a row, is refused: it would not look like what it does. For an address the
   page says that "sì" is enough.
 - "Confermo" does not run a command that has never been in sight, as over a game in full screen, where
-  the bar is not there: "barra" shows it over that window without cancelling it, also a second time,
+  the bar is not there, or with the conversation left under other windows: "barra" shows it over that window without cancelling it, also a second time,
   and leaves a full minute to read it.
 - "Chiuditi" says so when the conversation it closes was behind a window.
 - A file dropped on the conversation does not take its place, and a page that falls comes back by

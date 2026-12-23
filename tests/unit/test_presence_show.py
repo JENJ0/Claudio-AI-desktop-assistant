@@ -407,6 +407,7 @@ class FakeDesktop:
         self.own: Any = None
         self.over = False  # a window of others over the wide bar or its panel
         self.between: list[str] = []  # those between the two: the panel has not come up with her
+        self.hidden = False  # by a window that is not one of those always on top
         self.asked_over: list[Any] = []
         self.pressed = 0  # the window in front, clicked since the last time it was asked
         self.under: list[Any] = []
@@ -884,14 +885,59 @@ def test_a_panel_that_never_comes_up_is_not_called_for_ever() -> None:
     assert len(panels(stand)) > told + 1
 
 
-def test_the_exact_command_left_behind_is_not_called_for_ever(
+def ups(stand: Stand) -> int:
+    return stand.told.count({"up": True})
+
+
+def test_a_command_is_said_to_be_in_sight_only_when_it_is() -> None:
+    stand = Stand("think")
+    stand.desktop.over, stand.desktop.between = True, ["Chrome_WidgetWin_1"]
+    stand.desktop.hidden = True
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    stand.play(4)
+    assert panels(stand) and ups(stand) == 0
+    stand.desktop.over, stand.desktop.between = False, []
+    stand.desktop.hidden = False
+    stand.play(1)
+    assert ups(stand) == 1 and stand.told[-1] != {"panel": None}
+    stand.play(2)
+    assert ups(stand) == 1  # said once
+    stand.inbox.put(Hold(True))  # another command
+    stand.play(1)
+    assert ups(stand) == 2
+
+
+def test_a_small_window_always_on_top_does_not_hide_the_command() -> None:
+    stand = Stand("think")
+    stand.desktop.over = True
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    stand.play(1)
+    assert ups(stand)
+
+
+def test_over_a_game_no_command_is_in_sight() -> None:
+    stand = Stand("think")
+    stand.desktop.view = View(False, 5)
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    stand.play(1)
+    assert ups(stand) == 0
+
+
+def test_the_exact_command_left_behind_is_called_until_it_is_in_sight(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """Four lines in the log, but the bar goes on trying: it must be read before «confermo»."""
     stand = Stand("think")
     stand.desktop.over, stand.desktop.between = True, ["Chrome_WidgetWin_1"]
     stand.inbox.put(Hold(True))
     stand.inbox.put(Size("big", again=True))
-    stand.play(8)
+    stand.play(4)
+    told = len(panels(stand))
+    stand.play(4)
+    assert len(panels(stand)) > told
     assert caplog.text.count("rimasta dietro") == 4
 
 

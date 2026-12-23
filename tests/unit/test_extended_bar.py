@@ -79,6 +79,8 @@ class FakeGraphics:
 
     def __init__(self, size: str = "normal") -> None:
         self.size, self.given_up, self.answers = size, False, True
+        self.comes_up = True  # the panel, when told: not under the windows of others
+        self.placed = self.held = False
         self.sent: list[dict[str, Any]] = []
         self.order: list[str] = []
         self.listeners: list[Callable[[dict[str, Any]], None]] = []
@@ -90,11 +92,22 @@ class FakeGraphics:
         self.sent.append(message)
         if self.answers and message["do"] == "size" and message["size"] != self.size:
             self.says(size=message["size"])
+        self.held = message.get("on", self.held) if message["do"] == "hold" else self.held
+        self.looks()
 
     def says(self, **answer: Any) -> None:
         self.size = answer.get("size", self.size)
         for listener in self.listeners:
             listener(answer)
+        if "panel" in answer:
+            self.placed = answer["panel"] is not None
+            self.looks()
+
+    def looks(self) -> None:
+        """At the windows, as it does all the time: it says when the command is in sight."""
+        if self.answers and self.held and self.placed and self.comes_up:
+            for listener in self.listeners:
+                listener({"up": True})
 
     @contextlib.contextmanager
     def photo(self) -> Iterator[None]:
@@ -853,6 +866,45 @@ async def test_a_command_too_old_does_not_come_back_by_being_shown(asking: Any) 
     one.brain.clock.t += ACTION_TTL_S + 1
     one.brain.command_shown()
     assert not one.brain.awaiting
+
+
+def test_a_panel_under_other_windows_shows_no_command() -> None:
+    """The graphics says where it has to go: on 23/12 it stayed under two windows all the same."""
+    stand = Stand().opened()
+    stand.graphics.comes_up = False
+    show(stand)
+    stand.graphics.says(panel=PLACE, after=BAR)
+    assert stand.bar.hides_command
+    stand.graphics.comes_up = True
+    stand.graphics.looks()
+    assert not stand.bar.hides_command
+
+
+def test_a_graphics_that_no_longer_answers_shows_no_command() -> None:
+    """Stuck but alive, with the conversation open from before: nobody knows what is over it."""
+    stand = Stand().opened()
+    stand.graphics.answers = False
+    show(stand)
+    assert stand.bar.hides_command
+
+
+def test_the_next_command_is_not_read_because_the_one_before_was() -> None:
+    stand = Stand().opened()
+    show(stand)
+    assert not stand.bar.hides_command
+    stand.graphics.comes_up = False
+    stand.bar.show_command("Get-Item", lambda: True)
+    assert stand.bar.hides_command
+
+
+def test_a_page_ready_after_the_game_has_come_shows_no_command() -> None:
+    stand = Stand()
+    stand.bar.open()
+    show(stand)
+    stand.graphics.says(panel=PLACE, after=BAR)
+    stand.graphics.says(panel=None)
+    stand.panel.hear({"ready": True})
+    assert stand.bar.hides_command
 
 
 def test_every_command_has_to_be_read() -> None:

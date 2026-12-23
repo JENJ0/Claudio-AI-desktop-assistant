@@ -339,6 +339,33 @@ async def test_a_page_not_there_yet_shows_nothing(talk: Talk) -> None:
     assert talk.ran
 
 
+async def test_a_panel_left_under_other_windows_is_not_read(talk: Talk) -> None:
+    """What happened to the conversation on 23/12, with a command that waits."""
+    talk.screen.game = talk.screen.comes_up = False
+    await talk.says(ASK)
+    talk.screen.says(covered=True)
+    assert await talk.says("confermo") == SEE_FIRST
+    assert not talk.ran
+    talk.screen.comes_up = True
+    assert await talk.says("barra") == HERE_IT_IS
+    await talk.says("confermo")
+    assert talk.ran
+
+
+async def test_with_the_graphics_already_given_up_it_is_read_in_the_framed_window(
+    talk: Talk,
+) -> None:
+    talk.screen.given_up = True
+    talk.screen.says(size="hidden", panel=None)
+    await talk.says(ASK)
+    assert talk.window.is_open
+    talk.window.close()  # by hand, before he has read it
+    assert await talk.says("confermo") == SEE_FIRST
+    assert await talk.says("barra") == HERE_IT_IS and talk.window.is_open
+    await talk.says("confermo")
+    assert talk.ran
+
+
 async def test_a_small_window_always_on_top_does_not_lock_him_out(talk: Talk) -> None:
     talk.screen.game = False
     await talk.says(ASK)
