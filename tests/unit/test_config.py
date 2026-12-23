@@ -360,6 +360,14 @@ def test_shipped_config_keeps_the_whisper_prompt() -> None:
     """The prompt moved from [stt.prompts] it to [stt] initial_prompt; an old [stt.prompts]
     left in a config would be ignored without an error, so the shipped one is pinned here."""
     assert load_settings(DEFAULT_CONFIG).stt.initial_prompt == (
+        "Ehi Claudio, che ore sono? Claudio, chiudi la finestra. Claudio, chiuditi. "
+        "Apri Chrome e la cartella Download, poi alza il volume."
+    )
+
+
+def test_shipped_config_keeps_the_old_whisper_prompt_for_the_answers() -> None:
+    """the user, 23/12: the new sentences for the requests, the measured ones for a yes or a no."""
+    assert load_settings(DEFAULT_CONFIG).stt.answer_prompt == (
         "Ehi Claudio, che ore sono? Claudio, raccontami una storia breve. "
         "Apri Chrome e la cartella Download, poi alza il volume."
     )

@@ -179,6 +179,7 @@ class SttSettings(BaseModel):
     alternatives: int = Field(default=2, ge=0, le=4)
     beam_size: int = Field(default=1, ge=1)
     initial_prompt: str = ""  # Whisper's prompt, read as the words said just before
+    answer_prompt: str = ""  # in its place while a question waits; "": initial_prompt
     # The names on the PC in Whisper's prompt (stt/vocabulary.py): the most recent folders of
     # Desktop and Documents and the programs of the Desktop and Start menu, so "Tesi" is not
     # written "desi". vocabulary_words: the user's own names, always first.

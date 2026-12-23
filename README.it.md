@@ -315,7 +315,7 @@ Se la GPU non è utilizzabile, Claudio passa da solo a Whisper `small` su CPU e 
 
 Lingua: Whisper trascrive sempre in italiano: non c'è riconoscimento della lingua né una seconda
 trascrizione in un'altra lingua. Il suo prompt, le frasi che legge come le parole dette un attimo
-prima, è `[stt] initial_prompt`.
+prima, è `[stt] initial_prompt`; mentre una domanda aspetta un sì o un no, `answer_prompt`.
 
 La voce è online, ElevenLabs: la chiave va in `.env` (`ELEVENLABS_API_KEY`) e la voce si sceglie con
 `eleven_voice_id` (quella nella configurazione è un segnaposto: metti la tua).

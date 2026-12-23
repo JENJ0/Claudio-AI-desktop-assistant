@@ -480,7 +480,7 @@ If the GPU cannot be used, CLAUDIO switches to Whisper `small` on the CPU by its
 
 Language: Whisper always transcribes in Italian: there is no language detection and no second
 transcription in another language. Its prompt, the sentences it reads as the words said just
-before, is `[stt] initial_prompt`.
+before, is `[stt] initial_prompt`; while a question waits for a yes or a no, `answer_prompt`.
 
 The voice is online (see "The online voice"), then Voice; the last fallback is Nicola (Kokoro, male), and Paola (Piper)
 when Kokoro does not load. `CLAUDIO_TTS__ENGINE=kokoro` or `piper` makes one of them the main

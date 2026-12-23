@@ -146,6 +146,7 @@ class Assistant(Waking, Resting, LightOff, Listening, Session, BargingIn, Speaki
         self.level = level  # automatic microphone gain; None = only warn when it is too quiet
         self.system = system or SystemControl()  # "spegniti", shared with the router
         transcriber.hides_text = lambda: self.system.off  # Whisper's own logs: see _kept()
+        transcriber.awaits_answer = lambda: self.responder.awaiting
         # Hears the last 1.5 s after a near miss (a score just under the threshold): if the
         # text has the wake word, CLAUDIO wakes anyway. None: near misses are only logged.
         self.second_chance = second_chance

@@ -91,6 +91,9 @@
   With no name it is the one in front at the question, and only as the first thing of the reply.
   A title that is no longer there closes nothing: before, the window most like it (VS Code). It is
   refused before the question, and so is a name no window has.
+- "Chiudi..." is understood more often: two of the sentences Whisper gets as an example now say it
+  (written wrong 18 times out of 136, before 64). While a question waits for a yes or a no they are
+  the ones of before (`[stt] answer_prompt`).
 - What Claudio closes or writes into is the window that has the name, in whole words: "X" is not
   every ".exe", "Chrome" is Chrome and not a site of it in front. Writing into a title that is no
   longer there went to the window most like it, after a yes already given with no question at all.

@@ -48,6 +48,19 @@ def broken(value: object) -> None:
     raise RuntimeError("the window is gone")
 
 
+async def test_whisper_knows_which_phrase_is_the_answer(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    """The yes has its own prompt: the request before it and the one after do not."""
+    assistant, _, responder = asking_assistant(fake_vad, vad_settings)
+    waits = assistant.transcriber.awaits_answer
+    assert not waits()
+    [_ async for _ in responder.respond("chiudi")]
+    assert waits()
+    [_ async for _ in responder.respond("sì")]
+    assert not waits()
+
+
 async def test_heard_listener_gets_the_request_text(fake_vad, vad_settings, make_frames) -> None:
     assistant, _, _ = one_request(fake_vad, vad_settings)
     heard: list[str] = []
