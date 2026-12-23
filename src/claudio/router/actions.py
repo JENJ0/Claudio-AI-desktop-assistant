@@ -5,7 +5,6 @@ launching anything."""
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -103,7 +102,9 @@ def _run(args: list[str]) -> None:
 
 def _open_path(path: str) -> None:
     if sys.platform == "win32":
-        os.startfile(path)
+        from claudio.pc import shell  # here: the scripts that listen must not load claudio.pc
+
+        shell.open_item(path)
     else:
         subprocess.Popen(["xdg-open", path])
 

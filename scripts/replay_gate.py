@@ -499,7 +499,11 @@ def install_tripwire(setter: Callable[[Any, str, Any], None] = setattr) -> None:
     # read_gpu bound subprocess.Popen as a default when it was defined: patching the module
     # later does not reach it.
     setter(gpu.read_gpu, "__defaults__", (blocked,))
-    for module, name in (("win32gui", "PostMessage"), ("pywinauto.keyboard", "send_keys")):
+    for module, name in (
+        ("win32gui", "PostMessage"),
+        ("pywinauto.keyboard", "send_keys"),
+        ("win32com.shell.shell", "ShellExecuteEx"),  # pc/shell.py: files and folders
+    ):
         try:
             setter(importlib.import_module(module), name, blocked)
         except ImportError:
