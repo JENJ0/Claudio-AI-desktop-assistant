@@ -274,6 +274,7 @@ class RequestFilter:
             # for others and the action keeps waiting.
             if parse_answer(text) is Answer.NO or (
                 not prompt_copy(text, heard)
+                and not self.noise_cause(text, heard)
                 and not self._for_others(text, heard, responder)
                 and not responder.confirms(text)
                 and self.is_request(text, responder)
@@ -387,8 +388,9 @@ class RequestFilter:
             return ""
         if words(text) <= noise.max_words:
             return "unsure"
-        slow = heard.voice_ms is not None and heard.voice_ms / words(text) > SLOW_MS_PER_WORD
-        return "too_much_voice" if slow else ""
+        if heard.voice_ms is None or any(c.isdigit() for c in text):
+            return ""  # "123456" is one word here, and takes two seconds
+        return "too_much_voice" if heard.voice_ms / words(text) > SLOW_MS_PER_WORD else ""
 
     def _answer(self, text: str, heard: Heard) -> Decision:
         """The answer to "Confermi?": one said far from the microphone (the TV's "sì"), one whose
@@ -401,6 +403,11 @@ class RequestFilter:
         noise = self.noise
         if noise is None or not noise.enabled:
             return Decision(Kind.ANSWER, text)
+        if (
+            self.noise_cause(text, heard) == "too_much_voice"
+            and parse_answer(text) is not Answer.NO
+        ):
+            return Decision(Kind.ANSWER, "", "too_much_voice")
         if not answer_close(heard, noise):
             return Decision(Kind.ANSWER, "", "quiet_answer")
         if heard.deaf_voice_ms >= noise.answer_deaf_voice_ms:

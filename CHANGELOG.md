@@ -76,9 +76,14 @@
   of 647 measured, both invented. A slow phrase that Whisper is sure of is still a request.
 - A yes to keys or text while another window is in front brings back the very window the question
   named, then presses: before, nothing was pressed and the question came again. Closed, private or
-  with another title, that window gets nothing.
+  with another title, that window gets nothing and stays where it is. Asked a second time, the
+  question is about the same window, no more about the one he is looking at, and the harmless keys
+  before the agreed ones go there too.
 - When an action fails and Claude ends the reply without a word, CLAUDIO says that something did not
   work.
+- With an action waiting for the name, noise is no request: a "barra" out of a video showed the
+  command, and "confermo" needed no name after it.
+- In the headset an answer begun over the question is heard after a louder voice of the user's too.
 
 ### Added: silence for what is not for CLAUDIO
 - A phrase of the session without the name, or one at rest with the name in it, goes to Claude with

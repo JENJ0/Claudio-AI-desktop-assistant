@@ -506,6 +506,41 @@ def test_a_slow_phrase_is_a_request_when_whisper_is_sure_or_the_voice_fits() -> 
     assert fits.kind is Kind.ANSWER
 
 
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        (INVENTED, ""),
+        ("No, lascia stare, non lo fare adesso.", "No, lascia stare, non lo fare adesso."),
+    ],
+)
+def test_a_phrase_with_far_too_much_voice_is_no_answer_but_a_no(text: str, kept: str) -> None:
+    """Claudio asks again: the invented phrase has the name, and would drop the action."""
+    decision = answer_to_question(text, voice_ms=11520, segments=[Segment(0.354, -0.895)])
+    assert decision.kind is Kind.ANSWER and decision.text == kept
+
+
+def test_a_number_takes_longer_than_one_word() -> None:
+    """Whisper doubts how to write the digits, and counts them as one word each."""
+    f = RequestFilter(noise=NOISE, claude_min_words=3, only_addressed=False)
+    sums = "Quanto fa 123456 per 789123?"
+    said = {"f": f, "wake_word": CONVERSATION, "segments": [Segment(0.1, -0.85)]}
+    assert decide(sums, voice_ms=4600, **said).kind is Kind.ANSWER
+
+
+@pytest.mark.parametrize(
+    "noise", [{"speech_dbfs": -60.0}, {"segments": [Segment(0.9, -0.3)]}], ids=["quiet", "unsure"]
+)
+def test_noise_is_no_request_for_an_action_that_waits_for_the_name(noise: dict) -> None:
+    """A "barra" out of noise showed the command, and "confermo" needed no name after it."""
+    waiting = Commands()
+    waiting.awaiting = waiting.name_needed = True
+    waiting.confirms = lambda text: False
+    said = {"responder": waiting, "wake_word": CONVERSATION}
+    assert decide("apri chrome", **said).kind is Kind.ANSWER
+    assert decide("apri chrome", **said, **noise).dropped
+    assert decide("no", **said, **noise).kind is Kind.ANSWER  # a no is always a no
+
+
 def test_a_video_does_not_cancel_an_action_that_waits_for_the_name() -> None:
     waiting = Commands()
     waiting.awaiting = waiting.name_needed = True

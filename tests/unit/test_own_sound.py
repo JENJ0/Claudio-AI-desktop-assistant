@@ -2069,6 +2069,39 @@ async def test_in_the_headset_a_loud_voice_over_the_question_does_not_deafen_him
     assert rec.closed == [7]
 
 
+@pytest.mark.parametrize(
+    ("output", "microphone", "tail"), [(MONITOR, WEBCAM_MIC, 5), (HEADSET_OUT, HEADSET_MIC, 0)]
+)
+async def test_a_voice_over_the_question_after_a_louder_one_is_still_heard(
+    fake_vad, vad_settings, matcher, output, microphone, tail
+) -> None:
+    """His own loud voice, taken for the echo, is no measure of it for a phrase begun over the
+    question either: on the monitor the echo's known level counts, in the headset there is none."""
+    stt = EchoStt(["chiudi la finestra", "Conferma."], echo="Conferma.")
+    deaf = [*raw(-24.0, 2), *several(SILENCE, tail)]
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), output, microphone
+    )
+    webcam_cancelled(assistant)
+    assistant.voice_meter = lambda audio: 80 * sum(v >= -43.0 for v in levels_of(audio))
+    assert assistant.reply_echo is not None
+    his_voice = assistant.reply_echo.echo_phrase
+
+    question = [*raw(-43.5, 10), *raw(-24.0, 10)]
+    steps = the_question_then(
+        assistant,
+        speaker,
+        deaf,
+        several(SILENCE, 40),
+        [],
+        question=question,
+        at_deaf={0: lambda: his_voice(-2.7)},
+    )
+    await play(assistant, steps)
+
+    assert rec.closed == [7]
+
+
 async def test_without_the_cancellation_the_floor_stays_the_echo_measured(
     fake_vad, vad_settings, matcher
 ) -> None:

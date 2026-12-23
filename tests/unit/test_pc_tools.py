@@ -3644,7 +3644,59 @@ async def test_a_window_that_is_not_the_named_one_any_more_gets_no_keys(
     in_front(desk, 1)
     change(desk)
     await ask(b, "sì")
-    assert not typed(desk)
+    # Nor does it come in front: what he is typing elsewhere would end up in it.
+    assert not [d for d in desk.done if d[0] in ("keys", "focus")]
+
+
+@pytest.mark.parametrize(
+    ("window", "unclear", "yes"),
+    [
+        (Window(2, "YouTube - Google Chrome", "chrome.exe"), "boh forse", "sì"),
+        (Window(2, "Windows PowerShell", "powershell.exe"), "sì", "confermo"),  # level 3
+    ],
+)
+async def test_the_second_question_is_about_the_same_window(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, window: Window, unclear: str, yes: str
+) -> None:
+    """Asked again while he looks at another window, it named that one, and the yes went there."""
+    desk.open_windows[1] = window
+    in_front(desk, 2)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [PRESS_ENTER]), WRITTEN), tools)
+    await ask(b, "invialo")
+    in_front(desk, 1)
+    assert f'in "{window.title}"' in await ask(b, unclear)
+    assert await ask(b, yes) == "Scritto."
+    assert [d[:2] for d in desk.done if d[0] in ("keys", "focus")] == [
+        ("focus", window.title),
+        ("keys", "{ENTER}"),
+    ]
+
+
+async def test_the_second_question_says_the_title_as_it_is_now(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    in_front(desk, 2)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [PRESS_ENTER]), WRITTEN), tools)
+    await ask(b, "invialo")
+    on_another_page(desk)
+    assert 'in "Posta - Google Chrome"' in await ask(b, "boh forse")
+    assert await ask(b, "sì") == "Scritto." and len(typed(desk)) == 1
+
+
+async def test_a_harmless_key_before_the_agreed_one_goes_to_the_same_window(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    in_front(desk, 2)
+    tab = SimpleNamespace(type="tool_use", id="tu_tab", name="press_keys", input={"keys": ["tab"]})
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [tab, PRESS_ENTER]), WRITTEN), tools)
+    await ask(b, "invialo")
+    in_front(desk, 1)
+    assert await ask(b, "sì") == "Scritto."
+    assert [d for d in desk.done if d[0] in ("keys", "focus")] == [
+        ("focus", "YouTube - Google Chrome"),
+        ("keys", "{TAB}"),
+        ("keys", "{ENTER}"),
+    ]
 
 
 async def test_a_window_our_own_keys_opened_is_not_left_for_the_named_one(
@@ -3724,6 +3776,28 @@ async def test_a_refused_action_followed_by_silence_is_not_said_done(
 ) -> None:
     client = ScriptedClient(([], "tool_use", [use("open_path", path="C:/Windows/x")]), SILENCE)
     assert await ask(acting_brain(pricing, client, tools), "apri x") == SOMETHING_FAILED
+
+
+async def test_a_second_try_that_worked_is_not_said_failed(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """He would do it again, and send twice."""
+    first = SimpleNamespace(type="tool_use", id="tu_1", name="open_app", input={"name": "xyzzy"})
+    client = ScriptedClient(
+        ([], "tool_use", [first]),
+        ([], "tool_use", [use("open_app", name="spotify")]),
+        SILENCE,
+    )
+    assert await ask(acting_brain(pricing, client, tools), "apri spotify") == ""
+    assert ("launch", "Spotify") in desk.done
+
+
+async def test_a_lost_connection_after_a_failure_is_the_only_thing_said(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    error = anthropic.APIConnectionError(request=REQUEST)
+    client = RefusingClient(error, ([], "tool_use", [use("open_path", path="C:/Windows/x")]))
+    assert await ask(acting_brain(pricing, client, tools), "apri x") == NETWORK_SAID
 
 
 async def test_silence_stays_when_a_new_request_stopped_the_calls(

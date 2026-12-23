@@ -707,12 +707,16 @@ class PcTools:
                 self._free.add(call.id)
             elif self._said_yes and where and not _is_terminal(where):
                 self._agreed.add(call.id)
+        asks = any(self.level(call) > LEVEL_SAFE for call in calls)
         for call in calls:
-            if _keys_ask_for_a_window(call) and self.level(call) > LEVEL_SAFE:
+            safe = self.level(call) <= LEVEL_SAFE
+            # Harmless keys that wait for the same yes go to the window of that moment too.
+            if _keys_ask_for_a_window(call) and (not safe or (asks and keys_for_the_front(call))):
                 try:
                     there = await self._expect(call, calls)
                 except ToolFailed as exc:
-                    refused[call.id] = str(exc)
+                    if not safe:
+                        refused[call.id] = str(exc)
                     continue
                 name = there.window.process if there.window is not None else there.title
                 if _is_terminal(name) and _presses(call, keys.runs_a_line):
@@ -842,8 +846,15 @@ class PcTools:
             return str(call.args.get("window") or _SAY["active"])
 
     async def _expect(self, call: ToolCall, reply: Sequence[ToolCall]) -> _Expect:
-        """Where the keys of `call` go if they went now, remembered for the yes (asked again
-        each time the question is said, so the user hears the window as it is then)."""
+        """Where the keys of `call` go if they went now, remembered for the yes. Asked again, the
+        question is about the same window, with the title it has then: the user may be looking at
+        another one, and the yes brings the first back."""
+        named = self._named.get(call.id)
+        if named is not None and named.window is not None:
+            now = await self._call(self._open_now, named.window)
+            if now is not None:
+                self._named[call.id] = _Expect(self._spoken(now), now)
+                return self._named[call.id]
         ids = [c.id for c in reply]
         before = list(reply[: ids.index(call.id)]) if call.id in ids else []
         self._named[call.id] = await self._call(self._expected, call, before)
@@ -1491,6 +1502,10 @@ class PcTools:
     def _active_or_none(self) -> Window | None:
         return next((w for w in self.desktop.windows() if w.active), None)
 
+    def _open_now(self, window: Window) -> Window | None:
+        """The same window as it is now, None when it is closed."""
+        return next((w for w in self.desktop.windows() if w.handle == window.handle), None)
+
     def _agreed_in_front(self, call_id: str) -> Window | None:
         """The window in front now. the user said yes while looking at another one: the window the
         question named is brought back first (the user, 23/12), unless it is private now or our own
@@ -1499,14 +1514,13 @@ class PcTools:
         named = self._named.get(call_id)
         if named is None or named.window is None or self._ran_into:
             return front
-        handle = named.window.handle
-        if front is not None and front.handle == handle:
+        if front is not None and front.handle == named.window.handle:
             return front
-        behind = next((w for w in self.desktop.windows() if w.handle == handle), None)
-        if behind is None or self._private(behind):
-            return front
+        behind = self._open_now(named.window)
+        if behind is None or behind.title != named.window.title or self._private(behind):
+            return front  # not even brought up: what he is typing elsewhere would end up in it
         self._brought_to_front(behind)
-        return self._active_or_none()  # `_check_named` judges it, its title too
+        return self._active_or_none()  # `_check_named` judges it
 
     def _typing_target(self, query: str, call_id: str = "") -> Window | None:
         """The window the keys will go to, in front. The window Claude named, or the app just

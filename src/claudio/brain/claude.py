@@ -479,7 +479,8 @@ class ClaudeBrain:
                     return
                 if not leg.complete or not leg.calls or self.tools is None:
                     unsaid = not "".join(turn.parts[this_reply:]).strip()
-                    if leg.complete and unsaid and not turn.stopped and _failed(messages[first:]):
+                    done = leg.complete and leg.end is StreamEnd.DONE and not turn.stopped
+                    if done and unsaid and _failed(messages, first):
                         yield self._end_with(turn, SOMETHING_FAILED, new_reply=True)
                         return
                     turn.complete = leg.complete
@@ -1413,10 +1414,18 @@ def _reaches_a_window(call: ToolCall) -> bool:
     return call.name in ("focus_window", "open_app", "type_text", "press_keys")
 
 
-def _failed(messages: list[dict[str, Any]]) -> bool:
-    """One of the tool results in `messages` is an error: it failed, was refused or never ran."""
-    blocks = [b for m in messages if isinstance(m["content"], list) for b in m["content"]]
-    return any(b.get("is_error") for b in blocks)
+def _failed(messages: list[dict[str, Any]], first: int) -> bool:
+    """From `messages[first]` on, the last try of some tool is an error: it failed, was refused or
+    never ran. A second try that worked makes up for the first."""
+    names: dict[str, str] = {}
+    failed: dict[str, bool] = {}
+    for i, message in enumerate(messages):
+        for block in message["content"] if isinstance(message["content"], list) else ():
+            if block["type"] == "tool_use":
+                names[block["id"]] = block["name"]
+            elif block["type"] == "tool_result" and i >= first:
+                failed[names[block["tool_use_id"]]] = bool(block.get("is_error"))
+    return any(failed.values())
 
 
 def _failed_result(call: ToolCall, why: str) -> dict[str, Any]:

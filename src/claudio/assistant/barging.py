@@ -580,7 +580,9 @@ class BargingIn(Core):
     def _going_floor(self, output: str) -> float | None:
         """`_answer_floor` for a phrase begun over the question and still going at its end: it was
         heard while the question played, over an echo louder than what is left after it. Never
-        higher than the most that echo can be, where that is known."""
+        higher than the most that echo can be, where that is known; in the headset, as after it."""
+        if self._answer_tail_on(output) == 0:
+            return self._deaf_floor(output)
         floor, echo = self._answer_floor(output), self._expected_echo(self.barge_in, output)
         return floor if floor is None or echo is None else min(floor, echo + ECHO_MARGIN_DB)
 
