@@ -1,5 +1,5 @@
-"""Does a reply promise a PC action in the first person? Used only to log it: plain patterns can
-be wrong, so the reply itself is never changed."""
+"""Does a reply promise a PC action in the first person? Plain patterns can be wrong: used to log
+it, and to leave out an announcement only where the question says the action itself."""
 
 from __future__ import annotations
 
@@ -46,3 +46,11 @@ def promises_action(text: str, ran: bool = False) -> bool:
             if found and not _NOT.search(sentence[: found.start()]):
                 return True
     return False
+
+
+def without_promises(text: str) -> str:
+    """`text` without the sentences that announce an action, also as a question ("Lo chiudo?")."""
+    kept = (
+        s.strip() for s in _SENTENCE.findall(text) if not promises_action(s.replace("?", "."), True)
+    )
+    return " ".join(s for s in kept if s)

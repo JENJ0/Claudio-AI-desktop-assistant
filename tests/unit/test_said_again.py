@@ -562,7 +562,7 @@ async def test_i_said_it_is_a_yes_for_the_window_of_the_question_alone(
     desk.open_windows.append(WORD)
     into_word = ([], "tool_use", [INTO_WORD])
     r, _ = acting(matcher, tools, TYPE_IT, into_word, into_word)
-    assert "Chrome" in await say(r, WRITE)
+    assert "YouTube" in await say(r, WRITE)
     await say(r, "")
     await say(r, "")  # not understood twice: the question is over
 

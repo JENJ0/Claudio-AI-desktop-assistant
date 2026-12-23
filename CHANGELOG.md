@@ -91,6 +91,10 @@
   With no name it is the one in front at the question, and only as the first thing of the reply.
   A title that is no longer there closes nothing: before, the window most like it (VS Code). It is
   refused before the question, and so is a name no window has.
+- "Chiudo chrome.py. Confermi?": the question of a close or of a text always says the window the
+  code chose, by the first part of its title, in place of Claude's own words. That window comes in
+  front first; after a no, or 60 s with no answer, the one of before is back, unless the user went to
+  another. "Chiudi la finestra" said meanwhile is about the one of before.
 - "Chiudi..." is understood more often: two of the sentences Whisper gets as an example now say it
   (written wrong 18 times out of 136, before 64). While a question waits for a yes or a no they are
   the ones of before (`[stt] answer_prompt`).

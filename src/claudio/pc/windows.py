@@ -333,9 +333,14 @@ class WindowsDesktop:
         return "\n".join(lines)
 
     def focus(self, window: Window) -> None:
+        import win32api
         from pywinauto.controls.hwndwrapper import HwndWrapper
 
-        HwndWrapper(window.handle).set_focus()  # also restores a minimised window
+        mouse = win32api.GetCursorPos()
+        try:
+            HwndWrapper(window.handle).set_focus()  # also restores a minimised window
+        finally:  # pywinauto leaves the pointer at the left edge of the screen
+            win32api.SetCursorPos(mouse)
 
     def close(self, window: Window) -> None:
         import win32gui

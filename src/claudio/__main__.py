@@ -12,6 +12,8 @@ import threading
 import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import replace
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -168,6 +170,10 @@ def build_responder(
     )
     if brain is not None:  # off, Claude asks no question
         brain.silenced = lambda: actions.system.off
+        if brain.tools is not None:
+            actions.ctx = replace(
+                ctx, front_window=partial(brain.tools.front_for_router, ctx.front_window)
+            )
     guesser = None
     if brain is not None and settings.guess.enabled:
         from claudio.brain.guess import Guesser

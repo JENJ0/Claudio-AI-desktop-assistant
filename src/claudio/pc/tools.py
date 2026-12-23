@@ -34,6 +34,7 @@ from claudio.pc import files, keys, privacy, screen, terminal
 from claudio.pc.files import Found, PathPolicy, PathRefused
 from claudio.pc.terminal import CommandRefused, CommandResult
 from claudio.router import command_tool
+from claudio.router.actions import Target
 from claudio.router.normalizer import is_wake_word, normalize
 from claudio.safety.confirmation import (
     ASK_LEVEL_2,
@@ -49,6 +50,7 @@ SIMILAR = 5  # names that sound like a search that found nothing, sent back to C
 APP_CUTOFF = 70  # rapidfuzz WRatio: below this the app name is not a match
 WINDOW_CUTOFF = 60
 SPOKEN_TEXT_CHARS = 80  # the text to type, as read in the confirmation question
+SPOKEN_TITLE_CHARS = 60  # the window's title, as the question says it
 SPOKEN_PURPOSE_CHARS = 120  # the purpose of a command, as read before "confermo"
 WEB_QUERY_CHARS = 200
 URL_CHARS = 2000
@@ -372,9 +374,9 @@ LEVELS = {
 NAMES = frozenset(LEVELS)
 
 _SAY = {
-    "type_into": 'scrivo "{text}" in "{window}"',
+    "type_into": 'scrivo "{text}" in {window}',
     "press_keys_into": 'premo {keys} in "{window}"',
-    "close_window": 'chiudo la finestra "{window}"',
+    "close_window": "chiudo {window}",
     "move_file": 'sposto "{source}" in "{destination}"',
     "run_command": "{notice}. Per {purpose}: il comando è nella barra",
     "open_website": "apro {host}",
@@ -429,6 +431,22 @@ def _how_named(window: Window, name: str, private: bool = False) -> int | None:
         elif words in title:
             ranks.append(3)
     return min(ranks, default=None)
+
+
+def _short(title: str) -> str:
+    """The first part of a window's title, as the question says it (the user, 23/12: "chiudo
+    chrome.py", not the folder nor the program)."""
+    # A web page chooses its title: no control characters, never ten seconds of reading.
+    title = " ".join("".join(c if c.isprintable() else " " for c in title).split()).lstrip("*● ")
+    first = re.split(r"\s[-–—|]\s", title, maxsplit=1)[0].strip() or title
+    if len(first) > SPOKEN_TITLE_CHARS:
+        first = first[:SPOKEN_TITLE_CHARS].rsplit(" ", 1)[0] + "..."
+    return first
+
+
+def names_its_window(call: ToolCall) -> bool:
+    """Its question always says the window, and shows it."""
+    return call.name in ("close_window", "type_text")
 
 
 def _is_terminal(name: str) -> bool:
@@ -596,6 +614,9 @@ class PcTools:
         # The window each question named for keys with no window of their own (by call id): the
         # yes must find that same window in front, or nothing is typed.
         self._named: dict[str, _Expect] = {}
+        # The window in front before a question brought its own there, and that one.
+        self._raised: tuple[Window, Window] | None = None
+        self._showing = False  # a question may have brought its window in front
         # The window each question about a close_window named (by call id): the yes closes that one.
         self._closing: dict[str, Window] = {}
         # Windows that keys have run into in this reply: only there may a title have changed
@@ -768,7 +789,12 @@ class PcTools:
                 refused[call.id] = NEW_LINE_RUNS
             elif self._names_free(where):
                 self._free.add(call.id)
-            elif self._said_yes and where and not _is_terminal(where):
+            elif (
+                self._said_yes
+                and where
+                and not _is_terminal(where)
+                and not await self._call(self._many_named, call, calls[:i])  # he must hear which
+            ):
                 self._agreed.add(call.id)
         asks = any(self.level(call) > LEVEL_SAFE for call in calls)
         for call in calls:
@@ -807,6 +833,19 @@ class PcTools:
             return query  # no such window yet (opened in the same reply): the name Claude gave
         return window.process  # not the title: a tab "notepad online" is Chrome
 
+    def _many_named(self, call: ToolCall, earlier: Sequence[ToolCall]) -> bool:
+        """The name this text goes by, its own or the last focus_window's, fits two windows."""
+        given = (call, *(c for c in reversed(earlier) if c.name == "focus_window"))
+        name = next((n for c in given if (n := str(c.args.get("window") or "").strip())), "")
+        if not name:
+            return False
+        try:
+            first = self._find_window(name, exact=True)
+            self._find_window(name, (first.handle,), exact=True)
+        except ToolFailed:
+            return False
+        return True
+
     def _front_moves_later(self, call: ToolCall) -> bool:
         if call.name == "open_app":
             # Exact: "Windows PowerShell notepad" names a console that takes the front later.
@@ -824,8 +863,8 @@ class PcTools:
     async def question(self, calls: Sequence[ToolCall], read_out: bool = False) -> str:
         """What Claudio says before running `calls` (those of level 2-3): what will happen,
         then "Confermi?" (or, at level 3, how to confirm). Brief: level 2 asks only "Confermi?",
-        except for a memory or a website, which are always read out (the user must hear what is
-        kept or lost, or where the browser goes).
+        except for a memory, a website, a close or a text, which are always read out (the user must
+        hear what is kept or lost, where the browser goes, which window it is).
         `read_out`: nothing was said before, so the action is read out for this call too. Keys
         with no window of their own always are: the user must hear where they go."""
         for call in calls:
@@ -834,7 +873,7 @@ class PcTools:
         top = max((self.level(c) for c in calls), default=LEVEL_CONFIRM)
         memory = any(c.name in memory_tools.NAMES for c in calls)
         site = any(c.name == "open_website" for c in calls)  # the user must hear the address
-        read_out = read_out or any(keys_for_the_front(c) for c in calls)
+        read_out = read_out or any(keys_for_the_front(c) or names_its_window(c) for c in calls)
         if (
             top <= LEVEL_CONFIRM
             and self.settings.confirm_brief
@@ -863,7 +902,7 @@ class PcTools:
             if len(text) > SPOKEN_TEXT_CHARS:
                 text = text[:SPOKEN_TEXT_CHARS].rsplit(" ", 1)[0] + "..."
             window = await self._front_title(call, reply)
-            return _SAY["type_into"].format(text=text, window=window)
+            return _SAY["type_into"].format(text=text, window=_short(window))
         if call.name == "press_keys":
             try:
                 combos = keys.parse_combos(list(a.get("keys") or []))
@@ -880,7 +919,7 @@ class PcTools:
                 if bound is not None
                 else await self._window_title(str(a.get("window", "")))
             )
-            return _SAY["close_window"].format(window=window)
+            return _SAY["close_window"].format(window=_short(window))
         if call.name == "move_file":
             return _SAY["move_file"].format(
                 source=Path(str(a.get("source", ""))).name or a.get("source", ""),
@@ -984,6 +1023,61 @@ class PcTools:
             self._closing[call.id] = window
             if window.handle in taken:
                 self._closing[call.id] = await self._call(self._find_window, query, taken, True)
+
+    async def show_window(self, calls: Sequence[ToolCall]) -> None:
+        """The window the question about `calls` names comes in front, so the user sees it: the
+        first one, the others are only said. It stays the one of the yes by its handle, and when
+        Windows refuses the focus the question is asked all the same."""
+        for call in calls:
+            named = self._named.get(call.id)
+            window = self._closing.get(call.id) or (named.window if named else None)
+            if names_its_window(call) and window is not None:
+                self._showing = True
+                await self._call(self._raise, window)
+                return
+
+    def _raise(self, window: Window) -> None:
+        try:
+            before, now = self._active_or_none(), self._open_now(window)
+            if now is None or now.active:
+                return
+            if before is not None:
+                self._raised = (before, now)
+            self._brought_to_front(now)
+        except Exception:
+            log.exception("Finestra della domanda non portata davanti")
+
+    def question_over(self, agreed: bool) -> None:
+        """The question got its answer, or never will. Without a yes the window of before comes
+        back in front. On the tools' thread, in order with the calls that follow."""
+        if not self._showing:
+            return
+        self._showing = False
+        with contextlib.suppress(RuntimeError):  # closing down
+            self._pool.submit(self._lower, agreed)
+
+    def _lower(self, agreed: bool) -> None:
+        raised = self._raised
+        try:
+            if raised is None or agreed:
+                return
+            before, shown = raised
+            front, back = self._active_or_none(), self._open_now(before)
+            # the user went to another window meanwhile: his, not to be touched.
+            if back is not None and front is not None and front.handle == shown.handle:
+                self._brought_to_front(back)
+        except Exception:
+            log.exception("Finestra di prima non rimessa davanti")
+        finally:
+            self._raised = None
+
+    def front_for_router(self, real: Callable[[], Target | None]) -> Target | None:
+        """The window in front for "chiudi la finestra": while the one of a question is there
+        only to be seen, the one of before."""
+        front, raised = real(), self._raised
+        if front is None or raised is None or front.handle != raised[1].handle:
+            return front
+        return Target(raised[0].handle, raised[0].title)
 
     async def _window_title(self, query: str) -> str:
         """The title of the window that would be used (so the user hears the real one)."""
@@ -1610,6 +1704,9 @@ class PcTools:
     def _note_ran_into(self, window: Window | None) -> None:
         if window is not None and self._named:  # only a reply with a question needs it
             self._ran_into.add(window.handle)
+
+    def names_its_window(self, call: ToolCall) -> bool:
+        return names_its_window(call)
 
     def keys_for_the_front(self, call: ToolCall) -> bool:
         return keys_for_the_front(call)

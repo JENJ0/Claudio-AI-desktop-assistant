@@ -279,7 +279,7 @@ ASKED_02_11 = (
     "Spegnermi? Va bene, amico, ma il mondo perderà il suo assistente. Confermi che mi spengo?"
 )
 NOT_UNDERSTOOD_IT = "Non ho capito: non lo faccio."
-CLOSE_YOUTUBE = 'Chiudo la finestra "YouTube - Google Chrome"'
+CLOSE_YOUTUBE = "Chiudo YouTube"
 
 
 async def unclear_twice(b: ClaudeBrain, said: str, asked: str) -> str:
@@ -745,8 +745,8 @@ async def test_claudes_question_waiting_holds_the_sentence_said_before_it(
 
     said = await say(r, "chiudi chrome")
 
-    assert said == "Chiudo Chrome. Confermi?"
-    assert r.question_waiting == ("Chiudo Chrome. Confermi?", 2)
+    assert said == "Chiudo YouTube. Confermi?"
+    assert r.question_waiting == ("Chiudo YouTube. Confermi?", 2)
 
 
 async def test_the_row_keeps_the_name_cancel_and_claude_is_no_command(
