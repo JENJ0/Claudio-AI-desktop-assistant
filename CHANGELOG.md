@@ -29,6 +29,8 @@
 
 - A request may last 30 s, not 15: eight of the 34 long ones of 23/12 were cut in the middle, and the
   rest was thrown away. A phrase cut there and left halfway now really waits 2 s for its rest.
+- Whisper may write more words for a longer request: with room for 80 tokens, those said after the
+  first 15 s or so were lost without a trace. On the GPU 29.5 s take 205 ms, 15 s 159.
 
 ### Added: "Claudio, segna errore"
 - The last phrase heard, its recording included, is copied into `samples/errori/`, where nothing

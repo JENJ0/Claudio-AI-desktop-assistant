@@ -230,6 +230,23 @@ def make_stt():
     return stt
 
 
+@pytest.mark.parametrize(("seconds", "tokens"), [(1, 80), (8, 80), (15, 150), (30, 200), (60, 200)])
+def test_a_long_request_has_room_for_all_its_words(seconds: int, tokens: int) -> None:
+    """23/12: 30 s of speech came out as the words of the first 15, and nothing said so."""
+    import numpy as np
+
+    stt = make_stt()
+    stt.transcribe((np.sin(np.arange(16000 * seconds) / 5) * 0.1).astype(np.float32))
+    assert stt._model.kwargs["max_new_tokens"] == tokens
+
+
+def test_the_words_and_the_longest_prompt_fit_in_whisper() -> None:
+    """faster-whisper refuses the request above 448: 223 of the prompt, 5 marks, the words."""
+    from claudio.stt.transcriber import MOST_NEW_TOKENS
+
+    assert 223 + 5 + MOST_NEW_TOKENS <= 448
+
+
 def test_silence_never_reaches_whisper() -> None:
     import numpy as np
 
