@@ -293,15 +293,13 @@ class LocalResponder:
 
     def confirms(self, text: str) -> bool:
         """`text`, said without the name, could be taken for the yes of the waiting action:
-        a yes word first, a clear yes, or Claude's command said again (a local one is asked
-        about again: _without_name). What closes the session never does ("ok, grazie" starts
-        with a yes word)."""
-        answer = parse_answer(text)
-        # "Sì, non c'è problema" is no refusal: a yes word comes first, and it waits for the name.
-        if begins_with_no(text) or self.closes_session(text):
+        a yes word first, a clear yes, a "no" that does not begin the phrase ("va bene, non c'è
+        problema": as a request it would open the question again), or Claude's command said again
+        (a local one is asked about again: _without_name). A stop never does, nor "ok, grazie"."""
+        if begins_with_no(text) or says_ok_grazie(text) or self._stop_match(text) is not None:
             return False
         words = strip_wake_words(normalize(text, drop_fillers=False).split())
-        if not words or words[0] in YES_WORDS or answer is Answer.YES:
+        if not words or words[0] in YES_WORDS or parse_answer(text) is not Answer.UNCLEAR:
             return True
         if self._pending is not None:
             return False
@@ -717,19 +715,17 @@ class LocalResponder:
         its start cancels, a would-be yes is ignored, the same command is asked about again, any
         other request cancels and is answered."""
         refusal = begins_with_no(text)
+        if not refusal and self.confirms(text):
+            self.last_route = {"route": "name_needed"}
+            log.info("Senza il nome non confermo: l'azione resta in attesa")
+            return _nothing()
         if self._pending is not None and not refusal:
             match = self.matcher.match(after_i_said(text) or text)
-            same = match is not None and _same_command(match, self._pending.match)
-            refusal = same and parse_answer(text) is Answer.NO  # "chiudi la finestra, no"
-            if match is not None and same and not refusal:
+            if match is not None and _same_command(match, self._pending.match):
                 # As a new request: about the window in front now (22/12: three times ignored).
                 log.info("Ripetuto senza il nome: chiedo di nuovo (%s)", match.command.id)
                 self._pending, self._name_needed = None, False
                 return self._run_command(match, confirmed=False)
-        if self.confirms(text):
-            self.last_route = {"route": "name_needed"}
-            log.info("Senza il nome non confermo: l'azione resta in attesa")
-            return _nothing()
         what = self._pending.match.command.id if self._pending is not None else "claude"
         if not refusal:
             self._keep_in_front(text)
