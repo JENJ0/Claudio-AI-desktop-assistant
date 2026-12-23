@@ -462,6 +462,7 @@ class FakePower:
 
     def PowerSettingRegisterNotification(self, guid: Any, flags: int, ask: Any, _out: Any) -> int:
         assert (bytes(guid._obj), flags) == (uuid.UUID(w32.SESSION_DISPLAY).bytes_le, 2)
+        self.asked = weakref.ref(ask._obj)  # Windows keeps nothing alive
         self.call = ask._obj.call
         if not self.fails:
             self.says(1)
@@ -485,10 +486,8 @@ def test_what_windows_calls_lives_as_long_as_who_asks() -> None:
     """Freed while Windows still calls it, the whole graphics falls (access violation)."""
     power = FakePower()
     lit = w32.Screen(power).lit  # all that the graphics keeps
-    call = weakref.ref(power.call)
-    del power
     gc.collect()
-    assert call() is not None and lit()
+    assert power.asked() is not None and lit()
 
 
 def test_if_windows_does_not_say_the_screen_is_taken_for_lit(
