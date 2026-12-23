@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from claudio.pc.keys import BadKey, canonical, escape_text, parse_combos, spoken, to_send_keys
+from claudio.pc.keys import BadKey, canonical, escape_text, parse_combos, said, to_send_keys
 
 
 @pytest.mark.parametrize(
@@ -74,6 +74,6 @@ def test_text_is_typed_literally() -> None:
     assert escape_text("perché è così") == "perché è così"
 
 
-def test_spoken() -> None:
-    assert spoken("ctrl+shift+t") == "control maiuscolo T"
-    assert spoken("page_down") == "page down"
+def test_a_shortcut_with_no_sentence_is_said_by_name() -> None:
+    assert said(["ctrl+shift+k"], "qui") == ("uso la scorciatoia control maiuscolo K qui", False)
+    assert said(["insert"], "qui") == ("uso il tasto insert qui", False)

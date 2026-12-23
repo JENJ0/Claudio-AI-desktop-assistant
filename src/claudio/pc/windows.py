@@ -336,6 +336,8 @@ class WindowsDesktop:
         import win32api
         from pywinauto.controls.hwndwrapper import HwndWrapper
 
+        if _hung(window.handle):  # ShowWindow would wait for it, and with it every other tool
+            raise OSError("the window is not responding")
         mouse = win32api.GetCursorPos()
         try:
             HwndWrapper(window.handle).set_focus()  # also restores a minimised window
@@ -379,6 +381,12 @@ class WindowsDesktop:
                     return None
                 image, corner = ImageGrab.grab(bbox=box, all_screens=True), box[:2]
         return privacy.black_out(image, ours, corner) if ours else image
+
+    def idle_s(self) -> float:
+        import win32api
+
+        # Both are 32-bit counters of milliseconds, which start again every 49 days.
+        return ((win32api.GetTickCount() - win32api.GetLastInputInfo()) & 0xFFFFFFFF) / 1000
 
     def is_admin(self) -> bool:
         try:

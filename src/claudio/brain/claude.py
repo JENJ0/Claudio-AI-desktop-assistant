@@ -217,6 +217,7 @@ class ClaudeBrain:
         self.hides_command = hides_command or (lambda: False)
         # How sure Whisper was of the next request: set before every reply, read once.
         self._hearing = Hearing()
+        self._typed = False  # the request under way was written in the chat
         # What the user asked Claudio to remember: a block after the system prompt, cached, and
         # the facts that match a request (None: no long-term memory).
         self.memory = memory
@@ -237,7 +238,8 @@ class ClaudeBrain:
     @property
     def awaiting(self) -> bool:
         """An action asked "Confermi?": the next request is the answer."""
-        return self._action is not None and self.clock() - self._action.asked < ACTION_TTL_S
+        action = self._action  # once: Whisper's thread reads this too
+        return action is not None and self.clock() - action.asked < ACTION_TTL_S
 
     def command_shown(self) -> None:
         """the user asked to read the waiting command: a full ACTION_TTL_S from now. One that is
@@ -281,7 +283,7 @@ class ClaudeBrain:
         if self.awaiting:
             self._watch_expiry(action)
         else:
-            self.tools.question_over(agreed=False)
+            self.tools.question_over(agreed=False, expired=True)
 
     def note_local(self, question: str, answer: str) -> None:
         """A local command answered `question`: Claude's next request sees the turn, marked as
@@ -513,9 +515,10 @@ class ClaudeBrain:
                 confirm = [c for c in active if self.tools.level(c) > LEVEL_SAFE]
                 # Nothing said in this reply before the question: it reads the action out.
                 read_out = not leg.held.strip() and not "".join(turn.parts[this_reply:]).strip()
-                ask = await self.tools.question(confirm, read_out=read_out) if confirm else ""
-                if confirm and not turn.stopped and not self.silenced():
+                # Written in the chat it waits for no yes: no window takes the keyboard for it.
+                if confirm and not (turn.stopped or self.silenced() or self._typed):
                     await self.tools.show_window(confirm)
+                ask = await self.tools.question(confirm, read_out=read_out) if confirm else ""
                 if turn.stopped:  # it came during those waits
                     self.tools.question_over(agreed=False)
                     self._end_stopped(turn, leg)
@@ -623,9 +626,9 @@ class ClaudeBrain:
             extra={"route": "confirm", "level": level},
         )
         said = _space(turn)
-        held = leg.held.strip()  # "Sposto il file." was held: it is said with its question
-        if any(self.tools.names_its_window(c) for c in confirm):
-            # That one says the window itself. Claude's announcement may name another ("Chiudo
+        held = leg.held.strip()
+        if any(self.tools.says_itself(c) for c in confirm):
+            # The question says what will be done. Claude's announcement may name another ("Chiudo
             # Chrome.", and it was Visual Studio Code); the rest of its words is still said.
             held = without_promises(held)
         if held:
@@ -744,7 +747,11 @@ class ClaudeBrain:
             for c in action.calls
             if c.id not in action.refused and self.tools.level(c) > LEVEL_SAFE
         ]
-        what = await self.tools.describe_calls(asked)
+        try:
+            what = await self.tools.describe_calls(asked)
+        except asyncio.CancelledError:  # nothing waits any more
+            self.tools.question_over(agreed=False)
+            raise
         plain = ASK_LEVEL_3 if action.level >= LEVEL_EXPLICIT else ASK_LEVEL_2
         if not what:
             said = plain
@@ -928,6 +935,7 @@ class ClaudeBrain:
                 messages.append({"role": "user", "content": question})
                 messages.append({"role": "assistant", "content": answer})
         hearing, self._hearing = self._hearing, Hearing()
+        self._typed = hearing.typed
         tag = self._tag(hearing)
         if self.memory is not None:
             # One snapshot for every round of this request: a memory Claude saves with its

@@ -94,7 +94,12 @@
 - "Chiudo chrome.py. Confermi?": the question of a close or of a text always says the window the
   code chose, by the first part of its title, in place of Claude's own words. That window comes in
   front first; after a no, or 60 s with no answer, the one of before is back, unless the user went to
-  another. "Chiudi la finestra" said meanwhile is about the one of before.
+  another or, at the 60 s, is using this one. A request written in the chat moves no window.
+  "Chiudi la finestra" said meanwhile is about the one of before.
+- Keys are asked about by what they do: "Do l'invio in WhatsApp. Confermi?", "Seleziono del testo e
+  lo cancello in Tesi", no longer "Premo enter in ...". Only a shortcut with no sentence of its own
+  is said by name. A change of tab before the Enter is in the question too: "Cambio scheda in
+  YouTube e do l'invio lì". A file moved: "Sposto fattura.pdf in Documenti".
 - "Chiudi..." is understood more often: two of the sentences Whisper gets as an example now say it
   (written wrong 18 times out of 136, before 64). While a question waits for a yes or a no they are
   the ones of before (`[stt] answer_prompt`).

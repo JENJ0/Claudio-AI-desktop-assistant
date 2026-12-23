@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 MODIFIERS = {"ctrl": "^", "control": "^", "alt": "%", "shift": "+", "win": "win"}
 MODIFIER_ORDER = ("ctrl", "alt", "shift", "win")
@@ -140,11 +141,128 @@ def escape_text(text: str) -> str:
     return "".join(out)
 
 
-def spoken(combo: str) -> str:
-    """ "ctrl+shift+t" -> "control maiuscolo T": how the confirmation question says it."""
-    words = {"ctrl": "control", "shift": "maiuscolo", "win": "Windows", "plus": "più"}
-    out = []
-    for part in combo.split("+"):
-        word = words.get(part, part.replace("_", " "))
-        out.append(word.upper() if len(word) == 1 else word)
-    return " ".join(out)
+# What a combination does, as the question says it: the user wants no names of keys (23/12).
+DOES = {
+    "enter": "do l'invio",
+    "ctrl+enter": "do l'invio",
+    "shift+enter": "vado a capo",
+    "tab": "passo al campo dopo",
+    "shift+tab": "torno al campo prima",
+    "delete": "cancello quello che è selezionato",
+    "shift+delete": "cancello per sempre quello che è selezionato",
+    "backspace": "cancello all'indietro",
+    "ctrl+s": "salvo",
+    "ctrl+z": "annullo l'ultima modifica",
+    "ctrl+y": "rifaccio l'ultima modifica",
+    "ctrl+shift+z": "rifaccio l'ultima modifica",
+    "ctrl+c": "copio quello che è selezionato",
+    "ctrl+x": "taglio quello che è selezionato",
+    "ctrl+v": "incollo",
+    "ctrl+shift+v": "incollo",
+    "shift+insert": "incollo",
+    "ctrl+f": "apro la ricerca",
+    "ctrl+n": "apro qualcosa di nuovo",
+    "ctrl+p": "stampo",
+    "f5": "ricarico la pagina",
+    "alt+left": "torno alla pagina prima",
+    "alt+right": "vado alla pagina dopo",
+    "ctrl+t": "apro una scheda nuova",
+    "ctrl+tab": "cambio scheda",
+    "ctrl+shift+tab": "cambio scheda",
+    "ctrl+w": "chiudo la scheda",
+    "ctrl+f4": "chiudo la scheda",
+    "alt+f4": "chiudo la finestra",
+    "alt+tab": "passo a un'altra finestra",
+    "win": "apro il menu Start",
+}
+SELECT_ALL = "seleziono tutto"
+# After one of these the keys go somewhere else: the question says "lì", not the title of before.
+_LEAVES = frozenset(
+    {"ctrl+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+w", "ctrl+f4", "alt+f4", "alt+tab", "win"}
+)
+_NOWHERE = frozenset({"alt+tab", "win"})  # not done in the window in front
+# Right after a selection: what happens to it.
+_TO_SELECTED = {
+    "delete": "{it} cancello",
+    "backspace": "{it} cancello",
+    "shift+delete": "{it} cancello per sempre",
+    "ctrl+x": "{it} taglio",
+    "ctrl+c": "{it} copio",
+    "ctrl+v": "incollo al suo posto",
+}
+_MOVES = frozenset({"up", "down", "left", "right", "home", "end", "page_up", "page_down"})
+# Said by nobody: they move the cursor, leave a menu or change the zoom.
+_SILENT = frozenset({"escape", "ctrl+plus", "ctrl+minus", "ctrl+0"})
+_SPOKEN = {
+    "ctrl": "control",
+    "shift": "maiuscolo",
+    "win": "Windows",
+    "plus": "più",
+    "minus": "meno",
+    "space": "spazio",
+    "enter": "invio",
+    "delete": "canc",
+}
+
+
+def is_silent(combo: str) -> bool:
+    *mods, key = combo.split("+")
+    return combo in _SILENT or (key in _MOVES and set(mods) <= {"ctrl"})
+
+
+def _selects(combo: str) -> bool:
+    *mods, key = combo.split("+")
+    return key in _MOVES and "shift" in mods and set(mods) <= {"ctrl", "shift"}
+
+
+def _by_name(combo: str) -> str:
+    """A combination with no sentence of its own is the only one said by name: "la scorciatoia
+    control maiuscolo T"."""
+    words = [_SPOKEN.get(part, part.replace("_", " ")) for part in combo.split("+")]
+    name = " ".join(
+        w.upper() if len(w) == 1 or (w[0] == "f" and w[1:].isdigit()) else w for w in words
+    )
+    return f"uso {'la scorciatoia' if len(words) > 1 else 'il tasto'} {name}"
+
+
+def said(combos: Sequence[str], place: str, files: bool = False) -> tuple[str, bool]:
+    """What canonical `combos`, pressed in the window called `place` ("in YouTube", or "lì"), do:
+    "cambio scheda in YouTube e do l'invio lì". Also whether what follows goes somewhere else.
+    `files`: in a folder's window a selection is of files."""
+    does: list[str] = []
+    times: list[int] = []
+    leaves_at: int | None = None  # the first phrase after which the keys go somewhere else
+    nowhere = False
+    it = ""  # "lo", "li": something was selected just now
+    for combo in combos:
+        if is_silent(combo):
+            it = ""
+            continue
+        if _selects(combo) or combo == "ctrl+a":
+            whole = combo == "ctrl+a"
+            phrase = SELECT_ALL if whole else f"seleziono {'dei file' if files else 'del testo'}"
+            again = bool(does) and does[-1] == phrase
+            it = "li" if files and not whole else "lo"
+            if again:
+                continue
+        elif it and combo in _TO_SELECTED:
+            phrase, it = _TO_SELECTED[combo].format(it=it), ""
+        else:
+            phrase, it = DOES.get(combo) or _by_name(combo), ""
+        if does and does[-1] == phrase:
+            times[-1] += 1
+            continue
+        does.append(phrase)
+        times.append(1)
+        if combo in _LEAVES and leaves_at is None:
+            leaves_at, nowhere = len(does) - 1, combo in _NOWHERE
+    if not does:
+        return f"sposto il cursore {place}", False
+    does = [d if n == 1 else f"{d} {n} volte" for d, n in zip(does, times, strict=True)]
+    # The place goes after the last thing done in it.
+    last = len(does) - 1 if leaves_at is None else leaves_at - nowhere
+    if last >= 0:
+        does[last] += f" {place}"
+    if leaves_at is not None and leaves_at < len(does) - 1:
+        does[-1] += " lì"
+    return " e ".join(p for p in (", ".join(does[:-1]), does[-1]) if p), leaves_at is not None

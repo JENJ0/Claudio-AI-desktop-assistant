@@ -375,7 +375,7 @@ ask_gap = -6.0                 # from here up to act_gap: "Hai detto: ...?"; bel
 [pc]
 enabled = true                 # false: Claude answers but does not act on the PC
 max_rounds = 4                 # tool round trips per request
-confirm_brief = true           # level 2 asks only "Confermi?" (a close or a text always says its window); false: it reads the action out first
+confirm_brief = true           # level 2 asks only "Confermi?" (what goes to a window and a file moved always say on what); false: it reads the action out first
 roots = ["~"]                  # folders Claudio may search, open and move in ("~" = C:\Users\you)
 type_max_chars = 6000          # longest text type_text accepts; must fit tools_max_tokens (3 chars a token)
 tools_max_tokens = 2048        # max_tokens of a request with tools (before the thinking room): a long tool input must fit in one reply
