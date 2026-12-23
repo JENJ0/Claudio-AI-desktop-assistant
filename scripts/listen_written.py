@@ -19,7 +19,7 @@ from claudio.tts.written import spoken
 
 SENTENCES = (
     "Il totale giusto è 75.767, non 1.234.567.",
-    "Sono le 14:35, la riunione è alle 9:05.",
+    "Sono le 14:35, il 1° gennaio la riunione è alle 9:05.",
     "Siamo al 50% del budget: hai speso 3,5 €.",
     "Adesso prendi Length (senza parentesi) e chiama Trim().",
     "Usa StringSplitOptions.RemoveEmptyEntries dentro Program.cs.",
