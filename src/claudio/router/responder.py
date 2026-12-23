@@ -55,6 +55,7 @@ from claudio.safety.confirmation import (
     YES_WORDS,
     Answer,
     Pending,
+    begins_with_no,
     has_question_mark,
     parse_answer,
     question,
@@ -711,10 +712,10 @@ class LocalResponder:
         yield HERE_IT_IS
 
     def _without_name(self, text: str) -> AsyncIterator[str] | None:
-        """A phrase without the name while the action needs it. It never confirms: a "no"
-        cancels, a would-be yes is ignored, the same command is asked about again, any other
-        request cancels and is answered."""
-        refusal = parse_answer(text) is Answer.NO
+        """A phrase without the name while the action needs it. It never confirms: a "no" at
+        its start cancels, a would-be yes is ignored, the same command is asked about again, any
+        other request cancels and is answered."""
+        refusal = begins_with_no(text)
         if self._pending is not None and not refusal:
             match = self.matcher.match(after_i_said(text) or text)
             if match is not None and _same_command(match, self._pending.match):

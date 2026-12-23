@@ -304,7 +304,7 @@ async def test_named_by_the_wake_audio_is_a_new_request_over_the_local_question(
     r = local(matcher, rec, clock, fallback_note=lambda q, a: notes.append((q, a)))
     await say(r, "chiudi la finestra")
     reply = "".join([c async for c in r.respond("che ore sono", named=True)])
-    assert "Va bene" in reply and "Sono le" in reply
+    assert "Non lo faccio" in reply and "Sono le" in reply
     assert rec.closed == []
     assert not r.awaiting
 
@@ -446,7 +446,7 @@ async def test_a_local_question_cancelled_by_the_name_is_noted_as_not_done(
     r = local(matcher, rec, clock, fallback=claude, fallback_note=lambda q, a: notes.append((q, a)))
     await say(r, "chiudi la finestra")
     await say(r, "Claudio, che tempo fa domani")
-    assert ("Claudio, che tempo fa domani", "Va bene, non lo faccio.") in notes, notes
+    assert ("Claudio, che tempo fa domani", "Non lo faccio.") in notes, notes
     assert rec.closed == []
 
 

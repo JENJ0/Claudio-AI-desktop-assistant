@@ -748,6 +748,58 @@ async def test_a_no_without_the_name_after_the_silence_cancels_it(
 
 
 @pytest.mark.parametrize("kind", KINDS)
+async def test_a_no_inside_a_phrase_after_the_silence_cancels_nothing(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    """23/12 20:33:52: "È vero o no?", said by others. The action still wants name and yes."""
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, ["È vero o no?", "sì", "Claudio, sì"]
+    )
+    before: list[int] = []
+
+    async def note():
+        before.append(ran())
+        assert assistant.responder.needs_voice and assistant.responder.name_needed
+        return
+        yield
+
+    await room.run(
+        room.first_request(),
+        room.rows(2),
+        then_say(room, 0.4, 2),
+        note,
+        then_say(room, 0.4, 3),
+        note,
+        then_say(room, 0.4, 4),
+    )
+
+    assert before == [0, 0] and ran() == 1
+
+
+async def test_a_question_with_a_no_inside_after_the_silence_is_answered(matcher) -> None:
+    """The router has the same rule as the filter: it is another request, not a refusal."""
+    asked: list[str] = []
+
+    async def claude(text: str) -> AsyncIterator[str]:
+        asked.append(text)
+        yield "Ti ascolto."
+
+    rec = Recorder()
+    r = responder(matcher, rec)
+    r.fallback = claude
+
+    async def say(text: str, addressed: bool) -> str:
+        r.heard(Hearing(addressed=addressed))
+        return "".join([chunk async for chunk in r.respond(text)])
+
+    await say("chiudi la finestra", True)
+    r.cancel_pending(silence=True)
+    said = await say("Perché non mi ascolta?", False)
+    assert asked == ["Perché non mi ascolta?"] and said.endswith("Ti ascolto.")
+    assert rec.closed == [] and not r.awaiting
+
+
+@pytest.mark.parametrize("kind", KINDS)
 async def test_another_request_without_the_name_drops_the_waiting_action(
     fake_vad, vad_settings, make_frames, matcher, kind: str
 ) -> None:

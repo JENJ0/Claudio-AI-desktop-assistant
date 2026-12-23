@@ -131,7 +131,7 @@ async def test_silence_leaves_the_question_waiting_and_a_no_refuses(
     await say(r, "chiudi la finestra")
     r.cancel_pending(silence=True)
     assert r.awaiting
-    assert await say(r, "Claudio, no") == "Va bene, non lo faccio."
+    assert await say(r, "Claudio, no") == "Non lo faccio."
     assert rec.closed == [] and r.last_route["route"] == "refused"
 
 
@@ -395,7 +395,7 @@ async def test_a_blank_or_unclear_answer_asks_once_more_then_cancels(
     await say(r, "chiudi la finestra")
     assert await say(r, blank) == CLOSE_AGAIN
     assert r.awaiting and r.last_route.get("asked_again") is True
-    assert await say(r, blank) == "Non ho capito: non lo faccio."
+    assert await say(r, blank) == "Non lo faccio."
     assert not r.awaiting and rec.closed == []
 
 
@@ -404,7 +404,7 @@ async def test_the_scene_of_17_16_09_asks_once_then_cancels(matcher: CommandMatc
     r = local(matcher, rec, Monotonic())
     await say(r, "chiudi la finestra")
     assert await say(r, "Si apre il blocco note.") == CLOSE_AGAIN
-    assert await say(r, "Si apre il blocco note.") == "Non ho capito: non lo faccio."
+    assert await say(r, "Si apre il blocco note.") == "Non lo faccio."
     assert rec.closed == []
 
 
@@ -418,7 +418,7 @@ async def test_after_the_second_question_a_yes_runs_and_a_no_cancels(
     assert await say(r, "sì") == "Fatto."
     await say(r, "chiudi la finestra")
     await say(r, "")
-    assert await say(r, "no") == "Va bene, non lo faccio."
+    assert await say(r, "no") == "Non lo faccio."
     assert rec.closed == [7] and not r.awaiting
 
 
@@ -457,7 +457,7 @@ async def test_the_name_over_an_open_question_cancels_it_and_answers_the_request
     r = local(matcher, rec, Monotonic())
     await say(r, "chiudi la finestra")
     reply = await say(r, "Claudio, che ore sono")
-    assert reply.startswith("Va bene, non lo faccio. ") and len(reply) > 30
+    assert reply.startswith("Non lo faccio. ") and len(reply) > 20
     assert r.last_route["command"] == "tell_time" and not r.awaiting
     assert rec.closed == []
 
@@ -467,14 +467,14 @@ async def test_the_name_cancels_the_second_question_too(matcher: CommandMatcher)
     await say(r, "chiudi la finestra")
     await say(r, "")
     reply = await say(r, "Claudio, che ore sono")
-    assert reply.startswith("Va bene, non lo faccio. ") and not r.awaiting
+    assert reply.startswith("Non lo faccio. ") and not r.awaiting
 
 
 async def test_the_name_with_nothing_after_it_only_cancels(matcher: CommandMatcher) -> None:
     rec = Recorder()
     r = local(matcher, rec, Monotonic())
     await say(r, "chiudi la finestra")
-    assert await say(r, "Certo. Hey Claudio.") == "Va bene, non lo faccio."
+    assert await say(r, "Certo. Hey Claudio.") == "Non lo faccio."
     assert not r.awaiting and rec.closed == []
 
 
@@ -492,7 +492,7 @@ async def test_the_scene_of_17_20_17_cancels_and_answers_in_one_stream(
     client, clock = FakeClient(["Ho un'idea."]), Monotonic()
     r = wired(matcher, brain(pricing, client, clock), clock)
     await say(r, "chiudi la finestra")
-    assert await say(r, "Claudio, che idea hai?") == "Va bene, non lo faccio. Ho un'idea."
+    assert await say(r, "Claudio, che idea hai?") == "Non lo faccio. Ho un'idea."
     assert "che idea hai?" in client.calls[0]["messages"][-1]["content"]
 
 

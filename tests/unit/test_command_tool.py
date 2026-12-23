@@ -279,7 +279,7 @@ OFF_REPLY = "Mi spengo. Per riaccendermi di' Claudio, accenditi."
 ASKED_02_11 = (
     "Spegnermi? Va bene, amico, ma il mondo perderà il suo assistente. Confermi che mi spengo?"
 )
-NOT_UNDERSTOOD_IT = "Non ho capito: non lo faccio."
+NOT_UNDERSTOOD_IT = "Non lo faccio."
 CLOSE_YOUTUBE = "Chiudo YouTube"
 
 
@@ -387,7 +387,7 @@ async def test_a_refusal_wins_over_a_repeat(
 ) -> None:
     b = acting_brain(pricing, waiting(use(NAME, command="off", last=True)), tools)
     await ask(b, "parole confuse")
-    assert await ask(b, said) == "Va bene, non lo faccio."
+    assert await ask(b, said) == "Non lo faccio."
     assert not system.off
 
 
@@ -425,7 +425,7 @@ async def test_the_name_alone_over_the_waiting_command_cancels_it(
     client = waiting(use(NAME, command="off", last=True))
     r = routed(acting_brain(pricing, client, tools), matcher, system)
     await say(r, "parole confuse")
-    assert await say(r, "Claudio.") == "Va bene, non lo faccio."
+    assert await say(r, "Claudio.") == "Non lo faccio."
     assert not system.off and len(client.calls) == 1 and not r.awaiting
 
 
@@ -627,7 +627,7 @@ async def test_the_name_and_a_system_command_over_claudes_question_never_reach_c
     await say(r, "chiudi chrome")
     assert r.awaiting
     reply = await say(r, "Claudio, spegniti")
-    assert reply.startswith("Va bene, non lo faccio. ")
+    assert reply.startswith("Non lo faccio. ")
     assert system.off and len(client.calls) == 1  # the router answered, Claude was not called
     assert not b.awaiting and f"{NOT_RUN_NOTE}close_window" in b._history[-1][1]
 
@@ -641,7 +641,7 @@ async def test_the_scene_of_17_20_17_cancels_and_reaches_claude_as_a_new_request
     )
     r = routed(acting_brain(pricing, client, tools), matcher, system)
     await say(r, "chiudi chrome")
-    assert await say(r, "Claudio, che idea hai?") == "Va bene, non lo faccio. Ho un'idea."
+    assert await say(r, "Claudio, che idea hai?") == "Non lo faccio. Ho un'idea."
     assert len(client.calls) == 2 and not r.awaiting
 
 
@@ -670,7 +670,7 @@ async def test_the_name_over_the_second_question_cancels_it_too(
     await say(r, "chiudi chrome")
     assert await say(r, "boh forse") == ASK_AGAIN.format(what=CLOSE_YOUTUBE)
     reply = await say(r, "Claudio, che ore sono")
-    assert reply.startswith("Va bene, non lo faccio. ") and r.last_route["command"] == "tell_time"
+    assert reply.startswith("Non lo faccio. ") and r.last_route["command"] == "tell_time"
     assert len(client.calls) == 1 and not r.awaiting
 
 
@@ -680,7 +680,7 @@ async def test_certo_hey_claudio_only_cancels_over_claudes_question(
     client = waiting(use("close_window", window="chrome"))
     r = routed(acting_brain(pricing, client, tools), matcher, system)
     await say(r, "chiudi chrome")
-    assert await say(r, "Certo. Hey Claudio.") == "Va bene, non lo faccio."
+    assert await say(r, "Certo. Hey Claudio.") == "Non lo faccio."
     assert not r.awaiting and len(client.calls) == 1
 
 

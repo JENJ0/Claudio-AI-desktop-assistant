@@ -471,6 +471,7 @@ class Listening(Core):
             wake_word=str(info.get("wake_word", "")),
             relistened=relistened,
             continued="continued_from" in info,
+            cut=self.endpointer.cut,
             # A name found at rest by Whisper alone counts for its own phrase: the one after a
             # lone name passes on Whisper's confidence (name_sure).
             second_chance="second_chance" in info

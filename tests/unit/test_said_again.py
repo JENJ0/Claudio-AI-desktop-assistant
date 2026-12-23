@@ -86,7 +86,7 @@ async def test_i_said_it_after_a_lost_yes_runs_it_at_once(room: Room) -> None:
     """22/12 15:21: the "sì" to "Hai detto: chiuditi?" was lost, and "Ho detto chiuditi" went to
     Claude, who asked again."""
     assert room.r.propose(CLOSE) == "Hai detto: chiudi la finestra?"
-    assert await room.say("") == "Non ho capito: non lo faccio."  # what a lost answer is
+    assert await room.say("") == "Non lo faccio."  # what a lost answer is
     room.r.cancel_pending()  # as at the end of every request
 
     assert await room.say(AGAIN) == "Fatto."
@@ -441,7 +441,7 @@ async def test_closing_the_bar_over_claudes_question_is_no_yes(
     chat = with_a_bar(r)
     await say(r, WRITE)
 
-    assert (await say(r, "Chiudi la barra.")).strip() == "Va bene, non lo faccio."
+    assert (await say(r, "Chiudi la barra.")).strip() == "Non lo faccio."
 
     assert not chat.open_now and not r.awaiting and not typed(desk)
 
@@ -473,7 +473,7 @@ async def test_i_said_it_after_a_question_never_answered_types_without_asking(
     r, client = acting(matcher, tools, TYPE_IT, TYPE_IT, DONE)
     await say(r, WRITE)
     await say(r, "")  # asked again
-    assert await say(r, "") == "Non ho capito: non lo faccio."
+    assert await say(r, "") == "Non lo faccio."
 
     assert await say(r, WRITE_AGAIN) == "Scritto."
 

@@ -94,6 +94,38 @@ def test_a_phrase_left_halfway_waits_once() -> None:
     assert not decide("Dimmi...", f=f).dropped
 
 
+def test_a_phrase_cut_at_the_longest_one_always_waits_once() -> None:
+    f = RequestFilter(continue_incomplete=True, claude_min_words=3, noise=NOISE)
+    said = "Allora ti spiego la situazione di oggi."
+    for text in (said, "Dimmi le nozioni nuove?", "apri chrome"):
+        for wake_word in ("hey_claudio", CONVERSATION):
+            heard = {"f": f, "wake_word": wake_word, "cut": True}
+            assert decide(text, **heard).kind is Kind.CONTINUE
+            assert decide(text, continued=True, **heard).kind is not Kind.CONTINUE
+    assert decide(said, f=f, wake_word=CONVERSATION).dropped  # a pause ended it: as before
+    assert decide(said, cut=True).kind is Kind.ANSWER  # off by default
+
+
+def test_a_cut_phrase_of_others_or_of_noise_does_not_wait() -> None:
+    f = RequestFilter(continue_incomplete=True, claude_min_words=3, noise=NOISE)
+    heard = {"f": f, "wake_word": CONVERSATION, "cut": True}
+    video = "e adesso noi due cosa facciamo qui?"
+    assert decide(video, others_talking=True, **heard).dropped
+    assert decide(video, speech_dbfs=-60.0, **heard).dropped
+
+
+@pytest.mark.parametrize("name_needed", [False, True])
+@pytest.mark.parametrize("text", ["sì", "Claudio, confermo", "apri chrome", "no", "boh"])
+def test_a_cut_phrase_never_waits_while_an_action_does(text: str, name_needed: bool) -> None:
+    """The phrase heard whole is judged with fewer figures (no voice_ms): no answer goes there."""
+    waiting = Commands()
+    waiting.awaiting, waiting.name_needed = True, name_needed
+    waiting.confirms = lambda text: "sì" in text
+    f = RequestFilter(continue_incomplete=True, claude_min_words=3, noise=NOISE)
+    heard = {"f": f, "wake_word": CONVERSATION}
+    assert decide(text, waiting, cut=True, **heard) == decide(text, waiting, **heard)
+
+
 @pytest.mark.parametrize("wake_word", ["hey_claudio", CONVERSATION])
 def test_chiudi_left_halfway_waits_for_what(wake_word: str) -> None:
     """Alone it is a command (the conversation closes), and the start of "chiudi Chrome"."""
@@ -586,6 +618,22 @@ def test_a_video_does_not_cancel_an_action_that_waits_for_the_name() -> None:
     assert decide(video, **said).kind is Kind.ANSWER  # nobody else was heard talking so far
     assert decide(video, others_talking=True, **said).dropped
     assert decide("no", others_talking=True, **said).kind is Kind.ANSWER  # a no is always a no
+
+
+def test_after_the_silence_only_a_phrase_that_begins_with_a_no_is_one() -> None:
+    """23/12 20:33:52: a voice far away, written "È vero o no?", cancelled the action."""
+    waiting = Commands()
+    waiting.awaiting = waiting.name_needed = True
+    waiting.confirms = lambda text: False
+    f = RequestFilter(claude_min_words=3, only_addressed=False, noise=NOISE)
+    said = {"responder": waiting, "f": f, "wake_word": CONVERSATION}
+    doubt = {"segments": [Segment(0.197, -0.91)]}
+    assert decide("È vero o no?", **said, **doubt).dropped
+    assert decide("Eh, no.", **said).dropped
+    for no in ("No.", "Non farlo.", "Lascia stare.", "Aspetta un attimo."):
+        assert decide(no, **said, **doubt).kind is Kind.ANSWER
+    waiting.name_needed = False  # right after "Confermi?" a no is a no anywhere
+    assert decide("Eh, no.", **said, **doubt).kind is Kind.ANSWER
 
 
 def test_unmeasured_voice_is_not_judged() -> None:

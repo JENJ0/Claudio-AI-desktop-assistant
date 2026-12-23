@@ -148,7 +148,7 @@ async def test_repeat_after_a_question_repeats_the_question(matcher: CommandMatc
     await say(r, "che ore sono")
     await say(r, "chiudi la finestra")
     await say(r, "no")  # "Annullato."
-    assert await say(r, "ripeti") == "Va bene, non lo faccio."
+    assert await say(r, "ripeti") == "Non lo faccio."
 
 
 async def test_stop_says_nothing(matcher: CommandMatcher) -> None:
@@ -290,10 +290,10 @@ async def test_a_stop_at_the_end_is_still_a_refusal_at_confirmi(matcher: Command
     rec = Recorder()
     r = responder(matcher, rec)
     await say(r, "chiudi la finestra")
-    assert await say(r, "Claudio, stop.") == "Va bene, non lo faccio."
+    assert await say(r, "Claudio, stop.") == "Non lo faccio."
     assert rec.closed == [] and r.last_route["route"] == "refused"
     await say(r, "chiudi la finestra")
-    assert await say(r, SAID_ON_01_11) == "Va bene, non lo faccio."
+    assert await say(r, SAID_ON_01_11) == "Non lo faccio."
     assert rec.closed == [] and r.last_route["route"] == "refused"
 
 
