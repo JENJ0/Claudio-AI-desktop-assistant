@@ -541,7 +541,7 @@ def main() -> None:
 
     page.events.before_show += born
     threading.Thread(target=_listen, args=(panel, page), name="claudio", daemon=True).start()
-    # Made with his shortcuts; without them, Python's.
+    # Made with his shortcuts; without them, a plain one.
     webview.start(gui="edgechromium", icon=str(chosen.db.parent / "claudio.ico"))
 
 
