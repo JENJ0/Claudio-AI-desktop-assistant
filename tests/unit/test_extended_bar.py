@@ -19,6 +19,7 @@ from claudio.config import PcSettings
 from claudio.cost.pricing import load_pricing
 from claudio.intake import Hearing
 from claudio.pc.tools import PcTools
+from claudio.presence import extended
 from claudio.presence.extended import (
     READY_AFTER_S,
     REVIVE_AFTER_S,
@@ -1222,22 +1223,50 @@ def test_ready_in_the_middle_of_a_photo_it_stays_out_until_the_end(process: Any)
     until(lambda: SEEN_AGAIN in heard)
 
 
+@pytest.fixture
+def give_up(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """The end of the wait for a panel, called by the test: a real process may take any time to
+    start when the PC is busy (23/12: 0.3 s were not enough for a good one)."""
+    waits: list[Callable[[], None]] = []
+    later = extended._later
+
+    def held(seconds: float, action: Callable[[], None]) -> None:
+        if seconds == extended.READY_WAIT_S:
+            waits.append(action)
+        else:
+            later(seconds, action)
+
+    monkeypatch.setattr(extended, "_later", held)
+
+    def now() -> None:
+        until(lambda: waits)
+        waits.pop()()
+
+    return now
+
+
 def test_a_panel_never_ready_is_gone(process: Any) -> None:
     """Without WebView2 the bar would stay wide, with nothing under it."""
     one, heard = process(LATE, ready_wait_s=0.3)
     until(lambda: {"gone": True} in heard)
     until(lambda: not one.alive)
-    one, heard = process(GOOD, ready_wait_s=0.3)
+
+
+def test_a_panel_ready_in_time_is_not_given_up(
+    process: Any, give_up: Callable[[], None], caplog: pytest.LogCaptureFixture
+) -> None:
+    one, heard = process(GOOD)
     until(lambda: {"ready": True} in heard)
-    time.sleep(0.5)
-    assert one.alive
+    give_up()
+    assert one.alive and {"gone": True} not in heard
+    assert "non è pronto" not in caplog.text
 
 
 def test_a_panel_already_ended_is_not_given_up_later(
-    process: Any, caplog: pytest.LogCaptureFixture
+    process: Any, give_up: Callable[[], None], caplog: pytest.LogCaptureFixture
 ) -> None:
-    _, heard = process("", ready_wait_s=0.6)
+    _, heard = process("")
     until(lambda: {"gone": True} in heard)
-    time.sleep(0.8)
+    give_up()
     assert heard == [{"gone": True}]
     assert "non è pronto" not in caplog.text
