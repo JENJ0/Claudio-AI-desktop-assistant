@@ -1,4 +1,4 @@
-"""Compare Voice's voice settings by ear and by numbers: every variant speaks the same replies,
+"""Compare the Qwen3-TTS settings by ear and by numbers: every variant speaks the same replies,
 split into sentences as Claudio does, then Whisper writes down what it hears (WER).
 
   uv run python scripts/jack_variants.py                 # all variants (~5 min of GPU)
@@ -7,7 +7,7 @@ split into sentences as Claudio does, then Whisper writes down what it hears (WE
   uv run python scripts/jack_variants.py --words file online subprime   # yours: table, proposal
   uv run python scripts/jack_variants.py --from-log latest   # Claudio's real replies, C/F/T/Q
   uv run python scripts/jack_variants.py --only R K      # timbre: new draw each time vs fixed seed
-  uv run python scripts/jack_variants.py --seeds 1 7 42 99   # which seed is the best Voice (~3 min)
+  uv run python scripts/jack_variants.py --seeds 1 7 42 99   # which seed is best (~3 min)
 
 Against the "robotic at times" tone: F (RVC pitch cleanup), T (F + livelier Qwen3) and Q
 (Qwen3 alone, no RVC: if Q is robotic where C is, the cause is Qwen3, not RVC). The report
@@ -101,7 +101,7 @@ VARIANTS: dict[str, tuple[str, dict[str, Any], int | None]] = {
         None,
     ),
     "Q": (
-        "solo Qwen3, senza RVC né rallentamento (diagnosi: voce non di Voice)",
+        "solo Qwen3, senza RVC né rallentamento (diagnosi: voce del solo modello)",
         {"jack_temperature": 0.7, "jack_rvc": "none"},
         None,
     ),
@@ -248,7 +248,7 @@ def transcribe(settings: Any, results: dict[str, list[dict]]) -> None:
 
 def report(results: dict[str, list[dict]], out: Path) -> str:
     lines = [
-        "# Varianti della voce di Voice",
+        "# Varianti della voce Qwen3-TTS",
         "",
         "| Variante | Cosa cambia | WER medio | Prima audio (ms) | Pausa max (ms) "
         "| Salti d'ottava | Tremolii | Melodia (semitoni) | Frasi sospette |",
@@ -296,7 +296,7 @@ def report(results: dict[str, list[dict]], out: Path) -> str:
     return text
 
 
-# Ways to write a word Voice says wrong; each goes in a sentence, with the configured settings.
+# Ways to write a word Qwen3-TTS says wrong; each goes in a sentence, with the configured settings.
 # The winner goes in [tts.jack_words] of claudio.toml.
 SPELLINGS = {
     "socio": ["socio", "sòcio", "sòccio", "sò-cio"],
@@ -440,7 +440,7 @@ def main() -> None:
         "--seeds",
         nargs="+",
         type=int,
-        help="variant K with each of these seeds: pick the best Voice, put it in jack_seed",
+        help="variant K with each of these seeds: pick the best one, put it in jack_seed",
     )
     args = parser.parse_args()
     settings = load_settings()
@@ -465,7 +465,7 @@ def main() -> None:
             names.append(name)
     results = {name: run_variant(settings, name, out, replies) for name in names}
     if Silent.used:
-        print(f"ATTENZIONE: {Silent.used} frasi non dette da Voice (worker caduto)")
+        print(f"ATTENZIONE: {Silent.used} frasi non dette da Qwen3-TTS (worker caduto)")
     print("Whisper ascolta le frasi...")
     transcribe(settings, results)
     text = report(results, out)

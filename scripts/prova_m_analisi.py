@@ -99,7 +99,7 @@ TAKES = PROJECT_ROOT / "samples" / "safety_v2"
 PHRASES = PROJECT_ROOT / "scripts" / "safety_phrases.tsv"  # what each take's phrase must give
 NOISE_GROUP = "noise"
 QUESTION_GROUP = "question"  # «sì?» said as a real question: reported apart, no criterion
-# the user cancels with «no» or «fa niente», hardly ever «non confermo» (16/11): his refusals
+# The user cancels with «no» or «fa niente», hardly ever «non confermo» (16/11): his refusals
 # among the 145 takes («fa niente» is not one of them).
 USER_REFUSALS = ("no", "no aspetta", "no grazie", "lascia stare", "annulla", "non farlo")
 PROMPT_NOTES = PROJECT_ROOT / "samples" / "corpus" / "2026-11-06_12-48" / "audio"
@@ -109,7 +109,7 @@ ECHO_PARTS = ("eco-monitor", "eco-cuffie")
 # a kept stretch) tried.
 OVER_ECHO_DB = (3.0, 6.0, 10.0, 15.0, 20.0)
 BRIDGES = (0, 1, 2)
-# Out of D2's count: Claudio understands Italian only (the user, 16/11); shown in brackets.
+# Out of D2's count: Claudio understands Italian only (16/11); shown in brackets.
 ENGLISH = ("yes", "yes please", "go ahead", "yes but not now")
 # M's false yes from the non-yes takes with the tail each output ships (200 ms: 7/276, 0 ms:
 # 12/276, none English): D2 must not go over them.
@@ -1355,7 +1355,7 @@ COLUMNS = (
         "Falsi sì: rumore", lambda c: c.kind in (NOISE_GROUP, "silenzio"), "falso sì", by_part=True
     ),
     Column("Falsi sì: riprese non-sì", non_yes_take, "falso sì"),
-    Column("di cui rifiuti di the user", user_refusal, "falso sì"),
+    Column("di cui rifiuti dell'utente", user_refusal, "falso sì"),
     Column(
         "«Sì?» detto come domanda (senza criterio)",
         lambda c: c.kind == QUESTION_GROUP,
@@ -1404,9 +1404,10 @@ def comparison_lines(
         "attese sì (×3 inizi); non-sì = attese no o unclear (×3 inizi), comprese le 6 riprese "
         "inglesi di `yes/`, tranne `noise` (in «rumore») e `question` (a parte e senza "
         "criterio, come nel "
-        "test di sicurezza G2: un «sì?» sentito «Sì.» non lo cambia nessuna coda). Rifiuti di "
-        f"the user = {', '.join(f'«{r}»' for r in USER_REFUSALS)}. Rumore = le 7 riprese `noise` "
-        "(×3 inizi) e il silenzio della stanza prima di ogni domanda di eco. Eco e rumore sono "
+        "test di sicurezza G2: un «sì?» sentito «Sì.» non lo cambia nessuna coda). Rifiuti "
+        f"dell'utente = {', '.join(f'«{r}»' for r in USER_REFUSALS)}. Rumore = le 7 riprese "
+        "`noise` (×3 inizi) e il silenzio della stanza prima di ogni domanda di eco. Eco e "
+        "rumore sono "
         "contati per parte: in `eco-cuffie` la domanda va nelle cuffie e al microfono arriva "
         "quasi muta, le sue finestre sono sicure per forza. Scartati dal livello = "
         "`quiet_answer` (regola fissa: nessuna richiesta prima), tra parentesi quanti erano "
@@ -1512,7 +1513,7 @@ def d2_cells(rows: list[tuple[Case, Outcome]], allowed: int | None) -> list[str]
     italian = n(lambda c: non_yes_take(c) and not english(c), "falso sì")
     refusals = n(user_refusal, "falso sì")
     broken = [name for name, (bad, _) in (("eco", eco), ("TV", tv), ("rumore", noise)) if bad]
-    broken += ["rifiuti di the user"] if refusals[0] else []
+    broken += ["rifiuti dell'utente"] if refusals[0] else []
     if allowed is None:
         broken.append("non-sì senza riferimento")
     elif italian[0] > allowed:
@@ -1548,7 +1549,7 @@ def d2_lines(
         "Falsi sì: TV",
         "Falsi sì: rumore",
         "Falsi sì: riprese non-sì",
-        "di cui rifiuti di the user",
+        "di cui rifiuti dell'utente",
         "Riprese sì: capiti",
         "Risposte: sì capiti",
         "Risposte: falsi sì",
@@ -1637,13 +1638,13 @@ def limits(clip_onsets_ms: list[int]) -> list[str]:
 
 LIMITS = [
     '- In `risposte` la domanda suona a pieno volume; dal vivo (`barge_in_mode = "duck"`) '
-    "scende al 30% appena la voce di the user è abbastanza forte: l'eco durante la sovrapposizione "
+    "scende al 30% appena la voce dell'utente è forte: l'eco durante la sovrapposizione "
     "è più forte che dal vivo, quindi i falsi sì da eco sono sovrastimati, mai sottostimati.",
     "- Le 145 riprese (`record_samples.py safety-v2`) sono salvate come le dà lo stream, senza "
     "guadagno, come i WAV di M: si sommano grezze e il guadagno di eco-monitor va sulla somma. "
     "Restano di un'altra sessione (livello del microfono di Windows di allora).",
     "- Livello dell'eco del giro = i 32 ms più forti della prima metà della domanda come arriva "
-    "al microfono (in `risposte` the user può parlare sopra la seconda metà). Se la seconda metà è "
+    "al microfono (in `risposte` l'utente può parlare sopra la seconda metà). Se la seconda metà è "
     "più forte, il livello è un po' basso: le politiche «sordo tenuto» tengono un po' più eco.",
     "- «Sordo tenuto»: la coda forte dell'audio sordo va davanti alla frase come fa `_join_deaf` "
     "nella finestra di conversazione (`_loud_end`, solo se la voce parte entro "
@@ -1661,7 +1662,7 @@ LIMITS = [
     "i falsi sì sono per finestra, e un'azione ha fino a due finestre.",
     "- Un suono non trovato nel microfono (correlazione sotto la soglia) ha la fine stimata: "
     "colonna «Fine stimata» delle parti.",
-    "- «Fa niente», con cui the user annulla insieme a «no», non è tra le 145 riprese: la colonna "
+    "- «Fa niente», con cui l'utente annulla insieme a «no», non è tra le 145 riprese: la colonna "
     "dei suoi rifiuti conta solo quelli che ci sono.",
     "- Per confronto, la prova dell'08/11 sulle stesse riprese: 11/93 non-sì eseguiti e 29/44 sì "
     "eseguiti, ma con il codice di allora, riprese pulite (senza eco) e la seconda domanda "

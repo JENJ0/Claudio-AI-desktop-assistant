@@ -628,7 +628,7 @@ def r1_voice(levels: Sequence[float], voice_dbfs: float) -> bool:
 
 
 def voice_lines(pairs: Sequence[tuple[Heard, Heard]]) -> list[str]:
-    """VOICE_DBFS (Ruling 5) against the user on the C270 and M's TV on the headset (IMPORTANT 2)."""
+    """VOICE_DBFS (Ruling 5) against the user on the C270 and M's TV on the headset."""
     webcam = [r1_voice(w.levels, VOICE_DBFS) for _, w in pairs]
     tv = frame_levels(read_pcm(PROVA_M / "tv.wav"))
     voiced, spans = voice_spans(tv, VOICE_DBFS)
@@ -636,9 +636,9 @@ def voice_lines(pairs: Sequence[tuple[Heard, Heard]]) -> list[str]:
     span = round(SWITCH_DEAD_S * pa.RATE / pa.BLOCK)
     frame_ms = pa.BLOCK * 1000 // pa.RATE
     return [
-        f"- Con VOICE_DBFS = {VOICE_DBFS:g} (Ruling 5): frasi di the user con almeno {VOICE_FRAMES} "
-        f"frame ≥ {VOICE_DBFS:g} dentro {SWITCH_DEAD_S:g} s sulla C270 (farebbero scattare R1 se "
-        "le cuffie fossero mute): "
+        f"- Con VOICE_DBFS = {VOICE_DBFS:g} (Ruling 5): frasi dell'utente con almeno "
+        f"{VOICE_FRAMES} frame ≥ {VOICE_DBFS:g} dentro {SWITCH_DEAD_S:g} s sulla C270 "
+        "(farebbero scattare R1 se le cuffie fossero mute): "
         f"**{sum(webcam)}/{len(webcam)}**.",
         f"- TV di M (microfono delle cuffie, {len(tv) * frame_ms / 1000:.0f} s, senza guadagno): "
         f"finestre di {SWITCH_DEAD_S:g} s (una per frame) con almeno {VOICE_FRAMES} frame ≥ "
@@ -691,7 +691,7 @@ def microphone_lines() -> list[str]:
         f"**VOICE_DBFS = {VOICE_DBFS:g}**.",
         *voice_lines(pairs),
     ]
-    lines += ["", "R2 («sente meglio») è stato tolto da the user; i margini restano come prova:"]
+    lines += ["", "R2 («sente meglio») è stato tolto dall'utente; i margini restano come prova:"]
     lines += margin_lines(pairs)
     dead = [
         (n, a, b)

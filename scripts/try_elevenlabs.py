@@ -25,7 +25,7 @@ from dotenv import dotenv_values
 from claudio.config import PROJECT_ROOT
 
 API = "https://api.elevenlabs.io"
-VOICE_ID = "YourVoiceIdHere"  # the user's pick on 14/11
+VOICE_ID = "YourVoiceIdHere"  # a placeholder
 MODELS = ("eleven_flash_v2_5", "eleven_v4_turbo", "eleven_v4")
 ENDPOINTS = ("tts", "dialogue")
 SENTENCE = "Ciao, sono Claudio. Questa è una prova della mia nuova voce: dimmi come suona."

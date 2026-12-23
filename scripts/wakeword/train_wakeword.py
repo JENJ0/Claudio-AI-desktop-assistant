@@ -524,7 +524,7 @@ def train(
     rng = np.random.default_rng(seed)
     feats = work / model / "features"
     pos_synth = np.load(feats / "positive_synth_train.npy")
-    pos_real = load_windows(feats / "positive_real_train.npy")  # the user's takes
+    pos_real = load_windows(feats / "positive_real_train.npy")  # The user's takes
     pos_test = np.load(feats / "positive_test.npy")
     real_test = load_windows(feats / "positive_real_test.npy")
     neg_train = np.load(work / "shared" / "negative_train.npy")

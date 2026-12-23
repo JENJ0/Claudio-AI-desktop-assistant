@@ -3,7 +3,7 @@
     uv run python tools/echo_lab/tape_score.py samples/nastro/<folder> --lista <list.tsv>
 
 The tape (`claudio --nastro`) holds the microphone before the canceller and the PC's audio.
-the user read the phrases of the list while Claudio spoke, then there were minutes of video or music.
+The user read the list's phrases while Claudio spoke, then came minutes of video or music.
 The tape goes through the speech detector and Whisper twice (as is, and through AEC3 fed with the
 recorded reference), the list is matched to what was heard, and `risultati-nastro.md` and
 `risultati-nastro.json` land next to the tape with the numbers and the verdict of each threshold.

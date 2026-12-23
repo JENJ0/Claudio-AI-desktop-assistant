@@ -90,7 +90,7 @@ def session_window(logs: Path, name: str) -> tuple[datetime, datetime | None]:
 
 
 def import_session(logs: Path, corpus: Path, name: str) -> int:
-    """Copy the session's console, conversation, Voice, WAVs (with notes and deaf starts) and
+    """Copy the session's console, conversation, Qwen3-TTS, WAVs (with notes and deaf starts) and
     metrics rows into corpus/<name>/. Returns how many WAVs were copied; existing files are
     kept."""
     source = logs / "sessions" / name

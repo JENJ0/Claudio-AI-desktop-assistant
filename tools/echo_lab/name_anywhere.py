@@ -61,7 +61,7 @@ SOUNDS = "2026-12-20_15-49-55"  # replies, beeps, music and videos: nobody speak
 SOUNDS_GAIN_DB = 2.9  # the webcam's in RAW, from that sitting's own measurement
 INSIDE = "2026-12-21_22-22-48"  # phrases 1-20 have the name, 21 is a video in the headset
 LIVE, UNCANCELLED = "dal vivo", "senza cancellazione"
-# Written before the measurement (the user, 21/12/2026).
+# Written before the measurement (21/12/2026).
 MAX_FALSE_PER_HOUR, MIN_TRUE_OF_20, MAX_MEDIAN_MS = 1.0, 18, 300.0
 
 Said = Callable[[int, int], bool]  # somebody said the name between these samples

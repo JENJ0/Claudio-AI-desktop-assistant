@@ -1,5 +1,5 @@
 """How long Whisper takes to come back on the graphics card, and what it frees while away: under
-2 s CLAUDIO takes it off the card when he is switched off (the user, 21/12/2026).
+2 s CLAUDIO takes it off the card when he is switched off (21/12/2026).
 
     uv run python tools/echo_lab/whisper_return.py <a phrase, 16 kHz WAV>
 

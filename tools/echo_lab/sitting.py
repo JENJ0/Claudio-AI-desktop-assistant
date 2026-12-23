@@ -846,7 +846,7 @@ def load_long_track(path: Path, label: str) -> np.ndarray:
 
 
 def cached_replies(settings: Any) -> tuple[list[tuple[str | None, np.ndarray]], list[str]]:
-    """Claudio's replies in cache: ElevenLabs (text from the fixed lines) and Voice (text from
+    """Claudio's replies in cache: ElevenLabs (text from the fixed lines) and Qwen3-TTS (text from
     jack_takes.json). A file with no text found stays, with text None. Returns the replies
     and, in the same order, the file each one comes from."""
     from claudio.tts.eleven_cache import TakeCache, eleven_profile

@@ -1,4 +1,4 @@
-"""A/B of the accents Voice writes (claudio.tts.stress_it): each text is said as written and with
+"""A/B of the accents for Qwen3-TTS (claudio.tts.stress_it): each text is said as written and with
 its accents, with several seeds, then Whisper writes down what it heard in place of each word.
 A word is a lexicon error only if it fails as written and is right with the accent; Whisper does
 not hear a stress that leaves the vowels the same, so the ear decides last.
@@ -114,7 +114,7 @@ GROUPS: dict[str, list[str]] = {
     # Regular words, left as written by mark_stress: Whisper's baseline on this pipeline.
     "piane": ["amico", "cartella", "accendi", "finestra", "chiave", "ragazzo", "subito", "ancora"],
 }
-# Sentences as Claudio says them, with the words to check. The first two are pieces Voice said on
+# Sentences as Claudio says them, with the words to check. The first two are pieces it said on
 # 30/10 (logs/sessions/2026-10-30_14-00): "accenditi" was heard "accendete" there, not alone.
 REAL: list[tuple[str, str]] = [
     ("Per riaccendermi di' Claudio, accenditi.", "riaccendermi accenditi"),
@@ -162,7 +162,7 @@ class Silent:
 
 
 def texts(sentence: str, table: dict[str, str]) -> tuple[str, str]:
-    """(as written, with the accents) of `sentence`, as Voice's worker gets them."""
+    """(as written, with the accents) of `sentence`, as the Qwen3-TTS worker gets them."""
     return (
         to_spoken_it(sentence, table, stress=StressLexicon()),
         to_spoken_it(sentence, table),
@@ -209,7 +209,7 @@ def make_jobs(groups: list[str], table: dict[str, str], real: bool = False) -> l
 
 
 def speak_all(settings: Any, models: Path, seed: int, jobs: list[dict], out: Path) -> None:
-    """Voice says every job's text with `seed`; the audio goes in job["audio"][seed]."""
+    """Qwen3-TTS says every job's text with `seed`; the audio goes in job["audio"][seed]."""
     tts = settings.tts
     synth = jack_module.JackSynth(
         jack_module.worker_command(models, tts, jack_seed=seed),
@@ -258,7 +258,7 @@ def score(jobs: list[dict], seeds: list[int], arm: str) -> tuple[int, int]:
 
 
 def report(jobs: list[dict], seeds: list[int], out: Path) -> str:
-    lines = ["# A/B degli accenti di Voice", "", f"Semi {seeds}.", ""]
+    lines = ["# A/B degli accenti di Qwen3-TTS", "", f"Semi {seeds}.", ""]
     lines += ["| Gruppo | Scritta giusta | Accentata giusta |", "|---|---|---|"]
     for group in dict.fromkeys(j["group"] for j in jobs):
         mine = [j for j in jobs if j["group"] == group]
@@ -298,7 +298,7 @@ def main() -> None:
     for seed in seeds:
         speak_all(settings, models, seed, jobs, out)
     if Silent.used:
-        print(f"ATTENZIONE: {Silent.used} frasi non dette da Voice (worker caduto)")
+        print(f"ATTENZIONE: {Silent.used} frasi non dette da Qwen3-TTS (worker caduto)")
     print("Whisper ascolta le frasi...", flush=True)
     transcribe_all(settings, models, jobs)
     print(report(jobs, seeds, out))

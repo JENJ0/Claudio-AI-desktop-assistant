@@ -1,4 +1,4 @@
-"""Manual test of Voice's worker: speaks a few sentences, prints timings, saves WAVs.
+"""Manual test of the Qwen3-TTS worker: speaks a few sentences, prints timings, saves WAVs.
 
   models\\voices\\jack\\worker\\env\\Scripts\\python.exe scripts\\try_jack.py [--play]
 

@@ -1,4 +1,4 @@
-"""Voice's fixed replies chosen in advance: each one is generated with several seeds, every
+"""Fixed replies of the local voice, chosen in advance: each is generated with several seeds, every
 take is judged (register, level, pace and what Whisper hears) and the best one is kept as a
 WAV in data/jack_cache/, its seed in data/jack_takes.json. Claudio then plays it with no TTS
 at all (0 ms) and always the same good take (30/10: "Mi spengo... accenditi" came out as
@@ -49,7 +49,7 @@ class Candidate:
 
 
 def fixed_replies(settings: Any, from_logs: int) -> list[str]:
-    """What Voice says word for word again and again: the Italian replies and questions of
+    """What Qwen3-TTS says word for word again and again: the Italian replies and questions of
     commands.toml, the confirmation lines, "Sono pronto." and, with `from_logs`, the replies
     said at least that many times in logs/sessions/ (one piece each: short enough)."""
     lines = fixed.fixed_replies(settings)
@@ -79,7 +79,7 @@ def transcribe(settings: Any, candidates: dict[str, list[Candidate]]) -> None:
 
 
 def best(takes: list[Candidate], usual_hz: float, target: float) -> Candidate:
-    """Heard right first, then no reason to throw it away, then closest to Voice's usual
+    """Heard right first, then no reason to throw it away, then closest to the voice's usual
     register, then to the level target."""
     return min(
         takes,
@@ -134,7 +134,7 @@ def main() -> None:
     print("Whisper ascolta le take...")
     transcribe(settings, candidates)
     rvc = "blocks" if tts.jack_rvc == "auto" else tts.jack_rvc
-    lines = ["# Risposte fisse di Voice", "", "| # | Risposta | Seme | WER | f0 | Scartate |"]
+    lines = ["# Risposte fisse di Qwen3-TTS", "", "| # | Risposta | Seme | WER | f0 | Scartate |"]
     lines.append("|---|---|---|---|---|---|")
     registers = []
     for n, (text, found) in enumerate(candidates.items(), 1):

@@ -224,7 +224,7 @@ RECORDING_STYLES: dict[str, list[tuple[str, str, str]]] = {  # (slug, how, what 
     ],
 }
 
-# the user's own voice saying everything but the wake word (record_samples.py negatives).
+# The user's own voice saying everything but the wake word (record_samples.py negatives).
 NEGATIVE_PROMPTS: list[str] = [
     "oggi pomeriggio vado a fare la spesa",
     "hai visto le chiavi della macchina",
@@ -332,7 +332,7 @@ def is_eval_only(path_stem: str) -> bool:
 
 
 def is_held_out(path_stem: str) -> bool:
-    """the user's takes kept out of training to measure the model: every fifth (by name, so the
+    """The user's takes kept out of training to measure the model: every fifth (by name, so the
     split never changes) and every take with a command after the wake word."""
     digest = int(hashlib.md5(path_stem.encode()).hexdigest(), 16)
     return is_eval_only(path_stem) or digest % 5 == 0

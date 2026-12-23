@@ -50,7 +50,7 @@ MICROPHONE = "Wireless Stereo Headset"  # by name: input_device = "auto" could p
 QUESTION_RATE = 24000  # the ElevenLabs cache holds pcm_24000
 PARTS = ("eco-monitor", "eco-cuffie", "tv", "risposte")
 ECHO_TURNS = 6  # of each question
-# the user's card of 16/11: the answers, in this order, each said over its own question.
+# The user's card of 16/11: the answers, in this order, each said over its own question.
 ANSWERS = (
     "sì",
     "sì",
@@ -308,7 +308,7 @@ def report_peak(part: str, peak_dbfs: float) -> None:
         "ATTENZIONE: il microfono non ha sentito quasi niente. Le cuffie sono accese, in testa "
         "e col microfono non silenziato?"
     )
-    if part == "risposte":  # the user spoke: silence is a deaf microphone, never a result
+    if part == "risposte":  # The user spoke: silence is a deaf microphone, never a result
         print("Qui hai parlato tu: sistema le cuffie e rifai la parte.")
     else:  # nobody spoke: the headset's gate may shut on the echo or the TV
         print(

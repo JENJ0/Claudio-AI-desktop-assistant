@@ -3,8 +3,8 @@
 uv run python scripts/benchmark_tts.py
 uv run python scripts/benchmark_tts.py --play   # also listen to each voice
 uv run python scripts/benchmark_tts.py --elevenlabs --reps 12
-    # online voice vs Voice and Kokoro: first chunk, total time, credits, WER.
-    # It SPENDS ElevenLabs credits. Close Claudio first (Voice and Whisper need the GPU).
+    # online voice vs Qwen3-TTS and Kokoro: first chunk, total time, credits, WER.
+    # It SPENDS ElevenLabs credits. Close Claudio first (Qwen3-TTS and Whisper need the GPU).
 """
 
 from __future__ import annotations
@@ -181,7 +181,7 @@ def catch_warnings(
 
 
 def make_bench_jack(settings: Any) -> Any:
-    """Voice as production builds it, without the saved takes: they would be read from disk
+    """Qwen3-TTS as production builds it, without the saved takes: they would be read from disk
     instead of spoken, and the run would write seeds into data/jack_takes.json."""
     from claudio.__main__ import make_jack
 
@@ -191,7 +191,7 @@ def make_bench_jack(settings: Any) -> Any:
 
 
 class NoFallback:
-    """The online voice's fallback: it raises, so a failure shows instead of hiding behind Voice."""
+    """The online voice's fallback: it raises, so a failure shows, not hidden by Qwen3-TTS."""
 
     sample_rate = RATE
 
@@ -237,7 +237,7 @@ def needs_wer(row: Row) -> bool:
 
 
 def transcribe_rows(settings: Any, rows: list[Row]) -> None:
-    """Whisper writes down every clip; Voice must be closed by now (both need the GPU)."""
+    """Whisper writes down every clip; Qwen3-TTS must be closed by now (both need the GPU)."""
     from scipy.signal import resample_poly
 
     from claudio.stt.transcriber import WhisperTranscriber
@@ -352,9 +352,9 @@ def run_elevenlabs(reps: int) -> None:
     try:
         jack.start()
     except WorkerError as exc:
-        print(f"Voice non parte: {exc}")
+        print(f"Qwen3-TTS non parte: {exc}")
     else:
-        print("Voice")
+        print("Qwen3-TTS")
         try:
             rows += run_voice(
                 "jack", stream_once(jack.stream, lambda: jack.sample_rate), reps, folder
@@ -375,7 +375,7 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--play", action="store_true")
-    parser.add_argument("--elevenlabs", action="store_true", help="online voice vs Voice and Kokoro")
+    parser.add_argument("--elevenlabs", action="store_true", help="online voice vs local ones")
     parser.add_argument("--reps", type=int, default=12, help="repetitions with --elevenlabs")
     args = parser.parse_args()
     if args.elevenlabs:
