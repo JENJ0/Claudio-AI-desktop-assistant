@@ -470,14 +470,15 @@ def _mark(hwnd: int) -> int:
 
 
 def _alt_tab_window(hwnd: int) -> bool:
-    """Visible, not owned, not a tool window and not cloaked (hidden Store apps)."""
+    """Visible, not owned, not a tool window, not cloaked (hidden Store apps) and not Claudio's
+    own: nothing is typed in his chat, and nobody closes it by name."""
     import win32gui
 
     if not win32gui.IsWindowVisible(hwnd) or win32gui.GetWindow(hwnd, GW_OWNER):
         return False
     if win32gui.GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW:
         return False
-    return not _cloaked(hwnd)
+    return not _ours(hwnd) and not _cloaked(hwnd)
 
 
 def _cloaked(hwnd: int) -> bool:

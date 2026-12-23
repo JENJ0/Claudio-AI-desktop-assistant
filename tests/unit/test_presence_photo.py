@@ -46,6 +46,49 @@ def test_every_picture_is_taken_without_the_bar(events: list[str], window: Windo
     assert events == ["bar out", "grab", "bar back"]
 
 
+@pytest.fixture
+def window_of(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """A real window with no style that hides it from Alt+Tab, never shown."""
+    import ctypes
+
+    import win32gui
+
+    made: list[int] = []
+    monkeypatch.setattr(win32gui, "IsWindowVisible", made.__contains__)
+    set_prop = ctypes.windll.user32.SetPropW
+
+    def make(ours: bool) -> int:
+        hwnd = win32gui.CreateWindow("STATIC", "Claudio", 0, 0, 0, 10, 10, 0, 0, 0, None)
+        made.append(hwnd)
+        if ours:
+            assert set_prop(ctypes.c_void_p(hwnd), WINDOW_CLASS, ctypes.c_void_p(1))
+        return hwnd
+
+    yield make
+    for hwnd in made:
+        win32gui.DestroyWindow(hwnd)
+
+
+def test_claudios_chat_is_no_window_for_claude_though_alt_tab_shows_it(window_of: Any) -> None:
+    """Else "scrivi ciao" could end in it, and "chiudi" could close it."""
+    assert windows._alt_tab_window(window_of(ours=False))
+    assert not windows._alt_tab_window(window_of(ours=True))
+    assert windows.window_titles() == ["Claudio"]
+
+
+def test_the_front_window_says_when_it_is_claudios_chat(
+    window_of: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import win32gui
+
+    from claudio.router import actions
+
+    for ours in (False, True):
+        hwnd = window_of(ours=ours)
+        monkeypatch.setattr(win32gui, "GetForegroundWindow", lambda hwnd=hwnd: hwnd)
+        assert actions._front_window() == actions.Target(hwnd, "Claudio", ours=ours)
+
+
 def test_without_the_graphics_the_picture_is_taken_as_always(events: list[str]) -> None:
     assert WindowsDesktop().screenshot(None) == "picture"
     assert events == ["grab"]

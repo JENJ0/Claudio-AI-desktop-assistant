@@ -762,7 +762,11 @@ class LocalResponder:
         return reply.text
 
     async def _run_command(self, match: Match, confirmed: bool) -> AsyncIterator[str]:
-        """The command `match`: run, or asked about first when its level needs a yes."""
+        """The command `match`: run, or asked about first when its level needs a yes. "Chiudi la
+        finestra" with Claudio's chat in front is "chiudi la chat"."""
+        target = self.actions.target(match)
+        if target is not None and target.ours:
+            match, target = self.matcher.match("chiudi la chat") or match, None
         self.last_route = {
             "route": "local",
             "command": match.command.id,
@@ -784,7 +788,6 @@ class LocalResponder:
         if match.command.level > LEVEL_SAFE and not (
             confirmed and match.command.level <= LEVEL_CONFIRM
         ):
-            target = self.actions.target(match)
             if target is None and match.command.action == "close_window":
                 log.info("Niente da chiudere: nessuna finestra in primo piano")
                 yield NO_WINDOW

@@ -49,7 +49,7 @@ from claudio.safety.confirmation import (
     ASK_FOR_THE_WORD,
     NEEDS_THE_WORD,
 )
-from tests.unit.test_actions import Recorder
+from tests.unit.test_actions import FakeChat, Recorder
 from tests.unit.test_claude_brain import (
     API_SAID,
     NETWORK_SAID,
@@ -5441,6 +5441,21 @@ async def test_other_words_over_the_question_bring_the_window_of_before_back(
     await heard(router, words)
     await settled_pc(tools)
     assert front(desk) == 1
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+async def test_chiudi_la_finestra_with_claudios_chat_in_front_closes_the_chat(
+    confirmed: bool,
+) -> None:
+    """As "chiudi la chat": no question, and no WM_CLOSE to the panel."""
+    rec, chat = Recorder(), FakeChat(open_now=True)
+    rec.front = Target(9, "Claudio", ours=True)
+    runner = ActionRunner(rec.ctx(), chat=chat)  # type: ignore[arg-type]
+    router = LocalResponder(CommandMatcher(load_commands(Path("config/commands.toml"))), runner)
+    words = [c async for c in router._respond("chiudi la finestra", confirmed=confirmed)]
+    assert (words, chat.calls, rec.closed) == (["Chiudo la chat."], ["close"], [])
+    assert router.last_route["command"] == "close_chat"
+    assert not router.answer_expected
 
 
 async def test_a_yes_to_the_window_in_front_closes_that_one(

@@ -124,7 +124,9 @@ def _front_window() -> Target | None:
     title = win32gui.GetWindowText(handle) if handle else ""
     if not title or win32gui.GetClassName(handle) in SHELL_CLASSES:
         return None
-    target = Target(handle, title)
+    from claudio.pc.windows import _ours  # here: the scripts that listen must not load claudio.pc
+
+    target = Target(handle, title, ours=_ours(handle))
     # a title of only `*`, spaces or `-` has no name to say
     return target if target.name.strip(" -") else None
 
@@ -145,10 +147,11 @@ def _refuse(*args: object) -> NoReturn:
 
 @dataclass(frozen=True)
 class Target:
-    """A window the close command is about: its handle and full title."""
+    """A window the close command is about: its handle and full title. `ours`: Claudio's chat."""
 
     handle: int
     title: str
+    ours: bool = False
 
     @property
     def name(self) -> str:
