@@ -83,6 +83,10 @@
   work.
 - With an action waiting for the name, noise is no request: a "barra" out of a video showed the
   command, and "confermo" needed no name after it.
+- A name Whisper made up no longer stands for the one a waiting action needs: the next "sì" of the
+  same video ran it. A phrase with digits, or one where Whisper is sure of a voice, is measured too.
+- "Chiudo la finestra X. Confermi?" closes X, also when another window like it is in front at the yes.
+- Of two actions of the same kind in one reply, the one that failed is said though the other worked.
 - In the headset an answer begun over the question is heard after a louder voice of the user's too.
 - The result of a terminal command reaches Claude without PowerShell's progress bar: 640 characters
   of XML, of the 2,000 he gets, in every command that loads a module.

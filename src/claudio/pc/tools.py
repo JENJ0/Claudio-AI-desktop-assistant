@@ -14,6 +14,7 @@ worker thread: pywinauto and COM want the same thread, and the event loop never 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import time
@@ -550,6 +551,8 @@ class PcTools:
         # The window each question named for keys with no window of their own (by call id): the
         # yes must find that same window in front, or nothing is typed.
         self._named: dict[str, _Expect] = {}
+        # The window each question about a close_window named (by call id): the yes closes that one.
+        self._closing: dict[str, Window] = {}
         # Windows that keys have run into in this reply: only there may a title have changed
         # because of our own typing ("*" in Notepad). Keys refused or sent elsewhere add nothing.
         self._ran_into: set[int] = set()
@@ -700,6 +703,7 @@ class PcTools:
         self._agreed.clear()
         self._runs.clear()
         self._reply = list(calls)
+        self._closing.clear()
         self._ran_into.clear()
         refused: dict[str, str] = {}
         for i, call in enumerate(calls):
@@ -770,6 +774,9 @@ class PcTools:
         kept or lost, or where the browser goes).
         `read_out`: nothing was said before, so the action is read out for this call too. Keys
         with no window of their own always are: the user must hear where they go."""
+        for call in calls:
+            if call.name == "close_window":
+                await self._bind_close(call)
         top = max((self.level(c) for c in calls), default=LEVEL_CONFIRM)
         memory = any(c.name in memory_tools.NAMES for c in calls)
         site = any(c.name == "open_website" for c in calls)  # the user must hear the address
@@ -812,7 +819,12 @@ class PcTools:
             window = await self._front_title(call, reply)
             return _SAY["press_keys_into"].format(keys=spoken, window=window)
         if call.name == "close_window":
-            window = await self._window_title(str(a.get("window", "")))
+            bound = self._closing.get(call.id)
+            window = (
+                self._spoken(bound)
+                if bound is not None
+                else await self._window_title(str(a.get("window", "")))
+            )
             return _SAY["close_window"].format(window=window)
         if call.name == "move_file":
             return _SAY["move_file"].format(
@@ -902,6 +914,21 @@ class PcTools:
                 f'Not run: no window like "{query}" is open. Open it first, or name another.'
             ) from None
         return _Expect(self._spoken(window), window)
+
+    async def _bind_close(self, call: ToolCall) -> None:
+        """The window this close is asked about, kept for the yes; asked again, the same one, with
+        the title it has then. Not bound, and looked for at the yes: one that is not open yet, or
+        "the one in front" after another call of the reply, which may move the front."""
+        if (bound := self._closing.get(call.id)) is not None:
+            self._closing[call.id] = await self._call(self._open_now, bound) or bound
+            return
+        query = str(call.args.get("window") or "")
+        if not query and self._reply and self._reply[0].id != call.id:
+            return
+        with contextlib.suppress(
+            Exception
+        ):  # as `_window_title`: the question is asked all the same
+            self._closing[call.id] = await self._call(self._find_window, query)
 
     async def _window_title(self, query: str) -> str:
         """The title of the window that would be used (so the user hears the real one)."""
@@ -1017,7 +1044,10 @@ class PcTools:
                 str(a.get("text", "")), str(a.get("window") or ""), call.id in self._free, call.id
             )
         if call.name == "close_window":
-            window = self._find_window(str(a.get("window", "")))
+            bound = self._closing.get(call.id)
+            window = self._open_now(bound) if bound else self._find_window(str(a.get("window", "")))
+            if window is None:
+                raise ToolFailed("Not closed: the window the user agreed to is no longer open.")
             self.desktop.close(window)
             self._front_moved_at = self.clock()  # its fade-out must not land in a shot
             return f'Asked "{self._shown(window)}" to close.'

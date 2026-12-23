@@ -3866,6 +3866,45 @@ async def test_a_named_window_that_changed_title_does_not_come_in_front_for_noth
     assert not [d for d in desk.done if d[0] in ("keys", "paste", "focus")]
 
 
+@pytest.mark.parametrize("window", ["", "blocco note"])
+async def test_the_yes_closes_the_window_the_question_named(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, window: str
+) -> None:
+    """Two Notepads: the question named one, and he looks at the other when he says yes."""
+    desk.open_windows.append(Window(4, "appunti - Blocco note", "notepad.exe"))
+    client = ScriptedClient(([], "tool_use", [use("close_window", window=window)]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    assert "Senza nome - Blocco note" in await ask(b, "chiudi il blocco note")
+    in_front(desk, 4)
+    assert "Senza nome - Blocco note" in await ask(b, "boh forse")  # asked again: the same
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "Senza nome - Blocco note")]
+
+
+async def test_a_yes_closes_nothing_when_the_named_window_is_gone(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows.append(Window(4, "appunti - Blocco note", "notepad.exe"))
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="blocco note")]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi il blocco note")
+    desk.open_windows = [w for w in desk.open_windows if w.handle != 1]
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+async def test_the_window_in_front_after_another_call_is_found_at_the_yes(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """[focus Chrome, close the one in front]: at the question Notepad is still in front."""
+    calls = [use("focus_window", window="chrome"), use("close_window", window="")]
+    calls[0].id, calls[1].id = "tu_1", "tu_2"
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    await ask(b, "vai su chrome e chiudilo")
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "YouTube - Google Chrome")]
+
+
 async def test_a_lost_connection_after_a_failure_is_the_only_thing_said(
     pricing: Pricing, tools: PcTools
 ) -> None:
