@@ -54,7 +54,7 @@ class Speaking(Core):
         cancelled = self._cancel_spoken_question()
         try:
             if self.on_heard is not None:
-                self.on_heard(Hearing())  # typed: nothing misheard
+                self.on_heard(Hearing(typed=True))  # nothing misheard
             stream = self._marked(self.responder.respond(text), inter)
             if speak:
                 await self._sound(

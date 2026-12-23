@@ -18,7 +18,7 @@ import contextlib
 import logging
 import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -819,6 +819,7 @@ class PcTools:
             window = await self._front_title(call, reply)
             return _SAY["press_keys_into"].format(keys=spoken, window=window)
         if call.name == "close_window":
+            await self._bind_close(call)  # the second question too says the title of now
             bound = self._closing.get(call.id)
             window = (
                 self._spoken(bound)
@@ -917,18 +918,22 @@ class PcTools:
 
     async def _bind_close(self, call: ToolCall) -> None:
         """The window this close is asked about, kept for the yes; asked again, the same one, with
-        the title it has then. Not bound, and looked for at the yes: one that is not open yet, or
-        "the one in front" after another call of the reply, which may move the front."""
+        the title it has then. Found like the one of the keys, along the reply; a second close
+        with the same name is for another window. Not bound: one that is not open yet."""
         if (bound := self._closing.get(call.id)) is not None:
             self._closing[call.id] = await self._call(self._open_now, bound) or bound
             return
+        ids = [c.id for c in self._reply]
+        before = self._reply[: ids.index(call.id)] if call.id in ids else []
         query = str(call.args.get("window") or "")
-        if not query and self._reply and self._reply[0].id != call.id:
-            return
-        with contextlib.suppress(
-            Exception
-        ):  # as `_window_title`: the question is asked all the same
-            self._closing[call.id] = await self._call(self._find_window, query)
+        with contextlib.suppress(Exception):  # as `_window_title`: it is asked all the same
+            window = (await self._call(self._expected, call, before)).window
+            taken = {w.handle for w in self._closing.values()}
+            if window is not None and window.handle in taken and query:
+                with contextlib.suppress(ToolFailed):
+                    window = await self._call(self._find_window, query, taken)
+            if window is not None:
+                self._closing[call.id] = window
 
     async def _window_title(self, query: str) -> str:
         """The title of the window that would be used (so the user hears the real one)."""
@@ -1045,6 +1050,9 @@ class PcTools:
             )
         if call.name == "close_window":
             bound = self._closing.get(call.id)
+            alone = not self._reply or self._reply[0].id == call.id
+            if bound is None and not str(a.get("window") or "").strip() and not alone:
+                raise ToolFailed("Not closed: name the window, the one in front may have changed.")
             agreed = self._open_now(bound) if bound else self._find_window(str(a.get("window", "")))
             if agreed is None:
                 raise ToolFailed("Not closed: the window the user agreed to is no longer open.")
@@ -1291,8 +1299,9 @@ class PcTools:
         app = window.process.strip().removesuffix(".exe").removesuffix(".EXE")
         return PRIVATE_SPOKEN.format(app=app if app and app != "?" else "programma")
 
-    def _find_window(self, query: str) -> Window:
-        windows = [w for w in self.desktop.windows() if w.title.strip()]
+    def _find_window(self, query: str, but: Collection[int] = ()) -> Window:
+        """The open window `query` names (empty: the one in front), none of the handles in `but`."""
+        windows = [w for w in self.desktop.windows() if w.title.strip() and w.handle not in but]
         if not query.strip():
             active = [w for w in windows if w.active]
             if not active:
@@ -1540,8 +1549,16 @@ class PcTools:
         return next((w for w in self.desktop.windows() if w.active), None)
 
     def _open_now(self, window: Window) -> Window | None:
-        """The same window as it is now, None when it is closed."""
-        return next((w for w in self.desktop.windows() if w.handle == window.handle), None)
+        """The same window as it is now, None when it is closed: Windows gives its handle again to
+        another program's."""
+        return next(
+            (
+                w
+                for w in self.desktop.windows()
+                if (w.handle, w.process) == (window.handle, window.process)
+            ),
+            None,
+        )
 
     def _agreed_in_front(self, call_id: str) -> Window | None:
         """The window in front now. the user said yes while looking at another one: the window the

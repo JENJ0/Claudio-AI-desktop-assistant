@@ -3898,11 +3898,101 @@ async def test_the_window_in_front_after_another_call_is_found_at_the_yes(
 ) -> None:
     """[focus Chrome, close the one in front]: at the question Notepad is still in front."""
     calls = [use("focus_window", window="chrome"), use("close_window", window="")]
-    calls[0].id, calls[1].id = "tu_1", "tu_2"
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
-    await ask(b, "vai su chrome e chiudilo")
+    assert '"YouTube - Google Chrome"' in await ask(b, "vai su chrome e chiudilo")
     await ask(b, "sì")
     assert [d for d in desk.done if d[0] == "close"] == [("close", "YouTube - Google Chrome")]
+
+
+@pytest.mark.parametrize("window", ["", "word"])
+async def test_a_close_after_another_call_is_for_the_window_of_the_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, window: str
+) -> None:
+    """ "Salva e chiudi" about Word, whose title changes: Ctrl+S is refused, he is in Chrome, and
+    Chrome was closed."""
+    desk.open_windows.append(Window(4, "Relazione - Word", "winword.exe"))
+    in_front(desk, 4)
+    calls = [_key("tu_1", "ctrl+s"), use("close_window", window=window)]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    await ask(b, "salva e chiudi")
+    desk.open_windows[-1] = Window(4, "Relazione 2 - Word", "winword.exe")
+    in_front(desk, 2)
+    await ask(b, "sì")
+    closed = [d for d in desk.done if d[0] == "close"]
+    assert closed in ([], [("close", "Relazione 2 - Word")])
+
+
+async def test_the_one_in_front_of_an_app_not_open_yet_is_not_closed_blind(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    calls = [use("open_app", name="spotify"), use("close_window", window="")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    await ask(b, "apri spotify e chiudi")
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+async def test_two_closes_with_one_name_are_for_two_windows(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows.append(Window(4, "Posta - Google Chrome", "chrome.exe"))
+    calls = [use("close_window", window="chrome"), use("close_window", window="chrome")]
+    calls[1].id = "tu_2"
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "chiudi le due finestre di chrome")
+    assert "YouTube" in asked and "Posta" in asked
+    await ask(b, "sì")
+    assert len({d for d in desk.done if d[0] == "close"}) == 2
+
+
+async def test_the_second_question_about_a_close_says_the_title_of_now(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    close = use("close_window", window="youtube")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [close]), WRITTEN), tools)
+    await ask(b, "chiudi youtube")
+    on_another_page(desk)
+    assert '"Posta - Google Chrome"' in await ask(b, "boh forse")
+
+
+async def test_a_handle_used_again_by_another_program_is_not_the_window(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    close = use("close_window", window="chrome")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [close]), WRITTEN), tools)
+    await ask(b, "chiudi chrome")
+    desk.open_windows[1] = Window(2, "Relazione - Word", "winword.exe")
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+async def test_an_agreed_key_does_not_go_into_the_window_the_first_one_opened(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl+S opened "Salva con nome": Tab may go on there, the Enter agreed for Chrome not."""
+    in_front(desk, 2)
+    calls = [_key("tu_1", "ctrl+s"), _key("tu_2", "tab"), _key("tu_3", "enter")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    await ask(b, "salva, vai avanti e invia")
+    press = desk.send_keys
+
+    def opens(sequence: str) -> None:
+        press(sequence)
+        if not any(w.handle == 9 for w in desk.open_windows):
+            desk.open_windows.append(Window(9, "Salva con nome", "chrome.exe"))
+            in_front(desk, 9)
+
+    monkeypatch.setattr(desk, "send_keys", opens)
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "keys" and "ENTER" in d[1]]
+
+
+async def test_a_failure_is_said_though_another_tool_of_the_round_worked(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    calls = [use("open_app", name="xyzzy"), use("list_windows")]
+    client = ScriptedClient(([], "tool_use", calls), SILENCE)
+    assert await ask(acting_brain(pricing, client, tools), "apri xyzzy") == SOMETHING_FAILED
 
 
 async def test_a_lost_connection_after_a_failure_is_the_only_thing_said(

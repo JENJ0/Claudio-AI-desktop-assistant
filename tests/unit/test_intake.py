@@ -524,8 +524,10 @@ def test_a_phrase_with_far_too_much_voice_is_no_answer_but_a_no(text: str, kept:
     [
         {"voice_ms": 11520, "segments": [Segment(0.354, -0.895)]},
         {"voice_ms": 13000, "prompt": INVENTED},
+        {"speech_dbfs": -48.0},
+        {"speech_dbfs": -30.0, "below_request_db": 20.0},
     ],
-    ids=["too much voice", "the prompt"],
+    ids=["too much voice", "the prompt", "far away", "far below the request"],
 )
 def test_an_invented_name_does_not_stand_for_the_one_an_action_waits_for(invented: dict) -> None:
     """Passed on as an unclear answer it counted as the name: the next "sì", the video's too, ran

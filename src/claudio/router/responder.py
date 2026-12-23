@@ -390,6 +390,8 @@ class LocalResponder:
         """How sure Whisper was of the request about to be answered (Claude is told), and
         whether it was said to Claudio (the memory asks first when it was not)."""
         self._addressed = hearing.addressed
+        if hearing.typed:  # "ho detto X" is a yes only aloud
+            self._last_asked = None
         if self.fallback_heard is not None:
             self.fallback_heard(hearing)
 

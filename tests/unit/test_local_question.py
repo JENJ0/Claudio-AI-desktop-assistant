@@ -266,6 +266,22 @@ async def test_a_typed_yes_never_confirms_a_local_question(
     assert rec.closed == [] and not r.awaiting
 
 
+@pytest.mark.parametrize("waits", [True, False], ids=["still waiting", "lost just now"])
+async def test_a_typed_i_said_it_never_confirms_a_spoken_question(
+    fake_vad: Any, vad_settings: Any, matcher: CommandMatcher, waits: bool
+) -> None:
+    """ "Ho detto X" is a yes to the question about X, but only aloud."""
+    rec = Recorder()
+    r = local(matcher, rec, Monotonic())
+    assistant = typed_assistant(fake_vad, vad_settings, r)
+    assistant.on_heard = r.heard  # as in __main__
+    await say(r, "chiudi la finestra")
+    if not waits:
+        r.cancel_pending()
+    await assistant.handle_typed("ho detto chiudi la finestra")
+    assert rec.closed == []
+
+
 async def test_a_typed_yes_never_confirms_claudes_question(
     fake_vad: Any, vad_settings: Any, matcher: CommandMatcher
 ) -> None:
