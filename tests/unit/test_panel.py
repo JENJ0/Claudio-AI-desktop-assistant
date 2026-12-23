@@ -17,14 +17,16 @@ from claudio.chat import panel as panel_module
 from claudio.chat.panel import (
     AWAY,
     BRIEFLY_S,
+    CHOICE_S,
     CLICK_WAIT_S,
     Panel,
     PanelWindow,
+    close_only_the_chat,
     keep_the_page,
     options,
     script_runner,
 )
-from claudio.presence import WINDOW_CLASS
+from claudio.presence import APP_ID, WINDOW_CLASS
 from claudio.presence import win32 as w32
 from claudio.presence.extended import panel_command
 
@@ -40,6 +42,15 @@ class FakeWindows:
         self.asked: list[tuple[Any, ...]] = []
         # WinForms adds the second one by itself (read from the real window, 22/12).
         self.extra = w32.WS_EX_NOACTIVATE | w32.WS_EX_APPWINDOW
+        self.iconic = False
+        self.shown: list[tuple[int, bool]] = []  # hidden or shown, and was it in Alt+Tab's list
+
+    def IsIconic(self, _hwnd: int) -> bool:
+        return self.iconic
+
+    def ShowWindow(self, _hwnd: int, how: int) -> int:
+        self.shown.append((how, not self.extra & w32.WS_EX_TOOLWINDOW))
+        return 1
 
     def GetWindowLongPtrW(self, _hwnd: int, _which: int) -> int:
         return self.extra
@@ -188,6 +199,52 @@ def test_place_never_activates() -> None:
     ]
 
 
+@pytest.mark.parametrize("over_a_game", [False, True])
+def test_only_with_the_chat_open_it_is_among_the_windows(over_a_game: bool) -> None:
+    """Alt+Tab, Win+Tab and the taskbar; from a film in full screen too, that sends it away."""
+    stand = Stand()
+    stand.windows.extra = w32.WS_EX_TOOLWINDOW
+    stand.ready()
+    place = {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR}
+    stand.hear(place, place)
+    assert not stand.windows.extra & w32.WS_EX_TOOLWINDOW
+    # Windows looks at the style only when a window is hidden or shown; and only once.
+    assert stand.windows.shown == [(w32.SW_HIDE, False), (w32.SW_SHOWNA, True)]
+    if over_a_game:
+        stand.hear({**AWAY_NOW, "listed": True})
+        assert not stand.windows.extra & w32.WS_EX_TOOLWINDOW
+    stand.hear(AWAY_NOW)
+    assert stand.windows.extra & w32.WS_EX_TOOLWINDOW
+    assert stand.windows.shown[2:] == [(w32.SW_HIDE, True), (w32.SW_SHOWNA, False)]
+
+
+@pytest.mark.parametrize("again", [True, False], ids=["second time", "never"])
+def test_without_our_mark_it_is_not_among_the_windows(
+    again: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The mark alone keeps «scrivi» and «chiudi» away from it, once Alt+Tab shows it."""
+    windows = FakeWindows()
+    windows.extra, marks = w32.WS_EX_TOOLWINDOW, iter([0, int(again)])
+    windows.SetPropW = lambda *_: next(marks)  # type: ignore[attr-defined]
+    window = PanelWindow(HWND, windows, windows)
+    window.prepare((1459, 1209))
+    window.place((1190, 110, 1459, 1209), BAR)
+    assert bool(windows.extra & w32.WS_EX_TOOLWINDOW) is not again
+    assert ("marchio" in caplog.text) is not again
+    assert next(marks, None) is None  # asked for again
+
+
+def test_minimized_with_all_the_others_it_comes_back() -> None:
+    """Win+D: from there no place would bring it back."""
+    windows = FakeWindows()
+    window = PanelWindow(HWND, windows, windows)
+    how = [w32.SW_HIDE, w32.SW_SHOWNOACTIVATE]  # hidden first: from another virtual desktop too
+    for windows.iconic in (False, True):
+        window.place((1190, 110, 1459, 1209), BAR)
+        asked = [asked[2] for asked in windows.asked if asked[0] == "ShowWindowAsync"]
+        assert asked == (how if windows.iconic else [])
+
+
 def test_the_box_can_take_the_keyboard_after_ready() -> None:
     """The bit keeps it from stealing the keyboard while it is born; pywebview puts it back at
     every activation unless its `focus` says otherwise."""
@@ -238,6 +295,8 @@ class Activated:
         self.panel.meet(None, window, lambda _code: None)
         window.place((10, 20, 1000, 800), BAR)
         self.windows.asked.clear()
+        self.fronts = SimpleNamespace(chosen=False, gone=False, left=lambda: None)
+        window.fronts = self.fronts  # type: ignore[assignment]
 
     def wait(self) -> None:
         for seconds, action in self.later:
@@ -348,6 +407,111 @@ def test_already_left_it_is_not_hidden_for_nothing() -> None:
     stand.windows.front = 5
     stand.wait()
     assert not stand.given_back
+
+
+@pytest.mark.parametrize("pointer", [(500, 400), (9, 400)], ids=["over it", "elsewhere"])
+def test_chosen_among_the_windows_it_is_like_a_click(pointer: tuple[int, int]) -> None:
+    """Alt+Tab, Win+Tab, the button on the taskbar: the keyboard stays and the bar follows."""
+    stand = Activated(pointer)
+    stand.fronts.chosen = True
+    stand.panel.activated()
+    assert [seconds for seconds, _ in stand.later] == [CHOICE_S]
+    stand.wait()
+    assert not stand.given_back
+    # Widened only to show a command, it must not go away while he is there.
+    assert stand.told == [{"front": True}, {"touched": True}]
+
+
+def test_chosen_again_after_a_moment_the_bar_comes_too() -> None:
+    """Alt+Tab to another window and back: he was writing here, but it is under that window."""
+    stand = Activated(button=DOWN)
+    stand.panel.activated()
+    stand.panel.deactivated()
+    stand.now += BRIEFLY_S - 1
+    stand.windows.button, stand.fronts.chosen = 0, True
+    stand.panel.activated()
+    stand.wait()
+    assert not stand.given_back
+    assert {"front": True} in stand.told
+
+
+@pytest.mark.parametrize("slow", [False, True])
+def test_back_after_a_moment_with_the_pointer_elsewhere(slow: bool) -> None:
+    """The window he had opened over it has closed, at once or a little late."""
+    stand = Activated((1500, 400))
+    stand.panel.from_page({"clicked": True})
+    stand.panel.activated()
+    stand.now += 60
+    stand.panel.deactivated()
+    stand.now += BRIEFLY_S - 1
+    stand.fronts.chosen, stand.fronts.gone = slow, not slow
+    stand.panel.activated()
+    stand.fronts.chosen, stand.fronts.gone = False, True
+    stand.wait()
+    assert not stand.given_back
+
+
+def test_a_quick_click_is_told_once() -> None:
+    stand = Activated()
+    stand.fronts.chosen = True  # the window he comes from is still there
+    stand.panel.activated()
+    stand.panel.from_page({"clicked": True})
+    stand.wait()
+    assert stand.told == [{"front": True}]
+
+
+def test_a_window_slow_to_go_is_not_a_choice() -> None:
+    """Some are still there when Windows has already passed the keyboard on."""
+    stand = Activated()
+    stand.fronts.chosen = True
+    stand.panel.activated()
+    stand.fronts.chosen, stand.fronts.gone = False, True
+    stand.wait()
+    assert stand.given_back
+    assert stand.told == []
+
+
+def test_chosen_and_left_at_once_nothing_moves() -> None:
+    stand = Activated()
+    stand.fronts.chosen = True
+    stand.panel.activated()
+    stand.windows.front = 5
+    stand.wait()
+    assert not stand.given_back
+    assert stand.told == []
+
+
+def test_after_a_window_that_has_gone_it_waits_for_no_click() -> None:
+    """Or the next window comes up too late to know that it was the conversation's turn."""
+    stand = Activated()
+    stand.fronts.gone = True
+    stand.panel.activated()
+    assert [seconds for seconds, _ in stand.later] == [0]
+    stand.wait()
+    assert stand.given_back
+
+
+@pytest.mark.parametrize(
+    ("reason", "ending", "cancelled"),
+    [
+        ("UserClosing", False, True),
+        ("TaskManagerClosing", False, True),  # what .NET calls a plain WM_CLOSE (tried, 23/12)
+        ("UserClosing", True, False),
+        ("WindowsShutDown", False, False),
+    ],
+)
+def test_closed_from_the_list_of_the_windows_only_the_chat_closes(
+    reason: str, ending: bool, cancelled: bool
+) -> None:
+    """The X there, or Alt+F4: the process would end, and count as a fall. But Claudio can still
+    end it, and it never holds back Windows that shuts down."""
+    stand = Stand()
+    if ending:
+        stand.panel.hear([b'{"do": "stop"}'])
+    how = SimpleNamespace(CloseReason=reason, Cancel=False)
+    close_only_the_chat(stand.panel)(None, how)
+    assert how.Cancel is cancelled
+    assert stand.told == ([{"close": True}] if cancelled else [])
 
 
 class OnScreen(FakeWindows):
@@ -632,7 +796,7 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
 
     native: Any = FakeForm(None)
     native.Handle = SimpleNamespace(ToInt64=lambda: HWND)
-    native.Activated, native.Deactivate = Hook(), Hook()
+    native.Activated, native.Deactivate, native.FormClosing = Hook(), Hook(), Hook()
     events = SimpleNamespace(before_show=Hook())
 
     def create_window(_title: str, url: str, **options: Any) -> Any:
@@ -646,8 +810,13 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
             self.pressed = lambda: order.append("asked who clicked") or True
             self.pointed = lambda: True
             self.leave_front = lambda: order.append("keyboard given back")
+            self.fronts = SimpleNamespace(came="came", left=lambda: order.append("left"))
 
-    webview = SimpleNamespace(create_window=create_window, start=lambda **_: order.append("start"))
+    def start(**options: Any) -> None:
+        order.append("start")
+        made.update(options)
+
+    webview = SimpleNamespace(create_window=create_window, start=start)
     monkeypatch.setitem(panel_module.sys.modules, "webview", webview)
     monkeypatch.setitem(panel_module.sys.modules, "System", SimpleNamespace(Action=lambda f: f))
     monkeypatch.setattr(panel_module, "PanelWindow", Window)
@@ -655,6 +824,8 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
     monkeypatch.setattr(panel_module, "serve_in_thread", lambda *_, **__: None)
     monkeypatch.setattr(panel_module, "_listen", lambda *_: None)
     monkeypatch.setattr(panel_module.w32.user32, "SetProcessDpiAwarenessContext", lambda _: 1)
+    monkeypatch.setattr(panel_module.w32, "name_app", lambda name: made.update(app=name))
+    monkeypatch.setattr(panel_module.w32, "watch_front", lambda heard: made.update(heard=heard))
     monkeypatch.setattr(
         panel_module.sys,
         "argv",
@@ -668,13 +839,18 @@ def test_the_window_is_made_the_quiet_way(monkeypatch: pytest.MonkeyPatch, tmp_p
     screen = [panel_module.w32.user32.GetSystemMetrics(i) for i in (0, 1)]
     asked = {name: made[name] for name in ("focus", "min_size", "x", "y")}
     assert asked == {"focus": False, "min_size": (0, 0), "x": AWAY, "y": AWAY}
+    # Under the same button as his shortcut, and with its icon.
+    assert (made["app"], made["icon"]) == (APP_ID, str(tmp_path / "claudio.ico"))
     events.before_show.fire()
+    native.later.pop()()  # on the window's own thread: the only one that hears Windows
+    assert made["heard"] == "came"
     native.Activated.fire(None, None)
     assert order[3:] == ["prepared"]  # in the middle of an activation Windows would not hear
     native.later.pop()()
     assert order[3:] == ["prepared", "asked who clicked"]
     assert made["size"] == (screen[0] * 45 // 100, int(screen[1] * 40.5 / 100))
     native.Deactivate.fire(None, None)
+    assert order[-1] == "left"
 
 
 def test_the_panel_ends_with_claudio() -> None:

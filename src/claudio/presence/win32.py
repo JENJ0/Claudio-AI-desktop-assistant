@@ -66,6 +66,10 @@ class PowerSetting(C.Structure):
 PowerProc = C.WINFUNCTYPE(W.ULONG, C.c_void_p, W.ULONG, C.POINTER(PowerSetting))
 
 
+WinEventProc = C.WINFUNCTYPE(None, W.HANDLE, W.DWORD, HWND, W.LONG, W.LONG, W.DWORD, W.DWORD)
+EVENT_SYSTEM_FOREGROUND = 0x0003
+
+
 class PowerAsk(C.Structure):
     _fields_ = (("call", PowerProc), ("context", C.c_void_p))
 
@@ -166,6 +170,10 @@ _USER32: _Table = {
     "SetWindowLongPtrW": (LONG_PTR, (HWND, _INT, LONG_PTR)),
     "SetWindowPos": (W.BOOL, (HWND, HWND, _INT, _INT, _INT, _INT, W.UINT)),
     "SetWindowRgn": (_INT, (HWND, W.HRGN, W.BOOL)),
+    "SetWinEventHook": (
+        W.HANDLE,
+        (W.DWORD, W.DWORD, W.HMODULE, WinEventProc, W.DWORD, W.DWORD, W.DWORD),
+    ),
     "ShowWindow": (W.BOOL, (HWND, _INT)),
     "ShowWindowAsync": (W.BOOL, (HWND, _INT)),
     "SystemParametersInfoW": (W.BOOL, (W.UINT, W.UINT, _PTR, W.UINT)),
@@ -223,6 +231,30 @@ powrprof = typed(
 )
 
 OnMessage = Callable[[int, int], None]  # message, lparam
+_heard: list[Any] = []  # what Windows calls must live as long as the process
+
+
+def watch_front(came: Callable[[int], None]) -> None:
+    """Each window that comes in front, from now on. To be asked on a thread that reads Windows'
+    messages: it is called there."""
+
+    @WinEventProc
+    def heard(_hook: int, _event: int, hwnd: int | None, *_more: int) -> None:
+        came(hwnd or 0)
+
+    _heard.append(heard)
+    if not user32.SetWinEventHook(
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, heard, 0, 0, 0
+    ):
+        raise C.WinError(C.get_last_error())
+    came(user32.GetForegroundWindow() or 0)  # who is there already
+
+
+def name_app(name: str) -> None:
+    """Windows puts this process's windows under the taskbar button of that name."""
+    C.windll.shell32.SetCurrentProcessExplicitAppUserModelID(C.c_wchar_p(name))
+
+
 _listeners: dict[int, OnMessage] = {}
 
 

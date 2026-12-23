@@ -10,6 +10,7 @@ from PIL import Image
 
 from claudio import shortcuts
 from claudio.autostart import TaskSpec
+from claudio.presence import APP_ID
 from claudio.shortcuts import ICON_SIZES, app_icon, main, read_shortcut
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts")
@@ -50,6 +51,16 @@ def test_installed_twice_and_removed_twice(places: list[Path], tmp_path: Path) -
 
 
 @windows_only
+def test_the_button_on_the_taskbar_is_the_same_as_the_chat(places: list[Path]) -> None:
+    """Without the name, the open chat would have a button of its own next to his."""
+    from win32com.propsys import propsys, pscon
+
+    assert main(["install"]) == 0
+    store = propsys.SHGetPropertyStoreFromParsingName(str(places[0] / "Claudio.lnk"))
+    assert store.GetValue(pscon.PKEY_AppUserModel_ID).GetValue() == APP_ID
+
+
+@windows_only
 def test_status_and_dry_run_change_nothing(
     places: list[Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -86,6 +97,7 @@ def test_the_icon_is_drawn_at_every_size(tmp_path: Path) -> None:
     shortcuts.write_icon(file)
     with Image.open(file) as icon:
         assert icon.info["sizes"] == {(size, size) for size in ICON_SIZES}
+    assert b"PNG" not in file.read_bytes()  # .NET draws those as noise, in Alt+Tab (seen 23/12)
     for size in ICON_SIZES:
         picture = app_icon(size)
         assert picture.size == (size, size)

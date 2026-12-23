@@ -408,7 +408,11 @@ def test_the_panel_is_told_its_place_when_the_bar_is_ready() -> None:
     stand.graphics.says(panel=PLACE, after=BAR)
     assert stand.panel.sent == [THERE]
     stand.graphics.says(panel=None)  # a game came in front
-    assert stand.panel.sent[-1] == {"do": "place", "rect": None}
+    # Still open: from there Alt+Tab goes back to it.
+    assert stand.panel.sent[-1] == {"do": "place", "rect": None, "listed": True}
+    stand.graphics.says(size="normal")
+    stand.graphics.says(panel=None)
+    assert stand.panel.sent[-1] == {"do": "place", "rect": None, "listed": False}
     assert not stand.panel.stopped
 
 
