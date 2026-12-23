@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ctypes as C
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from ctypes import wintypes as W
 from typing import Any, NamedTuple
 
@@ -27,8 +27,13 @@ class View(NamedTuple):
 
 
 class Desktop:
-    def __init__(self, api: Any = w32.user32, dwm: Any = w32.dwmapi) -> None:
-        self._api, self._dwm = api, dwm
+    def __init__(
+        self,
+        api: Any = w32.user32,
+        dwm: Any = w32.dwmapi,
+        lit: Callable[[], bool] = lambda: True,  # is the screen on?
+    ) -> None:
+        self._api, self._dwm, self._lit = api, dwm, lit
         # For `turn`, from one time to the next.
         self._held = False  # the left button
         self._before = 0  # the window in front
@@ -95,8 +100,9 @@ class Desktop:
         """Is a window of others over the bar `hwnd` or over its panel, which has our mark,
         somewhere in `place`? One that is always on top counts only `by_any`: a click on his icon
         would not uncover it. `between` is left with those under the bar and over the panel, and
-        `hidden` says if the panel cannot be read: one that is not always on top is over them, or
-        the panel has not come to its place, or is not there at all."""
+        `hidden` says if the panel cannot be read: the screen is off, one that is not always on top
+        is over them, those that are leave nothing of it in sight, or it has not come to its place,
+        or is not there at all."""
         others: list[int] = []  # Windows lists them from the top
         above = 0  # how many of them come before the last of ours
         over_bar = 0  # and before the bar
@@ -119,7 +125,10 @@ class Desktop:
             self._next = next(filter(self._has_turns, others[above:]), 0)
         self.between = [self._class(h) for h in others[over_bar:above] if self._covers(h)]
         over = any(self._is_over(other, place, False) for other in others[:above])
-        self.hidden = over or not there
+        left = [place]
+        for other in filter(self._covers, others[:above]):
+            left = cut(left, self._frame(other))
+        self.hidden = over or not there or not left or not self._lit()
         return over or (
             by_any and any(self._is_over(other, place, True) for other in others[:above])
         )

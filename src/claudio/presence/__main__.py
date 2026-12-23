@@ -56,7 +56,7 @@ def main() -> None:
     threading.Thread(target=read, args=arguments, name="messages", daemon=True).start()
     Show(
         Stage(chosen.size, chosen.fps_rest, chosen.fps_active),
-        Desktop(),
+        Desktop(lit=w32.Screen().lit),
         Style(chosen.color, chosen.shape, chosen.wide, chosen.high),
         new_brain=lambda size, style: Brain(size, PALETTES[style.color], style.shape),
         new_bar=lambda screen, style, on_key: Bar(
