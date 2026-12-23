@@ -101,7 +101,7 @@ VARIANTS: dict[str, tuple[str, dict[str, Any], int | None]] = {
         None,
     ),
     "Q": (
-        "solo Qwen3, senza RVC né rallentamento (diagnosi: voce del solo modello)",
+        "solo Qwen3, senza RVC né rallentamento (diagnosi: senza il timbro di RVC)",
         {"jack_temperature": 0.7, "jack_rvc": "none"},
         None,
     ),

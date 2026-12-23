@@ -182,8 +182,8 @@ async def group_stream(
     said in a single breath.
 
     The Qwen3-TTS voice drifts between sentences generated one by one (each draws its own take
-    of the voice); a reply in few generations keeps one voice (the user
-    28/10: tone changing between sentences). But waiting for max_chars before the first
+    of the voice); a reply in few generations keeps one voice
+    (28/10: tone changing between sentences). But waiting for max_chars before the first
     piece delayed every reply by up to 2 s (29/10: M1 up to 3.4 s), so a piece takes
     only what has ARRIVED by the time it is asked for: the first one leaves as soon as it
     has `first_chars` (or the reply is over), and the rest of the reply, which Claude

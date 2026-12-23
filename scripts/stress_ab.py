@@ -114,8 +114,8 @@ GROUPS: dict[str, list[str]] = {
     # Regular words, left as written by mark_stress: Whisper's baseline on this pipeline.
     "piane": ["amico", "cartella", "accendi", "finestra", "chiave", "ragazzo", "subito", "ancora"],
 }
-# Sentences as Claudio says them, with the words to check. The first two are pieces it said on
-# 30/10 (logs/sessions/2026-10-30_14-00): "accenditi" was heard "accendete" there, not alone.
+# Sentences as Claudio says them, with the words to check. The first two are pieces
+# Qwen3-TTS said on 30/10 (logs/sessions/2026-10-30_14-00): "accenditi" was heard "accendete" there, not alone.
 REAL: list[tuple[str, str]] = [
     ("Per riaccendermi di' Claudio, accenditi.", "riaccendermi accenditi"),
     (

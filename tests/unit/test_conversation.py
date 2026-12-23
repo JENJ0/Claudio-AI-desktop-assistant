@@ -1212,8 +1212,8 @@ def test_player_lowers_only_replies(monkeypatch) -> None:
 async def test_a_phrase_over_the_reply_does_not_move_the_gain(
     fake_vad, vad_settings, make_frames, matcher
 ) -> None:
-    """Said over the reply, louder and with its echo: the automatic gain ignores it (the user
-    25/10: the gain fell to +0 dB after one and the next requests came in at -42 dBFS)."""
+    """Said over the reply, louder and with its echo: the automatic gain ignores it
+    (25/10: the gain fell to +0 dB after one and the next requests came in at -42 dBFS)."""
 
     class Level:
         gain_db = 0.0

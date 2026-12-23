@@ -1638,8 +1638,8 @@ def limits(clip_onsets_ms: list[int]) -> list[str]:
 
 LIMITS = [
     '- In `risposte` la domanda suona a pieno volume; dal vivo (`barge_in_mode = "duck"`) '
-    "scende al 30% appena la voce dell'utente è forte: l'eco durante la sovrapposizione "
-    "è più forte che dal vivo, quindi i falsi sì da eco sono sovrastimati, mai sottostimati.",
+    "scende al 30% appena la voce dell'utente è abbastanza forte: l'eco durante la "
+    "sovrapposizione è più forte che dal vivo, quindi i falsi sì da eco sono sovrastimati, mai sottostimati.",
     "- Le 145 riprese (`record_samples.py safety-v2`) sono salvate come le dà lo stream, senza "
     "guadagno, come i WAV di M: si sommano grezze e il guadagno di eco-monitor va sulla somma. "
     "Restano di un'altra sessione (livello del microfono di Windows di allora).",

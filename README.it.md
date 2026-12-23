@@ -321,7 +321,7 @@ La voce è online, ElevenLabs: la chiave va in `.env` (`ELEVENLABS_API_KEY`) e l
 `eleven_voice_id` (quella nella configurazione è un segnaposto: metti la tua).
 Quello che Claudio dice va a ElevenLabs. All'80 % dei crediti del mese lo dice una volta; quando
 finiscono parla la voce locale fino al rinnovo. Se la rete o la chiave non vanno parla Qwen3-TTS
-(Qwen3-TTS, in un processo separato sulla GPU, caricato solo allora). Il suo modello addestrato non
+(in un processo separato sulla GPU, caricato solo allora). Il suo modello addestrato non
 è nel repo: se manca parla Nicola (Kokoro, maschile), o Paola (Piper) se Kokoro non si carica. Come
 installarlo: README inglese, sezione "The local voice". `CLAUDIO_TTS__ENGINE=kokoro` o `piper` ne fa la voce principale
 (`CLAUDIO_TTS__VOICE=it_IT-riccardo-x_low` per Riccardo con Piper, maschile e la più veloce).

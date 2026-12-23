@@ -2,6 +2,12 @@
 
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
+### Changed: the user has no name in the code
+- A memory's source is `user` or `claude`. An older `data/memory.db` is converted when it is first
+  opened; an earlier version can still read it, but can no longer save what is said by voice: keep
+  a copy to go back.
+- In `conversazione.md` the user's lines start with `**Utente:**`.
+
 ### Added: the name anywhere in a phrase
 - At rest every phrase said near the microphone goes through Whisper, and the exact word "claudio"
   anywhere in it makes it a request: "che ore sono, Claudio?", "domani piove. Claudio, alza il
@@ -506,7 +512,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   (raw take more than 6 dB over the target, or clipped) or babbling (under 12 or over 24
   characters a second) is generated again with the next seed (`jack_take_retries` = 2). The
   opening piece is judged on its first chunk (`jack_first_retries` = 1): +30 ms when good,
-  +0.5-0.8 s when generated again (30/10: 1a).
+  +0.5-0.8 s when generated again (the user's choice, 30/10).
 - Seeds per text (`tts/takes.py`, `data/jack_takes.json`): a text said well once starts from
   the same seed again, a bad seed is never tried first again; the key includes the voice
   profile (checkpoint, sampling, speed, `jack_lufs`, `TAKES_VERSION`).
@@ -532,7 +538,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
 ### The local voice's pronunciation (IT-1 handoff 4.1-4.2)
 
 #### Added
-- Qwen3-TTS writes the stress on sdrucciole (accènditi, riaccèndermi, dìmmelo) from a lexicon built
+- The stress on sdrucciole is written for Qwen3-TTS (accènditi, riaccèndermi, dìmmelo) from a lexicon built
   once from Wiktionary (data/stress_it.tsv, CC BY-SA 4.0); regular words stay as written.
   "Per riaccendermi di' Claudio, accenditi.": "accenditi" heard right 1/3 -> 3/3.
 - English words outside [tts.jack_words] are logged once as candidates, with a proposal from

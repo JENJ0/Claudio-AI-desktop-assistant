@@ -1,5 +1,5 @@
 """Build Qwen3-TTS's pronunciation data from kaikki.org's extract of Italian words in the English
-Wiktionary (CC BY-SA 4.0): data/stress_it.tsv, the accents Qwen3-TTS writes (claudio.tts.stress_it),
+Wiktionary (CC BY-SA 4.0): data/stress_it.tsv, the accents for Qwen3-TTS (claudio.tts.stress_it),
 and data/respell_en.tsv, proposals for English loanwords (claudio.tts.loanwords).
 Run once; the download (77 MB compressed) stays out of git, in models/kaikki/:
 
@@ -524,7 +524,7 @@ def write(path: Path, lexicon: Lexicon, source: Path) -> None:
 
 def write_proposals(path: Path, proposals: dict[str, str], source: Path) -> None:
     lines = [
-        "# English loanwords respelled for Qwen3-TTS from Wiktionary's Italian IPA: to hear",
+        "# English loanwords for Qwen3-TTS from Wiktionary's Italian IPA: proposals to hear",
         "# (scripts/jack_variants.py --words WORD), never applied. Built by",
         f"# scripts/build_lexicon_it.py on {date.today().isoformat()} from {source.name}.",
         "# Data: Wiktionary contributors (via kaikki.org); CC BY-SA 4.0.",

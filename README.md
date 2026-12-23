@@ -297,7 +297,7 @@ ElevenLabs. Each request's credits are kept in `data/spend.db`; at 80 % of the m
 Claudio says so once, and when they are over the local voice speaks until they are back.
 
 When the network or the key fails, Qwen3-TTS speaks (below), then Kokoro, then Piper. The Qwen3-TTS worker is
-loaded only on the first failure (`jack_on_demand`) and closes once the online voice is back and he
+loaded only on the first failure (`jack_on_demand`) and closes once the online voice is back and it
 has been silent for `jack_idle_close_s`. `CLAUDIO_TTS__ENGINE=kokoro` needs no key and no network.
 
 ## The local voice (Qwen3-TTS; model not included)
@@ -314,7 +314,7 @@ at start and Kokoro speaks; `engine = "kokoro"` skips the attempt.
    (`rvc/Applio/logs/jack/jack_100e_2800s.pth`); other paths: `jack_*` keys in `[tts]`.
 2. Build the worker venv once: `powershell -File scripts\setup_jack_worker.ps1`.
 3. Try it alone: `models\voices\jack\worker\env\Scripts\python.exe scripts\try_jack.py --play`.
-4. To make him the main voice: `engine = "jack"` in `config/claudio.toml`.
+4. To make it the main voice: `engine = "jack"` in `config/claudio.toml`.
 5. Pick the pronunciation settings by ear: `uv run python scripts/jack_variants.py` (close
    Claudio first) makes every variant speak the same replies and writes the WAVs plus a
    report (Whisper's word error rate, first audio, longest pause) to `logs/jack-variants/`.
@@ -323,7 +323,7 @@ at start and Kokoro speaks; `engine = "kokoro"` skips the attempt.
 
 Before Qwen3-TTS speaks, symbols, acronyms, Markdown and emoji become Italian words ("50%" ->
 "cinquanta per cento") and the words in `[tts.jack_words]` are respelled ("file" -> "fàiil"):
-`src/claudio/tts/spoken_text.py`. Add a word there when Qwen3-TTS says it wrong. Qwen3-TTS also writes
+`src/claudio/tts/spoken_text.py`. Add a word there when Qwen3-TTS says it wrong. Claudio also writes
 the stress on sdrucciole ("accènditi", "dìmmelo"; lexicon `data/stress_it.tsv` from Wiktionary,
 CC BY-SA 4.0), never on the other words, and an English word not in the table is logged once
 ("Qwen3-TTS: parola sconosciuta"); `scripts/jack_variants.py --words WORD...` lets you hear the

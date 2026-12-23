@@ -500,7 +500,7 @@ class Listening(Core):
         named = heard.name_sure or heard.name_heard or heard.second_chance
         echo = self._window_echo(text, decision, heard, info)
         if echo and self._measured_pair(self._sound_output):
-            # On trial (22/12): it dropped his "chiudi la barra" after "Ecco la barra.".
+            # On trial (22/12): it dropped the user's "chiudi la barra" after "Ecco la barra.".
             # Where the echo was never measured it stays: "Apro la calcolatrice." opened it again
             # and again. If CLAUDIO ever answers himself (like_reply in metrics.jsonl), the
             # second opinion is to ask "Hai detto: ...?" instead.

@@ -641,7 +641,7 @@ def test_bar_on_top_again_every_second() -> None:
 
 
 def test_the_wide_bar_comes_in_front_when_called_and_then_lets_others_over_it() -> None:
-    """22/12: the window clicked last is the one he is looking at."""
+    """22/12: the window clicked last is the one the user is looking at."""
     stand = Stand("rest")
     stand.inbox.put(Size("big"))
     stand.play(3)
@@ -823,7 +823,7 @@ def covered(state: str = "rest") -> Stand:
 
 
 def test_covered_the_usual_bar_is_over_everything() -> None:
-    """22/12: at every moment he must see what Claudio is doing, and the time left."""
+    """22/12: at every moment the user must see what Claudio is doing, and the time left."""
     stand = covered()
     (over,) = stand.overs
     assert over.visible and over.done[0] == "top"
@@ -842,7 +842,7 @@ def test_covered_the_usual_bar_is_over_everything() -> None:
 
 
 def test_a_panel_left_behind_is_called_again(caplog: pytest.LogCaptureFixture) -> None:
-    """23/12: he asked for the conversation and it never came in front, nor from the icon.
+    """23/12: the user asked for the conversation and it never came in front, nor from the icon.
     Windows says «done» and has not done it."""
     stand = Stand("listen")
     stand.inbox.put(Size("big"))
