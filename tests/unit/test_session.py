@@ -755,6 +755,7 @@ async def test_a_no_inside_a_phrase_after_the_silence_cancels_nothing(
     room, assistant, ran = asking(
         fake_vad, vad_settings, make_frames, matcher, kind, ["È vero o no?", "sì", "Claudio, sì"]
     )
+    assistant.intake.claude_min_words, assistant.intake.only_addressed = 3, False  # as shipped
     before: list[int] = []
 
     async def note():
@@ -776,31 +777,16 @@ async def test_a_no_inside_a_phrase_after_the_silence_cancels_nothing(
     assert before == [0, 0] and ran() == 1
 
 
-async def test_a_question_with_a_no_inside_after_the_silence_is_answered(matcher) -> None:
-    """The router has the same rule as the filter: it is another request, not a refusal."""
-    asked: list[str] = []
-
-    async def claude(text: str) -> AsyncIterator[str]:
-        asked.append(text)
-        yield "Ti ascolto."
-
-    rec = Recorder()
-    r = responder(matcher, rec)
-    r.fallback = claude
-
-    async def say(text: str, addressed: bool) -> str:
-        r.heard(Hearing(addressed=addressed))
-        return "".join([chunk async for chunk in r.respond(text)])
-
-    await say("chiudi la finestra", True)
-    r.cancel_pending(silence=True)
-    said = await say("Perché non mi ascolta?", False)
-    assert asked == ["Perché non mi ascolta?"] and said.endswith("Ti ascolto.")
-    assert rec.closed == [] and not r.awaiting
-
-
 @pytest.mark.parametrize(
-    "yes", ["Sì, non c'è problema.", "Sì, perché no?", "Procedi, non aspettare."]
+    "yes",
+    [
+        "Sì, non c'è problema.",
+        "Procedi, non aspettare.",
+        "Va bene, non c'è problema.",
+        "Ma sì, perché no?",
+        "Perfetto, non fermarti.",
+        "Perché no?",
+    ],
 )
 @pytest.mark.parametrize("kind", KINDS)
 async def test_a_yes_with_a_no_inside_does_not_open_the_question_again(
@@ -843,7 +829,41 @@ async def test_the_command_said_again_with_a_no_is_not_asked_again(matcher, refu
 
     await say("chiudi la finestra", True)
     r.cancel_pending(silence=True)
-    assert await say(refused) == "Non lo faccio."
+    assert await say(refused) == ""
+    assert await say("sì") == ""
+    assert rec.closed == [] and r.name_needed
+
+
+@pytest.mark.parametrize("refused", ["Chiudi la finestra, no.", "Dai, chiudi la finestra, no."])
+async def test_a_command_with_a_no_opens_no_question_over_the_one_of_claude(
+    fake_vad, vad_settings, make_frames, matcher, refused: str
+) -> None:
+    """The router asked to close another window, and a "sì" without the name closed it."""
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, "claude", [refused, "sì"]
+    )
+    assistant.intake.claude_min_words, assistant.intake.only_addressed = 3, False  # as shipped
+
+    await room.run(
+        room.first_request(), room.rows(2), then_say(room, 0.4, 2), then_say(room, 0.4, 3)
+    )
+
+    assert room.rec.closed == [] and ran() == 0 and assistant.responder.name_needed
+
+
+async def test_a_stop_after_the_silence_still_cancels(matcher) -> None:
+    rec = Recorder()
+    r = responder(matcher, rec)
+
+    async def say(text: str, addressed: bool = False) -> None:
+        r.heard(Hearing(addressed=addressed))
+        async for _ in r.respond(text):
+            pass
+
+    await say("chiudi la finestra", True)
+    r.cancel_pending(silence=True)
+    assert r.understands("adesso basta") and not r.confirms("adesso basta")
+    await say("adesso basta")
     assert rec.closed == [] and not r.awaiting
 
 

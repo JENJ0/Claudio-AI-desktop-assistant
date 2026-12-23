@@ -629,8 +629,12 @@ def test_after_the_silence_only_a_phrase_that_begins_with_a_no_is_one() -> None:
     said = {"responder": waiting, "f": f, "wake_word": CONVERSATION}
     doubt = {"segments": [Segment(0.197, -0.91)]}
     assert decide("È vero o no?", **said, **doubt).dropped
-    assert decide("Eh, no.", **said).dropped
-    for no in ("No.", "Non farlo.", "Lascia stare.", "Aspetta un attimo."):
+    for others in ("Ma no.", "Ok, non c'è problema.", "Come si annulla un abbonamento?"):
+        waiting.confirms = lambda text: True  # as the router says of a no inside
+        assert decide(others, **said).dropped
+    waiting.confirms = lambda text: False
+    nos = ("No.", "Non farlo.", "Lascia stare.", "Aspetta un attimo.", "Eh, no.", "Ehm, eh no.")
+    for no in (*nos, "Ok, annulla.", "Va bene, annulla."):
         assert decide(no, **said, **doubt).kind is Kind.ANSWER
     waiting.name_needed = False  # right after "Confermi?" a no is a no anywhere
     assert decide("Eh, no.", **said, **doubt).kind is Kind.ANSWER

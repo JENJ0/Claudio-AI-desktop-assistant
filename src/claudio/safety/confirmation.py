@@ -81,9 +81,10 @@ YES_COURTESY_PHRASES = (
     "d accordo",
     "certo che si",
 )
+HESITATIONS = frozenset({"ehm", "eh", "uhm", "um", "uh", "ah"})
 YES_COURTESY_WORDS = frozenset(
     {"grazie", "davvero", "pure", "gentilmente", "dai"}
-    | {"ehm", "eh", "uhm", "um", "uh", "ah"}
+    | HESITATIONS
     | {"vai", "perfetto", "giusto", "assolutamente", "adesso", "subito", "cosi", "usalo", "fine"}
 )
 # Words that may open a yes ("ma sì", "allora sì"); after it they start something else ("sì ma").
@@ -150,8 +151,11 @@ def parse_answer(text: str, level: int = LEVEL_CONFIRM) -> Answer:
 
 def begins_with_no(text: str) -> bool:
     """How a phrase without the name refuses an action once a silence has followed its question:
-    a "no" further on may be anybody's (23/12: "È vero o no?", a voice far away)."""
-    return not NO_WORDS.isdisjoint(normalize(text, drop_fillers=False).split()[:1])
+    a "no" further on may be anybody's (23/12: "È vero o no?", a voice far away). "Eh, no" and a
+    short "ok, annulla" refuse too."""
+    words = normalize(text, drop_fillers=False).split()
+    first = next((w for w in words if w not in HESITATIONS), "")
+    return first in NO_WORDS or (len(words) <= 3 and words[-1:] == ["annulla"])
 
 
 def _ok_for_va_bene(words: list[str]) -> list[str]:
