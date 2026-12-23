@@ -282,9 +282,17 @@ class RequestFilter:
                 return Decision(Kind.ANSWER, text)
             return Decision(Kind.NOT_REQUEST, text, "name_needed")
         if prompt_copy(text, heard):  # with a question waiting, Claudio asks it again
-            if responder.awaiting:
+            if responder.awaiting and not responder.name_needed:
                 return Decision(Kind.ANSWER, "", "prompt_copy")
             return Decision(Kind.NOISE, text, "prompt_copy")
+        # An invented "Claudio" is not the name the action waits for: even as an unclear answer
+        # it would count, and the next "sì" of the video would run the action.
+        if (
+            responder.name_needed
+            and parse_answer(text) is not Answer.NO
+            and self.noise_cause(text, heard) == "too_much_voice"
+        ):
+            return Decision(Kind.NOISE, text, "too_much_voice")
         if self._unnamed_answer(text, heard, responder):
             return Decision(Kind.FALSE_WAKE, text, "name_not_heard")
         if self._is_answer(text, responder):  # "No, Claudio." is a no, not the name alone
@@ -384,13 +392,15 @@ class RequestFilter:
             s.no_speech_prob > noise.no_speech_prob or s.avg_logprob < noise.avg_logprob
             for s in heard.segments
         )
-        if not unsure or surely_called(text, heard):
+        if not unsure:
             return ""
         if words(text) <= noise.max_words:
-            return "unsure"
-        if heard.voice_ms is None or any(c.isdigit() for c in text):
-            return ""  # "123456" is one word here, and takes two seconds
-        return "too_much_voice" if heard.voice_ms / words(text) > SLOW_MS_PER_WORD else ""
+            return "" if surely_called(text, heard) else "unsure"
+        if heard.voice_ms is None:
+            return ""
+        # "123456" is one word, and takes two seconds: each digit counts too.
+        said = words(text) + sum(c.isdigit() for c in text)
+        return "too_much_voice" if heard.voice_ms / said > SLOW_MS_PER_WORD else ""
 
     def _answer(self, text: str, heard: Heard) -> Decision:
         """The answer to "Confermi?": one said far from the microphone (the TV's "sì"), one whose

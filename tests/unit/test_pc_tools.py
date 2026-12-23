@@ -3792,6 +3792,80 @@ async def test_a_second_try_that_worked_is_not_said_failed(
     assert ("launch", "Spotify") in desk.done
 
 
+def _key(call_id: str, *combos: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        type="tool_use", id=call_id, name="press_keys", input={"keys": list(combos)}
+    )
+
+
+@pytest.mark.parametrize("names", [("xyzzy", "spotify"), ("spotify", "xyzzy")])
+async def test_one_of_two_that_failed_is_said_though_the_other_worked(
+    pricing: Pricing, tools: PcTools, names: tuple[str, str]
+) -> None:
+    """Two calls of one reply are two things asked, not a try and its second one."""
+    calls = [
+        SimpleNamespace(type="tool_use", id=f"tu_{i}", name="open_app", input={"name": name})
+        for i, name in enumerate(names)
+    ]
+    client = ScriptedClient(([], "tool_use", calls), SILENCE)
+    said = await ask(acting_brain(pricing, client, tools), "apri xyzzy e spotify")
+    assert said == SOMETHING_FAILED
+
+
+async def test_a_harmless_key_goes_on_in_the_window_the_agreed_key_opened(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ "Salva e vai avanti": Ctrl+S opens "Salva con nome", and Tab is for it."""
+    in_front(desk, 2)
+    calls = [_key("tu_1", "ctrl+s"), _key("tu_2", "tab")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    await ask(b, "salva e vai avanti")
+    press = desk.send_keys
+
+    def opens(sequence: str) -> None:
+        press(sequence)
+        if len(desk.open_windows) < 9:
+            desk.open_windows.append(Window(9, "Salva con nome", "chrome.exe"))
+            in_front(desk, 9)
+
+    monkeypatch.setattr(desk, "send_keys", opens)
+    assert await ask(b, "sì") == "Scritto."
+    assert len([d for d in desk.done if d[0] == "keys"]) == 2
+
+
+async def test_a_yes_given_again_is_for_the_window_of_the_typing_not_of_a_harmless_key(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The question was "Scrivo "ciao" in Word", with a Ctrl+C in Chrome before it."""
+    in_front(desk, 2)
+    desk.open_windows.append(Window(4, "Documento1 - Word", "winword.exe"))
+    copied = ToolCall("a1", "press_keys", {"keys": ["ctrl+c"]})
+    written = ToolCall("a2", "type_text", {"text": "ciao", "window": "Word"})
+    tools.begin_request(said="copia e scrivi ciao in word")
+    await tools.prepare([copied, written])
+    await tools.question([written], read_out=True)
+
+    tools.begin_request(said="ho detto copia e scrivi ciao in word", confirmed=True)
+    elsewhere = ToolCall("b1", "type_text", {"text": "ciao"})  # Claude forgot the window
+    await tools.prepare([elsewhere])
+    assert (await tools.run(elsewhere)).error and not typed(desk)
+    there = ToolCall("b2", "type_text", {"text": "ciao", "window": "Word"})
+    await tools.prepare([there])
+    assert not (await tools.run(there)).error and len(typed(desk)) == 1
+
+
+async def test_a_named_window_that_changed_title_does_not_come_in_front_for_nothing(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    write = use("type_text", text="ciao", window="chrome")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [write]), WRITTEN), tools)
+    await ask(b, "scrivi ciao su chrome")
+    in_front(desk, 1)
+    on_another_page(desk)
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] in ("keys", "paste", "focus")]
+
+
 async def test_a_lost_connection_after_a_failure_is_the_only_thing_said(
     pricing: Pricing, tools: PcTools
 ) -> None:

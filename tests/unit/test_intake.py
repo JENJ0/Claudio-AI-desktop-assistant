@@ -519,12 +519,45 @@ def test_a_phrase_with_far_too_much_voice_is_no_answer_but_a_no(text: str, kept:
     assert decision.kind is Kind.ANSWER and decision.text == kept
 
 
+@pytest.mark.parametrize(
+    "invented",
+    [
+        {"voice_ms": 11520, "segments": [Segment(0.354, -0.895)]},
+        {"voice_ms": 13000, "prompt": INVENTED},
+    ],
+    ids=["too much voice", "the prompt"],
+)
+def test_an_invented_name_does_not_stand_for_the_one_an_action_waits_for(invented: dict) -> None:
+    """Passed on as an unclear answer it counted as the name: the next "sì", the video's too, ran
+    the action. Dropped, the action keeps waiting for the name."""
+    waiting = Commands()
+    waiting.awaiting = waiting.name_needed = True
+    waiting.confirms = lambda text: False
+    said = {"responder": waiting, "wake_word": CONVERSATION}
+    assert decide(INVENTED, **said, **invented).dropped
+    assert decide("Claudio, sì.", **said).kind is Kind.ANSWER
+    no = "No, Claudio, lascia stare, non lo fare adesso."
+    slow = {"voice_ms": 11520, "segments": [Segment(0.354, -0.895)]}
+    assert decide(no, **said, **slow).kind is Kind.ANSWER  # a no is always a no
+
+
 def test_a_number_takes_longer_than_one_word() -> None:
     """Whisper doubts how to write the digits, and counts them as one word each."""
     f = RequestFilter(noise=NOISE, claude_min_words=3, only_addressed=False)
     sums = "Quanto fa 123456 per 789123?"
     said = {"f": f, "wake_word": CONVERSATION, "segments": [Segment(0.1, -0.85)]}
     assert decide(sums, voice_ms=4600, **said).kind is Kind.ANSWER
+    # but a digit does not excuse 11.5 s of a video
+    video = decide("Alle 16 ci vediamo da Marco.", voice_ms=11520, **said)
+    assert video.dropped and video.reason == "too_much_voice"
+
+
+def test_a_long_invented_phrase_is_noise_though_whisper_is_sure_of_a_voice() -> None:
+    """22/12 22:06:39: 12.8 s of a video, no_speech 0.026. The voice is there, not the words."""
+    f = RequestFilter(noise=NOISE, claude_min_words=3, only_addressed=False)
+    heard = {"voice_ms": 12800, "segments": [Segment(0.026, -0.85)]}
+    decision = decide(INVENTED, f=f, wake_word=CONVERSATION, **heard)
+    assert decision.kind is Kind.NOISE and decision.reason == "too_much_voice"
 
 
 @pytest.mark.parametrize(

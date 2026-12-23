@@ -264,7 +264,7 @@ class ClaudeBrain:
         if self._action is not None:
             action, self._action = self._action, None
             names = ", ".join(c.name for c in action.calls)
-            log.info("Conferma scaduta: %s non eseguito", names, extra={"route": "tool"})
+            log.info("Azione in attesa annullata: %s non eseguito", names, extra={"route": "tool"})
             self._drop(action, NOT_CONFIRMED_WHY if action.heard else NOT_HEARD_WHY)
 
     def note_local(self, question: str, answer: str) -> None:
@@ -1415,17 +1415,24 @@ def _reaches_a_window(call: ToolCall) -> bool:
 
 
 def _failed(messages: list[dict[str, Any]], first: int) -> bool:
-    """From `messages[first]` on, the last try of some tool is an error: it failed, was refused or
-    never ran. A second try that worked makes up for the first."""
+    """From `messages[first]` on, the last round of some tool has an error: a call failed, was
+    refused or never ran. A later round that worked makes up for it, another call of the same
+    round does not: they are two things asked."""
     names: dict[str, str] = {}
-    failed: dict[str, bool] = {}
+    failed: set[str] = set()
     for i, message in enumerate(messages):
+        tried: set[str] = set()
+        broken: set[str] = set()
         for block in message["content"] if isinstance(message["content"], list) else ():
             if block["type"] == "tool_use":
                 names[block["id"]] = block["name"]
             elif block["type"] == "tool_result" and i >= first:
-                failed[names[block["tool_use_id"]]] = bool(block.get("is_error"))
-    return any(failed.values())
+                name = names[block["tool_use_id"]]
+                tried.add(name)
+                if block.get("is_error"):
+                    broken.add(name)
+        failed = (failed - tried) | broken
+    return bool(failed)
 
 
 def _failed_result(call: ToolCall, why: str) -> dict[str, Any]:

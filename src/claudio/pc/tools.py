@@ -593,7 +593,12 @@ class PcTools:
         already said yes to them; after outside text it is asked once more all the same."""
         self._outside_text = outside_text
         self._said_yes = confirmed and not outside_text
-        asked = (e.window.handle for e in self._named.values() if e.window is not None)
+        typing = {c.id for c in self._reply if c.name == "type_text"}  # all that yes covers
+        asked = (
+            e.window.handle
+            for call_id, e in self._named.items()
+            if call_id in typing and e.window is not None
+        )
         self._yes_window = next(asked, None) if confirmed else None
         self._said = said
         self._launched = None  # the answer to "Confermi?" is not a new request: it keeps it
@@ -997,7 +1002,9 @@ class PcTools:
         if call.name == "press_keys":
             combos = keys.parse_combos(list(a.get("keys") or []))
             front = self._agreed_in_front(call.id)
-            self._check_named(call.id, front)
+            # A harmless key after our own keys goes on where they led: a window they opened.
+            if self.level(call) > LEVEL_SAFE or not self._ran_into:
+                self._check_named(call.id, front)
             in_terminal = front is not None and _is_terminal(front.process)
             if in_terminal and call.id not in self._runs and _presses(call, keys.runs_a_line):
                 raise ToolFailed(KEYS_RUN)  # nobody said "confermo" for it
@@ -1541,6 +1548,7 @@ class PcTools:
                 ) from exc
         else:
             return self._agreed_in_front(call_id)
+        self._check_named(call_id, window)  # before it comes in front for nothing
         if not self._brought_to_front(window):
             raise ToolFailed("Not typed: the window did not come to the front.")
         return window
