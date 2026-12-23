@@ -188,10 +188,11 @@
   bar is over it, small at rest and normal while he listens, thinks or speaks. "+" there brings the
   conversation back.
 - After a silence, when "confermo" alone is no longer enough, the bar says what is: "Di' «Claudio,
-  confermo»", in amber, with the time left, or "Di' «Claudio, barra»" for a command not read yet. It
+  confermo»", in amber, with the time left, or "Di' «Claudio, apri la chat»" for a command not read yet. It
   goes when it is too late.
-- CLAUDIO calls it the bar, no longer the chat ("il comando è nella barra", "Apro la barra."); "apri
-  la chat" still works.
+- Bar and conversation have one name, "la chat" ("il comando è nella chat", "Apro la chat."). By voice
+  "chat" and "barra" are the same: "togli", "rimetti", "espandi", "ingrandisci", "rimpicciolisci la
+  chat". A command not read yet is asked for with "apri la chat".
 - The wide bar is a window like the others: the one clicked last is over it, and when that one is
   closed or minimized the bar has its turn again. It comes back in front when it is clicked, asked
   for, or CLAUDIO is called, and stays over all of them while a command in it waits for "confermo".

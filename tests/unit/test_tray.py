@@ -78,7 +78,7 @@ class FakePystray:
     Icon, Menu, MenuItem = FakeIcon, FakeMenu, FakeItem
 
 
-CHAT = "Apri o chiudi la barra"
+CHAT = "Apri o chiudi la chat"
 
 
 class FakeChat(Clickable):
@@ -203,8 +203,8 @@ async def test_size_of_the_bar_from_the_menu() -> None:
     icon_tray = Tray(SystemControl(), loop, None, backend=FakePystray, presence=presence)
     assert icon_tray.start()
     icon = icon_tray._icon
-    assert [i.text for i in icon.menu.items] == ["Spegni", "Barra", "- - - -", "Chiudi CLAUDIO"]
-    sizes = {i.text: i for i in item(icon, "Barra").action.items}  # type: ignore[union-attr]
+    assert [i.text for i in icon.menu.items] == ["Spegni", "Chat", "- - - -", "Chiudi CLAUDIO"]
+    sizes = {i.text: i for i in item(icon, "Chat").action.items}  # type: ignore[union-attr]
     assert {name: i.checked for name, i in sizes.items()} == {
         "Estesa": False,
         "Normale": True,

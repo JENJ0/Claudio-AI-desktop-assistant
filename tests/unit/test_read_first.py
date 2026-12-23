@@ -92,6 +92,16 @@ async def talk(
     await scene.close()
 
 
+async def test_the_words_he_is_told_to_say_are_heard(talk: Talk) -> None:
+    """Said whole Whisper writes them right, six times out of six; "chat" alone never did."""
+    assert SEE_FIRST == "Prima va letto: dì apri la chat."
+    await talk.says(ASK)
+    assert await talk.says("confermo") == SEE_FIRST
+    assert await talk.says("Apri la chat.") == HERE_IT_IS
+    await talk.says("confermo")
+    assert talk.ran
+
+
 async def test_over_a_game_he_reads_it_and_then_it_runs(talk: Talk) -> None:
     await talk.says(ASK)
     assert await talk.says("confermo") == SEE_FIRST
@@ -231,7 +241,7 @@ async def test_when_it_is_too_late_the_bar_stops_saying_it(
     await talk.silence()
     await talk.scene.advance(0.5)
     # Never seen, over a game: «confermo» would only be told to read it first.
-    assert screen.sent[-1]["words"] == "Di' «Claudio, barra»"
+    assert screen.sent[-1]["words"] == "Di' «Claudio, apri la chat»"
     talk.screen.says(panel=PLACE, after=BAR)
     await asyncio.sleep(0.05)
     assert screen.sent[-1]["words"] == "Di' «Claudio, confermo»"
@@ -254,7 +264,13 @@ async def test_after_a_silence_a_voice_without_the_name_runs_nothing(talk: Talk)
 
 @pytest.mark.parametrize(
     ("phrase", "level"),
-    [("chat", 3), ("voglio scrivere", 3), ("espandi", 3), ("barra", 2), ("apri la barra", 2)],
+    [
+        *(
+            (words, 3)
+            for words in ("chat", "la chat", "mostra la chat", "voglio scrivere", "espandi")
+        ),
+        *((words, 2) for words in ("barra", "apri la barra", "apri la chat")),
+    ],
 )
 async def test_after_a_silence_only_the_bar_and_only_for_a_command(
     talk: Talk, phrase: str, level: int
@@ -283,16 +299,17 @@ async def test_where_a_yes_is_enough_the_bar_asks_for_the_yes(talk: Talk) -> Non
     assert await talk.says("Claudio, chat") == HERE_IT_IS
 
 
-async def test_after_a_silence_the_bar_needs_no_name(talk: Talk) -> None:
-    """the user, 22/12: showing it runs nothing. Then "confermo" alone is enough, as he is told, for
-    as long as after any question."""
+@pytest.mark.parametrize("phrase", ["barra", "apri la chat"])
+async def test_after_a_silence_the_bar_needs_no_name(talk: Talk, phrase: str) -> None:
+    """the user, 22 and 23/12: showing it runs nothing. Then "confermo" alone is enough, as he is told,
+    for as long as after any question."""
     await talk.says(ASK)
     await talk.silence()
-    assert await talk.says("barra") == HERE_IT_IS
+    assert await talk.says(phrase) == HERE_IT_IS
     await talk.silence()
     await talk.says("confermo")
     assert not talk.ran and talk.scene.brain.awaiting
-    assert await talk.says("barra") == HERE_IT_IS
+    assert await talk.says(phrase) == HERE_IT_IS
     await talk.says("confermo")
     assert talk.ran
 

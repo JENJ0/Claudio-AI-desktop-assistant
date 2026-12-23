@@ -132,34 +132,35 @@ id = "open_chat"
 phrases = ["apri la chat", "apri chat", "chat", "la chat", "fammi scrivere", "voglio scrivere", "mostra la chat", "apri la finestra della chat", "fammi vedere la chat"]
 keywords = ["chat", "scrivere"]
 action = "chat"
-params = { do = "open", already = "La barra è già aperta.", unavailable = "Qui la barra non si può aprire." }
-reply = "Apro la barra."
+params = { do = "open", already = "La chat è già aperta.", unavailable = "Qui la chat non si può aprire." }
+reply = "Apro la chat."
 
 [[command]]
 id = "close_chat"
 phrases = ["chiudi la chat", "chiudi chat", "chiudi la finestra della chat", "nascondi la chat"]
 keywords = ["chat"]
 action = "chat"
-params = { do = "close", already = "La barra è già chiusa.", unavailable = "Qui la barra non si può aprire." }
-reply = "Chiudo la barra."
+params = { do = "close", already = "La chat è già chiusa.", unavailable = "Qui la chat non si può aprire." }
+reply = "Chiudo la chat."
 
 # The same, said to the bar: it widens, with the conversation under it. "chiudi" alone closes
-# that and nothing else; "chiudi Chrome" is not this command. Claude knows a command by its first
-# phrase: "apri la barra" misheard ("crea barra", 22/12) must find this one, not show_bar.
+# that and nothing else; "chiudi Chrome" is not this command. "La chat" and "la barra" are the same
+# thing: he says either, Claudio always says "chat" (the user, 23/12). The first phrase of a command is
+# what Claude knows it by and what Claudio may read aloud: here always one with "chat".
 [[command]]
 id = "expand_bar"
-phrases = ["apri la barra", "apri barra", "espandi", "espandi la barra"]
+phrases = ["espandi la chat", "apri la barra", "apri barra", "espandi", "espandi la barra"]
 exact = true
 action = "chat"
-params = { do = "open", bar = true, already = "È già aperta.", unavailable = "Qui la barra non c'è." }
-reply = "Ecco la barra."
+params = { do = "open", bar = true, already = "È già aperta.", unavailable = "Qui la chat non c'è." }
+reply = "Ecco la chat."
 
 [[command]]
 id = "close_bar"
-phrases = ["chiudi la barra", "chiudi barra"]
+phrases = ["richiudi la chat", "chiudi la barra", "chiudi barra", "richiudi la barra"]
 exact = true
 action = "chat"
-params = { do = "close", bar = true, already = "La barra è già chiusa.", unavailable = "Qui la barra non c'è." }
+params = { do = "close", bar = true, already = "La chat è già chiusa.", unavailable = "Qui la chat non c'è." }
 reply = ""
 
 [[command]]
@@ -174,35 +175,35 @@ reply = ""
 # laterale" is about another program. "show" also calls it back over a game or a video.
 [[command]]
 id = "show_bar"
-phrases = ["barra", "mostra la barra"]
+phrases = ["rimetti la chat", "barra", "mostra la barra", "rimetti la barra"]
 exact = true
 action = "bar"
-params = { do = "show", unavailable = "Qui la barra non c'è." }
-reply = "Ecco la barra."
+params = { do = "show", unavailable = "Qui la chat non c'è." }
+reply = "Ecco la chat."
 
 [[command]]
 id = "hide_bar"
-phrases = ["togli la barra", "rimuovi la barra", "leva la barra"]
+phrases = ["togli la chat", "rimuovi la chat", "leva la chat", "togli la barra", "rimuovi la barra", "leva la barra"]
 exact = true
 action = "bar"
-params = { do = "hide", already = "La barra è già nascosta.", unavailable = "Qui la barra non c'è." }
-reply = "Barra tolta."
+params = { do = "hide", already = "La chat è già nascosta.", unavailable = "Qui la chat non c'è." }
+reply = "Chat tolta."
 
 [[command]]
 id = "smaller_bar"
-phrases = ["rimpicciolisci la barra", "diminuisci la barra"]
+phrases = ["rimpicciolisci la chat", "diminuisci la chat", "rimpicciolisci la barra", "diminuisci la barra"]
 exact = true
 action = "bar"
-params = { do = "smaller", already = "La barra è già nascosta.", unavailable = "Qui la barra non c'è." }
-reply = "Barra più piccola."
+params = { do = "smaller", already = "La chat è già nascosta.", unavailable = "Qui la chat non c'è." }
+reply = "Chat più piccola."
 
 [[command]]
 id = "bigger_bar"
-phrases = ["ingrandisci la barra", "aumenta la barra"]
+phrases = ["ingrandisci la chat", "aumenta la chat", "ingrandisci la barra", "aumenta la barra"]
 exact = true
 action = "bar"
-params = { do = "bigger", already = "La barra è già alla grandezza massima.", unavailable = "Qui la barra non c'è." }
-reply = "Barra più grande."
+params = { do = "bigger", already = "La chat è già alla grandezza massima.", unavailable = "Qui la chat non c'è." }
+reply = "Chat più grande."
 
 # Memory (src/claudio/memory/): the fixed phrases. "ricordati che...", "dimentica X",
 # "dimenticalo" and "cosa ricordi di X" depend on the text or on what was just said and are

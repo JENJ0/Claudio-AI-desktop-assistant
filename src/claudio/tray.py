@@ -175,7 +175,7 @@ class Tray:
             item(lambda _: "Accendi" if self.system.off else "Spegni", self._on_off),
         ]
         if self.chat is not None:
-            items.append(item("Apri o chiudi la barra", self._click_chat, default=True))
+            items.append(item("Apri o chiudi la chat", self._click_chat, default=True))
         if self.presence is not None:
             sizes = (
                 ("Estesa", "big"),
@@ -183,7 +183,7 @@ class Tray:
                 ("Piccola", "small"),
                 ("Nascosta", "hidden"),
             )
-            items.append(item("Barra", pystray.Menu(*(self._bar_item(item, *s) for s in sizes))))
+            items.append(item("Chat", pystray.Menu(*(self._bar_item(item, *s) for s in sizes))))
         items += [separator, item("Chiudi CLAUDIO", self._close)]
         return pystray.Menu(*items)
 

@@ -188,6 +188,8 @@ NEGATIVE = [
     "Togli la barra laterale",
     "Mostra la barra degli strumenti",
     "Barra spaziatrice",
+    "Togli la chat di WhatsApp",
+    "Espandi la chat di gruppo",
     "Mostra la barca",
     "Ingrandisci",
     "Rimpicciolisci la finestra",
@@ -230,7 +232,26 @@ def test_only_the_word_bar_moves_the_bar() -> None:
     for command in bars:
         assert command.exact
         assert command.level == 1
-        assert all("barra" in phrase.split() for phrase in command.phrases)
+        assert all({"barra", "chat"} & set(phrase.split()) for phrase in command.phrases)
+
+
+def test_claudio_calls_it_the_chat() -> None:
+    """the user's choice (23/12). He may say either word; the first phrase is what Claudio says."""
+    for command in load_commands(COMMANDS_FILE):
+        said = (command.reply, *map(str, command.params.values()), command.phrases[0])
+        assert not any("barra" in words.lower() for words in said), command.id
+
+
+@pytest.mark.parametrize(
+    "verb",
+    [
+        *("togli", "rimuovi", "leva", "rimpicciolisci", "diminuisci"),
+        *("ingrandisci", "aumenta", "rimetti", "espandi", "richiudi"),
+    ],
+)
+def test_chat_and_bar_are_the_same_word(matcher: CommandMatcher, verb: str) -> None:
+    chat, bar = (matcher.match(f"Claudio, {verb} la {word}.") for word in ("chat", "barra"))
+    assert chat is not None and bar is not None and chat.command is bar.command
 
 
 def test_every_command_has_five_variants() -> None:

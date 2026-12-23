@@ -2775,7 +2775,7 @@ async def test_a_phrase_like_the_reply_is_kept_where_its_echo_does_not_come_back
 ) -> None:
     """22/12 18:32: "chiudi la barra" said at once after "Ecco la barra." was dropped as
     CLAUDIO's own voice. On trial (the user): on a measured pair it is a request, and noted."""
-    stt = EchoStt(["chiudi la chat", "apri la barra"], echo="")
+    stt = EchoStt(["chiudi la chat", "apri la chat"], echo="")  # after "Chiudo la chat."
     voice = FakeSpeaker()
     voice.output_name = output
     assistant, _, _ = assistant_for(
@@ -2806,5 +2806,5 @@ async def test_a_phrase_like_the_reply_is_kept_where_its_echo_does_not_come_back
     await play(assistant, steps())
     row = assistant.history[1]
     assert row["listened_ms"] <= 300 and row["voice_ms"] <= 1000
-    assert row.get("command") == ("expand_bar" if kept else None)
+    assert row.get("command") == ("open_chat" if kept else None)
     assert row.get("like_reply", False) is kept

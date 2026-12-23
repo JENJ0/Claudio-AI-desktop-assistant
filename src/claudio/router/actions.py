@@ -307,7 +307,7 @@ class ActionRunner:
             seen = self.chat.in_sight
             log.info("Conversazione aperta: chiudo solo la conversazione")
             self.chat.close()
-            return "" if seen else "Ho chiuso la barra."
+            return "" if seen else "Ho chiuso la chat."
         changed = self.system.apply(match.command.params["do"])
         return None if changed else str(match.command.params.get("already") or "")
 

@@ -264,13 +264,13 @@ class LocalResponder:
     def yes_with_name(self) -> str:
         """What the action that waits wants to hear after the name, once the name is needed: for
         the bar, that says it. "" when the yes alone is enough, or nothing waits. A command never
-        seen is read first: "barra"."""
+        seen is read first: "apri la chat"."""
         if not self.name_needed:
             return ""
         if self._waiting_level() < LEVEL_EXPLICIT:
             return "sì"
         chat = self.actions.chat
-        return "barra" if chat is not None and chat.hides_command else "confermo"
+        return "apri la chat" if chat is not None and chat.hides_command else "confermo"
 
     def _waiting_level(self) -> int:
         if self._pending is not None:
@@ -682,11 +682,12 @@ class LocalResponder:
         return match if match.command.params["do"] in ("show", "open", "bigger") else None
 
     def _bar_alone(self, text: str) -> bool:
-        """After a silence "barra" is enough, without the name (the user, 22/12): showing a command
-        runs nothing, and only "confermo" can then. Not "chat", which a video says, nor for
-        what a mere "sì" would run, like a web address."""
-        words = normalize(text, drop_fillers=False).split()
-        return "barra" in words and self._waiting_level() >= LEVEL_EXPLICIT
+        """After a silence "barra" or "apri la chat" is enough, without the name (the user, 22 and
+        23/12): showing a command runs nothing, and only "confermo" can then. Not "chat" alone,
+        which a video says, nor for what a mere "sì" would run, like a web address."""
+        said = f" {normalize(text, drop_fillers=False)} "
+        asked = " barra " in said or " apri la chat " in said
+        return asked and self._waiting_level() >= LEVEL_EXPLICIT
 
     async def _show_command(self, match: Match) -> AsyncIterator[str]:
         assert self.actions.chat is not None
