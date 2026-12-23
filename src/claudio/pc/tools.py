@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import SplitResult, quote_plus, urlsplit
@@ -384,12 +385,50 @@ _SAY = {
 }
 
 
-def _holds_name(window: Window | None, name: str) -> bool:
-    """The title or the program of `window` contains `name`, whatever the case."""
-    if window is None:
-        return False
-    name = name.casefold().strip()
-    return name in window.title.casefold() or name in window.process.casefold()
+# What the user and Claude call a program whose windows write another name.
+ALSO_CALLED = {
+    "vs code": "visual studio code",
+    "vscode": "visual studio code",
+    "microsoft word": "word",
+    "microsoft excel": "excel",
+    "microsoft powerpoint": "powerpoint",
+    "microsoft outlook": "outlook",
+}
+PRIVATE_NAME_CHARS = 4  # "KeePass" is KeePassXC, whose title is never looked at
+
+
+def _words(text: str) -> str:
+    """Its words, one space around each, so that one text is in another only by whole words."""
+    return " " + " ".join(re.findall(r"[^\W_]+", files.fold(text))) + " "
+
+
+def _how_named(window: Window, name: str, private: bool = False) -> int | None:
+    """How well `name` names `window` (0 the best), None when it does not. Whole words only:
+    "x" is in every ".exe", "word" in "password". The program comes before a title that only
+    holds the name: "Spotify" is Spotify, not a page about it. `private`: never by its title."""
+    program = window.process.casefold().strip().removesuffix(".exe")
+    given = name.casefold().strip().removesuffix(".exe")
+    title = _words(window.title)
+    ranks: list[int] = []
+    for called in {given, ALSO_CALLED.get(given, given)}:
+        words = _words(called)
+        if not words.strip():
+            continue
+        if called == program or (
+            private
+            and len(called) >= PRIVATE_NAME_CHARS
+            and program.startswith(called.replace(" ", ""))
+        ):
+            ranks.append(2)
+        if private:
+            continue
+        if words == title:
+            ranks.append(0)
+        elif title.endswith(words):  # Windows titles end with the program: "Tesi - Word"
+            ranks.append(1)
+        elif words in title:
+            ranks.append(3)
+    return min(ranks, default=None)
 
 
 def _is_terminal(name: str) -> bool:
@@ -432,7 +471,9 @@ def _keys_ask_for_a_window(call: ToolCall) -> bool:
 
 def keys_for_the_front(call: ToolCall) -> bool:
     """Keys with no window of their own: they go to whatever is in front."""
-    return call.name in ("type_text", "press_keys") and not call.args.get("window")
+    if call.name == "press_keys":  # its schema has no window: one given all the same is not used
+        return True
+    return call.name == "type_text" and not call.args.get("window")
 
 
 @dataclass(frozen=True)
@@ -713,6 +754,13 @@ class PcTools:
         for i, call in enumerate(calls):
             if call.name == "close_window" and i and not str(call.args.get("window") or "").strip():
                 refused[call.id] = CLOSE_NAME_WHY  # the calls before it may move the front
+            elif call.name == "close_window" and not any(c.name in LAUNCH_TOOLS for c in calls[:i]):
+                try:  # nothing to agree to: at the yes another window could have that name
+                    await self._call(
+                        self._find_window, str(call.args.get("window") or ""), (), True
+                    )
+                except ToolFailed as exc:
+                    refused[call.id] = str(exc)
             if call.name != "type_text":
                 continue
             where = await self._expected_target(str(call.args.get("window") or ""), calls[:i])
@@ -754,7 +802,7 @@ class PcTools:
             if self._launched is not None:
                 return self._launched.name
         try:
-            window = await self._call(self._find_window, query)
+            window = await self._call(self._find_window, query, (), True)
         except Exception:
             return query  # no such window yet (opened in the same reply): the name Claude gave
         return window.process  # not the title: a tab "notepad online" is Chrome
@@ -889,7 +937,7 @@ class PcTools:
         `_typing_target` will at the yes, without moving the focus. A call that names its target
         (a window, an app) sets it; one that moves the front blind unsets it; the front window
         now is where the walk starts (or the app started earlier in this request)."""
-        query = str(call.args.get("window") or "")
+        query = "" if keys_for_the_front(call) else str(call.args["window"])
         target: tuple[str, str] | None = None
         if not query:
             if self._launched is not None:
@@ -901,7 +949,7 @@ class PcTools:
                 elif earlier.name == "open_app":
                     target, blind = ("app", str(earlier.args.get("name") or "")), False
                 elif earlier.name == "focus_window" or (
-                    earlier.name in ("type_text", "press_keys") and earlier.args.get("window")
+                    earlier.name == "type_text" and earlier.args.get("window")
                 ):
                     named = earlier.args.get("window") or ""
                     target, blind = ("window", str(named)), False
@@ -911,14 +959,14 @@ class PcTools:
                 return _Expect(target[1], None)
             query = target[1] if target is not None else ""
         try:
-            window = self._find_window(query)
+            window = self._find_window(query, exact=True)
         except ToolFailed:
             if not query:
                 raise ToolFailed(NO_WINDOW_WHY) from None
             if any(c.name in LAUNCH_TOOLS for c in before):
                 return _Expect(query, None, query)  # may be opened by this very reply
             raise ToolFailed(
-                f'Not run: no window like "{query}" is open. Open it first, or name another.'
+                f'Not run: no window named "{query}" is open: call list_windows, or open it first.'
             ) from None
         return _Expect(self._spoken(window), window)
 
@@ -1029,7 +1077,12 @@ class PcTools:
         if call.name == "read_window":
             return self._read(str(a.get("window") or ""))
         if call.name == "focus_window":
-            window = self._find_window(str(a.get("window", "")))
+            # Alone it only shows a window; before keys, which a yes already given lets go
+            # unasked in the next reply too, it decides where they go.
+            keys_follow = self._said_yes or any(
+                c.name in ("type_text", "press_keys") for c in self._reply
+            )
+            window = self._find_window(str(a.get("window", "")), exact=keys_follow)
             if not self._brought_to_front(window):
                 raise ToolFailed(f'"{self._shown(window)}" did not come to the front.')
             return f'"{self._shown(window)}" is now in front.'
@@ -1303,7 +1356,8 @@ class PcTools:
 
     def _find_window(self, query: str, but: Collection[int] = (), exact: bool = False) -> Window:
         """The open window `query` names (empty: the one in front), none of the handles in `but`.
-        `exact`: the name is in it, never one that only looks like it."""
+        `exact`: the one the name fits best (`_how_named`), never one that only looks like it;
+        its row of list_windows is a name too."""
         windows = [w for w in self.desktop.windows() if w.title.strip() and w.handle not in but]
         if not query.strip():
             active = [w for w in windows if w.active]
@@ -1312,9 +1366,18 @@ class PcTools:
             return active[0]
         q = query.casefold().strip()
 
+        if exact:
+            fits: list[tuple[int, bool, Window]] = []
+            for w in windows:
+                row = q == self._listed(w).casefold()
+                rank = 0 if row else _how_named(w, query, self._private(w))
+                if rank is not None:
+                    fits.append((rank, not w.active, w))
+            if not fits:
+                raise ToolFailed(f'no window named "{query}": call list_windows')
+            return min(fits, key=lambda fit: fit[:2])[2]
+
         def named(w: Window) -> bool:
-            if exact:  # as list_windows shows it: the title and the program
-                return q in self._listed(w).casefold()
             if self._private(w):  # only by its program, never by its title
                 return q in w.process.casefold()
             return q in w.title.casefold() or q == w.process.casefold()
@@ -1322,8 +1385,6 @@ class PcTools:
         contains = [w for w in windows if named(w)]
         if contains:
             return sorted(contains, key=lambda w: not w.active)[0]
-        if exact:
-            raise ToolFailed(f'no window named "{query}": call list_windows')
         titles = {
             w.handle: w.process if self._private(w) else f"{w.title} {w.process}" for w in windows
         }
@@ -1342,11 +1403,12 @@ class PcTools:
         return window
 
     def _wait_window(self, query: str, launched: bool = False) -> Window:
-        """The window, waited for up to WINDOW_WAIT_S when an app was just started (its
-        window is not there yet); a window that only now appeared gets a moment to settle.
+        """The window the keys go to, never one that only looks like it. Waited for up to
+        WINDOW_WAIT_S when an app was just started (its window is not there yet); one that only
+        now appeared gets a moment to settle.
         `launched`: `query` is the name of the app just started (looked for as a substring of
         the title or of the program name, never fuzzily)."""
-        find = self._launched_window if launched else self._find_window
+        find = self._launched_window if launched else partial(self._find_window, exact=True)
         if self._launched is None:
             return find(query)
         deadline = self.clock() + WINDOW_WAIT_S
@@ -1520,7 +1582,7 @@ class PcTools:
         if named is None:
             return
         if named.window is None:
-            if named.contains and not _holds_name(window, named.contains):
+            if named.contains and (window is None or _how_named(window, named.contains) is None):
                 # never the fuzzy match the search found: only a window with that name in it
                 raise ToolFailed(
                     f'Nothing was typed: no window named "{named.contains}" was found.'

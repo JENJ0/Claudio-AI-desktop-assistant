@@ -3935,15 +3935,13 @@ async def test_the_one_in_front_is_not_the_app_opened_a_round_before(
     assert [d for d in desk.done if d[0] == "close"] == [("close", "Senza nome - Blocco note")]
 
 
-async def test_a_close_with_nothing_in_front_at_the_question_closes_nothing_later(
+async def test_a_close_with_nothing_in_front_is_refused_unasked(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     in_front(desk, 99)
-    client = ScriptedClient(([], "tool_use", [use("close_window", window="")]), WRITTEN)
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="")]), NOTHING_DONE)
     b = acting_brain(pricing, client, tools)
-    await ask(b, "chiudi")
-    in_front(desk, 2)
-    await ask(b, "sì")
+    assert await ask(b, "chiudi") == "Non l'ho fatto."
     assert not [d for d in desk.done if d[0] == "close"]
 
 
@@ -3964,30 +3962,116 @@ async def test_the_same_close_twice_never_takes_a_window_that_only_looks_like_it
     assert {d for d in desk.done if d[0] == "close"} == {("close", twice)}
 
 
-async def test_a_window_not_open_at_the_question_is_closed_only_by_its_name(
+CODE = Window(4, "tools.py - ascolto - Visual Studio Code", "Code.exe")
+
+
+async def test_a_close_of_a_window_that_is_not_open_is_refused_unasked(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    client = ScriptedClient(([], "tool_use", [use("close_window", window="zzz qqq")]), WRITTEN)
+    """ "Chiudo Spotify. Confermi?" with no Spotify: a tab about it, opened before the yes, was
+    closed."""
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="spotify")]), NOTHING_DONE)
     b = acting_brain(pricing, client, tools)
-    await ask(b, "chiudi zzz")
-    desk.open_windows.append(Window(4, "zzz qq", "altro.exe"))  # like it, and not it
+    assert await ask(b, "chiudi spotify") == "Non l'ho fatto."
+    assert 'no window named "spotify"' in last_results(client)[0]["content"]
+
+
+async def test_a_window_the_same_reply_opens_may_be_closed_by_its_name(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    calls = [use("open_app", name="spotify"), use("close_window", window="spotify")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert (await ask(b, "apri e chiudi spotify")).endswith("Confermi?")
     await ask(b, "sì")
-    assert not [d for d in desk.done if d[0] == "close"]
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "Spotify (aperta)")]
+
+
+@pytest.mark.parametrize(
+    ("name", "front", "other"),
+    [
+        ("X", CODE, Window(5, "Home / X - Google Chrome", "chrome.exe")),
+        (
+            "Chrome",
+            Window(4, "WhatsApp", "chrome.exe"),
+            Window(5, "Posta - Google Chrome", "chrome.exe"),
+        ),
+        (
+            "Chrome",
+            replace(CODE, title="chrome.py - Visual Studio Code"),
+            Window(5, "Posta - Google Chrome", "chrome.exe"),
+        ),
+        (
+            "Window",
+            Window(4, "KeePassXC", "keepassxc.exe"),
+            Window(5, "Window 1 - Paint", "mspaint.exe"),
+        ),
+        (
+            "Word",
+            Window(4, "Password dimenticata - Google Chrome", "chrome.exe"),
+            Window(5, "Tesi - Word", "WINWORD.EXE"),
+        ),
+        (
+            "Spotify",
+            Window(4, "Spotify prezzi - Google Chrome", "chrome.exe"),
+            Window(5, "Mina - Se telefonando", "Spotify.exe"),
+        ),
+        ("VS Code", Window(4, "Posta - Google Chrome", "chrome.exe"), replace(CODE, handle=5)),
+        ("Microsoft Word", CODE, Window(5, "Tesi - Word", "WINWORD.EXE")),
+        ("Microsoft Edge", CODE, Window(5, "Bing - Microsoft\u200b Edge", "msedge.exe")),
+        ("Gestione Attivita", CODE, Window(5, "Gestione attività", "Taskmgr.exe")),
+        ("KeePass", CODE, Window(5, "KeePassXC", "keepassxc.exe")),
+    ],
+)
+async def test_a_name_means_the_window_it_names_not_the_one_in_front(
+    tools: PcTools, desk: FakeDesktop, name: str, front: Window, other: Window
+) -> None:
+    desk.open_windows = [replace(front, active=True), replace(other, active=False)]
+    close = call("close_window", window=name)
+    assert not await tools.prepare([close])
+    await tools.question([close])
+    await tools.run(close)
+    assert [d for d in desk.done if d[0] == "close"] == [("close", other.title)]
+
+
+@pytest.mark.parametrize("name", ["x", "e", "exe", "window", "private", "...", "hrom", "word"])
+async def test_a_piece_of_a_word_names_no_window(
+    tools: PcTools, desk: FakeDesktop, name: str
+) -> None:
+    desk.open_windows = [
+        replace(CODE, active=True),
+        Window(5, "Password - Google Chrome", "chrome.exe"),
+        Window(6, "KeePassXC", "keepassxc.exe"),
+    ]
+    close, write = call("close_window", window=name), call("type_text", text="a", window=name)
+    assert close.id in await tools.prepare([close])
+    assert write.id in await tools.prepare([write])
+
+
+async def test_a_window_given_to_press_keys_does_not_skip_the_check(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Not in its schema: "Premo invio in Chrome" sent the Enter to the window in front."""
+    enter = use("press_keys", keys=["enter"], window="chrome")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [enter]), NOTHING_DONE), tools)
+    assert '"Senza nome - Blocco note"' in await ask(b, "premi invio")
+    desk.open_windows = [w for w in desk.open_windows if w.handle != 1]
+    in_front(desk, 2)
+    await ask(b, "sì")
+    assert not typed(desk)
 
 
 @pytest.mark.parametrize("gone", ["Posta - Google Chrome", "Tesi - Word", "Posta - Outlook"])
 async def test_a_title_that_is_no_longer_there_closes_nothing_like_it(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, gone: str
 ) -> None:
-    """The tab changed: Visual Studio Code was the nearest title, and after "Confermi?" alone
-    the user did not hear it."""
-    desk.open_windows.append(Window(4, "tools.py - ascolto - Visual Studio Code", "Code.exe"))
+    """The tab changed: the window with the nearest title was closed, and after "Confermi?"
+    alone the user did not hear which."""
+    desk.open_windows.append(CODE)
     said = [text(f"Chiudo {gone}. "), use("close_window", window=gone)]
     b = acting_brain(
-        pricing, ScriptedClient(([f"Chiudo {gone}. "], "tool_use", said), WRITTEN), tools
+        pricing, ScriptedClient(([f"Chiudo {gone}. "], "tool_use", said), NOTHING_DONE), tools
     )
-    await ask(b, "chiudila")
-    await ask(b, "sì")
+    assert "Confermi?" not in await ask(b, "chiudila")
     assert not [d for d in desk.done if d[0] == "close"]
 
 
@@ -4572,6 +4656,64 @@ async def test_a_named_window_that_cannot_be_found_is_refused_unasked_and_the_ke
     assert all(r["is_error"] for r in last_results(client))
 
 
+GONE = "Posta - Google Chrome"  # its tab changed: Visual Studio Code is the nearest title
+INTO_GONE = use("type_text", text="ciao", window=GONE)
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [INTO_GONE],
+        [use("focus_window", window=GONE), TYPE_CIAO],
+        [use("focus_window", window=GONE), PRESS_ENTER],
+    ],
+    ids=["named", "focus then text", "focus then enter"],
+)
+async def test_a_title_that_is_no_longer_there_gets_no_keys_in_one_like_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, calls: list[Any]
+) -> None:
+    """After "Scrivo nella posta. Confermi?" the user did not hear that it was Visual Studio Code."""
+    desk.open_windows = [Window(4, "tools.py - ascolto - Visual Studio Code", "Code.exe")]
+    said = [text("Scrivo nella posta. "), *calls]
+    client = ScriptedClient((["Scrivo nella posta. "], "tool_use", said), NOTHING_DONE)
+    b = acting_brain(pricing, client, tools)
+    assert "Confermi?" not in await ask(b, "scrivi ciao nella posta")
+    assert not typed(desk)
+    assert all(r["is_error"] for r in last_results(client))
+
+
+async def test_a_yes_already_given_does_not_cover_a_window_like_the_named_one(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """After a yes the text goes without a question: only into a window with that name."""
+    desk.open_windows = [Window(4, "tools.py - ascolto - Visual Studio Code", "Code.exe")]
+    tools.begin_request(said="sì", confirmed=True)
+    again = call("type_text", text="ciao", window=GONE)
+    await tools.prepare([again])
+    assert (await tools.run(again)).error
+    assert not typed(desk)
+
+
+async def test_a_window_is_still_shown_by_a_name_like_its_title(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    look = call("focus_window", window="youtube google crome")
+    await tools.prepare([look])
+    assert not (await tools.run(look)).error
+    assert ("focus", "YouTube - Google Chrome") in desk.done
+
+
+@pytest.mark.parametrize("name", ["chrome.exe", "YouTube - Google Chrome (chrome.exe)"])
+async def test_text_goes_to_a_window_named_by_its_program_or_by_its_row_in_the_list(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, name: str
+) -> None:
+    into = use("type_text", text="ciao", window=name)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [into]), WRITTEN), tools)
+    await ask(b, "scrivi ciao su chrome")
+    assert await ask(b, "sì") == "Scritto."
+    assert len(typed(desk)) == 1
+
+
 async def test_a_window_that_vanishes_before_the_yes_stops_the_keys_after_it(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
@@ -4711,10 +4853,7 @@ async def test_a_name_that_matches_nothing_is_not_typed_into_a_fuzzy_match(
     assert await ask(b, "apri spotify e scrivi") == 'Scrivo "x" in "posta". Confermi?'
     await ask(b, "sì")
     assert not typed(desk)  # "posta" is close to "Spotify" for the fuzzy search, but not in it
-    assert (
-        "posta" in last_results(client)[1]["content"]
-        and "was found" in last_results(client)[1]["content"]
-    )
+    assert 'no window named "posta"' in last_results(client)[1]["content"]
 
 
 async def test_a_launched_window_that_contains_the_name_gets_the_keys(
