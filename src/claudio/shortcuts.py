@@ -65,7 +65,7 @@ def write_icon(file: Path) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     *others, biggest = (app_icon(size) for size in ICON_SIZES)
     sizes = [(size, size) for size in ICON_SIZES]
-    biggest.save(file, format="ICO", sizes=sizes, append_images=others)
+    biggest.save(file, format="ICO", sizes=sizes, append_images=others, bitmap_format="bmp")
 
 
 # ---------- Windows ----------

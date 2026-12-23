@@ -97,6 +97,7 @@ def test_the_icon_is_drawn_at_every_size(tmp_path: Path) -> None:
     shortcuts.write_icon(file)
     with Image.open(file) as icon:
         assert icon.info["sizes"] == {(size, size) for size in ICON_SIZES}
+    assert b"PNG" not in file.read_bytes()  # .NET draws those as noise, in Alt+Tab (seen 23/12)
     for size in ICON_SIZES:
         picture = app_icon(size)
         assert picture.size == (size, size)
