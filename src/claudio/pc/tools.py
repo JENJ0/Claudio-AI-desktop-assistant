@@ -542,6 +542,11 @@ def _opens_things(program: str) -> bool:
     return program.casefold() == "explorer.exe" or program.casefold() in START_MENU
 
 
+def _runs_lines(program: str) -> bool:
+    """A line written there can run: with the next Enter, whoever asked for it."""
+    return _is_terminal(program) or _opens_things(program)
+
+
 def _runs_what_is_written(program: str, call: ToolCall) -> bool:
     """Keys that can run a command in a window of `program`: they want "confermo"."""
     if _opens_things(program):
@@ -869,8 +874,8 @@ class PcTools:
             if call.id in refused:
                 failed.add(call.name)
 
-    def writes_and_sends(self, calls: Sequence[ToolCall]) -> bool:
-        return any(c.name == "type_text" for c in calls) and any(map(_sends_or_runs, calls))
+    def sends(self, calls: Sequence[ToolCall]) -> bool:
+        return any(map(_sends_or_runs, calls))
 
     def shown(self, calls: Sequence[ToolCall]) -> str:
         """What the chat window shows besides the spoken question: the exact command or address."""
@@ -990,7 +995,7 @@ class PcTools:
                     continue
                 name = there.window.process if there.window is not None else there.title
                 runs = _runs_what_is_written(name, call)
-                writes = call.name == "type_text" and (_is_terminal(name) or _opens_things(name))
+                writes = call.name == "type_text" and _runs_lines(name)
                 if writes and len(str(call.args.get("text", ""))) > SENT_TEXT_CHARS:
                     refused.setdefault(call.id, LINE_TOO_LONG)
                 lines = sum(map(keys.enters_a_line, _combos(call)))
@@ -1184,7 +1189,8 @@ class PcTools:
                     away = False  # it comes back in front for the text
                     after = _SAY["changed"].format(place=place) if window in changed else ""
                 # Whole when it is sent, or where the next Enter runs it.
-                runs = kind not in (keys.Place.OTHER, keys.Place.UNKNOWN)
+                text = str(call.args.get("text", ""))
+                runs = kind is not keys.Place.OTHER and len(text) <= SENT_TEXT_CHARS
                 said = _text_said(call, whole=runs or any(map(_sends, rest)))
                 into = _SAY["type_into"].format(text=said, place=where_said())
                 parts.append(into.rstrip())
@@ -1528,15 +1534,15 @@ class PcTools:
             if runs and call.id not in self._runs:
                 raise ToolFailed(KEYS_RUN)  # nobody said "confermo" for it
             handle = front.handle if front is not None else 0
-            before = {h: list(free) for h, free in self._unsaid.items()}
-            self._keep_unsaid(call, combos, handle)
+            mine = self._keep_unsaid(call, combos, handle)
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
             self._front_moved_at = self.clock()
             now = self._active_or_none()
-            if not self._adrift and (now.handle if now is not None else 0) != handle:
+            changed = (now.handle if now is not None else 0) != handle
+            if mine and handle and changed and not self._adrift:
                 # It changed while they were pressed: nobody knows which one got them.
-                self._unsaid = before
-                self._keep_unsaid(call, combos, 0)
+                del self._unsaid[handle][-len(mine) :]
+                self._unsaid.setdefault(0, []).extend(mine)
             self._note_ran_into(now)
             return "Pressed " + ", ".join(combos) + "."
         if call.name == "type_text":
@@ -1998,6 +2004,8 @@ class PcTools:
         self._check_named(call_id, window)
         if window is not None and _is_terminal(window.process) and _has_new_line(text):
             raise ToolFailed(NEW_LINE_RUNS)
+        if window is not None and len(text) > SENT_TEXT_CHARS and _runs_lines(window.process):
+            raise ToolFailed(LINE_TOO_LONG)
         # shortcut: the check is one instant; a program that takes the front later still gets the
         # keys: after a close_window of the same reply, from a call of an earlier round, or from
         # the user's own alt+tab. Upgrade if a live session shows it.
@@ -2060,9 +2068,11 @@ class PcTools:
                 f'"{self._shown(was)}" when the user agreed. Ask again if it should go there.'
             )
 
-    def _keep_unsaid(self, call: ToolCall, combos: Sequence[str], handle: int) -> None:
-        """What the user has not heard of these keys: all of a call that no question said, else only
-        the moves at its end. A key said after them has used the ones before."""
+    def _keep_unsaid(self, call: ToolCall, combos: Sequence[str], handle: int) -> list[str]:
+        """Keeps, and returns, what the user has not heard of these keys: all of a call that no
+        question said, else only the moves at its end. A key said after them has used the ones
+        before."""
+        mine: list[str] = []
         said = call.id in self._in_question
         handle = 0 if self._adrift else handle
         for i, combo in enumerate(combos):
@@ -2070,18 +2080,25 @@ class PcTools:
                 handle, self._adrift = 0, True
             elif said and not keys.is_silent(combo):
                 self._use_up(call, handle, combos[i:])
+                mine = self._unused(call, mine, combos[i:])
             else:
                 self._unsaid.setdefault(handle, []).append(combo)
+                mine.append(combo)
+        return mine
 
     def _use_up(self, call: ToolCall, handle: int, combos: Sequence[str] = ()) -> None:
-        """`call`, which a question said, has used the free keys pressed before in its window.
-        Not those of nobody knows which; nor, where the question tells them only before a
-        deletion, the moves, unless `combos` has one."""
-        if not handle:
-            return
-        before = self._unsaid.pop(handle, [])
-        if self._kind_of_place(call) is keys.Place.OTHER and not any(map(keys.deletes, combos)):
-            self._unsaid[handle] = [c for c in before if keys.is_silent(c)]
+        """`call`, which a question said, has used the free keys pressed before in its window:
+        not those of nobody knows which."""
+        if handle in self._unsaid and handle:
+            self._unsaid[handle] = self._unused(call, self._unsaid[handle], combos)
+
+    def _unused(self, call: ToolCall, free: list[str], combos: Sequence[str]) -> list[str]:
+        """What is left of `free` after it: the moves, where the question tells them only before
+        a deletion, unless `combos` has one."""
+        quiet = self._kind_of_place(call) is keys.Place.OTHER
+        if quiet and not any(map(keys.deletes, combos)):
+            return [c for c in free if keys.is_silent(c)]
+        return []
 
     def _note_ran_into(self, window: Window | None) -> None:
         if window is not None and self._named:  # only a reply with a question needs it

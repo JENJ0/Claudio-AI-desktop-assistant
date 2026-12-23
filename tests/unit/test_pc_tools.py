@@ -4517,8 +4517,26 @@ async def test_a_line_where_it_can_run_is_read_out_whole(
     write = call("type_text", text=line)
     await tools.prepare([write])
     assert line in await tools.question([write])
+    if program == "powershell.exe":  # not open yet, and its name does not say it is a terminal
+        desk.app_list.append(App("Ubuntu", "ubuntu"))
+        later = ToolCall("tu_9", "type_text", {"text": line})
+        await tools.prepare([call("open_app", name="ubuntu"), later])
+        assert line in await tools.question([later])
     long = call("type_text", text="Remove-Item a; " * 30)
     assert long.id in await tools.prepare([long])
+
+
+async def test_a_long_text_for_an_app_not_open_yet_is_cut_and_kept_out_of_a_terminal(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Nobody listens to a whole letter; a terminal shows up only at the typing."""
+    desk.app_list.append(App("Ubuntu", "ubuntu"))
+    letter = call("type_text", text="parola " * 60)
+    await tools.prepare([call("open_app", name="ubuntu"), letter])
+    assert '..."' in await tools.question([letter])
+    desk.open_windows = [Window(1, "Ubuntu", "WindowsTerminal.exe", active=True)]
+    tools._named.clear()
+    assert "too long" in (await tools.run(letter)).text and not typed(desk)
 
 
 @pytest.mark.parametrize(
@@ -6223,6 +6241,28 @@ async def test_a_tab_while_the_window_changes_is_said_once(
     back = use("focus_window", window="chrome")
     said = await rounds(pricing, tools, [_key("tu_1", "tab")], [back, _key("tu_2", "enter")])
     assert said[0].startswith("Passo al campo dopo e do l'invio")
+
+
+@pytest.mark.parametrize("free", ["down", "tab"])
+async def test_a_key_used_by_an_enter_that_opens_a_window_is_not_said_again(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, free: str
+) -> None:
+    desk.open_windows = [DOWNLOAD]
+    send = desk.send_keys
+
+    def opening(sequence: str) -> None:
+        send(sequence)
+        if sequence.endswith("{ENTER}"):
+            desk.open_windows = [replace(DOWNLOAD, active=False), replace(OUTLOOK, handle=7)]
+
+    desk.send_keys = opening  # type: ignore[method-assign]
+    said = await rounds(pricing, tools, [_key("tu_1", free, "enter")], [_key("tu_2", "delete")])
+    assert said[1].startswith("Cancello quello che è selezionato")
+
+    desk.open_windows = [DOWNLOAD]
+    back = [use("focus_window", window="download"), _key("tu_3", "delete")]
+    said = await rounds(pricing, tools, [_key("tu_1", free)], [_key("tu_2", "enter")], back)
+    assert said[1].startswith("Cancello quello che è selezionato")
 
 
 async def test_an_old_arrow_stays_with_its_window_when_that_one_closes(

@@ -659,14 +659,16 @@ class ClaudeBrain:
         self._turn = action.turn
         action.turn.stopped = False  # a phrase said over the question is its answer: calls may run
         self._fold_cut(action.turn)
-        # "Ho detto scrivi ciao" says nothing of a sending that Claude put beside it.
-        sends = self.tools is not None and self.tools.writes_and_sends(action.calls)
+        # "Ho detto scrivi ciao" says nothing of a sending that Claude put beside it, or after it.
+        names = [*(c.name for c in action.calls), *(d.split()[0] for d in action.turn.done)]
+        writes = "type_text" in names
+        sends = writes and self.tools is not None and self.tools.sends(action.calls)
         said_yes = confirmed and action.level < LEVEL_EXPLICIT and not sends
         yes = said_yes or self._repeats(action, text)
         answer = Answer.YES if yes else parse_answer(text, action.level)
         self.last_call["confirm"] = answer.value
         unheard = not action.heard
-        if unheard and not action.said_unheard and answer is not Answer.UNCLEAR:
+        if unheard and not action.said_unheard and (confirmed or answer is not Answer.UNCLEAR):
             # The voice never got to the question: it is said again, once (not a second question).
             yield await self._ask_again(action, second=False)
             return

@@ -344,6 +344,32 @@ async def test_i_said_it_is_no_yes_to_a_sending_he_did_not_ask(
     assert len(typed(desk)) == 2
 
 
+async def test_nor_when_the_text_is_written_already(
+    matcher: CommandMatcher, tools: PcTools, desk: FakeDesktop
+) -> None:
+    enter = use("press_keys", keys=["enter"])
+    free = use("type_text", text="ciao", window="blocco note")
+    r, _ = acting(matcher, tools, ([], "tool_use", [free]), ([], "tool_use", [enter]), DONE)
+    assert (await say(r, WRITE)).endswith("o l'invio in Senza nome. Confermi?")
+
+    assert (await say(r, WRITE_AGAIN)).endswith("?")
+
+    assert len(typed(desk)) == 1
+
+
+async def test_i_said_it_over_a_sending_nobody_heard_has_it_said_again(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    both = [INTO_CHROME, use("press_keys", keys=["enter"])]
+    b = acting_brain(load_pricing(PRICES), ScriptedClient(([], "tool_use", both)), tools)
+    async for _ in b.ask(WRITE):
+        pass
+    assert b._action is not None
+    b._action.heard = False
+    again = "".join([c async for c in b.ask(WRITE_AGAIN, confirmed=True)])
+    assert again.endswith("poi do l'invio. Confermi?") and b.awaiting and not typed(desk)
+
+
 def with_a_bar(r: LocalResponder) -> FakeChat:
     """The conversation open under the wide bar."""
     chat = FakeChat(open_now=True)
