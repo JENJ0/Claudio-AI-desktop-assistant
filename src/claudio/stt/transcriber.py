@@ -176,7 +176,9 @@ class WhisperTranscriber:
         self.last_segments: list[Segment] = []
         self.last_prompt = ""  # the request's real pass, for replaying its WAV
         self._reused = 0  # encoder passes saved, for the tests
-        self._model = self._load()
+        # None while load() makes it again, or after that failed. No pass meets it: they all run
+        # under the Assistant's `_stt_lock` and call load() first.
+        self._model: Any = self._load()
 
     @frees_on_error
     def load(self) -> None:

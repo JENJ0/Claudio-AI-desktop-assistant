@@ -8,7 +8,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import HRESULT, POINTER, Structure, byref, c_int, c_longlong, c_uint32, c_void_p
 from ctypes.wintypes import BOOL
-from typing import Any
+from typing import Any, cast
 
 import comtypes
 from comtypes import COMMETHOD, GUID, IUnknown
@@ -44,7 +44,7 @@ class AudioClientProperties(Structure):
 
 class IAudioClient2(IAudioClient):  # audioclient.h: three methods after IAudioClient's
     _iid_ = GUID("{726778CD-F60A-4EDA-82DE-E47610CD78AA}")
-    _methods_ = (
+    _methods_ = (  # pyright: ignore[reportAssignmentType]  comtypes takes a tuple too
         COMMETHOD(
             [],
             HRESULT,
@@ -76,7 +76,7 @@ class AUDIO_EFFECT(Structure):  # the SDK's name
 
 class IAudioEffectsManager(IUnknown):  # Windows build 22000 and later
     _iid_ = GUID("{4460B3AE-4B44-4527-8676-7548A8ACD260}")
-    _methods_ = (
+    _methods_ = (  # pyright: ignore[reportAssignmentType]  comtypes takes a tuple too
         COMMETHOD(
             [],
             HRESULT,
@@ -160,7 +160,7 @@ def raw_support() -> list[tuple[str, bool | None]]:
     does not say. Raises OSError with the reason, like `read`."""
     ours = _co_initialize()
     try:
-        enumerator = AudioUtilities.GetDeviceEnumerator()
+        enumerator = cast(Any, AudioUtilities.GetDeviceEnumerator())
         return [
             (name, _raw_property(enumerator.GetDevice(endpoint_id)))
             for endpoint_id, name in _microphones(enumerator).items()
@@ -186,7 +186,7 @@ def _raw_property(device: Any) -> bool | None:
 
 
 def _read_in_com(name: str, category: int, options: int) -> Reading:
-    enumerator = AudioUtilities.GetDeviceEnumerator()
+    enumerator = cast(Any, AudioUtilities.GetDeviceEnumerator())
     endpoints = _microphones(enumerator)
     endpoint = find_endpoint(name, endpoints)
     client = (

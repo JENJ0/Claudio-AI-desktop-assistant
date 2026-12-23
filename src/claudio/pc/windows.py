@@ -21,7 +21,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from claudio.pc import privacy, shell, terminal
 from claudio.pc.files import INDEX_KINDS, SHORTCUTS, Found, index_path, shortcuts
@@ -522,7 +522,7 @@ def _save_clipboard() -> dict[int, bytes]:
         for fmt in _kept_formats():
             if win32clipboard.IsClipboardFormatAvailable(fmt):
                 handle = win32clipboard.GetClipboardDataHandle(fmt)
-                saved[fmt] = bytes(win32clipboard.GetGlobalMemory(handle))
+                saved[fmt] = bytes(cast(bytes, win32clipboard.GetGlobalMemory(handle)))
     finally:
         win32clipboard.CloseClipboard()
     return saved

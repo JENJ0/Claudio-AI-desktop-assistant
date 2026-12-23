@@ -290,7 +290,7 @@ class ActionRunner:
         self.ctx.run(APPS[match.command.params["app"]])
 
     def _open_folder(self, match: Match) -> None:
-        folder = match.command.params["folder"]
+        folder: str = match.command.params["folder"]
         if folder == "explorer":
             self.ctx.run(["explorer.exe"])
             return

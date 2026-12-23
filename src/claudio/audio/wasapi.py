@@ -239,7 +239,7 @@ def first_sample_time(stream_clock_100ns: int, now: float) -> float:
 
 class IAudioCaptureClient(IUnknown):  # audioclient.h
     _iid_ = GUID("{C8ADBD64-E71E-48A0-A4DE-185C395CD317}")
-    _methods_ = (
+    _methods_ = (  # pyright: ignore[reportAssignmentType]  comtypes takes a tuple too
         COMMETHOD(
             [],
             HRESULT,
@@ -344,7 +344,7 @@ class Capture:
     ) -> None:
         self._max_gap_s = max_gap_s
         self._endpoint_name = endpoint_name
-        self._mode = mode
+        self._mode: StreamMode = mode
         self._thread = threading.Thread(target=self._run, name=f"wasapi-{mode}", daemon=True)
         self._ready = threading.Event()
         self._stop = threading.Event()

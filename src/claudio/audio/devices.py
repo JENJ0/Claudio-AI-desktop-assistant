@@ -7,7 +7,7 @@ import logging
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 log = logging.getLogger(__name__)
 
@@ -107,12 +107,13 @@ class WindowsDefaultOutput:
         if not hasattr(local, "enumerator"):
             with contextlib.suppress(OSError):  # already initialised in this thread
                 comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
-            local.enumerator = AudioUtilities.GetDeviceEnumerator()
+            local.enumerator = cast(Any, AudioUtilities.GetDeviceEnumerator())
             local.id, local.name = None, None
         device = local.enumerator.GetDefaultAudioEndpoint(self.FLOW, 1)  # multimedia role
         device_id = device.GetId()
         if device_id != local.id:
-            local.id, local.name = device_id, AudioUtilities.CreateDevice(device).FriendlyName
+            made = cast(Any, AudioUtilities.CreateDevice(device))  # None only without a device
+            local.id, local.name = device_id, made.FriendlyName
         return local.name
 
 
@@ -236,7 +237,7 @@ def stream_settings(device: int | None, raw: bool = False) -> Any:
     settings = sd.WasapiSettings(auto_convert=True)
     if raw:
         try:
-            settings._streaminfo.streamOption = RAW_STREAM_OPTION
+            cast(Any, settings)._streaminfo.streamOption = RAW_STREAM_OPTION
         except (AttributeError, TypeError) as exc:  # sounddevice changed its private field
             log.warning("Modo RAW non disponibile (%s): apro il microfono senza", exc)
     return settings

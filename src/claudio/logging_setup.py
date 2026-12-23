@@ -31,7 +31,7 @@ TRACE_DEPTH = 40  # the innermost calls of each thread
 _crash_file: TextIO | None = None  # open for the whole run: faulthandler writes into it
 
 
-def _load_ucrtbase() -> Any:
+def _load_ucrtbase() -> ctypes.CDLL:
     lib = ctypes.CDLL("ucrtbase")
     lib.signal.argtypes = [ctypes.c_int, ctypes.c_void_p]
     lib.signal.restype = ctypes.c_void_p

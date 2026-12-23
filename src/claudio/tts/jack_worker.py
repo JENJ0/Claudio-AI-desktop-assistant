@@ -286,7 +286,10 @@ class RvcStream:
 
         os.chdir(applio)  # Applio resolves its assets and logs relative to its own folder
         sys.path.insert(0, str(applio))
-        from rvc.realtime.core import AUDIO_SAMPLE_RATE, VoiceChanger
+        from rvc.realtime.core import (  # pyright: ignore[reportMissingImports]
+            AUDIO_SAMPLE_RATE,
+            VoiceChanger,
+        )
 
         self.np = np
         zc = AUDIO_SAMPLE_RATE // 100
@@ -325,7 +328,7 @@ class RvcStream:
 
     def _convert(self, audio: Any, limit: int | None = None) -> Any:
         """One 48 kHz block through RVC; audio at 24 kHz. `limit` cuts the block short."""
-        import torch
+        import torch  # pyright: ignore[reportMissingImports]
         from scipy.signal import sosfilt
 
         np = self.np
@@ -383,7 +386,7 @@ class RvcSentence:
         self.pitch_fix = pitch_fix
         if str(applio) not in sys.path:
             sys.path.insert(0, str(applio))
-        from rvc.infer.infer import VoiceConverter
+        from rvc.infer.infer import VoiceConverter  # pyright: ignore[reportMissingImports]
 
         self.np = np
         self.vc = VoiceConverter()
@@ -464,14 +467,14 @@ class RvcSentence:
 
 class Worker:
     def __init__(self, args: argparse.Namespace) -> None:
-        import torch
-        from faster_qwen3_tts import FasterQwen3TTS
+        import torch  # pyright: ignore[reportMissingImports]
+        from faster_qwen3_tts import FasterQwen3TTS  # pyright: ignore[reportMissingImports]
 
         self.torch = torch
         t0 = time.perf_counter()
         self.tts = FasterQwen3TTS.from_pretrained(str(args.checkpoint))
         self.temperature = args.temperature
-        self.seed = args.seed
+        self.seed: int = args.seed
         self.top_p = args.top_p
         # Every take at one loudness, peaks limited instead of clipped (0 = off): 30/10 the
         # takes went from -28 to -9.5 LUFS, jumps of up to +15.7 dB within a reply.
@@ -602,7 +605,7 @@ class Worker:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument(
         "--checkpoint", type=Path, required=True, help="fine-tuned Qwen3-TTS folder"
     )

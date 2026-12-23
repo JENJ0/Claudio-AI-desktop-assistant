@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 import threading
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 
@@ -44,7 +45,7 @@ class SileroVad:
             None, {"input": x, "state": self._state, "sr": self._sr}
         )
         self._context = x[0, -self._context_size :]
-        return float(out[0, 0])
+        return float(cast(np.ndarray, out)[0, 0])
 
 
 LEAD_IN_GAP_S = 0.25  # a pause this long separates the phrase from what was said before
