@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from claudio.chat.launcher import ChatWindow
 from claudio.cost.tracker import CostTracker
-from claudio.pc import shell
 from claudio.presence.link import Presence
 from claudio.router.matcher import Match
 from claudio.system import SHUTDOWN, SystemControl
@@ -103,6 +102,8 @@ def _run(args: list[str]) -> None:
 
 def _open_path(path: str) -> None:
     if sys.platform == "win32":
+        from claudio.pc import shell  # here: the scripts that listen must not load claudio.pc
+
         shell.open_item(path)
     else:
         subprocess.Popen(["xdg-open", path])
