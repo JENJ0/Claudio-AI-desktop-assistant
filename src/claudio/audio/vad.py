@@ -92,6 +92,7 @@ class Endpointer:
         self._silence_run = 0
         self._elapsed = 0
         self._utterance_len = 0
+        self._cap_from = 0  # the utterance's length from which max_utterance_s counts: extend()
         self._start_len = 0  # the utterance's length when the speech began (pre-roll, lead-in)
         self._listened: list[np.ndarray] = []
         self._max_prob = 0.0
@@ -223,7 +224,7 @@ class Endpointer:
             self._start_len = self._utterance_len - self._win
         self._silence_run = self._silence_run + self._win if prob < self._neg_threshold else 0
         paused = self._silence_run * 1000 >= self._end_silence_ms() * self.sample_rate
-        if paused or self._utterance_len >= s.max_utterance_s * self.sample_rate:
+        if paused or self._utterance_len - self._cap_from >= s.max_utterance_s * self.sample_rate:
             self._finished, self._cut = True, not paused
             return EndpointEvent.END
         return EndpointEvent.NONE
@@ -260,8 +261,12 @@ class Endpointer:
     def extend(self, audio: np.ndarray, wait_s: float) -> None:
         """The phrase `audio` (float32) was left halfway ("apri Chrome e cerca..."): it goes
         on. It ends after `wait_s` of silence if nothing more is said, else with the usual
-        pause after the new words; audio() then holds both parts, for one transcription."""
+        pause after the new words; audio() then holds both parts, for one transcription. The
+        rest may be as long as a whole phrase: one cut at max_utterance_s has room for it."""
+        rest = self.leftover()  # heard after the last window; judged, it would end the wait
+        audio = np.concatenate([audio.astype(np.float32, copy=False), rest])
         self.resume(audio)
+        self._cap_from = len(audio)
         self._listened = [np.zeros(0, dtype=np.float32)]  # the saved WAV already has the start
         self._wait_ms = max(int(wait_s * 1000), 1)
         self._extended = True

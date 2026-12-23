@@ -4526,15 +4526,16 @@ async def test_a_line_where_it_can_run_is_read_out_whole(
     assert long.id in await tools.prepare([long])
 
 
+@pytest.mark.parametrize("program", ["WindowsTerminal.exe", "explorer.exe", "SearchHost.exe"])
 async def test_a_long_text_for_an_app_not_open_yet_is_cut_and_kept_out_of_a_terminal(
-    tools: PcTools, desk: FakeDesktop
+    tools: PcTools, desk: FakeDesktop, program: str
 ) -> None:
-    """Nobody listens to a whole letter; a terminal shows up only at the typing."""
+    """Nobody listens to a whole letter; where a line runs shows up only at the typing."""
     desk.app_list.append(App("Ubuntu", "ubuntu"))
     letter = call("type_text", text="parola " * 60)
     await tools.prepare([call("open_app", name="ubuntu"), letter])
     assert '..."' in await tools.question([letter])
-    desk.open_windows = [Window(1, "Ubuntu", "WindowsTerminal.exe", active=True)]
+    desk.open_windows = [Window(1, "Ubuntu", program, active=True)]
     tools._named.clear()
     assert "too long" in (await tools.run(letter)).text and not typed(desk)
 
@@ -6263,6 +6264,24 @@ async def test_a_key_used_by_an_enter_that_opens_a_window_is_not_said_again(
     back = [use("focus_window", window="download"), _key("tu_3", "delete")]
     said = await rounds(pricing, tools, [_key("tu_1", free)], [_key("tu_2", "enter")], back)
     assert said[1].startswith("Cancello quello che è selezionato")
+
+
+async def test_an_old_arrow_is_said_when_a_later_key_changed_window(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Only the keys pressed during the change are of nobody knows which window."""
+    desk.open_windows = [OUTLOOK, CHROME]
+    send = desk.send_keys
+
+    def changing(sequence: str) -> None:
+        send(sequence)
+        if sequence == "{TAB}":
+            in_front(desk, 2)
+
+    desk.send_keys = changing  # type: ignore[method-assign]
+    back = [use("focus_window", window="posta"), _key("tu_3", "delete")]
+    said = await rounds(pricing, tools, [_key("tu_1", "down")], [_key("tu_2", "tab")], back)
+    assert "posto il cursore" in said[0]
 
 
 async def test_an_old_arrow_stays_with_its_window_when_that_one_closes(
