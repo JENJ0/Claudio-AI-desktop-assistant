@@ -58,8 +58,7 @@ ECHO_END_WORDS = 2  # ...but the prompt's last words are what Whisper repeats on
 _PIECES = re.compile(r"[.,;:!?\u2026]+")
 MIN_RMS = 1e-3  # about -60 dBFS: below this there is nothing to transcribe
 MAX_NEW_TOKENS = 80  # an 8 s request is about 50 tokens; a repetition loop stops here
-NEW_TOKENS_PER_S = 10  # a longer one has this many a second: past them its words are lost
-MOST_NEW_TOKENS = 200  # for each 30 s window: with the longest prompt Whisper takes no more
+SHORT_S = 8.0  # a longer one has all the room Whisper gives (about 220): its words were lost
 QUICK_NEW_TOKENS = 24  # the second chance listens to 2.5 s: "hey claudio che ore sono" is ~12
 QUICK_S = 2.5  # a longer check (all that was said while Whisper came back) is written whole
 CANDIDATES = 5  # the closed list: how many transcriptions Whisper proposes
@@ -365,8 +364,7 @@ class WhisperTranscriber:
         reuse = self._encoded is not None
         if reuse:
             self._model.encode = self._encode
-        room = round(len(audio) / 16000 * NEW_TOKENS_PER_S)
-        words = min(max(room, MAX_NEW_TOKENS), MOST_NEW_TOKENS)
+        words = MAX_NEW_TOKENS if len(audio) <= SHORT_S * 16000 else None
         try:
             segments, _info = self._model.transcribe(
                 audio,
@@ -424,12 +422,13 @@ class WhisperTranscriber:
         previous = tokenizer.encode(" " + prompt_text.strip()) if prompt_text else []
         prompt = model.get_prompt(tokenizer, previous, without_timestamps=True)
         features = pad_or_trim(model.feature_extractor(audio)[..., :-1])
+        short = len(audio) <= SHORT_S * 16000
         result = model.model.generate(
             model.encode(features),
             [prompt],
             beam_size=max(n, self.settings.beam_size),
             num_hypotheses=n,
-            max_length=len(prompt) + MAX_NEW_TOKENS,
+            max_length=len(prompt) + MAX_NEW_TOKENS if short else model.max_length,
             suppress_blank=True,
         )[0]
         texts: list[str] = []

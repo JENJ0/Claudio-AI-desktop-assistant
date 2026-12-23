@@ -885,8 +885,7 @@ class PcTools:
     def sends_a_text(self, calls: Sequence[ToolCall], ran: Collection[str]) -> bool:
         """`calls` send a text that they, or those of this request that `ran` (by name), wrote or
         pasted."""
-        wrote = {"type_text", "press_keys"} & {*ran, *(c.name for c in calls if _writes(c))}
-        return bool(wrote) and any(
+        return ("type_text" in ran or any(map(_writes, calls))) and any(
             _presses(c, lambda k: k not in keys.PASTES and _sends_combo(k)) for c in calls
         )
 

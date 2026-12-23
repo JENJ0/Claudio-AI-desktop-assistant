@@ -82,7 +82,7 @@ min_speech_ms = 64         # speech needed to consider the phrase started
 end_silence_ms = 400       # silence that closes the phrase
 pre_roll_ms = 800          # audio kept before the detected start (soft first words)
 no_speech_timeout_s = 4.0  # nothing said after the wake word -> back to idle
-max_utterance_s = 30.0     # a long question for Claude fits (15 s cut eight in one day)
+max_utterance_s = 29.9     # a long question for Claude fits; from 30 s Whisper opens a second window
 long_end_silence_ms = 800  # after long_after_s of speech the phrase needs this pause to end (thinking mid-sentence)
 long_after_s = 1.5         # shorter phrases (commands) still end after end_silence_ms
 continue_s = 2.0           # a phrase left halfway ("apri Chrome e cerca...") waits this long for the rest (0 = off)

@@ -230,8 +230,10 @@ def make_stt():
     return stt
 
 
-@pytest.mark.parametrize(("seconds", "tokens"), [(1, 80), (8, 80), (15, 150), (30, 200), (60, 200)])
-def test_a_long_request_has_room_for_all_its_words(seconds: int, tokens: int) -> None:
+@pytest.mark.parametrize(
+    ("seconds", "tokens"), [(1, 80), (8, 80), (15, None), (30, None), (60, None)]
+)
+def test_a_long_request_has_room_for_all_its_words(seconds: int, tokens: int | None) -> None:
     """23/12: 30 s of speech came out as the words of the first 15, and nothing said so."""
     import numpy as np
 
@@ -240,11 +242,25 @@ def test_a_long_request_has_room_for_all_its_words(seconds: int, tokens: int) ->
     assert stt._model.kwargs["max_new_tokens"] == tokens
 
 
-def test_the_words_and_the_longest_prompt_fit_in_whisper() -> None:
-    """faster-whisper refuses the request above 448: 223 of the prompt, 5 marks, the words."""
-    from claudio.stt.transcriber import MOST_NEW_TOKENS
+@pytest.mark.parametrize(("seconds", "longest"), [(2, 90), (20, 448)])
+def test_the_other_transcriptions_have_as_much_room(seconds: int, longest: int) -> None:
+    """Claude reads them when Whisper is unsure: without their end they are another request."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
 
-    assert 223 + 5 + MOST_NEW_TOKENS <= 448
+    import numpy as np
+
+    stt = make_stt()
+    stt.vocabulary = None
+    stt._model = MagicMock(max_length=448)
+    stt._model.get_prompt.return_value = [0] * 10
+    stt._model.model.generate.return_value = [SimpleNamespace(sequences_ids=[])]
+    with (
+        patch("faster_whisper.tokenizer.Tokenizer"),
+        patch("faster_whisper.transcribe.pad_or_trim"),
+    ):
+        stt.candidates(np.full(16000 * seconds, 0.1, dtype=np.float32))
+    assert stt._model.model.generate.call_args.kwargs["max_length"] == longest
 
 
 def test_silence_never_reaches_whisper() -> None:

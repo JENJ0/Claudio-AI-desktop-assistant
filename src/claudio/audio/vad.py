@@ -263,6 +263,8 @@ class Endpointer:
         on. It ends after `wait_s` of silence if nothing more is said, else with the usual
         pause after the new words; audio() then holds both parts, for one transcription. The
         rest may be as long as a whole phrase: one cut at max_utterance_s has room for it."""
+        rest = self.leftover()  # heard after the last window; judged, it would end the wait
+        audio = np.concatenate([audio.astype(np.float32, copy=False), rest])
         self.resume(audio)
         self._cap_from = len(audio)
         self._listened = [np.zeros(0, dtype=np.float32)]  # the saved WAV already has the start

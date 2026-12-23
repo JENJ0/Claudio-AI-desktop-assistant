@@ -151,7 +151,7 @@ class VadSettings(BaseModel):
     end_silence_ms: int = Field(default=400, gt=0)
     pre_roll_ms: int = Field(default=800, ge=0)
     no_speech_timeout_s: float = Field(default=4.0, gt=0)
-    max_utterance_s: float = Field(default=30.0, gt=0)
+    max_utterance_s: float = Field(default=29.9, gt=0)
     # A longer phrase (a question for Claude) gets a longer pause before it is closed: people
     # stop to think mid-sentence. 0 = always end_silence_ms.
     long_end_silence_ms: int = Field(default=800, ge=0)

@@ -376,14 +376,17 @@ async def test_i_said_paste_is_no_yes_to_the_sending_after_it(
     assert not any("ENTER" in str(step) for step in typed(desk))
 
 
+@pytest.mark.parametrize("free", [None, "down"])
 async def test_i_said_press_enter_is_the_yes_to_it(
-    matcher: CommandMatcher, tools: PcTools, desk: FakeDesktop
+    matcher: CommandMatcher, tools: PcTools, desk: FakeDesktop, free: str | None
 ) -> None:
     in_front(desk, 2)
-    r, _ = acting(matcher, tools, ([], "tool_use", [use("press_keys", keys=["enter"])]), DONE)
+    before = [([], "tool_use", [use("press_keys", keys=[free])])] if free else []
+    enter = ([], "tool_use", [use("press_keys", keys=["enter"])])
+    r, _ = acting(matcher, tools, *before, enter, DONE)
     await say(r, "dai l'invio su Chrome")
     assert await say(r, "Ho detto dai l'invio su Chrome.") == "Scritto."
-    assert typed(desk) == [("keys", "{ENTER}")]
+    assert typed(desk)[-1] == ("keys", "{ENTER}")
 
 
 @pytest.mark.parametrize("program", ["powershell.exe", "explorer.exe", "SearchHost.exe"])
