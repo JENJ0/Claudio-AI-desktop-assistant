@@ -355,7 +355,8 @@ class LocalResponder:
 
     def _pending_open(self) -> bool:
         """A local question was asked less than ACTION_TTL_S ago: it still waits for its yes."""
-        return self._pending is not None and self.clock() - self._pending.asked < ACTION_TTL_S
+        pending = self._pending  # once: Whisper's thread reads this too
+        return pending is not None and self.clock() - pending.asked < ACTION_TTL_S
 
     def _asked(self, pending: Pending) -> str:
         """The question `pending` was last asked with."""

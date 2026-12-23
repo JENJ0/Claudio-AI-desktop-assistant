@@ -72,6 +72,7 @@ FRONT_LATER_TOOLS = frozenset({"open_path", "open_website", "web_search", "press
 BLIND_FRONT_TOOLS = frozenset({"close_window", "open_website", "open_path", "web_search"})
 # Calls that may open the window a later call names.
 LAUNCH_TOOLS = frozenset({"open_app", "open_path", "open_website", "web_search"})
+FILES_CHANGE = frozenset({"move_file", "run_command"})  # a move after one may depend on it
 BLIND_FRONT_WHY = (
     "Not run: a call before it changes the front window in a way that cannot be known, so the "
     "keys would go to an unknown window. Name the window: type_text with its window, or "
@@ -384,7 +385,8 @@ _SAY = {
     "move_file": "sposto {source} {folder}",
     "renamed": ", con il nome {name}",
     "in": "in {window}",
-    "there": "lì",
+    "inside": ", dentro {name}",
+    "cursor": "sposto il cursore {place}",
     "home": "nella tua cartella",
     "run_command": "{notice}. Per {purpose}: il comando è nella chat",
     "open_website": "apro {host}",
@@ -510,9 +512,13 @@ def _presses(call: ToolCall, wanted: Callable[[str], bool]) -> bool:
         return False  # nothing will be pressed
 
 
-def _is_heard(call: ToolCall) -> bool:
-    """Keys that do more than move the cursor."""
-    return _presses(call, lambda combo: not keys.is_silent(combo))
+def _text_said(call: ToolCall) -> str:
+    text = str(call.args.get("text", ""))
+    return (
+        text
+        if len(text) <= SPOKEN_TEXT_CHARS
+        else text[:SPOKEN_TEXT_CHARS].rsplit(" ", 1)[0] + "..."
+    )
 
 
 def _sends(call: ToolCall) -> bool:
@@ -665,6 +671,7 @@ class PcTools:
         self._named: dict[str, _Expect] = {}
         # The window in front before a question brought its own there, and that one.
         self._raised: tuple[Window, Window] | None = None
+        self._refused: frozenset[str] = frozenset()  # calls of this reply refused by `prepare`
         self._showing = False  # a question may have brought its window in front
         # The window each question about a close_window named (by call id): the yes closes that one.
         self._closing: dict[str, Window] = {}
@@ -818,6 +825,7 @@ class PcTools:
         self._agreed.clear()
         self._runs.clear()
         self._reply = list(calls)
+        self._refused = frozenset()
         self._closing.clear()
         self._ran_into.clear()
         refused: dict[str, str] = {}
@@ -834,6 +842,11 @@ class PcTools:
                 except Exception as exc:
                     log.exception("Elenco finestre fallito prima della domanda")
                     refused[call.id] = f"failed: {type(exc).__name__}"
+            elif call.name == "move_file" and not any(c.name in FILES_CHANGE for c in calls[:i]):
+                try:
+                    await self._call(self._describable_move, call)
+                except PathRefused as exc:
+                    refused[call.id] = str(exc)
             if call.name != "type_text":
                 continue
             where = await self._expected_target(str(call.args.get("window") or ""), calls[:i])
@@ -862,7 +875,13 @@ class PcTools:
                 name = there.window.process if there.window is not None else there.title
                 if _is_terminal(name) and _presses(call, keys.runs_a_line):
                     self._runs.add(call.id)
+        self._refused = frozenset(refused)
         return refused
+
+    def _describable_move(self, call: ToolCall) -> None:
+        """Raises PathRefused for a move that would do nothing: it is not asked about."""
+        src = self.policy.check(str(call.args.get("source", "")))
+        files.move_target(src, str(call.args.get("destination", "")), self.policy)
 
     async def _expected_target(self, query: str, earlier: Sequence[ToolCall]) -> str:
         """The name a type_text is judged by. Empty, never free: an earlier call of this reply
@@ -945,59 +964,63 @@ class PcTools:
         ids = {c.id for c in self._reply}
         reply = self._reply if all(c.id in ids for c in calls) else list(calls)
         asked = {c.id for c in calls}
+        typing = ("type_text", "press_keys")
         last = max(
-            (i for i, c in enumerate(reply) if c.id in asked and keys_for_the_front(c)), default=-1
+            (i for i, c in enumerate(reply) if c.id in asked and c.name in typing), default=-1
         )
         parts: list[str] = []
-        pressed: list[str] = []  # not said yet
-        there = place = ""  # `there`: the keys left this window for one nobody can name
-        folder = False
+        pressed: list[ToolCall] = []  # keys for one window, not said yet
+        place = after = ""  # `after`: what to call that window once the keys have left it
 
         def say_pressed() -> None:
-            nonlocal there
-            if pressed:
-                what, left = keys.said(pressed, _SAY["there"] if there == place else place, folder)
-                parts.append(what)
-                there = place if left or there == place else ""
-                pressed.clear()
+            nonlocal after
+            if not pressed:
+                return
+            combos = [c for call in pressed for c in keys.parse_combos(call.args["keys"])]
+            what, left = keys.said(combos, after or place, self._kind_of_place(pressed[-1]))
+            if not what and any(call.id in asked for call in pressed):
+                what = _SAY["cursor"].format(place=after or place)
+            parts.append(what)
+            after = left or after
+            pressed.clear()
 
         for i, call in enumerate(reply):
-            harmless = call.id not in asked
-            if harmless and not (i < last and call.name == "press_keys" and _is_heard(call)):
+            if call.id in self._refused or (call.id not in asked and i > last):
                 continue
-            if call.name != "press_keys":
+            if call.id not in asked and call.name != "press_keys":
                 say_pressed()
-                parts.append(await self._describe(call, reply, there))
+                if call.name in ("focus_window", "open_app"):
+                    place = after = ""  # the keys that follow name their window again
                 continue
-            try:
-                combos = keys.parse_combos(list(call.args.get("keys") or []))
-            except (keys.BadKey, TypeError):
+            if call.name == "press_keys" and not _presses(call, lambda combo: True):
+                continue  # a bad key: nothing will be pressed
+            if call.name not in typing:
+                say_pressed()
+                parts.append(await self._describe(call, reply))
                 continue
             here = _SAY["in"].format(window=_short(await self._front_title(call, reply)))
             if here != place:
                 say_pressed()
-            place, folder = here, self._in_a_folder(call)
-            pressed += combos
+                place, after = here, ""
+            if call.name == "press_keys":
+                pressed.append(call)
+            else:
+                say_pressed()
+                parts.append(_SAY["type_into"].format(text=_text_said(call), place=after or place))
         say_pressed()
         what = _SAY["then"].join(p for p in parts if p)
         return what[:1].upper() + what[1:]
 
-    def _in_a_folder(self, call: ToolCall) -> bool:
+    def _kind_of_place(self, call: ToolCall) -> keys.Place:
         named = self._named.get(call.id)
-        return bool(named and named.window and named.window.process.casefold() == "explorer.exe")
+        program = named.window.process if named and named.window else ""
+        if _is_terminal(program):
+            return keys.Place.TERMINAL
+        return keys.Place.FOLDER if program.casefold() == "explorer.exe" else keys.Place.OTHER
 
-    async def _describe(self, call: ToolCall, reply: Sequence[ToolCall], there: str = "") -> str:
-        """One call that is not of keys. `there`: the window that keys before it have left for
-        another place, which a text with no window of its own goes to."""
+    async def _describe(self, call: ToolCall, reply: Sequence[ToolCall]) -> str:
+        """One call that is not of keys or text."""
         a = call.args
-        if call.name == "type_text":
-            text = str(a.get("text", ""))
-            if len(text) > SPOKEN_TEXT_CHARS:
-                text = text[:SPOKEN_TEXT_CHARS].rsplit(" ", 1)[0] + "..."
-            place = _SAY["in"].format(window=_short(await self._front_title(call, reply)))
-            if place == there and keys_for_the_front(call):
-                place = _SAY["there"]
-            return _SAY["type_into"].format(text=text, place=place)
         if call.name == "close_window":
             await self._bind_close(call)  # the second question too says the title of now
             bound = self._closing.get(call.id)
@@ -1031,18 +1054,28 @@ class PcTools:
         return call.name
 
     def _describe_move(self, source: str, destination: str) -> str:
-        """The file and the folder it goes to, as `files.move` will read them."""
-        name, to = Path(source).name or source, self.policy.expand(destination)
-        folder, new = (to, name) if to.is_dir() else (to.parent, to.name)
+        """The file and the folder it really goes to, as `files.move` will do it."""
+        try:
+            src = self.policy.check(source)
+            target = files.move_target(src, destination, self.policy)
+        except PathRefused:  # it waits for a call before it, or it will be refused
+            src, target = Path(source), self.policy.expand(destination) / Path(source).name
+        folder, inside = target.parent, ""
         if folder == self.policy.home:
             where = _SAY["home"]
         else:
             shown = folder.name or str(folder)
             if folder.parent == self.policy.home:
                 shown = _FOLDERS.get(shown.casefold(), shown)
-            where = _SAY["in"].format(window=_name_said(shown))
-        what = _SAY["move_file"].format(source=_name_said(name), folder=where)
-        return what if new == name else what + _SAY["renamed"].format(name=_name_said(new))
+            elif shown.casefold() in _FOLDERS or shown in _FOLDERS.values():
+                inside = _SAY["inside"].format(
+                    name=_name_said(folder.parent.name)
+                )  # not the real one
+            where = _SAY["in"].format(window=_name_said(shown)) + inside
+        what = _SAY["move_file"].format(source=_name_said(src.name or source), folder=where)
+        if target.name == src.name:
+            return what
+        return what + _SAY["renamed"].format(name=_name_said(target.name))
 
     async def _front_title(self, call: ToolCall, reply: Sequence[ToolCall]) -> str:
         """Where the keys of `call` (no window named) go, as the user hears it. Without a known

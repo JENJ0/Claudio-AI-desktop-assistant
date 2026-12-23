@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import enum
 import re
 from collections.abc import Sequence
 
@@ -141,6 +142,14 @@ def escape_text(text: str) -> str:
     return "".join(out)
 
 
+class Place(enum.Enum):
+    """The kind of window the keys go to, when it changes what they do."""
+
+    OTHER = 0
+    FOLDER = 1
+    TERMINAL = 2
+
+
 # What a combination does, as the question says it: the user wants no names of keys (23/12).
 DOES = {
     "enter": "do l'invio",
@@ -175,12 +184,24 @@ DOES = {
     "alt+tab": "passo a un'altra finestra",
     "win": "apro il menu Start",
 }
+# In a folder's window, and in a terminal, the same key does another thing.
+_IN_A_FOLDER = {
+    "enter": "apro quello che è selezionato",
+    "backspace": "salgo di una cartella",
+    "alt+up": "salgo di una cartella",
+}
+_IN_A_TERMINAL = {"ctrl+c": "interrompo il comando in corso", "tab": "completo il comando"}
+_BY_PLACE = {Place.FOLDER: _IN_A_FOLDER, Place.TERMINAL: _IN_A_TERMINAL}
 SELECT_ALL = "seleziono tutto"
-# After one of these the keys go somewhere else: the question says "lì", not the title of before.
-_LEAVES = frozenset(
-    {"ctrl+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+w", "ctrl+f4", "alt+f4", "alt+tab", "win"}
-)
-_NOWHERE = frozenset({"alt+tab", "win"})  # not done in the window in front
+# After one of these what follows goes somewhere else: not to the title of before. So it is after
+# every combination with no sentence, whose effect nobody knows.
+_THERE = "lì"
+_LEAVES = {
+    **dict.fromkeys(("ctrl+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+n", "alt+tab"), _THERE),
+    **dict.fromkeys(("alt+left", "alt+right", "alt+up"), _THERE),
+    **dict.fromkeys(("ctrl+w", "ctrl+f4"), "nella scheda che resta"),
+    "alt+f4": "nella finestra che resta",
+}
 # Right after a selection: what happens to it.
 _TO_SELECTED = {
     "delete": "{it} cancello",
@@ -191,8 +212,11 @@ _TO_SELECTED = {
     "ctrl+v": "incollo al suo posto",
 }
 _MOVES = frozenset({"up", "down", "left", "right", "home", "end", "page_up", "page_down"})
-# Said by nobody: they move the cursor, leave a menu or change the zoom.
-_SILENT = frozenset({"escape", "ctrl+plus", "ctrl+minus", "ctrl+0"})
+_SILENT = frozenset({"escape", "ctrl+plus", "ctrl+minus", "ctrl+0"})  # and the zoom
+# What these act on depends on where the cursor is: a move right before them is said.
+_WHERE_THE_CURSOR_IS = frozenset(
+    {"enter", "ctrl+enter", "shift+enter", "space", "delete", "shift+delete", "backspace"}
+)
 _SPOKEN = {
     "ctrl": "control",
     "shift": "maiuscolo",
@@ -205,9 +229,19 @@ _SPOKEN = {
 }
 
 
-def is_silent(combo: str) -> bool:
+def _is_silent(combo: str) -> bool:
+    """It only moves the cursor, leaves a menu or changes the zoom."""
     *mods, key = combo.split("+")
     return combo in _SILENT or (key in _MOVES and set(mods) <= {"ctrl"})
+
+
+def _moved(combo: str, where: Place) -> str:
+    """A silent key said after all, for the key that follows it; "" for the zoom."""
+    if combo == "escape":
+        return "esco dal riquadro aperto"
+    if where is Place.TERMINAL and combo in ("up", "down"):
+        return "richiamo un comando di prima"
+    return "mi sposto" if combo.split("+")[-1] in _MOVES else ""
 
 
 def _selects(combo: str) -> bool:
@@ -225,44 +259,54 @@ def _by_name(combo: str) -> str:
     return f"uso {'la scorciatoia' if len(words) > 1 else 'il tasto'} {name}"
 
 
-def said(combos: Sequence[str], place: str, files: bool = False) -> tuple[str, bool]:
-    """What canonical `combos`, pressed in the window called `place` ("in YouTube", or "lì"), do:
-    "cambio scheda in YouTube e do l'invio lì". Also whether what follows goes somewhere else.
-    `files`: in a folder's window a selection is of files."""
+def said(combos: Sequence[str], place: str, where: Place = Place.OTHER) -> tuple[str, str]:
+    """What canonical `combos`, pressed in the window called `place` ("in YouTube"), do: "cambio
+    scheda in YouTube e do l'invio lì", "" when they only move the cursor. Also what to call the
+    place that is in front afterwards, "" when it is still that one."""
     does: list[str] = []
     times: list[int] = []
-    leaves_at: int | None = None  # the first phrase after which the keys go somewhere else
-    nowhere = False
+    at: list[str | None] = []  # where each is done: "" in `place`, None nowhere to be said
+    after = ""
+    moves: list[str] = []  # silent keys since the last one that was said
     it = ""  # "lo", "li": something was selected just now
-    for combo in combos:
-        if is_silent(combo):
-            it = ""
-            continue
-        if _selects(combo) or combo == "ctrl+a":
-            whole = combo == "ctrl+a"
-            phrase = SELECT_ALL if whole else f"seleziono {'dei file' if files else 'del testo'}"
-            again = bool(does) and does[-1] == phrase
-            it = "li" if files and not whole else "lo"
-            if again:
-                continue
-        elif it and combo in _TO_SELECTED:
-            phrase, it = _TO_SELECTED[combo].format(it=it), ""
-        else:
-            phrase, it = DOES.get(combo) or _by_name(combo), ""
+
+    def add(phrase: str, there: str | None, counted: bool = True) -> None:
         if does and does[-1] == phrase:
-            times[-1] += 1
-            continue
+            times[-1] += counted
+            return
         does.append(phrase)
         times.append(1)
-        if combo in _LEAVES and leaves_at is None:
-            leaves_at, nowhere = len(does) - 1, combo in _NOWHERE
+        at.append(there)
+
+    for combo in combos:
+        if _is_silent(combo):
+            moves.append(combo)
+            it = ""
+            continue
+        if combo in _WHERE_THE_CURSOR_IS:
+            for phrase in dict.fromkeys(_moved(m, where) for m in moves):
+                if phrase:
+                    add(phrase, after, counted=False)
+        moves.clear()
+        if _selects(combo) or combo == "ctrl+a":
+            files = where is Place.FOLDER and combo != "ctrl+a"
+            it = "li" if files else "lo"
+            some = f"seleziono {'dei file' if files else 'del testo'}"
+            add(SELECT_ALL if combo == "ctrl+a" else some, after, counted=False)
+            continue
+        own = _BY_PLACE.get(where, {}).get(combo) or DOES.get(combo)
+        if it and combo in _TO_SELECTED:
+            own = _TO_SELECTED[combo].format(it=it)
+        it = ""
+        leaves_all = combo == "alt+tab" or combo.startswith("win")
+        add(own or _by_name(combo), None if leaves_all else after)
+        up = where is Place.FOLDER and combo == "backspace"
+        after = _LEAVES.get(combo, _THERE if up or leaves_all or not own else after)
     if not does:
-        return f"sposto il cursore {place}", False
+        return "", ""
     does = [d if n == 1 else f"{d} {n} volte" for d, n in zip(does, times, strict=True)]
-    # The place goes after the last thing done in it.
-    last = len(does) - 1 if leaves_at is None else leaves_at - nowhere
-    if last >= 0:
-        does[last] += f" {place}"
-    if leaves_at is not None and leaves_at < len(does) - 1:
-        does[-1] += " lì"
-    return " e ".join(p for p in (", ".join(does[:-1]), does[-1]) if p), leaves_at is not None
+    if "" in at:  # the place goes after the last thing done in it
+        does[len(at) - 1 - at[::-1].index("")] += f" {place}"
+    if at[-1]:
+        does[-1] += f" {at[-1]}"
+    return " e ".join(p for p in (", ".join(does[:-1]), does[-1]) if p), after

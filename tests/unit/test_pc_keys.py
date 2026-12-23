@@ -75,5 +75,5 @@ def test_text_is_typed_literally() -> None:
 
 
 def test_a_shortcut_with_no_sentence_is_said_by_name() -> None:
-    assert said(["ctrl+shift+k"], "qui") == ("uso la scorciatoia control maiuscolo K qui", False)
-    assert said(["insert"], "qui") == ("uso il tasto insert qui", False)
+    assert said(["ctrl+shift+k"], "qui") == ("uso la scorciatoia control maiuscolo K qui", "lì")
+    assert said(["insert"], "qui") == ("uso il tasto insert qui", "lì")

@@ -479,9 +479,9 @@ def _kind_ok(name: str, kind: str | None) -> bool:
     return Path(name).suffix.lower() in _EXTENSIONS.get(kind, set())
 
 
-def move(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
-    """Move `src` to `dst_raw` (a folder: into it, keeping the name), never overwriting.
-    Returns where it went. Raises PathRefused."""
+def move_target(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
+    """Where `move` would put `src`: `dst_raw`, or inside it when it is a folder, keeping the
+    name. Raises PathRefused, also when something is already there."""
     if src in policy.roots or src == policy.home or src.parent == src:
         raise PathRefused("that folder cannot be moved")
     dst = policy.expand(dst_raw)
@@ -499,6 +499,13 @@ def move(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
         raise PathRefused(f"already exists, not overwritten: {target.name}")
     if src.is_dir() and target.is_relative_to(src):
         raise PathRefused("a folder cannot be moved inside itself")
+    return target
+
+
+def move(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
+    """Move `src` to `move_target`, never overwriting. Returns where it went. Raises
+    PathRefused."""
+    target = move_target(src, dst_raw, policy)
     try:
         # Not shutil.move: when the rename fails it copies, through junctions too, and deletes.
         os.rename(src, target)

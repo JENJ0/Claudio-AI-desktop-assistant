@@ -3039,11 +3039,14 @@ async def test_only_the_announcement_gives_way_to_the_question(
             "Sposto fattura.pdf in Documenti, con il nome luce.pdf. Confermi?",
         ),
         ("~", "Sposto fattura.pdf nella tua cartella. Confermi?"),
+        ("~/Downloads/..", "Sposto fattura.pdf nella tua cartella. Confermi?"),
+        ("~/Documents/Download", "Sposto fattura.pdf in Download, dentro Documents. Confermi?"),
     ],
 )
 async def test_a_move_says_the_file_and_the_folder_it_really_goes_to(
     pricing: Pricing, tools: PcTools, to: str, asked: str
 ) -> None:
+    (tools.policy.home / "Documents" / "Download").mkdir()
     move = use("move_file", source="~/Downloads/fattura.pdf", destination=to)
     said = [text("La sposto sul desktop."), move]
     client = ScriptedClient((["La sposto sul desktop."], "tool_use", said))
@@ -5393,11 +5396,21 @@ async def test_a_yes_already_given_asks_when_two_windows_have_that_name(
         (["ctrl+a", "ctrl+v"], "Seleziono tutto e incollo al suo posto in YouTube"),
         (
             ["shift+end", "down", "delete"],
-            "Seleziono del testo e cancello quello che è selezionato in YouTube",
+            "Seleziono del testo, mi sposto e cancello quello che è selezionato in YouTube",
         ),
         (["ctrl+z", "ctrl+z", "ctrl+z"], "Annullo l'ultima modifica 3 volte in YouTube"),
+        (["up", "enter"], "Mi sposto e do l'invio in YouTube"),
+        (["escape", "enter"], "Esco dal riquadro aperto e do l'invio in YouTube"),
+        (["ctrl+2", "enter"], "Uso la scorciatoia control 2 in YouTube e do l'invio lì"),
+        (["alt+left", "enter"], "Torno alla pagina prima in YouTube e do l'invio lì"),
+        (["win+r", "ctrl+v", "enter"], "Uso la scorciatoia Windows R, incollo e do l'invio lì"),
+        (
+            ["alt+f4", "enter"],
+            "Chiudo la finestra in YouTube e do l'invio nella finestra che resta",
+        ),
+        (["ctrl+w", "enter"], "Chiudo la scheda in YouTube e do l'invio nella scheda che resta"),
         (["ctrl+2"], "Uso la scorciatoia control 2 in YouTube"),
-        (["f11", "enter"], "Uso il tasto F11 e do l'invio in YouTube"),
+        (["f11", "enter"], "Uso il tasto F11 in YouTube e do l'invio lì"),
         (["shift+delete"], "Cancello per sempre quello che è selezionato in YouTube"),
     ],
 )
@@ -5408,10 +5421,41 @@ async def test_keys_are_asked_about_by_what_they_do(
     assert await tools.question([call("press_keys", keys=pressed)]) == f"{asked}. Confermi?"
 
 
-async def test_in_a_folder_the_selection_is_of_files(tools: PcTools, desk: FakeDesktop) -> None:
-    desk.open_windows = [Window(1, "Download - Esplora file", "explorer.exe", active=True)]
-    keys = call("press_keys", keys=["shift+down", "delete"])
-    assert await tools.question([keys]) == "Seleziono dei file e li cancello in Download. Confermi?"
+@pytest.mark.parametrize(
+    ("window", "pressed", "asked"),
+    [
+        ("explorer.exe", ["shift+down", "delete"], "Seleziono dei file e li cancello in Lì"),
+        ("explorer.exe", ["down", "delete"], "Mi sposto e cancello quello che è selezionato in Lì"),
+        ("explorer.exe", ["enter"], "Apro quello che è selezionato in Lì"),
+        (
+            "explorer.exe",
+            ["backspace", "delete"],
+            "Salgo di una cartella in Lì e cancello quello che è selezionato lì",
+        ),
+        ("powershell.exe", ["up", "enter"], "Richiamo un comando di prima e do l'invio in Lì"),
+        (
+            "powershell.exe",
+            ["ctrl+c", "enter"],
+            "Interrompo il comando in corso e do l'invio in Lì",
+        ),
+        ("powershell.exe", ["tab", "enter"], "Completo il comando e do l'invio in Lì"),
+    ],
+)
+async def test_the_same_key_does_another_thing_in_a_folder_and_in_a_terminal(
+    tools: PcTools, desk: FakeDesktop, window: str, pressed: list[str], asked: str
+) -> None:
+    desk.open_windows = [Window(1, "Lì - Programma", window, active=True)]
+    assert (await tools.question([call("press_keys", keys=pressed)])).startswith(f"{asked}. ")
+
+
+async def test_a_harmless_arrow_of_another_call_is_said_before_the_enter(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """In a terminal it runs the command of before again."""
+    desk.open_windows = [Window(1, "Windows PowerShell", "powershell.exe", active=True)]
+    calls = [_key("tu_1", "up"), _key("tu_2", "enter")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert (await ask(b, "rifallo")).startswith("Richiamo un comando di prima e do l'invio in")
 
 
 async def test_keys_that_only_move_the_cursor_are_still_a_question(
@@ -5492,3 +5536,45 @@ async def test_a_private_title_stays_out_of_the_log_when_the_focus_fails(
     await tools.prepare([close])
     await tools.show_window([close])
     assert "access denied" in caplog.text and "banca" not in caplog.text
+
+
+async def test_a_move_that_cannot_be_done_is_refused_unasked(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    move = use("move_file", source="~/Downloads/non-c-e.pdf", destination="~/Documents")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [move]), NOTHING_DONE), tools)
+    assert await ask(b, "sposta il pdf") == "Non l'ho fatto."
+
+
+async def test_a_text_for_the_named_window_whose_tab_was_changed_says_there(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    in_front(desk, 2)
+    calls = [_key("tu_1", "ctrl+tab"), use("type_text", text="ciao", window="chrome")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "cambia scheda e scrivi ciao")
+    assert asked == 'Cambio scheda in YouTube, poi scrivo "ciao" lì. Confermi?'
+
+
+async def test_a_window_brought_up_between_the_keys_is_named_again(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    calls = [_key("tu_1", "alt+tab"), use("focus_window", window="youtube"), _key("tu_2", "enter")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "vai su youtube e invia")
+    assert asked == "Passo a un'altra finestra, poi do l'invio in YouTube. Confermi?"
+
+
+async def test_a_refused_key_is_not_in_the_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """ "Poi salvo", and nothing was saved before the close."""
+    calls = [
+        CLOSE_CHROME,
+        _key("tu_1", "ctrl+s"),  # nobody knows what is in front by then
+        use("focus_window", window="blocco note"),
+        _key("tu_2", "enter"),
+    ]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "chiudi, salva e invia")
+    assert asked == "Chiudo YouTube, poi do l'invio in Senza nome. Confermi?"
