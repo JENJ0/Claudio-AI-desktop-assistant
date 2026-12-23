@@ -69,15 +69,16 @@ def test_programs_are_not_opened(policy: PathPolicy) -> None:
         files.check_openable(policy.check("~/Downloads/setup.exe"))
 
 
+@pytest.mark.parametrize("twin", [".exe", ".COM", ".bat", ".cmd", ".pif", ".lnk"])
 def test_a_file_without_an_extension_beside_a_program_is_not_opened(
-    policy: PathPolicy, home: Path
+    policy: PathPolicy, home: Path, twin: str
 ) -> None:
     """Asked for `LEGGIMI`, Windows may start `LEGGIMI.cmd` next to it."""
     for name in ("LEGGIMI", "relazione.pdf copia", "nota.txt", "BLOODBORNE.lnk"):
         (home / name).write_text("x")
     (home / "BLOODBORNE").mkdir()
     files.check_openable(policy.check("~/LEGGIMI"))
-    for name in ("LEGGIMI.cmd", "relazione.pdf copia.exe", "nota.txt.lnk"):
+    for name in (f"LEGGIMI{twin}", f"relazione.pdf copia{twin}", f"nota.txt{twin}"):
         (home / name).write_text("x")
     for name in ("LEGGIMI", "relazione.pdf copia"):
         with pytest.raises(PathRefused, match="program"):
@@ -94,6 +95,11 @@ def test_a_file_that_is_only_an_extension_is_a_program(
     (home / name).write_text("x")  # pathlib sees no suffix here, Windows does
     with pytest.raises(PathRefused, match="program"):
         files.check_openable(policy.check(f"~/{name}"))
+
+
+def test_a_file_named_like_an_extension_is_not_a_program(policy: PathPolicy, home: Path) -> None:
+    (home / "PY").write_text("x")  # no dot: for Windows it has no extension at all
+    files.check_openable(policy.check("~/PY"))
 
 
 def test_search_terms_are_cleaned() -> None:
@@ -162,7 +168,7 @@ def test_a_move_that_fails_leaves_everything_where_it_was(
         raise PermissionError(13, "in use")
 
     monkeypatch.setattr(os, "rename", busy)
-    with pytest.raises(PathRefused, match="not moved"):
+    with pytest.raises(PathRefused, match=r"not moved.*open in a program"):
         files.move(policy.check("~/Downloads"), "~/Documents", policy)
     assert (home / "Downloads" / "fattura luce.pdf").exists()
     assert not list((home / "Documents").iterdir())

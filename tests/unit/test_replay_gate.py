@@ -132,6 +132,10 @@ def test_tripwire_blocks_a_real_key_press(monkeypatch: pytest.MonkeyPatch) -> No
 
     with pytest.raises(rg.RealActionBlocked):
         pywinauto.keyboard.send_keys("a")
+    from win32com.shell import shell
+
+    # by name: called with nothing in it, the real one could open a window
+    assert shell.ShellExecuteEx.__name__ == "blocked"
 
 
 def test_harness_keeps_its_data_in_the_work_dir(harness: rg.Harness, tmp_path: Path) -> None:

@@ -48,6 +48,20 @@ def test_a_path_that_is_gone_opens_nothing(tmp_path: Path, started: list[dict[st
     assert started == []
 
 
+def test_an_item_windows_cannot_open_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pywintypes
+    from win32com.shell import shell
+
+    def refused(**_: Any) -> None:
+        raise pywintypes.error(5, "ShellExecuteEx", "Accesso negato.")
+
+    monkeypatch.setattr(shell, "ShellExecuteEx", refused)
+    with pytest.raises(OSError, match="Accesso negato"):
+        pc_shell.open_item(tmp_path)
+
+
 def test_the_tools_and_the_router_open_the_same_way(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

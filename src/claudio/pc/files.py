@@ -157,10 +157,10 @@ def check_openable(path: Path) -> None:
     if not path.is_file():
         return
     # Not `suffix`: a file called only ".bat" has none for pathlib, and runs all the same.
-    extension = path.name.rpartition(".")[2].lower()
-    if "." + extension in RUNNABLE:
+    _, dot, extension = path.name.lower().rpartition(".")
+    if dot + extension in RUNNABLE:
         raise PathRefused(f"{path.name} is a program or script: open_path does not run programs")
-    bare = "." not in path.name or " " in extension  # for Windows "a.pdf copia" has none either
+    bare = not dot or " " in extension  # for Windows "a.pdf copia" has none either
     if bare and any(path.with_name(path.name + twin).exists() for twin in TWINS):
         raise PathRefused(f"a program called {path.name} is beside it: Windows may start that one")
 
@@ -503,7 +503,9 @@ def move(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
         # Not shutil.move: when the rename fails it copies, through junctions too, and deletes.
         os.rename(src, target)
     except OSError as exc:
-        raise PathRefused(f"not moved: {exc.strerror or exc}") from exc
+        raise PathRefused(
+            f"not moved: {exc.strerror or exc} (it, or something in it, may be open in a program)"
+        ) from exc
     return target
 
 
