@@ -60,6 +60,8 @@ MAX_COMBOS = 10
 RUN_A_LINE = frozenset(
     {"ctrl+m", "ctrl+j", "ctrl+o", "ctrl+v", "ctrl+shift+v", "shift+insert"}
 )  # Ctrl+O: in bash
+PASTES = frozenset({"ctrl+v", "ctrl+shift+v", "shift+insert"})
+TABS = frozenset({"tab", "shift+tab"})  # they take the next key to another field or button
 # They close the window too, when it is its last tab; Alt+Space opens the menu with "close" in it.
 MAY_CLOSE = frozenset({"ctrl+w", "ctrl+f4", "ctrl+shift+w", "ctrl+q", "alt+space"})
 
@@ -131,11 +133,24 @@ def runs_a_line(combo: str) -> bool:
     return combo.split("+")[-1] == "enter" or combo in RUN_A_LINE
 
 
+def enters_a_line(combo: str) -> bool:
+    """One that runs in a terminal the line written there: a paste only may."""
+    return runs_a_line(combo) and combo not in PASTES
+
+
 def opens_or_runs(combo: str) -> bool:
     """A canonical combination that in Explorer, Run or the Start menu opens what is selected or
     runs what is written: Enter, with any other key, its control codes, and Space, which presses
-    the button in focus."""
-    return combo.split("+")[-1] in ("enter", "space") or combo in ("ctrl+m", "ctrl+j")
+    the button in focus (with Alt or Windows it opens a menu or changes the language)."""
+    *mods, key = combo.split("+")
+    if key == "space":
+        return not {"alt", "win"} & set(mods)
+    return key == "enter" or combo in ("ctrl+m", "ctrl+j")
+
+
+def deletes(combo: str) -> bool:
+    """A canonical combination that deletes or cuts, where the cursor is."""
+    return combo.split("+")[-1] in ("delete", "backspace") or combo == "ctrl+x"
 
 
 def leaves_window(combo: str) -> bool:
@@ -229,8 +244,9 @@ _IN_A_TERMINAL = {
     "ctrl+c": "interrompo il comando in corso",
     "tab": "completo il comando",
     "ctrl+p": _RECALLS,
-    **dict.fromkeys(("shift+enter", "ctrl+m", "ctrl+j", "ctrl+o"), "do l'invio"),
 }
+# Said whatever came before: a key pressed in another reply may be missing from the question.
+_RUNS_THE_LINE = "eseguo quello che è scritto sulla riga"
 _BY_PLACE = {Place.FOLDER: _IN_A_FOLDER, Place.TERMINAL: _IN_A_TERMINAL}
 SELECT_ALL = "seleziono tutto"
 # After one of these what follows goes somewhere else: not to the title of before. So it is after
@@ -289,6 +305,8 @@ def _own(combo: str, where: Place) -> str:
     """Its sentence in that kind of window, "" when it has none."""
     if where in (Place.FOLDER, Place.START) and opens_or_runs(combo):
         return _OPENS_OR_RUNS
+    if where is Place.TERMINAL and enters_a_line(combo):
+        return _RUNS_THE_LINE
     return _BY_PLACE.get(where, {}).get(combo) or DOES.get(combo, "")
 
 
@@ -323,14 +341,19 @@ def _by_name(combo: str) -> str:
 
 
 def said(
-    combos: Sequence[str], place: str, where: Place = Place.OTHER, more: bool = False
+    combos: Sequence[str],
+    place: str,
+    where: Place = Place.OTHER,
+    more: bool = False,
+    deleting: bool = False,
 ) -> tuple[str, str]:
     """What canonical `combos`, pressed in the window called `place` ("in YouTube"), do: "cambio
     scheda in YouTube e do l'invio lì". Also what to call the place that is in front afterwards,
     "" when it is still that one. `place` "": the user knows it already. Where a key can run or open
     something (a terminal, a folder, Start, a window nobody knows) a move of the cursor is said
     before whatever follows it, which acts where the cursor is: not before a selection, nor at the
-    end unless there is `more`. Elsewhere only when it undoes a selection (the user, 23/12)."""
+    end unless there is `more`. Elsewhere only when it undoes a selection, or something is deleted
+    or cut after it, by these keys or by those that follow them (`deleting`) (the user, 23/12)."""
     does: list[str] = []
     times: list[int] = []
     at: list[str | None] = []  # where each is done: "" in `place`, None nowhere to be said
@@ -347,23 +370,23 @@ def said(
         times.append(1)
         at.append(there)
 
-    def say_moves(but_selecting: bool = False) -> None:
+    def say_moves(then: Sequence[str], but_selecting: bool = False) -> None:
         nonlocal unselected
-        if where is not Place.OTHER or unselected:
+        if where is not Place.OTHER or unselected or deleting or any(map(deletes, then)):
             for phrase in dict.fromkeys(_moved(m, where) for m in moves):
                 if phrase and (not but_selecting or phrase == _RECALLS):
                     add(phrase, after, counted=False)
         moves.clear()
         unselected = False
 
-    for combo in combos:
+    for i, combo in enumerate(combos):
         if is_silent(combo):
             moves.append(combo)
             unselected = unselected or bool(it)
             it = ""
             continue
         selecting = _selects(combo) or combo == "ctrl+a"
-        say_moves(but_selecting=selecting)
+        say_moves(combos[i:], but_selecting=selecting)
         if selecting:
             files = where is Place.FOLDER and combo != "ctrl+a"
             it = "li" if files else "lo"
@@ -383,7 +406,7 @@ def said(
         if leaves_window(combo):
             where = Place.UNKNOWN
     if more:
-        say_moves()
+        say_moves(())
     if not does:
         return "", ""
     does = [d if n == 1 else f"{d} {n} volte" for d, n in zip(does, times, strict=True)]
@@ -391,4 +414,5 @@ def said(
         does[len(at) - 1 - at[::-1].index("")] += f" {place}"
     if at[-1]:
         does[-1] += f" {at[-1]}"
-    return " e ".join(p for p in (", ".join(does[:-1]), does[-1]) if p), after
+    joined = " ed " if does[-1].startswith("e") else " e "
+    return joined.join(p for p in (", ".join(does[:-1]), does[-1]) if p), after

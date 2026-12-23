@@ -4418,41 +4418,138 @@ async def test_keys_after_an_open_app_name_the_app_and_go_to_its_window(
     assert [w.title for w in desk.open_windows if w.active] == ["Word (aperta)"]
 
 
-async def test_enter_in_the_reply_that_types_is_asked_on_its_own(
+async def test_writing_and_sending_are_one_question(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """the user, 22/12: never writing and sending with one yes. Notepad in front: both go to Chrome,
-    and that is what he hears."""
-    client = ScriptedClient(
-        ([], "tool_use", [INTO_CHROME_CIAO, ENTER]),
-        ([], "tool_use", [ENTER_CHROME]),
-        (["Inviato."], "end_turn", [text("Inviato.")]),
-    )
+    """the user, 23/12: one question for a task. Notepad in front: both go to Chrome, and that is
+    what he hears."""
+    client = ScriptedClient(([], "tool_use", [INTO_CHROME_CIAO, ENTER]), WRITTEN)
     b = acting_brain(pricing, client, tools)
     said = await ask(b, "scrivi ciao su chrome e premi invio")
-    assert said == 'Scrivo "ciao" in YouTube. Confermi?'
-    assert (await ask(b, "sì")).strip() == "Do l'invio. Confermi?"  # he has just heard where
-    assert typed(desk) == [("keys", "ciao")]
-    typing, enter = client.calls[1]["messages"][-1]["content"]
-    assert "is_error" not in typing and enter["is_error"]
-    assert await ask(b, "sì") == "Inviato."
+    assert said == 'Scrivo "ciao" in YouTube, poi do l\'invio. Confermi?'
+    assert not typed(desk)
+    assert await ask(b, "sì") == "Scritto."
     assert typed(desk) == [("keys", "ciao"), ("keys", "{ENTER}")]
 
 
+async def test_a_no_to_writing_and_sending_does_neither(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    client = ScriptedClient(([], "tool_use", [INTO_CHROME_CIAO, ENTER]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi ciao su chrome e premi invio")
+    await ask(b, "no")
+    assert not typed(desk)
+
+
+@pytest.mark.parametrize("why", ["free", "agreed"])
+@pytest.mark.parametrize("sends", ["enter", "alt+s", "space", "ctrl+m"])
+async def test_a_text_that_needs_no_yes_is_said_when_it_is_sent(
+    tools: PcTools, desk: FakeDesktop, why: str, sends: str
+) -> None:
+    """Notepad, or a yes given before: the one question covers only what it says."""
+    tools.begin_request(said="scrivi ciao", confirmed=why == "agreed")
+    window = "blocco note" if why == "free" else "chrome"
+    write = call("type_text", text="ciao", window=window)
+    calls = [write, call("press_keys", keys=[sends])]
+    await tools.prepare([write])
+    assert tools.level(write) == 1
+    await tools.prepare(calls)
+    assert [tools.level(c) for c in calls] == [2, 2]
+    assert (await tools.question(calls)).startswith('Scrivo "ciao" in ')
+
+
+async def test_an_enter_after_a_writing_that_failed_is_not_pressed(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    client = ScriptedClient(([], "tool_use", [INTO_CHROME_CIAO, ENTER]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi ciao su chrome e premi invio")
+    desk.focus_works = False
+    in_front(desk, 1)
+    await ask(b, "sì")
+    assert not typed(desk)
+    assert all(r["is_error"] for r in last_results(client))
+
+
+async def test_an_enter_after_a_text_the_window_does_not_show_is_not_pressed(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """With two questions Claude read it before the Enter."""
+    write = use("type_text", text="ci vediamo domani", window="chrome")
+    client = ScriptedClient(([], "tool_use", [write, ENTER]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi ci vediamo domani e invia")
+    desk.echo = False
+    await ask(b, "sì")
+    assert typed(desk) == [("keys", "ci vediamo domani")]
+    assert "not found" in last_results(client)[0]["content"]
+
+
+async def test_a_text_that_is_sent_is_read_out_whole(tools: PcTools) -> None:
+    """Nobody sees it on the screen before the yes, as with two questions."""
+    text = "ti scrivo per la riunione di domani " * 6 + "fine"
+    calls = [call("type_text", text=text, window="chrome"), call("press_keys", keys=["enter"])]
+    await tools.prepare(calls)
+    assert text in await tools.question(calls)
+    await tools.prepare(calls[:1])
+    assert text not in await tools.question(calls[:1])
+
+
+def test_a_text_too_long_to_be_read_out_is_sent_with_its_own_yes(tools: PcTools) -> None:
+    write = call("type_text", text="parola " * 60, window="chrome")
+    enter, tab = call("press_keys", keys=["enter"]), call("press_keys", keys=["ctrl+s"])
+    calls = [write, tab, enter]
+    assert [tools.refusal(c, calls) is not None for c in calls] == [False, False, True]
+    assert tools.refusal(write, [enter, write]) is None  # sent before it, not with it
+
+
 @pytest.mark.parametrize(
-    "sends", ["enter", "ctrl+enter", "alt+enter", "invio", "alt+s", "alt+shift+s", "space"]
+    ("again", "refused"),
+    [
+        ([("type_text", {"text": "del b"}), ("press_keys", {"keys": ["enter"]})], [True, True]),
+        ([("press_keys", {"keys": ["up", "enter"]})], [True]),
+        ([("run_command", {"command": "Get-Date", "purpose": "sapere l'ora"})], [True]),
+        ([("press_keys", {"keys": ["down"]})], [False]),
+    ],
+    ids=["written", "recalled", "run_command", "arrow"],
 )
-def test_every_key_that_sends_waits_for_its_own_yes(tools: PcTools, sends: str) -> None:
-    typing, select = call("type_text", text="ciao"), call("press_keys", keys=["ctrl+a"])
-    send, more = call("press_keys", keys=[sends]), call("type_text", text="altro")
+async def test_two_commands_in_a_terminal_take_a_confermo_each(
+    tools: PcTools, desk: FakeDesktop, again: list[tuple[str, dict[str, Any]]], refused: list[bool]
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    dir_ = [("type_text", {"text": "del a"}), ("press_keys", {"keys": ["enter"]})]
+    calls = [ToolCall(f"tu_{i}", name, args) for i, (name, args) in enumerate([*dir_, *again])]
+    first, then = calls[:2], calls[2:]
+    late = await tools.prepare([*first, *then])
+    assert [c.id in late for c in first] == [False, False]
+    assert [c.id in late for c in then] == refused
+    assert "del b" not in await tools.question([c for c in first if c.id not in late])
 
-    def refused(*calls: ToolCall) -> list[bool]:
-        return [tools.refusal(c, calls) is not None for c in calls]
 
-    assert refused(select, typing, send, more) == [False, False, True, True]  # nor what follows
-    assert refused(send, typing) == [False, True]
-    assert refused(select, send) == [False, False]
-    assert refused(call("open_app", name="word"), typing, send) == [False, False, True]
+async def test_a_line_in_a_terminal_after_a_command_takes_its_own_confermo(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    calls = [
+        call("run_command", command="Get-Date", purpose="sapere l'ora"),
+        call("type_text", text="del a"),
+        call("press_keys", keys=["enter"]),
+    ]
+    late = await tools.prepare(calls)
+    assert [c.id in late for c in calls] == [False, True, True]
+
+
+async def test_two_commands_in_one_call_are_refused_only_in_a_terminal(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    twice = call("press_keys", keys=["enter", "up", "enter"])
+    desk.open_windows = [SHELL_FRONT]
+    assert twice.id in await tools.prepare([twice])
+    for keys in (["up", "ctrl+v", "enter"], ["enter", "down"]):  # one command
+        assert not await tools.prepare([call("press_keys", keys=keys)])
+    desk.open_windows = [CHROME_FRONT[1]]
+    assert not await tools.prepare([twice])
 
 
 def test_keys_that_only_edit_go_with_the_typing(tools: PcTools) -> None:
@@ -4540,7 +4637,7 @@ async def test_enter_in_a_terminal_wants_confermo(
     await ask(b, "scrivi del appunti nel terminale e premi invio")
 
     asked = await ask(b, "sì")
-    assert asked.strip() == "Do l'invio. Dì confermo per procedere."
+    assert asked.strip() == "Eseguo quello che è scritto sulla riga. Dì confermo per procedere."
     await ask(b, "sì")
     assert typed(desk) == [("keys", "del appunti.txt")]  # a plain yes is not enough
     assert await ask(b, "confermo") == "Fatto."
@@ -5519,6 +5616,8 @@ async def test_a_yes_already_given_asks_when_two_windows_have_that_name(
 
 # --- keys, said as what they do (the user, 23/12) -------------------------------------------------
 
+RUNS_IT = "eseguo quello che è scritto sulla riga"  # an Enter in a terminal, whatever came before
+
 
 @pytest.mark.parametrize(
     ("pressed", "asked"),
@@ -5544,6 +5643,20 @@ async def test_a_yes_already_given_asks_when_two_windows_have_that_name(
         (["ctrl+z", "ctrl+z", "ctrl+z"], "Annullo l'ultima modifica 3 volte in YouTube"),
         (["up", "enter"], "Do l'invio in YouTube"),  # only where they decide what runs
         (["escape", "enter"], "Do l'invio in YouTube"),
+        *(
+            (["down", erases], f"Sposto il cursore e {said} in YouTube")  # the user, 23/12
+            for erases, said in (
+                ("delete", "cancello quello che è selezionato"),
+                ("shift+delete", "cancello per sempre quello che è selezionato"),
+                ("backspace", "cancello all'indietro"),
+                ("ctrl+x", "taglio quello che è selezionato"),
+                ("ctrl+backspace", "uso la scorciatoia control backspace"),
+            )
+        ),
+        (
+            ["down", "ctrl+s", "delete"],
+            "Sposto il cursore, salvo e cancello quello che è selezionato in YouTube",
+        ),
         (["down", "tab", "enter"], "Passo al campo dopo e do l'invio in YouTube"),
         (["enter", "down"], "Do l'invio in YouTube"),
         (
@@ -5593,6 +5706,8 @@ async def test_keys_are_asked_about_by_what_they_do(
                 "shift+space",
             )
         ),
+        ("explorer.exe", ["alt+space"], "Uso la scorciatoia alt spazio in Lì"),
+        ("explorer.exe", ["win+space"], "Uso la scorciatoia Windows spazio"),
         ("SearchHost.exe", ["backspace"], "Cancello all'indietro in Lì"),
         ("SearchHost.exe", ["down", "ctrl+s"], "Sposto il cursore e salvo in Lì"),
         (
@@ -5611,18 +5726,18 @@ async def test_keys_are_asked_about_by_what_they_do(
             ["backspace", "delete"],
             "Salgo di una cartella in Lì e cancello quello che è selezionato lì",
         ),
-        ("powershell.exe", ["up", "enter"], "Richiamo un comando di prima e do l'invio in Lì"),
+        ("powershell.exe", ["up", "enter"], f"Richiamo un comando di prima ed {RUNS_IT} in Lì"),
         (
             "powershell.exe",
             ["ctrl+c", "enter"],
-            "Interrompo il comando in corso e do l'invio in Lì",
+            f"Interrompo il comando in corso ed {RUNS_IT} in Lì",
         ),
-        ("powershell.exe", ["tab", "enter"], "Completo il comando e do l'invio in Lì"),
+        ("powershell.exe", ["tab", "enter"], f"Completo il comando ed {RUNS_IT} in Lì"),
         *(
             (
                 "powershell.exe",
                 ["up", middle, "enter"],
-                f"Richiamo un comando di prima, {said} e do l'invio in Lì",
+                f"Richiamo un comando di prima, {said} ed {RUNS_IT} in Lì",
             )
             for middle, said in (
                 ("tab", "completo il comando"),
@@ -5631,7 +5746,7 @@ async def test_keys_are_asked_about_by_what_they_do(
             )
         ),
         *(
-            ("powershell.exe", [recall, enter], "Richiamo un comando di prima e do l'invio in Lì")
+            ("powershell.exe", [recall, enter], f"Richiamo un comando di prima ed {RUNS_IT} in Lì")
             for recall in ("up", "ctrl+p")
             for enter in ("shift+enter", "ctrl+m", "ctrl+j", "ctrl+o")
         ),
@@ -5656,7 +5771,7 @@ async def test_a_harmless_arrow_of_another_call_is_said_before_the_enter(
     desk.open_windows = [Window(1, "Windows PowerShell", "powershell.exe", active=True)]
     calls = [_key("tu_1", "up"), _key("tu_2", "enter")]
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
-    assert (await ask(b, "rifallo")).startswith("Richiamo un comando di prima e do l'invio in")
+    assert (await ask(b, "rifallo")).startswith(f"Richiamo un comando di prima ed {RUNS_IT} in")
 
 
 @pytest.mark.parametrize(
@@ -5665,7 +5780,7 @@ async def test_a_harmless_arrow_of_another_call_is_said_before_the_enter(
         (
             Window(1, "Windows PowerShell", "powershell.exe", active=True),
             ("up", "enter"),
-            ("Richiamo un comando di prima", "o l'invio"),
+            ("Richiamo un comando di prima", RUNS_IT),
         ),
         (
             Window(1, "Download", "explorer.exe", active=True),
@@ -5787,7 +5902,7 @@ async def test_an_arrow_of_the_reply_before_is_said_before_the_enter(
     """The arrow needs no yes and was pressed already: the Enter runs the command of before."""
     desk.open_windows = [SHELL_FRONT]
     said = await rounds(pricing, tools, [_key("tu_1", *free)], [_key("tu_2", "enter")])
-    assert "ichiamo un comando di prima" in said[0] and "do l'invio" in said[0]
+    assert "ichiamo un comando di prima" in said[0] and RUNS_IT in said[0]
 
 
 async def test_an_arrow_after_the_text_is_in_the_next_question(
@@ -5795,11 +5910,9 @@ async def test_an_arrow_after_the_text_is_in_the_next_question(
 ) -> None:
     desk.open_windows = [SHELL_FRONT]
     write = use("type_text", text="dir", window="powershell")
-    said = await rounds(
-        pricing, tools, [write, _key("tu_1", "up"), _key("tu_2", "enter")], [_key("tu_3", "enter")]
-    )
+    said = await rounds(pricing, tools, [write, _key("tu_1", "up")], [_key("tu_2", "enter")])
     assert said[0] == 'Scrivo "dir" in Windows PowerShell. Confermi?'
-    assert said[1] == "Richiamo un comando di prima e do l'invio. Dì confermo per procedere."
+    assert said[1] == f"Richiamo un comando di prima ed {RUNS_IT}. Dì confermo per procedere."
 
 
 async def test_keys_already_said_are_not_said_again(
@@ -5847,7 +5960,7 @@ async def test_an_arrow_in_a_window_nobody_knows_waits_for_a_question_that_says_
         [use("type_text", text="ciao", window="chrome")],
         [use("focus_window", window="powershell"), _key("tu_2", "enter")],
     )
-    assert said[1].startswith("Richiamo un comando di prima e do l'invio in Windows PowerShell")
+    assert said[1].startswith(f"Richiamo un comando di prima ed {RUNS_IT} in Windows PowerShell")
 
 
 async def test_an_arrow_nobody_knows_where_is_said_until_its_window_is_known(
@@ -5893,6 +6006,133 @@ async def test_an_arrow_in_a_terminal_opened_again_is_said(
     assert "ichiamo un comando di prima" in said[0]
 
 
+@pytest.mark.parametrize("program", ["chrome.exe", "explorer.exe"])
+async def test_a_key_said_in_a_window_nobody_knows_does_not_use_the_arrow_up(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, program: str
+) -> None:
+    """The second Alt+Tab may lead to a third window."""
+    front = replace(CHROME_FRONT[1], process=program)
+    desk.open_windows = [front, replace(SHELL_FRONT, active=False)]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "alt+tab", "up", "alt+tab")],
+        [_key("tu_2", "alt+tab", "ctrl+s")],
+        [use("focus_window", window="powershell"), _key("tu_3", "enter")],
+    )
+    assert "ichiamo un comando di prima" in said[1]
+
+
+async def test_a_yes_whose_enter_was_not_pressed_does_not_use_the_arrow_up(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    client = ScriptedClient(
+        ([], "tool_use", [_key("tu_1", "up")]),
+        ([], "tool_use", [_key("tu_2", "enter")]),
+        ([], "tool_use", [_key("tu_3", "enter")]),
+        WRITTEN,
+    )
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "x")
+    desk.open_windows = [replace(SHELL_FRONT, title="npm run dev")]
+    assert "ichiamo un comando di prima" in await ask(b, "confermo")
+    assert typed(desk) == [("keys", "{UP}")]
+
+
+async def test_a_window_named_after_a_change_is_known_again(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The arrow is its own: said once, not until the end of the request."""
+    desk.open_windows = [SHELL_FRONT]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "alt+tab"), use("focus_window", window="powershell"), _key("tu_2", "up")],
+        [_key("tu_3", "enter")],
+        [_key("tu_4", "enter")],
+    )
+    assert "ichiamo" in said[0] and "ichiamo" not in said[1]
+
+
+async def test_a_text_written_with_a_question_uses_the_arrow_up(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    write = use("type_text", text="dir", window="powershell")
+    said = await rounds(pricing, tools, [_key("tu_1", "up")], [write], [_key("tu_2", "enter")])
+    assert "ichiamo" in said[0] and "ichiamo" not in said[1]
+
+
+async def test_an_arrow_while_the_window_changes_is_of_nobody_knows_which(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """A terminal slow to open comes in front while the arrow is pressed."""
+    desk.open_windows = [CHROME_FRONT[1], replace(SHELL_FRONT, active=False)]
+    send = desk.send_keys
+
+    def slow(sequence: str) -> None:
+        in_front(desk, 1)
+        send(sequence)
+
+    desk.send_keys = slow  # type: ignore[method-assign]
+    said = await rounds(pricing, tools, [_key("tu_1", "up")], [_key("tu_2", "enter")])
+    assert "ichiamo un comando di prima" in said[0]
+
+
+OUTLOOK = Window(1, "Posta in arrivo - Outlook", "olk.exe", active=True)
+CANCELS = "cancello quello che è selezionato"
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        [[_key("tu_1", "down", "delete")]],
+        [[_key("tu_1", "down"), _key("tu_2", "delete")]],
+        [[_key("tu_1", "down"), use("focus_window", window="posta"), _key("tu_2", "delete")]],
+        [[_key("tu_1", "down")], [_key("tu_2", "delete")]],
+        [[_key("tu_1", "down")], [_key("tu_2", "enter")], [_key("tu_3", "delete")]],
+        [[_key("tu_1", "enter", "down", "ctrl+s")], [_key("tu_2", "delete")]],
+    ],
+    ids=["a call", "two calls", "a call between", "two replies", "an enter between", "not said"],
+)
+async def test_an_arrow_is_said_before_a_deletion_everywhere(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, replies: list[list[Any]]
+) -> None:
+    """It decides which mail goes (the user, 23/12); an Enter alone stays short."""
+    desk.open_windows = [OUTLOOK]
+    *before, last = await rounds(pricing, tools, *replies, yes="sì")
+    asked = last if last.endswith("Confermi?") else before[-1]
+    assert "posto il cursore" in asked and CANCELS in asked
+    assert not any("posto il cursore" in said for said in before if said != asked)
+
+
+async def test_an_arrow_said_before_a_deletion_is_used_up(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [OUTLOOK]
+    replies = [[_key("tu_1", "down")], [_key("tu_2", "delete")], [_key("tu_3", "delete")]]
+    said = await rounds(pricing, tools, *replies, yes="sì")
+    assert "cursore" in said[0] and "cursore" not in said[1]
+
+
+@pytest.mark.parametrize("key", ["enter", "space"])
+@pytest.mark.parametrize(
+    ("tab", "does"),
+    [("tab", "Passo al campo dopo"), ("shift+tab", "Torno al campo prima")],
+)
+async def test_a_tab_of_the_reply_before_is_said_everywhere(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, key: str, tab: str, does: str
+) -> None:
+    """It takes the Enter to another button."""
+    desk.open_windows = [OUTLOOK]
+    said = await rounds(
+        pricing, tools, [_key("tu_1", "down", tab)], [_key("tu_2", key)], [PRESS_ENTER], yes="sì"
+    )
+    assert said[0].startswith(f"{does} e ")
+    assert "campo" not in said[1]
+
+
 async def test_a_question_asked_twice_says_the_arrow_twice(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
@@ -5929,7 +6169,9 @@ async def test_a_new_request_forgets_the_free_keys(
     )
     b = acting_brain(pricing, client, tools)
     await ask(b, "freccia su")
-    assert (await ask(b, "invio")).startswith("Do l'invio in Windows PowerShell")
+    assert (await ask(b, "invio")).startswith(
+        "Eseguo quello che è scritto sulla riga in Windows PowerShell"
+    )
 
 
 async def test_after_a_free_change_of_tab_the_window_is_said_again(

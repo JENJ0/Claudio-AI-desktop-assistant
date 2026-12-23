@@ -38,8 +38,10 @@
   question lost, Claude answers X again and what he types needs no other yes: not in a terminal, nor
   after he read a window, the screen or a file. "Ho detto scrivi a Marta" is no yes to a "scrivi a
   Marco": the words must be the same.
-- Writing and sending never share a yes: Enter, alone or with Ctrl or Alt, in the reply that types is
-  asked on its own. It costs one more call to Claude.
+- Writing and sending are one question: "Scrivo "ciao" in WhatsApp, poi do l'invio. Confermi?". It
+  reads the whole text, up to 300 characters; a longer one is written first and its sending asked on
+  its own. Nothing is sent when the writing failed or the window does not show the text. In a
+  terminal every command still takes its own "confermo".
 - A text with a new line is only pasted: where the paste fails nothing is typed, as key by key it
   would be an Enter. Into a terminal it never goes: there it runs, and commands are level 3.
 - A yes given before Claude writes is for one window: the one the question named, else the first he
@@ -103,8 +105,9 @@
   is said by name. A change of tab before the Enter is in the question too: "Cambio scheda in
   YouTube e do l'invio lì", and so is, in a terminal, a folder or the Start menu, an arrow or an Esc
   before any key, also with another call in between: in a terminal it runs the command of before
-  again. The window he heard last in the same request is not said again: "Scrivo "ciao" in
-  WhatsApp", then "Do l'invio". The keys that need no yes and ran in a reply before are in the question too, where they
+  again. Everywhere else an arrow is said before something is deleted or cut. An Enter in a terminal
+  is always "eseguo quello che è scritto sulla riga". The window he heard last in the same request is not said again: "Scrivo "ciao" in
+  WhatsApp", then "Salvo". The keys that need no yes and ran in a reply before are in the question too, where they
   decide what runs. An Enter or a Space in Explorer, Run or the Start menu runs what is written
   there, like a terminal: it wants "confermo" now, and the question says so. An
   Enter or a paste after a change of window in the same reply is refused, unless a window is named

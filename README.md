@@ -111,9 +111,11 @@ One question per action: "ho detto X", within 60 s of a question about X, is its
 Never after a "no", another request or "basta", never at level 3, and after a silence only with
 the name. If Claude has to answer X again, that yes covers what he types, not a window closed, a
 file moved or a key pressed; and not in a terminal, nor after he read a window, the screen or a
-file. Writing and sending (Enter, alone or with Ctrl or Alt) always take a yes each. A text with a
+file. Writing and sending share one question, which reads the whole text: "Scrivo "ciao" in WhatsApp,
+poi do l'invio. Confermi?". Over 300 characters the sending is asked on its own, once the text is on
+the screen; if the window does not show the text, nothing is sent. A text with a
 new line is only pasted, never typed as Enter, and never goes into a terminal, where it would run.
-There Enter, or a paste, is level 3. Known limit: a terminal inside another program (VS Code) counts
+There Enter, or a paste, is level 3, and every command takes its own "confermo". Known limit: a terminal inside another program (VS Code) counts
 as that program.
 Known limit (accepted): asked a second time at level 2 (`Non ho capito. {what}?`), the question
 ends with the action read out, which can end in outside text such as a window title; a title
