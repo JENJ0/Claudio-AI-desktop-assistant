@@ -275,8 +275,10 @@ def check(command: str) -> None:
 
 def powershell_argv(command: str) -> list[str]:
     """PowerShell without profile or prompts. The command travels base64-encoded (UTF-16LE,
-    as -EncodedCommand wants): no quoting problem, whatever it contains. Output in UTF-8."""
-    script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + command
+    as -EncodedCommand wants): no quoting problem, whatever it contains. Output in UTF-8,
+    without the progress bar, which PowerShell writes as XML among the errors."""
+    quiet = "$ProgressPreference = 'SilentlyContinue'\n"
+    script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + quiet + command
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     return ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
 
