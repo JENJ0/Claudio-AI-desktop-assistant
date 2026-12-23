@@ -358,7 +358,7 @@ class ExtendedBar(Clickable):
 
     def _panel_said(self, answer: Answer) -> None:
         if "shown" in answer:
-            if answer["shown"] == self._number:  # another one if it is over
+            if self._amber and answer["shown"] == self._number:
                 log.info("Comando %d scritto nella conversazione", self._number)
                 self._presence.send(do="hold", on=True, number=self._number)
         elif "touched" in answer:

@@ -965,14 +965,18 @@ def test_seen_before_the_page_had_written_it_is_not_read() -> None:
     assert not stand.bar.hides_command
 
 
-def test_a_panel_started_again_has_to_write_it_too() -> None:
+@pytest.mark.parametrize("asked", [True, False])  # by him, or it comes back by itself
+def test_a_panel_started_again_has_to_write_it_too(asked: bool) -> None:
     """The graphics was about to look at the one before: that says nothing of this one."""
     stand = Stand().opened()
     stand.graphics.comes_up = False
     show(stand)
     old = stand.panel.last("command")["number"]
     stand.panel.hear({"gone": True})
-    stand.bar.open()
+    if asked:
+        stand.bar.open()
+    else:
+        stand.loop.play(REVIVE_AFTER_S)
     stand.graphics.says(panel=PLACE, after=BAR)
     assert len(stand.panels) == 2 and stand.panel.last("command")["text"] == "del *.tmp"
     stand.graphics.says(up=old)
@@ -990,6 +994,7 @@ def test_written_too_late_it_does_not_keep_the_bar_over_the_others() -> None:
     stand.bar.waiting = lambda: False
     stand.loop.play(1)
     stand.panel.hear({"shown": number})
+    stand.panel.hear({"shown": stand.panel.last("command")["number"]})  # that it is taken away
     assert [m for m in stand.graphics.sent if m["do"] == "hold"][-1] == {"do": "hold", "on": False}
 
 
