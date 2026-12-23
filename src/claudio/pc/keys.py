@@ -132,11 +132,12 @@ def runs_a_line(combo: str) -> bool:
 
 
 def leaves_window(combo: str) -> bool:
-    """A canonical combination after which another window is in front, and nobody knows which."""
+    """A canonical combination after which another window is in front, and nobody knows which.
+    Windows with an arrow only moves or resizes the same one."""
     *mods, key = combo.split("+")
     return (
         combo == "alt+f4"
-        or combo.startswith("win")
+        or (combo.startswith("win") and key not in _MOVES)
         or (key == "tab" and "alt" in mods)
         or (key == "escape" and bool(mods))
     )
@@ -278,7 +279,7 @@ def _moved(combo: str, where: Place) -> str:
         return "esco dal riquadro aperto"
     if where is Place.TERMINAL and combo in ("up", "down"):
         return _RECALLS
-    return "mi sposto" if combo.split("+")[-1] in _MOVES else ""
+    return "sposto il cursore" if combo.split("+")[-1] in _MOVES else ""
 
 
 def _selects(combo: str) -> bool:
@@ -343,7 +344,8 @@ def said(
         it = ""
         nowhere = leaves_window(combo) and combo != "alt+f4"
         if combo == "alt+f4" and after == _LEAVES[combo]:
-            own, nowhere = "chiudo anche quella che resta", True
+            another = does[-1:] and does[-1].startswith("chiudo anche")
+            own, nowhere = f"chiudo anche quella {'dopo' if another else 'che resta'}", True
         add(own or _by_name(combo), None if nowhere else after)
         opens = where is Place.FOLDER and combo in _IN_A_FOLDER_LEAVES
         after = _LEAVES.get(combo, _THERE if opens or nowhere or not own else after)

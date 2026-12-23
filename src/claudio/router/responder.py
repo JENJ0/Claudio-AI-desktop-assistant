@@ -1011,9 +1011,12 @@ class LocalResponder:
         claude_next = self.fallback is not None and again is None
         if what != "claude" and rest and claude_next and self.fallback_note is not None:
             self.fallback_note(text, cancelled)  # Claude answers next: its history must say so
-        yield cancelled
+        # "Chiudi la finestra" over Claude's question: only the question about the one in front.
+        if what != "claude" or again is None or again.command.action != "close_window":
+            yield cancelled
+            if rest:
+                yield " "
         if rest:
-            yield " "
             async for chunk in self._respond(rest):
                 yield chunk
             self.last_route["cancelled_by_name"] = True  # the new request's route replaced it

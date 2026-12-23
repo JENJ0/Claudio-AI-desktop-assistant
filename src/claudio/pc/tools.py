@@ -1661,6 +1661,8 @@ class PcTools:
                     fits.append((rank, not w.active, w))
             if not fits:
                 raise ToolFailed(f'no window named "{query}": call list_windows')
+            if _words(query).split() == PRIVATE_CALLED.split() and len(fits) > 1:
+                raise ToolFailed("more than one private window: name one as list_windows shows it")
             return min(fits, key=lambda fit: fit[:2])[2]
 
         def named(w: Window) -> bool:

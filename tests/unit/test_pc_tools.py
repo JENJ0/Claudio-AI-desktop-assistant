@@ -5407,18 +5407,24 @@ def router_over(
         front_window=partial(tools.front_for_router, real),
         close_window=lambda handle: closed.append(handle) or True,
     )
+
+    def cancel(cut: bool) -> None:
+        b.cancel_pending(cut)
+        tools._pool.submit(lambda: None).result(5)  # the window of before is back, if it goes back
+
     router = LocalResponder(
         CommandMatcher(load_commands(Path("config/commands.toml"))),
         ActionRunner(ctx),
         fallback=b.ask,
-        fallback_cancel=b.cancel_pending,
+        fallback_cancel=cancel,
         fallback_awaiting=lambda: b.awaiting,
         fallback_repeats=b.repeats_waiting,
     )
     return router, closed
 
 
-async def heard(router: LocalResponder, words: str) -> str:
+async def heard(router: LocalResponder, words: str, addressed: bool = True) -> str:
+    router._addressed = addressed
     return "".join([chunk async for chunk in router.respond(words)])
 
 
@@ -5433,9 +5439,9 @@ async def test_the_window_in_front_is_the_one_the_question_brought_there(
     assert "Chiudo YouTube. Confermi?" in await heard(router, "chiudi youtube su chrome")
     if silence:
         router.cancel_pending(silence=True)
-    asked = await heard(router, words)
+    asked = await heard(router, words, addressed=not silence)
     await settled_pc(tools)
-    assert asked.endswith("Chiudo Google Chrome. Confermi?")
+    assert asked == "Chiudo Google Chrome. Confermi?"  # no "Va bene, non lo faccio" before it
     assert front(desk) == 2
 
 
@@ -5521,17 +5527,21 @@ async def test_a_yes_already_given_asks_when_two_windows_have_that_name(
         (["ctrl+a", "ctrl+v"], "Seleziono tutto e incollo al suo posto in YouTube"),
         (
             ["shift+end", "down", "delete"],
-            "Seleziono del testo, mi sposto e cancello quello che è selezionato in YouTube",
+            "Seleziono del testo, sposto il cursore e cancello quello che è selezionato in YouTube",
         ),
         (["ctrl+z", "ctrl+z", "ctrl+z"], "Annullo l'ultima modifica 3 volte in YouTube"),
-        (["up", "enter"], "Mi sposto e do l'invio in YouTube"),
+        (["up", "enter"], "Sposto il cursore e do l'invio in YouTube"),
         (["escape", "enter"], "Esco dal riquadro aperto e do l'invio in YouTube"),
-        (["down", "ctrl+x"], "Mi sposto e taglio quello che è selezionato in YouTube"),
-        (["down", "tab", "enter"], "Mi sposto, passo al campo dopo e do l'invio in YouTube"),
+        (["down", "ctrl+x"], "Sposto il cursore e taglio quello che è selezionato in YouTube"),
+        (
+            ["down", "tab", "enter"],
+            "Sposto il cursore, passo al campo dopo e do l'invio in YouTube",
+        ),
         (["enter", "down"], "Do l'invio in YouTube"),
         (
             ["alt+f4", "alt+f4", "alt+f4"],
-            "Chiudo la finestra in YouTube e chiudo anche quella che resta 2 volte",
+            "Chiudo la finestra in YouTube, chiudo anche quella che resta "
+            "e chiudo anche quella dopo",
         ),
         (["ctrl+2", "enter"], "Uso la scorciatoia control 2 in YouTube e do l'invio lì"),
         (["alt+left", "enter"], "Torno alla pagina prima in YouTube e do l'invio lì"),
@@ -5557,7 +5567,11 @@ async def test_keys_are_asked_about_by_what_they_do(
     ("window", "pressed", "asked"),
     [
         ("explorer.exe", ["shift+down", "delete"], "Seleziono dei file e li cancello in Lì"),
-        ("explorer.exe", ["down", "delete"], "Mi sposto e cancello quello che è selezionato in Lì"),
+        (
+            "explorer.exe",
+            ["down", "delete"],
+            "Sposto il cursore e cancello quello che è selezionato in Lì",
+        ),
         ("explorer.exe", ["enter"], "Apro quello che è selezionato in Lì"),
         (
             "explorer.exe",
@@ -5601,7 +5615,7 @@ async def test_keys_are_asked_about_by_what_they_do(
         (
             "powershell.exe",
             ["alt+tab", "up", "ctrl+c"],
-            "Passo a un'altra finestra, mi sposto e copio quello che è selezionato lì",
+            "Passo a un'altra finestra, sposto il cursore e copio quello che è selezionato lì",
         ),
     ],
 )
@@ -5633,7 +5647,7 @@ async def test_a_harmless_arrow_of_another_call_is_said_before_the_enter(
         (
             Window(1, "Download", "explorer.exe", active=True),
             ("down", "delete"),
-            ("Mi sposto", "cancello quello che è selezionato in Download"),
+            ("Sposto il cursore", "cancello quello che è selezionato in Download"),
         ),
     ],
     ids=["terminal", "folder"],
@@ -5664,7 +5678,12 @@ async def test_a_call_between_the_arrow_and_the_key_does_not_hide_the_arrow(
     assert asked.startswith(said[0]) and said[1] in asked
 
 
-@pytest.mark.parametrize("leaves", ["alt+tab", "win", "win+r", "alt+f4", "alt+escape"])
+@pytest.mark.parametrize(
+    "leaves",
+    [
+        *("alt+tab", "alt+shift+tab", "win", "win+r", "alt+f4", "alt+escape", "ctrl+escape"),
+    ],
+)
 @pytest.mark.parametrize("runs", [("up", "enter"), ("ctrl+v",)], ids="-".join)
 async def test_a_key_that_runs_a_line_never_follows_a_change_of_window_in_one_call(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, leaves: str, runs: tuple[str, ...]
@@ -5698,6 +5717,58 @@ async def test_nor_in_the_calls_after_it_until_one_names_its_window(
     assert "changes window" in str(tools.refusal(reply[-1], reply))
     named = [*reply[:-1], call("focus_window", window="chrome"), call("press_keys", keys=["enter"])]
     assert tools.refusal(named[-1], named) is None
+
+
+@pytest.mark.parametrize("moves", ["win+up", "win+left", "win+shift+right"])
+async def test_a_window_only_resized_is_still_the_same(tools: PcTools, moves: str) -> None:
+    pressed = call("press_keys", keys=[moves, "ctrl+v"])
+    assert tools.refusal(pressed, [pressed]) is None
+
+
+async def test_the_moves_and_the_kind_of_window_are_said_over_two_calls(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [Window(1, "Download", "explorer.exe", active=True), CHROME]
+    calls = [
+        _key("tu_1", "down"),
+        use("type_text", text="ciao", window="download"),
+        _key("tu_2", "alt+tab"),
+        use("focus_window", window="download"),
+        _key("tu_3", "alt+tab"),
+        use("open_path", path="~/Downloads"),
+        use("type_text", text="ciao", window="download"),
+    ]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert await ask(b, "x") == (
+        'Sposto il cursore in Download, poi scrivo "ciao" in Download, poi passo a un\'altra '
+        'finestra, poi passo a un\'altra finestra, poi scrivo "ciao" in Download. Confermi?'
+    )
+
+
+async def test_a_key_after_another_window_came_in_front_is_not_said_as_in_the_folder(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [Window(1, "Download", "explorer.exe", active=True), CHROME]
+    move = use("move_file", source="~/Downloads/fattura.pdf", destination="~/Documents")
+    calls = [_key("tu_1", "alt+tab"), move, _key("tu_2", "backspace")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert (await ask(b, "x")).endswith("poi cancello all'indietro lì. Confermi?")
+
+
+async def test_the_zoom_is_not_said(tools: PcTools, desk: FakeDesktop) -> None:
+    in_front(desk, 2)
+    asked = await tools.question([call("press_keys", keys=["ctrl+plus", "enter"])])
+    assert asked == "Do l'invio in YouTube. Confermi?"
+
+
+async def test_two_private_windows_and_no_name_is_refused(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Claude calls it "private window", and the one in front could be the other (20/12)."""
+    close = call("close_window", window="private window")
+    assert close.id not in await tools.prepare([close])
+    desk.open_windows.append(Window(6, "altro.kdbx", "keepassxc.exe"))
+    assert "more than one" in (await tools.prepare([close]))[close.id]
 
 
 async def test_keys_after_an_app_that_did_not_come_in_front_are_not_pressed(
