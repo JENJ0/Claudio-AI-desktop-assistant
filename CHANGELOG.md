@@ -2,6 +2,22 @@
 
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
+### Changed: Claude writes, the code speaks
+- The chat shows numbers, times, symbols and code names as one writes them (75.767, 14:35, 50%,
+  `Program.cs`, C#); only the voice gets them in words (`tts/written.py`). The word lit in the bar
+  stays the one being said, however many words it takes.
+- "testo.Split" is no longer said in two sentences, and "C#" keeps its sign.
+- `scripts/listen_written.py`: six sentences to hear on the online voice.
+
+### Changed: one question to write and send
+- Asked to write and send (or to run a line in a terminal), Claude puts the text and Enter in one
+  reply, so CLAUDIO asks once: 10 requests of 10 with the real model, 2 of 10 before. With a contact
+  to find, its search too: the message goes to the first result. Levels and "confermo" do not change.
+- Between a search and the message 0.8 s pass before each key, for the program to follow.
+
+### Fixed: the empty picture of a program just opened
+- A picture of one colour, up to 15 s after CLAUDIO opened something, is taken again for 2 s at most.
+
 ### Changed: the user has no name in the code
 - A memory's source is `user` or `claude`. An older `data/memory.db` is converted when it is first
   opened; an earlier version can still read it, but can no longer save what is said by voice: keep

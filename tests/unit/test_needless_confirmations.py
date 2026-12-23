@@ -5,6 +5,7 @@ short answer to Claude's recent question is not lost."""
 
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from claudio.brain.prompts import SYSTEM_PROMPT_TOOLS
 from claudio.config import PcSettings
 from claudio.cost.pricing import load_pricing
 from claudio.intake import Kind
-from claudio.pc.tools import DEFINITIONS, LEVELS, PcTools, Window
+from claudio.pc.tools import DEFINITIONS, LEVELS, SEARCH_SETTLE_S, PcTools, ToolCall, Window
 from claudio.router.actions import ActionRunner
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import ANSWER_WINDOW_S, LocalResponder
@@ -371,3 +372,47 @@ async def test_the_contact_the_message_and_enter_are_one_question(
 
 def pressed(desk: FakeDesktop) -> list[str]:
     return [what for kind, what in desk.done if kind == "keys"]
+
+
+async def keyboard_times(desk: FakeDesktop, home: Path, calls: list[ToolCall]) -> list[float]:
+    """When each of `calls`, of one reply, reached the keyboard."""
+    now, at = [0.0], []
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    desk.open_windows = [Window(1, "WhatsApp", "WhatsApp.Root.exe", active=True)]
+    send = desk.send_keys
+    desk.send_keys = lambda keys: (at.append(now[0]), send(keys))[1]  # type: ignore[method-assign]
+    tools = PcTools(desk, PcSettings(), home=home, clock=lambda: now[0], sleep=sleep)
+    await tools.prepare(calls)
+    for each in calls:
+        assert not (await tools.run(each)).error
+    tools.close()
+    return at
+
+
+async def test_a_search_has_the_time_to_find_before_the_next_keys(
+    desk: FakeDesktop, tmp_path: Path
+) -> None:
+    """Enter pressed before the list is filtered opens another chat, or leaves the one that was
+    open: the message would go there."""
+    calls = [
+        ToolCall("a", "press_keys", {"keys": ["ctrl+f"]}),
+        ToolCall("b", "type_text", {"text": "Marta"}),
+        ToolCall("c", "press_keys", {"keys": ["enter"]}),
+        ToolCall("d", "type_text", {"text": "arrivo"}),
+        ToolCall("e", "press_keys", {"keys": ["enter"]}),
+    ]
+    at = await keyboard_times(desk, tmp_path, calls)
+    assert len(at) == 5
+    assert all(b - a > SEARCH_SETTLE_S - 0.01 for a, b in pairwise(at))
+
+
+async def test_one_text_and_enter_do_not_wait(desk: FakeDesktop, tmp_path: Path) -> None:
+    calls = [
+        ToolCall("a", "type_text", {"text": "ciao"}),
+        ToolCall("b", "press_keys", {"keys": ["enter"]}),
+    ]
+    first, second = await keyboard_times(desk, tmp_path, calls)
+    assert second - first < 0.1
