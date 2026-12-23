@@ -17,14 +17,14 @@ def open_item(path: Path | str) -> None:
     it (bugzilla.mozilla.org/show_bug.cgi?id=211894). Raises OSError when nothing can be opened."""
     import pythoncom
     import pywintypes
-    from win32com.shell import shell, shellcon
+    from win32com.shell import shell, shellcon  # pyright: ignore[reportMissingModuleSource]
 
     pythoncom.CoInitialize()  # the shell needs COM on this thread; again is harmless
     try:
         item, _ = shell.SHParseDisplayName(str(path), 0)
         shell.ShellExecuteEx(
             fMask=shellcon.SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
-            lpIDList=item,
+            lpIDList=item,  # pyright: ignore[reportCallIssue]  its stubs name it another way
             nShow=SW_SHOWNORMAL,
         )
     except (pywintypes.error, pywintypes.com_error) as exc:
