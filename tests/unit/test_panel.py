@@ -221,9 +221,12 @@ def test_only_with_the_chat_open_it_is_among_the_windows(over_a_game: bool) -> N
 def test_minimized_with_all_the_others_it_comes_back() -> None:
     """Win+D: from there no place would bring it back."""
     windows = FakeWindows()
-    windows.iconic = True
-    PanelWindow(HWND, windows, windows).place((1190, 110, 1459, 1209), BAR)
-    assert ("ShowWindowAsync", HWND, w32.SW_SHOWNOACTIVATE) in windows.asked
+    window = PanelWindow(HWND, windows, windows)
+    how = [w32.SW_HIDE, w32.SW_SHOWNOACTIVATE]  # hidden first: from another virtual desktop too
+    for windows.iconic in (False, True):
+        window.place((1190, 110, 1459, 1209), BAR)
+        asked = [asked[2] for asked in windows.asked if asked[0] == "ShowWindowAsync"]
+        assert asked == (how if windows.iconic else [])
 
 
 def test_the_box_can_take_the_keyboard_after_ready() -> None:
@@ -403,6 +406,44 @@ def test_chosen_among_the_windows_it_is_like_a_click(pointer: tuple[int, int]) -
     assert stand.told == [{"front": True}, {"touched": True}]
 
 
+def test_chosen_again_after_a_moment_the_bar_comes_too() -> None:
+    """Alt+Tab to another window and back: he was writing here, but it is under that window."""
+    stand = Activated(button=DOWN)
+    stand.panel.activated()
+    stand.panel.deactivated()
+    stand.now += BRIEFLY_S - 1
+    stand.windows.button, stand.fronts.chosen = 0, True
+    stand.panel.activated()
+    stand.wait()
+    assert not stand.given_back
+    assert {"front": True} in stand.told
+
+
+@pytest.mark.parametrize("slow", [False, True])
+def test_back_after_a_moment_with_the_pointer_elsewhere(slow: bool) -> None:
+    """The window he had opened over it has closed, at once or a little late."""
+    stand = Activated((1500, 400))
+    stand.panel.from_page({"clicked": True})
+    stand.panel.activated()
+    stand.now += 60
+    stand.panel.deactivated()
+    stand.now += BRIEFLY_S - 1
+    stand.fronts.chosen, stand.fronts.gone = slow, not slow
+    stand.panel.activated()
+    stand.fronts.chosen, stand.fronts.gone = False, True
+    stand.wait()
+    assert not stand.given_back
+
+
+def test_a_quick_click_is_told_once() -> None:
+    stand = Activated()
+    stand.fronts.chosen = True  # the window he comes from is still there
+    stand.panel.activated()
+    stand.panel.from_page({"clicked": True})
+    stand.wait()
+    assert stand.told == [{"front": True}]
+
+
 def test_a_window_slow_to_go_is_not_a_choice() -> None:
     """Some are still there when Windows has already passed the keyboard on."""
     stand = Activated()
@@ -436,7 +477,12 @@ def test_after_a_window_that_has_gone_it_waits_for_no_click() -> None:
 
 @pytest.mark.parametrize(
     ("reason", "ending", "cancelled"),
-    [("UserClosing", False, True), ("UserClosing", True, False), ("WindowsShutDown", False, False)],
+    [
+        ("UserClosing", False, True),
+        ("TaskManagerClosing", False, True),  # what .NET calls a plain WM_CLOSE (tried, 23/12)
+        ("UserClosing", True, False),
+        ("WindowsShutDown", False, False),
+    ],
 )
 def test_closed_from_the_list_of_the_windows_only_the_chat_closes(
     reason: str, ending: bool, cancelled: bool

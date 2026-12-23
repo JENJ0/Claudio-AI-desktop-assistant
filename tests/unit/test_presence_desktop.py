@@ -7,6 +7,7 @@ import gc
 import uuid
 import weakref
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -365,6 +366,24 @@ def test_its_own_panel_does_not_cover_it(desktop: Desktop, win: FakeWindows) -> 
     assert not desktop.hidden
 
 
+@pytest.mark.parametrize("how", ["iconic", "cloaked"])
+def test_a_panel_minimized_or_on_another_desktop_is_not_in_sight(
+    desktop: Desktop, win: FakeWindows, how: str
+) -> None:
+    """The bar stays, alone: asked for, the conversation must come back and not be closed."""
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    add(win, PLACE)
+    win.marked.add(OTHER)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    assert not desktop.covered(BAR, PLACE, False)
+    win.wins[OTHER].visible = False  # for an instant, when it enters or leaves the list
+    assert not desktop.covered(BAR, PLACE, False)
+    win.wins[OTHER].visible = True
+    setattr(win.wins[OTHER], how, True)
+    assert desktop.covered(BAR, PLACE, False)
+    assert desktop.hidden
+
+
 def test_a_list_that_drops_down_from_the_panel_does_not_cover_it(
     desktop: Desktop, win: FakeWindows
 ) -> None:
@@ -506,7 +525,8 @@ def test_the_command_is_hidden_until_the_panel_is_in_its_place(
     desktop: Desktop, win: FakeWindows, where: str
 ) -> None:
     """No window over its place says nothing of a panel that is slow, stuck or not started. It is
-    not covered, though: for the bar over the others nothing changes."""
+    not covered, though: for the bar over the others nothing changes. Minimized it is, since it is
+    in Alt+Tab's list: nothing else would bring it back."""
     panel = 40
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED | WS_EX_TOPMOST)
     if where != "gone":
@@ -518,7 +538,7 @@ def test_the_command_is_hidden_until_the_panel_is_in_its_place(
         win.wins[panel].iconic = True
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
     for by_any in (True, False):
-        assert not desktop.covered(BAR, PLACE, by_any)
+        assert desktop.covered(BAR, PLACE, by_any) == (where == "minimised")
         assert desktop.hidden == (where != "there")
 
 
@@ -685,11 +705,11 @@ def test_the_window_before_is_still_there_it_is_a_choice(
 
 
 @pytest.mark.parametrize("how", ["visible", "iconic", "cloaked"])
-@pytest.mark.parametrize("way", [(), (TASKBAR,), (STAGING,)])
+@pytest.mark.parametrize("way", [(), (TASKBAR,), (STAGING,), (SWITCHER,)])
 def test_the_window_before_has_gone_it_is_not(
     fronts: Fronts, win: FakeWindows, how: str, way: tuple[int, ...]
 ) -> None:
-    """Closed, or minimized from its button on the taskbar."""
+    """Closed, or minimized from its button on the taskbar, or closed in Win+Tab and then Esc."""
     for hwnd in (OTHER, *way):
         fronts.came(hwnd)
     setattr(win.wins[OTHER], how, how != "visible")
@@ -704,15 +724,39 @@ def test_with_no_window_left_it_can_be_chosen(fronts: Fronts, win: FakeWindows, 
     assert (fronts.chosen, fronts.gone) == (True, False)
 
 
-def test_the_start_menu_that_closes_is_not_a_choice(fronts: Fronts) -> None:
+def test_the_start_menu_that_closes_is_not_a_choice(fronts: Fronts, win: FakeWindows) -> None:
     """He was in the conversation: whether he still is, the panel knows by the time gone by."""
     fronts.came(OTHER)
+    win.front = PANEL
     fronts.left()
     assert (fronts.chosen, fronts.gone) == (False, False)
     fronts.came(MENU)
     assert (fronts.chosen, fronts.gone) == (False, False)
     fronts.came(SWITCHER)
     assert fronts.chosen
+
+
+def test_left_for_a_window_already_in_front(fronts: Fronts, win: FakeWindows) -> None:
+    """Windows may tell who has come before the panel knows that it has been left."""
+    win.front = OTHER
+    fronts.came(OTHER)
+    fronts.left()
+    assert fronts.chosen
+
+
+def test_nobody_in_front_changes_nothing(fronts: Fronts) -> None:
+    fronts.came(OTHER)
+    fronts.came(0)
+    assert fronts.chosen
+
+
+def test_who_is_in_front_from_the_start_is_known(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The panel is born while he is in a window, and Windows tells only who comes later."""
+    told: list[int] = []
+    pretend = SimpleNamespace(SetWinEventHook=lambda *_: 1, GetForegroundWindow=lambda: OTHER)
+    monkeypatch.setattr(w32, "user32", pretend)
+    w32.watch_front(told.append)
+    assert told == [OTHER]
 
 
 def test_from_the_start_menu_only_the_window_before_counts(

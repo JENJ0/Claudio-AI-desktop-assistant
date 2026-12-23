@@ -174,7 +174,8 @@ class PanelWindow:
                 self.leave_front()
             return
         self._list(True)
-        if self._user32.IsIconic(self._hwnd):  # with all the others: no place would bring it back
+        if self.fronts.away:  # no place would bring it back
+            self._user32.ShowWindowAsync(self._hwnd, w32.SW_HIDE)
             self._user32.ShowWindowAsync(self._hwnd, w32.SW_SHOWNOACTIVATE)
         left, top, self._width, high = rect
         self._after, high = after, self._dragged or high
@@ -314,12 +315,15 @@ class Panel:
         now, here = self._clock(), self._window.pointed()
         back = self._kept and now - self._left < BRIEFLY_S
         # A window closes when its button is let go: with one down, the click is for this one.
-        self._kept = back or now - self._clicked < CLICK_WAIT_S or (here and self._window.pressed())
-        if self._kept:
-            return
+        clicked = now - self._clicked < CLICK_WAIT_S or (here and self._window.pressed())
+        self._kept = back or clicked
         fronts = self._window.fronts
+        if clicked:
+            return
         if fronts.chosen:
             self._later(CHOICE_S, self._if_chosen)
+        elif back:
+            return
         elif here and not fronts.gone:  # clicked, or only left there: the page knows
             self._later(CLICK_WAIT_S, self._unless_clicked)
         else:
@@ -332,10 +336,11 @@ class Panel:
 
     def _if_chosen(self) -> None:
         assert self._window
-        if self._kept or not self._window.has_keyboard:
+        if self._clock() - self._clicked < CLICK_WAIT_S or not self._window.has_keyboard:
             return
         if not self._window.fronts.chosen:
-            self._window.leave_front()
+            if not self._kept:
+                self._window.leave_front()
             return
         self._kept = True
         self._tell({"front": True})  # like a click: the bar comes too
@@ -434,7 +439,9 @@ def close_only_the_chat(panel: Panel) -> Callable[[Any, Any], None]:
     key does; the process stays. Claudio that ends it, or Windows that shuts down, may."""
 
     def closing(_form: Any, how: Any) -> None:
-        if str(how.CloseReason) == "UserClosing" and not panel.ending:
+        # The second is what .NET calls a WM_CLOSE that comes from outside.
+        his = str(how.CloseReason) in ("UserClosing", "TaskManagerClosing")
+        if his and not panel.ending:
             how.Cancel = True
             panel.from_page({"close": True})
 

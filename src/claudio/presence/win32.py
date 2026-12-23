@@ -247,6 +247,7 @@ def watch_front(came: Callable[[int], None]) -> None:
         EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, heard, 0, 0, 0
     ):
         raise C.WinError(C.get_last_error())
+    came(user32.GetForegroundWindow() or 0)  # who is there already
 
 
 def name_app(name: str) -> None:

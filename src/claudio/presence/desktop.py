@@ -110,13 +110,15 @@ class Desktop:
         above = 0  # how many of them come before the last of ours
         over_bar = 0  # and before the bar
         there = False  # the panel, in its place
+        away = False  # or minimized with the others, or on another virtual desktop
 
         def visit(other: int, _: int) -> bool:
-            nonlocal above, over_bar, there
+            nonlocal above, over_bar, there, away
             owner = self._api.GetAncestor(other, w32.GA_ROOTOWNER)
             if other == hwnd or self._api.GetPropW(other, WINDOW_CLASS):
                 above = len(others)
                 over_bar = above if other == hwnd else over_bar
+                away = away or (other != hwnd and self._away(other))
                 if other != hwnd and self._there(other):
                     there = there or cut([place], self._frame(other)) != [place]
             elif not self._api.GetPropW(owner, WINDOW_CLASS):  # else a list dropped from the panel
@@ -132,8 +134,10 @@ class Desktop:
         for other in filter(self._covers, others[:above]):
             left = cut(left, self._frame(other))
         self.hidden = over or not there or not left or not self._lit()
-        return over or (
-            by_any and any(self._is_over(other, place, True) for other in others[:above])
+        return (
+            away
+            or over
+            or (by_any and any(self._is_over(other, place, True) for other in others[:above]))
         )
 
     def _is_over(self, hwnd: int, place: Rect, by_any: bool) -> bool:
@@ -222,6 +226,9 @@ class Desktop:
         title = self._api.GetWindowLongPtrW(hwnd, w32.GWL_STYLE) & w32.WS_CAPTION
         return whole and title != w32.WS_CAPTION and self._class(hwnd) not in SHELL
 
+    def _away(self, hwnd: int) -> bool:
+        return bool(self._api.IsWindowVisible(hwnd)) and not self._there(hwnd)
+
     def _there(self, hwnd: int) -> bool:
         if not self._api.IsWindowVisible(hwnd) or self._api.IsIconic(hwnd):
             return False
@@ -264,8 +271,10 @@ class Fronts:
         self._used = 0  # the last one that is not Windows' own: 0, none or gone since a while
 
     def came(self, hwnd: int) -> None:
+        if hwnd in (0, self._own):
+            return
         kind = self._windows._class(hwnd)
-        if hwnd == self._own or kind == STAGING:
+        if kind == STAGING:
             return
         if self.gone:
             self._used = 0
@@ -276,6 +285,12 @@ class Fronts:
     def left(self) -> None:
         """He was in `own`, and goes elsewhere."""
         self._kind, self._used = "", self._own
+        self.came(int(self._windows._api.GetForegroundWindow() or 0))  # told already, at times
+
+    @property
+    def away(self) -> bool:
+        """`own` is minimized, or on another virtual desktop."""
+        return self._windows._away(self._own)
 
     @property
     def gone(self) -> bool:
@@ -284,10 +299,8 @@ class Fronts:
 
     @property
     def chosen(self) -> bool:
-        if self._kind == SWITCHER:
-            return True
-        if self._used in (0, self._own):  # from the empty desktop's taskbar
-            return self._kind == TASKBAR
+        if self._used in (0, self._own):
+            return self._kind in (TASKBAR, SWITCHER)
         return self._kind != START and not self.gone
 
 
