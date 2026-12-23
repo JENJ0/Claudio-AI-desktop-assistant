@@ -152,6 +152,10 @@ class PanelWindow:
         style only when a window is hidden or shown, so each step must be over before the next."""
         if on == self._listed:
             return
+        # Again: the mark alone tells the rest of Claudio not to write in it, nor to close it.
+        if on and not self._user32.SetPropW(self._hwnd, WINDOW_CLASS, 1):
+            log.warning("Pannello: senza il suo marchio resta fuori da Alt+Tab")
+            return
         self._listed = on
         self._user32.ShowWindow(self._hwnd, w32.SW_HIDE)
         extra = self._user32.GetWindowLongPtrW(self._hwnd, w32.GWL_EXSTYLE)

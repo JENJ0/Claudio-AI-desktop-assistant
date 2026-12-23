@@ -218,6 +218,22 @@ def test_only_with_the_chat_open_it_is_among_the_windows(over_a_game: bool) -> N
     assert stand.windows.shown[2:] == [(w32.SW_HIDE, True), (w32.SW_SHOWNA, False)]
 
 
+@pytest.mark.parametrize("again", [True, False], ids=["second time", "never"])
+def test_without_our_mark_it_is_not_among_the_windows(
+    again: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The mark alone keeps «scrivi» and «chiudi» away from it, once Alt+Tab shows it."""
+    windows = FakeWindows()
+    windows.extra, marks = w32.WS_EX_TOOLWINDOW, iter([0, int(again)])
+    windows.SetPropW = lambda *_: next(marks)  # type: ignore[attr-defined]
+    window = PanelWindow(HWND, windows, windows)
+    window.prepare((1459, 1209))
+    window.place((1190, 110, 1459, 1209), BAR)
+    assert bool(windows.extra & w32.WS_EX_TOOLWINDOW) is not again
+    assert ("marchio" in caplog.text) is not again
+    assert next(marks, None) is None  # asked for again
+
+
 def test_minimized_with_all_the_others_it_comes_back() -> None:
     """Win+D: from there no place would bring it back."""
     windows = FakeWindows()
