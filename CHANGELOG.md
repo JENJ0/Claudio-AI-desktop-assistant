@@ -101,8 +101,11 @@
 - Keys are asked about by what they do: "Do l'invio in WhatsApp. Confermi?", "Seleziono del testo e
   lo cancello in Tesi", no longer "Premo enter in ...". Only a shortcut with no sentence of its own
   is said by name. A change of tab before the Enter is in the question too: "Cambio scheda in
-  YouTube e do l'invio lì", and so is an arrow or an Esc before any key, also with another call in
-  between: in a terminal it runs the command of before again. Only before a selection is it not. An
+  YouTube e do l'invio lì", and so is, in a terminal, a folder or the Start menu, an arrow or an Esc
+  before any key, also with another call in between: in a terminal it runs the command of before
+  again. The window he heard last in the same request is not said again: "Scrivo "ciao" in
+  WhatsApp", then "Do l'invio". An Enter in Explorer, Run or the Start menu runs what is written
+  there, like a terminal: it wants "confermo" now, and the question says so. An
   Enter or a paste after a change of window in the same reply is refused, unless a window is named
   in between: it could be a terminal. A
   move that cannot be done is refused before the question. A file moved: "Sposto fattura.pdf in

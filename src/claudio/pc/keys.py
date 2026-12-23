@@ -131,6 +131,11 @@ def runs_a_line(combo: str) -> bool:
     return combo.split("+")[-1] == "enter" or combo in RUN_A_LINE
 
 
+def presses_enter(combo: str) -> bool:
+    """A canonical combination that is an Enter: with any other key, or its control codes."""
+    return combo.split("+")[-1] == "enter" or combo in ("ctrl+m", "ctrl+j")
+
+
 def leaves_window(combo: str) -> bool:
     """A canonical combination after which another window is in front, and nobody knows which.
     Windows with an arrow only moves or resizes the same one."""
@@ -172,8 +177,10 @@ class Place(enum.Enum):
     """The kind of window the keys go to, when it changes what they do."""
 
     OTHER = 0
-    FOLDER = 1
+    FOLDER = 1  # and Run, which is Explorer's too
     TERMINAL = 2
+    START = 3  # the menu and its search
+    UNKNOWN = 4  # it may be any of the others
 
 
 # What a combination does, as the question says it: the user wants no names of keys (23/12).
@@ -212,7 +219,6 @@ DOES = {
 }
 # In a folder's window, and in a terminal, the same key does another thing.
 _IN_A_FOLDER = {
-    "enter": "apro quello che è selezionato",
     "backspace": "salgo di una cartella",
     "alt+up": "salgo di una cartella",
 }
@@ -234,7 +240,8 @@ _LEAVES = {
     **dict.fromkeys(("ctrl+w", "ctrl+f4"), "nella scheda che resta"),
     "alt+f4": "nella finestra che resta",
 }
-_IN_A_FOLDER_LEAVES = frozenset({"enter", "backspace"})  # to the folder opened, or the one above
+# There an Enter opens a file, or runs what the address bar, Run or the search holds.
+_OPENS_OR_RUNS = "apro quello che è selezionato o eseguo quello che è scritto"
 # Right after a selection: what happens to it.
 _TO_SELECTED = {
     "delete": "{it} cancello",
@@ -262,9 +269,21 @@ def shows_another_page(combo: str, where: Place) -> bool:
     """After it the same window may show another tab, page or folder: its title is of before."""
     if leaves_window(combo) or _is_silent(combo) or _selects(combo) or combo == "ctrl+a":
         return False
-    opens = where is Place.FOLDER and combo in _IN_A_FOLDER_LEAVES
-    own = combo in _BY_PLACE.get(where, {}) or combo in DOES
-    return opens or combo in _LEAVES or not own
+    return _opens(combo, where) or combo in _LEAVES or not _own(combo, where)
+
+
+def _opens(combo: str, where: Place) -> bool:
+    """Another folder, or a program, is in front after it."""
+    return (where in (Place.FOLDER, Place.START) and presses_enter(combo)) or (
+        where is Place.FOLDER and combo == "backspace"
+    )
+
+
+def _own(combo: str, where: Place) -> str:
+    """Its sentence in that kind of window, "" when it has none."""
+    if where in (Place.FOLDER, Place.START) and presses_enter(combo):
+        return _OPENS_OR_RUNS
+    return _BY_PLACE.get(where, {}).get(combo) or DOES.get(combo, "")
 
 
 def _is_silent(combo: str) -> bool:
@@ -302,14 +321,17 @@ def said(
 ) -> tuple[str, str]:
     """What canonical `combos`, pressed in the window called `place` ("in YouTube"), do: "cambio
     scheda in YouTube e do l'invio lì". Also what to call the place that is in front afterwards,
-    "" when it is still that one. A move of the cursor is said before whatever follows it, which
-    acts where the cursor is: not before a selection, nor at the end unless there is `more`."""
+    "" when it is still that one. `place` "": the user knows it already. Where a key can run or open
+    something (a terminal, a folder, Start, a window nobody knows) a move of the cursor is said
+    before whatever follows it, which acts where the cursor is: not before a selection, nor at the
+    end unless there is `more`. Elsewhere only when it undoes a selection (the user, 23/12)."""
     does: list[str] = []
     times: list[int] = []
     at: list[str | None] = []  # where each is done: "" in `place`, None nowhere to be said
     after = ""
     moves: list[str] = []  # silent keys since the last one that was said
     it = ""  # "lo", "li": something was selected just now
+    unselected = False  # and then the cursor moved
 
     def add(phrase: str, there: str | None, counted: bool = True) -> None:
         if does and does[-1] == phrase:
@@ -320,14 +342,18 @@ def said(
         at.append(there)
 
     def say_moves(but_selecting: bool = False) -> None:
-        for phrase in dict.fromkeys(_moved(m, where) for m in moves):
-            if phrase and (not but_selecting or phrase == _RECALLS):
-                add(phrase, after, counted=False)
+        nonlocal unselected
+        if where is not Place.OTHER or unselected:
+            for phrase in dict.fromkeys(_moved(m, where) for m in moves):
+                if phrase and (not but_selecting or phrase == _RECALLS):
+                    add(phrase, after, counted=False)
         moves.clear()
+        unselected = False
 
     for combo in combos:
         if _is_silent(combo):
             moves.append(combo)
+            unselected = unselected or bool(it)
             it = ""
             continue
         selecting = _selects(combo) or combo == "ctrl+a"
@@ -338,7 +364,7 @@ def said(
             some = f"seleziono {'dei file' if files else 'del testo'}"
             add(SELECT_ALL if combo == "ctrl+a" else some, after, counted=False)
             continue
-        own = _BY_PLACE.get(where, {}).get(combo) or DOES.get(combo)
+        own = _own(combo, where)
         if it and combo in _TO_SELECTED:
             own = _TO_SELECTED[combo].format(it=it)
         it = ""
@@ -347,16 +373,15 @@ def said(
             another = does[-1:] and does[-1].startswith("chiudo anche")
             own, nowhere = f"chiudo anche quella {'dopo' if another else 'che resta'}", True
         add(own or _by_name(combo), None if nowhere else after)
-        opens = where is Place.FOLDER and combo in _IN_A_FOLDER_LEAVES
-        after = _LEAVES.get(combo, _THERE if opens or nowhere or not own else after)
+        after = _LEAVES.get(combo, _THERE if _opens(combo, where) or nowhere or not own else after)
         if leaves_window(combo):
-            where = Place.OTHER
+            where = Place.UNKNOWN
     if more:
         say_moves()
     if not does:
         return "", ""
     does = [d if n == 1 else f"{d} {n} volte" for d, n in zip(does, times, strict=True)]
-    if "" in at:  # the place goes after the last thing done in it
+    if place and "" in at:  # the place goes after the last thing done in it
         does[len(at) - 1 - at[::-1].index("")] += f" {place}"
     if at[-1]:
         does[-1] += f" {at[-1]}"

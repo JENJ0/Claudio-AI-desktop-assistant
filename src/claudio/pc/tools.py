@@ -130,9 +130,12 @@ CLOSE_NAME_WHY = (
     "and only when the close comes first in the reply."
 )
 KEYS_RUN = (
-    "Nothing was pressed: a terminal is in front, and there these keys run the command. Ask again "
-    "with press_keys on its own, or use run_command."
+    "Nothing was pressed: a terminal, a folder, Run or the Start menu is in front, and there these "
+    "keys run what is written. Ask again with press_keys on its own, or use open_path, open_app or "
+    "run_command."
 )
+# Explorer's address bar, Run and the Start menu: an Enter there runs what is written.
+START_MENU = frozenset({"searchhost.exe", "startmenuexperiencehost.exe"})
 NEW_LINE_SENDS = (
     "Nothing was typed: the text has a new line or a tab and could not be pasted. Typed key by "
     "key it is an Enter or a Tab, which may send. Write it without, or try again."
@@ -511,6 +514,13 @@ def _is_terminal(name: str) -> bool:
     return any(part in name.casefold() for part in TERMINALS)
 
 
+def _runs_what_is_written(program: str, call: ToolCall) -> bool:
+    """Keys that can run a command in a window of `program`: they want "confermo"."""
+    if program.casefold() == "explorer.exe" or program.casefold() in START_MENU:
+        return _presses(call, keys.presses_enter)
+    return _is_terminal(program) and _presses(call, keys.runs_a_line)
+
+
 def _has_new_line(text: str) -> bool:
     return "\n" in text or "\r" in text
 
@@ -702,6 +712,10 @@ class PcTools:
         # The window in front before a question brought its own there, and that one.
         self._raised: tuple[Window, Window] | None = None
         self._refused: frozenset[str] = frozenset()  # calls of this reply refused by `prepare`
+        # The last window a question named, by its handle and name: heard with a yes, and in the
+        # question being asked.
+        self._told: tuple[int, str] | None = None
+        self._telling: tuple[int, str] | None = None
         self._showing = False  # a question may have brought its window in front
         # The window each question about a close_window named (by call id): the yes closes that one.
         self._closing: dict[str, Window] = {}
@@ -760,6 +774,7 @@ class PcTools:
         self._launch_failed = False
         self._named.clear()
         self._ran_into.clear()
+        self._told = self._telling = None
 
     def refusal(self, call: ToolCall, calls: Sequence[ToolCall]) -> str | None:
         """Why `call` is refused before the user is even asked; None when it may go on. A command
@@ -904,7 +919,7 @@ class PcTools:
                         refused[call.id] = str(exc)
                     continue
                 name = there.window.process if there.window is not None else there.title
-                if _is_terminal(name) and _presses(call, keys.runs_a_line):
+                if _runs_what_is_written(name, call):
                     self._runs.add(call.id)
         self._refused = frozenset(refused)
         return refused
@@ -968,6 +983,7 @@ class PcTools:
         except for a memory, a website, a file and all that goes to a window, which are always
         read out (the user must hear what is kept or lost, where the browser goes, which window).
         `read_out`: nothing was said before, so the action is read out for this call too."""
+        self._telling = None
         for call in calls:
             if call.name == "close_window":
                 await self._bind_close(call)
@@ -983,15 +999,18 @@ class PcTools:
             and not read_out
         ):
             return ASK_LEVEL_2
-        what = await self.describe_calls(calls)
+        what = await self.describe_calls(calls, told=self._told)
         ask = ASK_LEVEL_3 if top > LEVEL_CONFIRM else ASK_LEVEL_2
         return f"{what}. {ask}" if what else ask  # a bad call describes as ""
 
-    async def describe_calls(self, calls: Sequence[ToolCall]) -> str:
+    async def describe_calls(
+        self, calls: Sequence[ToolCall], told: tuple[int, str] | None = None
+    ) -> str:
         """What `calls` will do, read out ("Chiudo YouTube, poi do l'invio in Tesi"); the second
         question says it too. "" when no call has a description. Keys that follow one another in
         one window are one sentence, the harmless ones before them included: a change of tab
-        decides where the Enter goes, an arrow what it does."""
+        decides where the Enter goes, an arrow what it does. `told`: the window the user heard last
+        in this request; the same one, by its handle and name, is not said again."""
         ids = {c.id for c in self._reply}
         reply = self._reply if all(c.id in ids for c in calls) else list(calls)
         asked = {c.id for c in calls}
@@ -1004,21 +1023,32 @@ class PcTools:
         place = after = ""  # `after`: what to call that window once the keys have left it
         away = False  # another window is in front of it, not another tab
         changed: set[str] = set()  # places whose title is the one of before our keys
+        window: tuple[int, str] | None = None  # the one of `place`, once it is known
+
+        def where_said() -> str:
+            """What to call the place of the next words, "" when the user knows."""
+            nonlocal told
+            known = not after and window is not None and window == told
+            told = None if after else window
+            return "" if known else after or place
 
         def say_pressed(more: bool = True) -> None:
-            nonlocal after, away
+            nonlocal after, away, told
             if not pressed:
                 return
             combos = [c for call in pressed for c in _combos(call)]
-            kind = keys.Place.OTHER if away else self._kind_of_place(pressed[-1])
-            what, left = keys.said(combos, after or place, kind, more)
+            kind = keys.Place.UNKNOWN if away else self._kind_of_place(pressed[-1])
+            before = told
+            where = where_said()
+            what, left = keys.said(combos, where, kind, more)
             for combo in combos:
                 away = away or keys.leaves_window(combo)
                 if not away and keys.shows_another_page(combo, kind):
                     changed.add(place)
             if not what and any(call.id in asked for call in pressed):
-                what = _SAY["cursor"].format(place=after or place)
+                what = _SAY["cursor"].format(place=where).rstrip()
             parts.append(what)
+            told = None if left else told if what else before
             after = left or after
             pressed.clear()
 
@@ -1035,6 +1065,7 @@ class PcTools:
                 continue  # a bad key: nothing will be pressed
             if call.name not in typing:
                 say_pressed()
+                told = None  # it may be about another window
                 parts.append(await self._describe(call, reply))
                 continue
             here = _SAY["in"].format(window=_short(await self._front_title(call, reply)))
@@ -1042,6 +1073,8 @@ class PcTools:
                 say_pressed()
                 place, away = here, False
                 after = _SAY["changed"].format(place=here) if here in changed else ""
+            named = self._named.get(call.id)
+            window = (named.window.handle, here) if named and named.window else None
             if call.name == "press_keys":
                 pressed.append(call)
             else:
@@ -1049,17 +1082,24 @@ class PcTools:
                 if away and call.args.get("window"):
                     away = False  # it comes back in front for the text
                     after = _SAY["changed"].format(place=place) if place in changed else ""
-                parts.append(_SAY["type_into"].format(text=_text_said(call), place=after or place))
+                into = _SAY["type_into"].format(text=_text_said(call), place=where_said())
+                parts.append(into.rstrip())
         say_pressed(more=False)
+        self._telling = told
         what = _SAY["then"].join(p for p in parts if p)
         return what[:1].upper() + what[1:]
 
     def _kind_of_place(self, call: ToolCall) -> keys.Place:
         named = self._named.get(call.id)
-        program = named.window.process if named and named.window else ""
+        window = named.window if named else None
+        program = (window.process if window else named.title if named else "").casefold()
         if _is_terminal(program):
             return keys.Place.TERMINAL
-        return keys.Place.FOLDER if program.casefold() == "explorer.exe" else keys.Place.OTHER
+        if window is None:
+            return keys.Place.UNKNOWN  # not open yet
+        if program in START_MENU:
+            return keys.Place.START
+        return keys.Place.FOLDER if program == "explorer.exe" else keys.Place.OTHER
 
     async def _describe(self, call: ToolCall, reply: Sequence[ToolCall]) -> str:
         """One call that is not of keys or text."""
@@ -1237,6 +1277,7 @@ class PcTools:
         """The question got its answer, or never will. Without a yes the window of before comes
         back in front; `expired`, by itself, only if the user is not at work in this one. On the
         tools' thread, in order with the calls that follow."""
+        self._told, self._telling = self._telling if agreed else None, None
         if not self._showing:
             return
         self._showing = False
@@ -1376,8 +1417,8 @@ class PcTools:
             # A harmless key after our own keys goes on where they led: a window they opened.
             if self.level(call) > LEVEL_SAFE or not self._ran_into:
                 self._check_named(call.id, front)
-            in_terminal = front is not None and _is_terminal(front.process)
-            if in_terminal and call.id not in self._runs and _presses(call, keys.runs_a_line):
+            runs = front is not None and _runs_what_is_written(front.process, call)
+            if runs and call.id not in self._runs:
                 raise ToolFailed(KEYS_RUN)  # nobody said "confermo" for it
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
             self._front_moved_at = self.clock()

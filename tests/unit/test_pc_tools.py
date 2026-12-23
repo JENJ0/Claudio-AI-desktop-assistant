@@ -289,7 +289,7 @@ async def test_the_question_says_what_will_run(verbose: PcTools) -> None:
     q = await verbose.question(
         [call("type_text", text="ciao", window="chrome"), call("press_keys", keys=["enter"])]
     )
-    assert q == ('Scrivo "ciao" in YouTube, poi do l\'invio in YouTube. Confermi?')
+    assert q == ('Scrivo "ciao" in YouTube, poi do l\'invio. Confermi?')
     q = await verbose.question([call("close_window", window="")])
     assert q == "Chiudo Senza nome. Confermi?"
     q = await verbose.question([call("move_file", source="~/Downloads/a.pdf", destination="~")])
@@ -4419,7 +4419,7 @@ async def test_enter_in_the_reply_that_types_is_asked_on_its_own(
     b = acting_brain(pricing, client, tools)
     said = await ask(b, "scrivi ciao su chrome e premi invio")
     assert said == 'Scrivo "ciao" in YouTube. Confermi?'
-    assert (await ask(b, "sì")).endswith("o l'invio in YouTube. Confermi?")
+    assert (await ask(b, "sì")).strip() == "Do l'invio. Confermi?"  # he has just heard where
     assert typed(desk) == [("keys", "ciao")]
     typing, enter = client.calls[1]["messages"][-1]["content"]
     assert "is_error" not in typing and enter["is_error"]
@@ -4528,7 +4528,7 @@ async def test_enter_in_a_terminal_wants_confermo(
     await ask(b, "scrivi del appunti nel terminale e premi invio")
 
     asked = await ask(b, "sì")
-    assert asked.endswith("o l'invio in Terminale. Dì confermo per procedere.")
+    assert asked.strip() == "Do l'invio. Dì confermo per procedere."
     await ask(b, "sì")
     assert typed(desk) == [("keys", "del appunti.txt")]  # a plain yes is not enough
     assert await ask(b, "confermo") == "Fatto."
@@ -5530,13 +5530,9 @@ async def test_a_yes_already_given_asks_when_two_windows_have_that_name(
             "Seleziono del testo, sposto il cursore e cancello quello che è selezionato in YouTube",
         ),
         (["ctrl+z", "ctrl+z", "ctrl+z"], "Annullo l'ultima modifica 3 volte in YouTube"),
-        (["up", "enter"], "Sposto il cursore e do l'invio in YouTube"),
-        (["escape", "enter"], "Esco dal riquadro aperto e do l'invio in YouTube"),
-        (["down", "ctrl+x"], "Sposto il cursore e taglio quello che è selezionato in YouTube"),
-        (
-            ["down", "tab", "enter"],
-            "Sposto il cursore, passo al campo dopo e do l'invio in YouTube",
-        ),
+        (["up", "enter"], "Do l'invio in YouTube"),  # only where they decide what runs
+        (["escape", "enter"], "Do l'invio in YouTube"),
+        (["down", "tab", "enter"], "Passo al campo dopo e do l'invio in YouTube"),
         (["enter", "down"], "Do l'invio in YouTube"),
         (
             ["alt+f4", "alt+f4", "alt+f4"],
@@ -5572,11 +5568,18 @@ async def test_keys_are_asked_about_by_what_they_do(
             ["down", "delete"],
             "Sposto il cursore e cancello quello che è selezionato in Lì",
         ),
-        ("explorer.exe", ["enter"], "Apro quello che è selezionato in Lì"),
+        *(
+            (program, [enter], "Apro quello che è selezionato o eseguo quello che è scritto in Lì")
+            for program in ("explorer.exe", "SearchHost.exe", "StartMenuExperienceHost.exe")
+            for enter in ("enter", "shift+enter", "ctrl+shift+enter", "ctrl+m")
+        ),
+        ("SearchHost.exe", ["backspace"], "Cancello all'indietro in Lì"),
+        ("SearchHost.exe", ["down", "ctrl+s"], "Sposto il cursore e salvo in Lì"),
         (
             "explorer.exe",
             ["enter", "delete"],
-            "Apro quello che è selezionato in Lì e cancello quello che è selezionato lì",
+            "Apro quello che è selezionato o eseguo quello che è scritto in Lì e cancello "
+            "quello che è selezionato lì",
         ),
         (
             "explorer.exe",
@@ -5642,12 +5645,12 @@ async def test_a_harmless_arrow_of_another_call_is_said_before_the_enter(
         (
             Window(1, "Windows PowerShell", "powershell.exe", active=True),
             ("up", "enter"),
-            ("Richiamo un comando di prima", "o l'invio in Windows PowerShell"),
+            ("Richiamo un comando di prima", "o l'invio"),
         ),
         (
             Window(1, "Download", "explorer.exe", active=True),
             ("down", "delete"),
-            ("Sposto il cursore", "cancello quello che è selezionato in Download"),
+            ("Sposto il cursore", "cancello quello che è selezionato"),
         ),
     ],
     ids=["terminal", "folder"],
@@ -5675,7 +5678,7 @@ async def test_a_call_between_the_arrow_and_the_key_does_not_hide_the_arrow(
     calls = [_key("tu_1", pressed[0]), *middle, _key("tu_2", pressed[1])]
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
     asked = await ask(b, "x")
-    assert asked.startswith(said[0]) and said[1] in asked
+    assert asked.startswith(said[0]) and said[1] in asked and window.title in asked
 
 
 @pytest.mark.parametrize(
@@ -5740,7 +5743,7 @@ async def test_the_moves_and_the_kind_of_window_are_said_over_two_calls(
     ]
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
     assert await ask(b, "x") == (
-        'Sposto il cursore in Download, poi scrivo "ciao" in Download, poi passo a un\'altra '
+        'Sposto il cursore in Download, poi scrivo "ciao", poi passo a un\'altra '
         'finestra, poi passo a un\'altra finestra, poi scrivo "ciao" in Download. Confermi?'
     )
 
@@ -5753,6 +5756,131 @@ async def test_a_key_after_another_window_came_in_front_is_not_said_as_in_the_fo
     calls = [_key("tu_1", "alt+tab"), move, _key("tu_2", "backspace")]
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
     assert (await ask(b, "x")).endswith("poi cancello all'indietro lì. Confermi?")
+
+
+@pytest.mark.parametrize(
+    "program", ["explorer.exe", "SearchHost.exe", "StartMenuExperienceHost.exe"]
+)
+@pytest.mark.parametrize("pressed", [["enter"], ["ctrl+l", "ctrl+v", "shift+enter"]], ids="-".join)
+async def test_an_enter_where_it_can_run_what_is_written_wants_confermo(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, program: str, pressed: list[str]
+) -> None:
+    """The address bar, Run and Start run a command like a terminal (the user, 23/12)."""
+    desk.open_windows = [Window(1, "Lì", program, active=True)]
+    b = acting_brain(
+        pricing, ScriptedClient(([], "tool_use", [_key("tu_1", *pressed)]), WRITTEN), tools
+    )
+    asked = await ask(b, "x")
+    assert "eseguo quello che è scritto" in asked and "confermo" in asked
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "keys"]
+    await ask(b, "confermo")
+    assert [d for d in desk.done if d[0] == "keys"]
+
+
+async def test_an_enter_that_ends_up_in_the_explorer_is_not_pressed(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    enter = call("press_keys", keys=["enter"])
+    await tools.prepare([enter])
+    tools._named.clear()
+    desk.open_windows = [Window(9, "Download", "explorer.exe", active=True)]
+    assert (await tools.run(enter)).error and not [d for d in desk.done if d[0] == "keys"]
+
+
+async def test_an_arrow_for_an_app_not_open_yet_is_said(tools: PcTools) -> None:
+    """It may be a terminal: nobody knows its program."""
+    for app in ("Windows PowerShell", "Spotify"):
+        calls = [call("open_app", name=app), call("press_keys", keys=["up", "delete"])]
+        await tools.prepare(calls)
+        asked = await tools.question(calls[1:])
+        assert asked.startswith(("Richiamo un comando di prima", "Sposto il cursore"))
+
+
+WRITE = use("type_text", text="ciao", window="chrome")
+
+
+async def two_questions(
+    pricing: Pricing, tools: PcTools, first: Any, then: Any, meanwhile: Any = None
+) -> tuple[ClaudeBrain, str]:
+    """The question about `then`, in the round after the yes to `first`."""
+    client = ScriptedClient(([], "tool_use", [first]), ([], "tool_use", [then]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi ciao su chrome e invia")
+    if meanwhile:
+        meanwhile()
+    return b, (await ask(b, "sì")).strip()
+
+
+async def test_a_window_already_said_in_this_request_is_not_said_again(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    b, asked = await two_questions(pricing, tools, WRITE, PRESS_ENTER)
+    assert asked == "Do l'invio. Confermi?"
+    assert "Do l'invio in YouTube" in await ask(b, "boh forse")  # not understood: all of it
+
+
+async def test_another_window_with_the_same_name_is_said(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    def another() -> None:
+        type_ = desk.paste
+        desk.paste = lambda t: (type_(t), swap())  # type: ignore[method-assign]
+        send = desk.send_keys
+        desk.send_keys = lambda t: (send(t), swap())  # type: ignore[method-assign]
+
+    def swap() -> None:
+        desk.open_windows = [Window(8, "YouTube - Google Chrome", "chrome.exe", active=True)]
+
+    _, asked = await two_questions(pricing, tools, WRITE, PRESS_ENTER, another)
+    assert asked == "Do l'invio in YouTube. Confermi?"
+
+
+async def test_the_same_window_with_another_title_is_said(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    send = desk.send_keys
+
+    def sent(text: str) -> None:
+        send(text)
+        desk.open_windows = [
+            replace(w, title="Gmail - Google Chrome") if w.handle == 2 else w
+            for w in desk.open_windows
+        ]
+
+    desk.send_keys = sent  # type: ignore[method-assign]
+    _, asked = await two_questions(pricing, tools, WRITE, PRESS_ENTER)
+    assert asked == "Do l'invio in Gmail. Confermi?"
+
+
+async def test_a_new_request_says_the_window_again(pricing: Pricing, tools: PcTools) -> None:
+    client = ScriptedClient(
+        ([], "tool_use", [WRITE]), WRITTEN, ([], "tool_use", [PRESS_ENTER]), WRITTEN
+    )
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi ciao su chrome")
+    await ask(b, "sì")
+    assert await ask(b, "invia") == "Do l'invio in YouTube. Confermi?"
+
+
+async def test_in_one_question_a_window_is_said_once_until_another_one_is(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    def write(text: str, window: str) -> Any:
+        block = use("type_text", text=text, window=window)
+        block.id = f"tu_{text}"
+        return block
+
+    calls = [
+        *(write("a", "chrome"), write("b", "chrome")),
+        *(write("c", "terminale"), write("d", "chrome")),
+    ]
+    desk.open_windows.append(TERMINAL)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert await ask(b, "x") == (
+        'Scrivo "a" in YouTube, poi scrivo "b", poi scrivo "c" in Terminale, '
+        'poi scrivo "d" in YouTube. Confermi?'
+    )
 
 
 async def test_the_zoom_is_not_said(tools: PcTools, desk: FakeDesktop) -> None:
