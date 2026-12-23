@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import logging
 import re
 import time
@@ -390,6 +391,7 @@ _SAY = {
     "move_file": "sposto {source} {folder}",
     "renamed": ", con il nome {name}",
     "in": "in {window}",
+    "changed": "{place}, che ora mostra altro",
     "inside": ", dentro {name}",
     "cursor": "sposto il cursore {place}",
     "home": "nella tua cartella",
@@ -523,6 +525,21 @@ def _combos(call: ToolCall) -> list[str]:
         return keys.parse_combos(list(call.args.get("keys") or []))
     except (keys.BadKey, TypeError):
         return []
+
+
+def _keys_since_a_window(call: ToolCall, calls: Sequence[ToolCall]) -> list[str]:
+    """The keys of a reply up to those of `call`, from the last call that names its window."""
+    combos: list[str] = []
+    for each in calls:
+        if each.name == "press_keys":
+            combos += _combos(each)
+        elif each.name in ("focus_window", "open_app") or (
+            each.name == "type_text" and each.args.get("window")
+        ):
+            combos.clear()
+        if each is call:
+            break
+    return combos
 
 
 def _text_said(call: ToolCall) -> str:
@@ -748,7 +765,9 @@ class PcTools:
         """Why `call` is refused before the user is even asked; None when it may go on. A command
         on the deny list is never offered for confirmation, and a reply gets one command and
         one forget (a single yes never wipes the memory call after call)."""
-        if call.name == "press_keys" and keys.runs_a_line_elsewhere(_combos(call)):
+        if _presses(call, keys.runs_a_line) and keys.runs_a_line_elsewhere(
+            _keys_since_a_window(call, calls)
+        ):
             return RUNS_ELSEWHERE
         if _writes_and_sends(call, calls):
             return ONE_YES_EACH
@@ -984,6 +1003,7 @@ class PcTools:
         pressed: list[ToolCall] = []  # keys for one window, not said yet
         place = after = ""  # `after`: what to call that window once the keys have left it
         away = False  # another window is in front of it, not another tab
+        changed: set[str] = set()  # places whose title is the one of before our keys
 
         def say_pressed(more: bool = True) -> None:
             nonlocal after, away
@@ -992,7 +1012,10 @@ class PcTools:
             combos = [c for call in pressed for c in _combos(call)]
             kind = keys.Place.OTHER if away else self._kind_of_place(pressed[-1])
             what, left = keys.said(combos, after or place, kind, more)
-            away = away or any(map(keys.leaves_window, combos))
+            for combo in combos:
+                away = away or keys.leaves_window(combo)
+                if not away and keys.shows_another_page(combo, kind):
+                    changed.add(place)
             if not what and any(call.id in asked for call in pressed):
                 what = _SAY["cursor"].format(place=after or place)
             parts.append(what)
@@ -1017,13 +1040,15 @@ class PcTools:
             here = _SAY["in"].format(window=_short(await self._front_title(call, reply)))
             if here != place:
                 say_pressed()
-                place, after, away = here, "", False
+                place, away = here, False
+                after = _SAY["changed"].format(place=here) if here in changed else ""
             if call.name == "press_keys":
                 pressed.append(call)
             else:
                 say_pressed()
                 if away and call.args.get("window"):
-                    after, away = "", False  # it comes back in front for the text
+                    away = False  # it comes back in front for the text
+                    after = _SAY["changed"].format(place=place) if place in changed else ""
                 parts.append(_SAY["type_into"].format(text=_text_said(call), place=after or place))
         say_pressed(more=False)
         what = _SAY["then"].join(p for p in parts if p)
@@ -1049,7 +1074,7 @@ class PcTools:
             )
             return _SAY["close_window"].format(window=_short(window))
         if call.name == "move_file":
-            return self._describe_move(str(a.get("source", "")), str(a.get("destination", "")))
+            return self._describe_move(call, reply)
         if call.name == "run_command":
             purpose = " ".join(str(a.get("purpose", "")).split()).rstrip(".")
             if len(purpose) > SPOKEN_PURPOSE_CHARS:
@@ -1071,8 +1096,15 @@ class PcTools:
             return self.memory.describe(call.name, a)
         return call.name
 
-    def _describe_move(self, source: str, destination: str) -> str:
+    def _describe_move(self, call: ToolCall, reply: Sequence[ToolCall]) -> str:
         """The file and the folder it really goes to, as `files.move` will do it."""
+        source, destination = (str(call.args.get(k, "")) for k in ("source", "destination"))
+        for earlier in itertools.takewhile(lambda c: c is not call, reply):
+            if earlier.name == "move_file":  # into the folder that this reply moves there
+                name = Path(str(earlier.args.get("source", ""))).name
+                there = self.policy.expand(str(earlier.args.get("destination", ""))) / name
+                if there == self.policy.expand(destination):
+                    destination = str(there / Path(source).name)
         try:
             src = self.policy.check(source)
             target = files.move_target(src, destination, self.policy)
@@ -1144,7 +1176,7 @@ class PcTools:
             if blind:
                 raise ToolFailed(BLIND_FRONT_WHY)
             if target is not None and target[0] == "app":
-                return _Expect(target[1], None)
+                return _Expect(target[1], None, target[1])
             query = target[1] if target is not None else ""
         try:
             window = self._find_window(query, exact=True)

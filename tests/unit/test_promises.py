@@ -86,6 +86,8 @@ def test_after_a_tool_ran_past_forms_do_not_count(reply: str, expected: bool) ->
         ),
         ("Hai modifiche da salvare, lo chiudo lo stesso?", "Hai modifiche da salvare."),
         ("Chiudo Chrome, poi chiudo Word.", ""),
+        ("Sì, chiudo Chrome.", ""),  # a yes of Claudio's before his own question
+        ("Va bene, lo chiudo.", ""),
         ("Ho aperto Boot.dev. Non chiudo altro.", "Ho aperto Boot.dev. Non chiudo altro."),
     ],
 )

@@ -318,7 +318,7 @@ class ActionRunner:
     def _close_window(self, match: Match, target: Target | None) -> tuple[str, bool]:
         """Level 2: the responder has already asked and heard a yes. Returns the text to
         speak and whether WM_CLOSE was sent."""
-        if target is None:
+        if target is None or target.ours:  # the chat is hidden, never closed
             log.info("Nessuna finestra da chiudere")
             return NO_WINDOW, False
         if not self.ctx.close_window(target.handle):

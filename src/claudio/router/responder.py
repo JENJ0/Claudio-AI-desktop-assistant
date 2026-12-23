@@ -642,8 +642,6 @@ class LocalResponder:
                 extra={"route": "confirm_timeout"},
             )
             self._pending = None  # the phrase is a normal request
-        if self._fallback_waits():
-            self._keep_in_front(text)
         nameless = self.name_needed and not (self._addressed or named or heard_wake_word(text))
         match = self._asks_to_see(text)
         if match is not None and (not nameless or self._bar_alone(text)):
@@ -673,8 +671,6 @@ class LocalResponder:
     def _keep_in_front(self, text: str) -> None:
         """ "Chiudi la finestra" over Claude's question is about the window in front now: read
         before the cancel, which would bring the one of before back."""
-        if parse_answer(text) is not Answer.UNCLEAR:
-            return
         match = self.matcher.match(after_wake_word(text) if heard_wake_word(text) else text)
         if match is not None:
             self.actions.target(match)
@@ -731,6 +727,8 @@ class LocalResponder:
             log.info("Senza il nome non confermo: l'azione resta in attesa")
             return _nothing()
         what = self._pending.match.command.id if self._pending is not None else "claude"
+        if not refusal:
+            self._keep_in_front(text)
         self.cancel_pending()
         self._name_needed = False
         if refusal:
@@ -1004,6 +1002,7 @@ class LocalResponder:
             return
         log.info("Il nome sopra la domanda: %s annullato", what)
         if what == "claude" and self.fallback_cancel is not None:
+            self._keep_in_front(text)
             self.fallback_cancel(False)  # the brain notes the calls as not run
         self.last_route = {"route": "refused", "answer": "name"}
         if what != "claude":

@@ -57,7 +57,11 @@ ALIASES = {
 }
 _SPECIAL = set("+^%~(){}[]")  # send_keys syntax: typed literally only inside braces
 MAX_COMBOS = 10
-RUN_A_LINE = frozenset({"ctrl+m", "ctrl+j", "ctrl+v", "ctrl+shift+v", "shift+insert"})
+RUN_A_LINE = frozenset(
+    {"ctrl+m", "ctrl+j", "ctrl+o", "ctrl+v", "ctrl+shift+v", "shift+insert"}
+)  # Ctrl+O: in bash
+# They close the window too, when it is its last tab; Alt+Space opens the menu with "close" in it.
+MAY_CLOSE = frozenset({"ctrl+w", "ctrl+f4", "ctrl+shift+w", "ctrl+q", "alt+space"})
 
 
 class BadKey(ValueError):
@@ -144,7 +148,7 @@ def runs_a_line_elsewhere(combos: Sequence[str]) -> bool:
     for combo in combos:
         if left and runs_a_line(combo):
             return True
-        left = left or leaves_window(combo)
+        left = left or leaves_window(combo) or combo in MAY_CLOSE
     return False
 
 
@@ -216,7 +220,7 @@ _IN_A_TERMINAL = {
     "ctrl+c": "interrompo il comando in corso",
     "tab": "completo il comando",
     "ctrl+p": _RECALLS,
-    **dict.fromkeys(("shift+enter", "ctrl+m", "ctrl+j"), "do l'invio"),
+    **dict.fromkeys(("shift+enter", "ctrl+m", "ctrl+j", "ctrl+o"), "do l'invio"),
 }
 _BY_PLACE = {Place.FOLDER: _IN_A_FOLDER, Place.TERMINAL: _IN_A_TERMINAL}
 SELECT_ALL = "seleziono tutto"
@@ -251,6 +255,15 @@ _SPOKEN = {
     "enter": "invio",
     "delete": "canc",
 }
+
+
+def shows_another_page(combo: str, where: Place) -> bool:
+    """After it the same window may show another tab, page or folder: its title is of before."""
+    if leaves_window(combo) or _is_silent(combo) or _selects(combo) or combo == "ctrl+a":
+        return False
+    opens = where is Place.FOLDER and combo in _IN_A_FOLDER_LEAVES
+    own = combo in _BY_PLACE.get(where, {}) or combo in DOES
+    return opens or combo in _LEAVES or not own
 
 
 def _is_silent(combo: str) -> bool:

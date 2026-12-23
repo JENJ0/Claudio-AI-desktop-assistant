@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import re
 
+from claudio.safety.confirmation import Answer, parse_answer
+
 # shortcut: plain patterns; a first-person story ("Ho aperto la porta del castello") and
 # "salvo" (except) cannot be told apart. Upgrade only if the logged false positives hurt.
 _PRESENT = (
@@ -61,4 +63,6 @@ def _before_the_promise(sentence: str) -> str:
         if cut < 0:
             return ""
         sentence = sentence[:cut].rstrip() + "."
+        if parse_answer(sentence) is Answer.YES:
+            return ""  # "Sì, chiudo Chrome.": no yes before the question
     return sentence

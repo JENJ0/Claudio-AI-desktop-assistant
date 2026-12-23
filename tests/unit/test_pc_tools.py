@@ -3072,6 +3072,15 @@ async def test_a_move_that_waits_for_the_one_before_says_its_new_name(tools: PcT
     )
 
 
+async def test_a_file_that_follows_its_folder_goes_inside_it(tools: PcTools) -> None:
+    (tools.policy.home / "Downloads" / "Lavoro").mkdir()
+    moves = [
+        ToolCall("a", "move_file", {"source": "~/Downloads/Lavoro", "destination": "~/Documents"}),
+        call("move_file", source="~/Downloads/fattura.pdf", destination="~/Documents/Lavoro"),
+    ]
+    assert (await tools.question(moves)).endswith("poi sposto fattura.pdf in Lavoro. Confermi?")
+
+
 async def test_a_free_action_drops_the_held_words_in_the_debug_log(
     pricing: Pricing, tools: PcTools, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -5431,7 +5440,11 @@ async def test_the_window_in_front_is_the_one_the_question_brought_there(
 
 
 @pytest.mark.parametrize(
-    "words", ["no", "no, non chiudere la finestra", "che ore sono", "apri chrome"]
+    "words",
+    [
+        *("no", "no, non chiudere la finestra", "che ore sono", "apri chrome"),
+        "chiudi la finesta",  # Claude asks again: the no comes after
+    ],
 )
 async def test_other_words_over_the_question_bring_the_window_of_before_back(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, words: str
@@ -5439,6 +5452,7 @@ async def test_other_words_over_the_question_bring_the_window_of_before_back(
     router, _ = router_over(pricing, tools, desk, CLOSE_CHROME)
     await heard(router, "chiudi youtube su chrome")
     await heard(router, words)
+    await heard(router, "no")
     await settled_pc(tools)
     assert front(desk) == 1
 
@@ -5582,7 +5596,7 @@ async def test_keys_are_asked_about_by_what_they_do(
         *(
             ("powershell.exe", [recall, enter], "Richiamo un comando di prima e do l'invio in Lì")
             for recall in ("up", "ctrl+p")
-            for enter in ("shift+enter", "ctrl+m", "ctrl+j")
+            for enter in ("shift+enter", "ctrl+m", "ctrl+j", "ctrl+o")
         ),
         (
             "powershell.exe",
@@ -5665,6 +5679,49 @@ async def test_a_key_that_runs_a_line_never_follows_a_change_of_window_in_one_ca
     assert not desk.done
     before = call("press_keys", keys=[*runs, leaves])
     assert tools.refusal(before, [before]) is None
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [_key("tu_1", "ctrl+w", "up", "enter")],  # the only tab: the window goes with it
+        [_key("tu_1", "alt+space", "c", "enter")],
+        [_key("tu_1", "alt+tab"), _key("tu_2", "enter")],  # the front may move after the look
+        [_key("tu_1", "win+r"), use("read_window", window=""), _key("tu_2", "ctrl+v")],
+    ],
+    ids=["tab", "menu", "two calls", "a call between"],
+)
+async def test_nor_in_the_calls_after_it_until_one_names_its_window(
+    tools: PcTools, calls: list[Any]
+) -> None:
+    reply = [ToolCall(c.id, c.name, c.input) for c in calls]
+    assert "changes window" in str(tools.refusal(reply[-1], reply))
+    named = [*reply[:-1], call("focus_window", window="chrome"), call("press_keys", keys=["enter"])]
+    assert tools.refusal(named[-1], named) is None
+
+
+async def test_keys_after_an_app_that_did_not_come_in_front_are_not_pressed(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ "Chiudo la finestra in Spotify", and the one that was there got the Alt+F4."""
+    monkeypatch.setattr(desk, "launch", lambda app: None)
+    calls = [use("open_app", name="Spotify"), _key("tu_1", "alt+f4")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert await ask(b, "apri spotify e chiudilo") == "Chiudo la finestra in Spotify. Confermi?"
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "keys"]
+
+
+@pytest.mark.parametrize("back", ["alt+tab", "focus_window"])
+async def test_a_window_named_again_after_a_change_of_tab_is_not_said_by_the_old_one(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, back: str
+) -> None:
+    in_front(desk, 2)
+    middle = _key("tu_2", back) if back == "alt+tab" else use("focus_window", window="chrome")
+    calls = [_key("tu_1", "ctrl+tab"), middle, use("type_text", text="ciao", window="chrome")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "x")
+    assert asked.endswith('scrivo "ciao" in YouTube, che ora mostra altro. Confermi?')
 
 
 async def test_keys_that_only_move_the_cursor_are_still_a_question(

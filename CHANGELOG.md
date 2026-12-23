@@ -103,7 +103,8 @@
   is said by name. A change of tab before the Enter is in the question too: "Cambio scheda in
   YouTube e do l'invio lì", and so is an arrow or an Esc before any key, also with another call in
   between: in a terminal it runs the command of before again. Only before a selection is it not. An
-  Enter or a paste after a change of window in the same call is refused: it could be a terminal. A
+  Enter or a paste after a change of window in the same reply is refused, unless a window is named
+  in between: it could be a terminal. A
   move that cannot be done is refused before the question. A file moved: "Sposto fattura.pdf in
   Documenti".
 - "Chiudi..." is understood more often: two of the sentences Whisper gets as an example now say it
