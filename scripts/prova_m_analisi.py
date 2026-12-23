@@ -660,7 +660,7 @@ def answer_outcome(
             decision = decide_answer(text, ears, stt, lost, relistened)
             if decision.kind is Kind.RELISTEN:
                 relistened = True
-                endpointer.reset()
+                endpointer.reset(long_pause=True)
                 continue
             verdict = "none"
             if decision.kind is Kind.ANSWER:

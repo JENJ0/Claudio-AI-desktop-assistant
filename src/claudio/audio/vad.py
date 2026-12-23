@@ -76,12 +76,19 @@ class Endpointer:
         self._preroll = RingBuffer(sample_rate * settings.pre_roll_ms // 1000)
         self.reset()
 
-    def reset(self, lead_in: np.ndarray | None = None, timeout_s: float | None = None) -> None:
+    def reset(
+        self,
+        lead_in: np.ndarray | None = None,
+        timeout_s: float | None = None,
+        long_pause: bool = False,
+    ) -> None:
         """Start a new phrase. `lead_in` (float32) is what was heard just before, wake word
         included: a phrase said in one breath ("hey claudio che ore sono") began before the
         wake word fired, and one said fast may be over by then. `timeout_s` replaces
-        no_speech_timeout_s for this phrase (the conversation window)."""
+        no_speech_timeout_s for this phrase (the conversation window). `long_pause`: the
+        longer pause ends it, however short it is (the request after the name alone)."""
         self._timeout_s = self.settings.no_speech_timeout_s if timeout_s is None else timeout_s
+        self._long_pause = long_pause
         self.vad.reset()
         self._preroll.clear()
         self._pending = np.zeros(0, dtype=np.float32)
@@ -117,7 +124,7 @@ class Endpointer:
         """Forget everything heard since reset() (the phrase, its pre-roll, what listened()
         keeps), but not the time already waited: TIMEOUT comes when it would have."""
         left_s = self._timeout_s - self._elapsed / self.sample_rate
-        self.reset(timeout_s=max(left_s, 0.0))
+        self.reset(timeout_s=max(left_s, 0.0), long_pause=self._long_pause)
 
     @property
     def started(self) -> bool:
@@ -231,15 +238,16 @@ class Endpointer:
 
     def _end_silence_ms(self) -> int:
         """The pause that closes the phrase: short for a command ("apri Chrome"), longer once
-        the phrase has gone on for long_after_s (a question: people stop to think)."""
+        the phrase has gone on for long_after_s (a question: people stop to think), or from the
+        start when reset() was told so."""
         s = self.settings
         if self._wait_ms:
             return self._wait_ms
         if self._lead_only:
             return max(round(LEAD_IN_END_S * 1000), s.end_silence_ms)
         spoken = self._utterance_len - self._start_len - self._silence_run
-        if s.long_end_silence_ms > s.end_silence_ms and spoken >= s.long_after_s * self.sample_rate:
-            return s.long_end_silence_ms
+        if self._long_pause or spoken >= s.long_after_s * self.sample_rate:
+            return max(s.long_end_silence_ms, s.end_silence_ms)
         return s.end_silence_ms
 
     def resume(self, audio: np.ndarray, timeout_s: float | None = None) -> None:
