@@ -173,6 +173,8 @@ def follow(
 
     assistant.subscribe(show)
     assistant.subscribe_heard(heard)
+    if wide:
+        assistant.subscribe_called(wide.called)
     assistant.subscribe_asking(asks)
     assistant.subscribe_session(lambda seconds: show(left_s=seconds))
     system.subscribe(switched)

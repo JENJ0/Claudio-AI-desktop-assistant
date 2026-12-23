@@ -9,9 +9,11 @@ import pytest
 
 from claudio.app import Assistant, State
 from claudio.assistant.core import Core
+from claudio.presence.follow import follow
 from tests.unit.test_app import FakeResponder, FakeStt, build, run_frames
 from tests.unit.test_conversation import build as build_conversation
 from tests.unit.test_conversation import talk
+from tests.unit.test_extended_bar import Stand
 
 
 class AskingResponder(FakeResponder):
@@ -96,6 +98,42 @@ async def test_heard_listener_is_silent_for_a_line_for_others(
 
     assert [r["outcome"] for r in assistant.history] == ["ok", "conversation_end"]
     assert heard == ["che ore sono"]
+
+
+@pytest.mark.parametrize(
+    ("said", "closed", "off", "times"),
+    [
+        (["che ore sono", "Claudio."], False, False, 1),
+        (["che ore sono"], False, False, 0),  # it listens again after the reply
+        (["che ore sono", "Claudio."], True, False, 0),  # a closed conversation stays closed
+        (["che ore sono", "Ehi."], False, False, 0),  # a greeting is not the name
+        (["Claudio."], False, True, 0),
+    ],
+    ids=["name alone", "after a reply", "closed", "greeting", "off"],
+)
+async def test_the_name_alone_brings_the_conversation_in_front_once(
+    fake_vad,
+    vad_settings,
+    make_frames,
+    matcher,
+    said: list[str],
+    closed: bool,
+    off: bool,
+    times: int,
+) -> None:
+    assistant, speaker, _, _ = build_conversation(fake_vad, vad_settings, matcher, said)
+    stand = Stand().opened()
+    stand.graphics.says(covered=True)
+    if closed:
+        stand.bar.close()
+    follow(stand.graphics, assistant, assistant.system, speaker, stand.bar)  # type: ignore[arg-type]
+    assistant.system.off = off
+    stand.graphics.sent.clear()
+
+    await talk(assistant, make_frames, speaker, requests=len(said))
+
+    sizes = [m for m in stand.graphics.sent if m["do"] == "size"]
+    assert sizes == [{"do": "size", "size": "big", "again": True}] * times
 
 
 async def test_heard_listener_is_silent_for_a_typed_message(fake_vad, vad_settings) -> None:

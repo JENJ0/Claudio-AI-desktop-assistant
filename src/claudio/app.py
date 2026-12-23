@@ -351,6 +351,7 @@ class Assistant(Waking, Resting, LightOff, Listening, Session, BargingIn, Speaki
         self.state = State.IDLE
         self._state_listeners: list[Callable[[State], None]] = []
         self._heard_listeners: list[Callable[[str], None]] = []
+        self._called_listeners: list[Callable[[str], None]] = []
         self._asking_listeners: list[Callable[[bool], None]] = []
         self._asking = False  # the answer window is open and its listeners were told
         self._interaction: Interaction | None = None
@@ -374,6 +375,12 @@ class Assistant(Waking, Resting, LightOff, Listening, Session, BargingIn, Speaki
         """Call `listener(text)` once for every spoken phrase that reaches the router, never
         while off. On the event loop thread, as `subscribe`."""
         self._heard_listeners.append(listener)
+
+    def subscribe_called(self, listener: Callable[[str], None]) -> None:
+        """Call `listener(text)` when a phrase was the name (or a greeting) alone: CLAUDIO waits
+        for the request, and `subscribe_heard` says nothing of it. Never while off. On the event
+        loop thread, as `subscribe`."""
+        self._called_listeners.append(listener)
 
     def subscribe_asking(self, listener: Callable[[bool], None]) -> None:
         """Call `listener(True)` when the window for the answer to CLAUDIO's question listens,

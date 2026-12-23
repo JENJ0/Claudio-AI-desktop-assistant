@@ -276,6 +276,9 @@ class FakeAssistant:
     def subscribe_heard(self, listener: Callable[[str], None]) -> None:
         self.heard = listener
 
+    def subscribe_called(self, listener: Callable[[str], None]) -> None:
+        self.called = listener
+
     def subscribe_asking(self, listener: Callable[[bool], None]) -> None:
         self.asking = listener
 
@@ -303,7 +306,7 @@ def test_the_wide_bar_follows_too() -> None:
     close = staticmethod(lambda: seen.append("closed"))
     ready = staticmethod(lambda: seen.append("get ready"))
     word = staticmethod(lambda *word: seen.append(word))
-    does = {"state": seen.append, "word": word, "close": close, "get_ready": ready}
+    does = {"state": seen.append, "word": word, "close": close, "get_ready": ready, "called": word}
     wide = type("Wide", (), does)
     follow(presence, assistant, system, speaker, wide)  # type: ignore[arg-type]
     assistant.go(State.RESPONDING)
@@ -325,7 +328,7 @@ def test_his_phrase_is_told_before_the_answer() -> None:
     speaker = type("Speaker", (), {"on_sentence": None})()
     heard: list[str] = []
     nothing = staticmethod(lambda *_: None)
-    does = {k: nothing for k in ("state", "word", "close", "get_ready")}
+    does = {k: nothing for k in ("state", "word", "close", "get_ready", "called")}
     wide = type("Wide", (), {**does, "heard": staticmethod(heard.append)})
     follow(presence, assistant, system, speaker, wide)  # type: ignore[arg-type]
     assistant.go(State.TRANSCRIBING)

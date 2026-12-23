@@ -766,6 +766,8 @@ class BargingIn(Core):
         heard_by = inter.info.get("wake_word")
         if heard_by in (CONVERSATION, BARGE_IN, ANYWHERE) and not self._silenced():
             self._beep("wake")  # off: only "accenditi" counts, no beep
+        if not self._silenced():
+            self._tell(self._called_listeners, inter.info["relisten"])
         self._listen_to_held()
 
     def _name_surely_said(self, inter: Interaction) -> bool:

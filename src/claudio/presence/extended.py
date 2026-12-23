@@ -273,6 +273,10 @@ class ExtendedBar(Clickable):
         """What he has just said, before the answer."""
         self._soon(self._heard_is, text)
 
+    def called(self, text: str) -> None:
+        """He has said only the name, or a greeting: the request is still to come."""
+        self._soon(self._called_is, text)
+
     def word(self, text: str, at: int, ahead: str) -> None:
         """The word being heard: see `messages.Word`."""
         self._soon(self._word_is, Word(text, at, ahead))
@@ -415,9 +419,12 @@ class ExtendedBar(Clickable):
         self._heard, self._said, self._word = text, "", None  # an answer it cuts is over
         if self._panel:
             self._panel.send(do="heard", text=text)
+        self._called_is(text)
+
+    def _called_is(self, text: str) -> None:
+        """Called by name, a conversation open behind another window comes in front. From rest the
+        graphics sees the call by itself."""
         if self._covered and self._presence.size == BIG and says_name(text):
-            # shortcut: the name alone does not reach the router, nor this; from rest the graphics
-            # sees the call by itself. Ask the listening for a signal if he misses it.
             self._presence.send(do="size", size=BIG, again=True)
 
     def _word_is(self, word: Word) -> None:

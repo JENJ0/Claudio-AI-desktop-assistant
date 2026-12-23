@@ -141,6 +141,7 @@ class Core:
     state: State
     _state_listeners: list[Callable[[State], None]]
     _heard_listeners: list[Callable[[str], None]]
+    _called_listeners: list[Callable[[str], None]]
     _asking_listeners: list[Callable[[bool], None]]
     _asking: bool
     _interaction: Interaction | None

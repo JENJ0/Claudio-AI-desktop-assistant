@@ -12,6 +12,11 @@
   Claude instead of the closest local command. Whisper's other guesses and its second opinion no
   longer lose that "non"; a guess that does is asked about first.
 
+### Changed: the name alone brings the conversation in front
+- While the session is open, "Claudio." with nothing after it does what the name with a request
+  does: a conversation left behind another window comes in front, without taking the keyboard. A
+  closed one stays closed.
+
 ### Changed: Claude writes, the code speaks
 - The chat shows numbers, times, symbols and code names as one writes them (75.767, 14:35, 50%,
   `Program.cs`, C#); only the voice gets them in words (`tts/written.py`). The word lit in the bar
