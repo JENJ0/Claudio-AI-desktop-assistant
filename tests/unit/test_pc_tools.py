@@ -5584,7 +5584,14 @@ async def test_keys_are_asked_about_by_what_they_do(
         *(
             (program, [enter], "Apro quello che è selezionato o eseguo quello che è scritto in Lì")
             for program in ("Explorer.EXE", "SearchHost.exe", "StartMenuExperienceHost.exe")
-            for enter in ("enter", "shift+enter", "ctrl+shift+enter", "ctrl+m", "ctrl+j", "space")
+            for enter in (
+                "enter",
+                "shift+enter",
+                "ctrl+shift+enter",
+                "ctrl+m",
+                "ctrl+j",
+                "shift+space",
+            )
         ),
         ("SearchHost.exe", ["backspace"], "Cancello all'indietro in Lì"),
         ("SearchHost.exe", ["down", "ctrl+s"], "Sposto il cursore e salvo in Lì"),
@@ -5747,7 +5754,7 @@ async def test_a_window_made_wide_is_still_the_same(tools: PcTools) -> None:
         *("ctrl+f4", "ctrl+shift+w", "ctrl+q"),
     ],
 )
-@pytest.mark.parametrize("runs", ["enter", "ctrl+o"])
+@pytest.mark.parametrize("runs", ["enter", "ctrl+o", "space"])
 async def test_a_window_put_away_is_not_the_same(tools: PcTools, leaves: str, runs: str) -> None:
     pressed = call("press_keys", keys=[canonical(leaves), runs])
     assert tools.refusal(pressed, [pressed])
@@ -5841,6 +5848,75 @@ async def test_an_arrow_in_a_window_nobody_knows_waits_for_a_question_that_says_
         [use("focus_window", window="powershell"), _key("tu_2", "enter")],
     )
     assert said[1].startswith("Richiamo un comando di prima e do l'invio in Windows PowerShell")
+
+
+async def test_an_arrow_nobody_knows_where_is_said_until_its_window_is_known(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Said for the folder, it was in the terminal after all."""
+    desk.open_windows = [DOWNLOAD, replace(SHELL_FRONT, handle=2, active=False)]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "alt+tab", "up")],
+        [_key("tu_2", "enter")],
+        [use("focus_window", window="powershell"), _key("tu_3", "enter")],
+    )
+    assert "ichiamo un comando di prima" in said[1]
+
+
+async def test_an_arrow_right_after_a_change_of_window_is_of_nobody_knows_which(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Windows moves the front a moment later: the arrow was put down to the one of before."""
+    desk.open_windows = [CHROME, replace(SHELL_FRONT, active=False)]
+    in_front(desk, 2)
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "alt+tab"), _key("tu_2", "up")],
+        [use("focus_window", window="powershell"), _key("tu_3", "enter")],
+    )
+    assert "ichiamo un comando di prima" in said[0]
+
+
+async def test_an_arrow_in_a_terminal_opened_again_is_said(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "up")],
+        [use("open_app", name="Windows PowerShell"), _key("tu_2", "enter")],
+    )
+    assert "ichiamo un comando di prima" in said[0]
+
+
+async def test_a_question_asked_twice_says_the_arrow_twice(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    client = ScriptedClient(
+        *(([], "tool_use", [_key("tu_1", "up")]), ([], "tool_use", [_key("tu_2", "enter")])),
+        WRITTEN,
+    )
+    b = acting_brain(pricing, client, tools)
+    assert "ichiamo un comando di prima" in await ask(b, "x")
+    assert "ichiamo un comando di prima" in await ask(b, "boh forse")
+
+
+async def test_a_free_arrow_of_one_folder_is_not_said_in_another(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [DOWNLOAD, Window(2, "Musica", "explorer.exe")]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "down")],
+        [use("focus_window", window="musica"), _key("tu_2", "delete")],
+    )
+    assert said[0] == "Cancello quello che è selezionato in Musica. Confermi?"
 
 
 async def test_a_new_request_forgets_the_free_keys(

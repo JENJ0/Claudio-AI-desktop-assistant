@@ -724,6 +724,7 @@ class PcTools:
         # The harmless keys that ran and no question said, by the window they went to (0: nobody
         # knows which): they decide what the next one does.
         self._unsaid: dict[int, list[str]] = {}
+        self._adrift = False  # a key of this reply changed window: Windows moves the front later
         self._saying: set[int] = set()  # the windows whose keys are in the question being asked
         self._in_question: set[str] = set()  # the calls of keys that a question said
         self._showing = False  # a question may have brought its window in front
@@ -793,9 +794,8 @@ class PcTools:
         """Why `call` is refused before the user is even asked; None when it may go on. A command
         on the deny list is never offered for confirmation, and a reply gets one command and
         one forget (a single yes never wipes the memory call after call)."""
-        if _presses(call, keys.runs_a_line) and keys.runs_a_line_elsewhere(
-            _keys_since_a_window(call, calls)
-        ):
+        runs = _presses(call, lambda c: keys.runs_a_line(c) or keys.opens_or_runs(c))
+        if runs and keys.runs_a_line_elsewhere(_keys_since_a_window(call, calls)):
             return RUNS_ELSEWHERE
         if _writes_and_sends(call, calls):
             return ONE_YES_EACH
@@ -887,6 +887,7 @@ class PcTools:
         self._refused = frozenset()
         self._closing.clear()
         self._ran_into.clear()
+        self._adrift = False
         refused: dict[str, str] = {}
         for i, call in enumerate(calls):
             if call.name == "close_window" and i and not str(call.args.get("window") or "").strip():
@@ -1095,10 +1096,12 @@ class PcTools:
                 window, place, away = there, here, False
                 after = _SAY["changed"].format(place=here) if there in changed else ""
                 kind = self._kind_of_place(call)
-                mine = {0, there[0]} & self._unsaid.keys() - self._saying
+                # An app not open yet may be a window that is: all of them.
+                near = {0, there[0]} if there[0] else set(self._unsaid)
+                mine = near & self._unsaid.keys() - self._saying
                 unsaid = [c for handle in sorted(mine) for c in self._unsaid[handle]]
-                # Not said here, those of nobody knows which window wait for a question that does.
-                self._saying |= mine if kind is not keys.Place.OTHER else mine - {0}
+                # Those of nobody knows which window are said until the end of the request.
+                self._saying |= mine & {there[0]} - {0}
                 if kind is not keys.Place.OTHER:
                     ran.extend(unsaid)
                 elif not all(map(keys.is_silent, unsaid)):
@@ -1975,9 +1978,10 @@ class PcTools:
         """What the user has not heard of these keys: all of a call that no question said, else only
         the moves at its end. A key said after them has used the ones before."""
         said = call.id in self._in_question
+        handle = 0 if self._adrift else handle
         for combo in combos:
             if keys.leaves_window(combo):
-                handle = 0
+                handle, self._adrift = 0, True
             elif said and not keys.is_silent(combo):
                 self._unsaid.pop(handle, None)
             else:
@@ -2060,10 +2064,11 @@ class PcTools:
         except Exception as exc:
             log.warning("Focus su %r non riuscito (%s)", self._shown(window), exc)
         self._front_moved_at = self.clock()
-        if self._in_front(window):
-            return True
-        self.sleep(WINDOW_POLL_S)
-        return self._in_front(window)
+        if not self._in_front(window):
+            self.sleep(WINDOW_POLL_S)
+        there = self._in_front(window)
+        self._adrift = self._adrift and not there
+        return there
 
     def _in_front(self, window: Window) -> bool:
         return any(w.handle == window.handle and w.active for w in self.desktop.windows())

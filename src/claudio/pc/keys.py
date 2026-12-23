@@ -135,7 +135,7 @@ def opens_or_runs(combo: str) -> bool:
     """A canonical combination that in Explorer, Run or the Start menu opens what is selected or
     runs what is written: Enter, with any other key, its control codes, and Space, which presses
     the button in focus."""
-    return combo.split("+")[-1] == "enter" or combo in ("ctrl+m", "ctrl+j", "space")
+    return combo.split("+")[-1] in ("enter", "space") or combo in ("ctrl+m", "ctrl+j")
 
 
 def leaves_window(combo: str) -> bool:
@@ -154,7 +154,7 @@ def runs_a_line_elsewhere(combos: Sequence[str]) -> bool:
     """One of `combos` can run a line in a window that those before it brought in front."""
     left = False
     for combo in combos:
-        if left and runs_a_line(combo):
+        if left and (runs_a_line(combo) or opens_or_runs(combo)):
             return True
         left = left or leaves_window(combo) or combo in MAY_CLOSE
     return False
