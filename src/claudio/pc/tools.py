@@ -119,6 +119,11 @@ NEW_LINE_RUNS = (
     "Nothing was typed: in a terminal a new line runs the command. Type one line without it, or "
     "use run_command."
 )
+RUNS_ELSEWHERE = (
+    "Nothing was pressed: after a key that changes window nobody knows where an Enter or a paste "
+    "goes. Bring the window in front with focus_window or open_app, then press it in a call of its "
+    "own."
+)
 CLOSE_NAME_WHY = (
     "Not closed: name the window. With no name only the window in front at the question is closed, "
     "and only when the close comes first in the reply."
@@ -483,6 +488,10 @@ _FOLDERS = {
     "music": "Musica",
     "videos": "Video",
 }
+# Another folder with one of these names is not the one the user thinks of.
+_KNOWN_FOLDERS = {"desktop", *_FOLDERS, *(name.casefold() for name in _FOLDERS.values())}
+# Calls that bring a window in front, whatever keys are pressed before them.
+_MOVE_THE_FRONT = BLIND_FRONT_TOOLS | {"focus_window", "open_app"}
 
 
 def shows_its_window(call: ToolCall) -> bool:
@@ -505,12 +514,15 @@ def _has_new_line(text: str) -> bool:
 
 
 def _presses(call: ToolCall, wanted: Callable[[str], bool]) -> bool:
-    if call.name != "press_keys":
-        return False
+    return call.name == "press_keys" and any(wanted(c) for c in _combos(call))
+
+
+def _combos(call: ToolCall) -> list[str]:
+    """The canonical keys of a press_keys, [] when nothing will be pressed."""
     try:
-        return any(wanted(c) for c in keys.parse_combos(list(call.args.get("keys") or [])))
+        return keys.parse_combos(list(call.args.get("keys") or []))
     except (keys.BadKey, TypeError):
-        return False  # nothing will be pressed
+        return []
 
 
 def _text_said(call: ToolCall) -> str:
@@ -736,6 +748,8 @@ class PcTools:
         """Why `call` is refused before the user is even asked; None when it may go on. A command
         on the deny list is never offered for confirmation, and a reply gets one command and
         one forget (a single yes never wipes the memory call after call)."""
+        if call.name == "press_keys" and keys.runs_a_line_elsewhere(_combos(call)):
+            return RUNS_ELSEWHERE
         if _writes_and_sends(call, calls):
             return ONE_YES_EACH
         if call.name == memory_tools.FORGET:
@@ -793,11 +807,8 @@ class PcTools:
             return base
         if call.id in self._runs:
             return LEVEL_EXPLICIT
-        try:
-            combos = keys.parse_combos(list(call.args.get("keys") or []))
-        except (keys.BadKey, TypeError):
-            return LEVEL_SAFE  # nothing will be pressed: the run reports the error
-        return LEVEL_SAFE if all(c in self.safe_keys for c in combos) else LEVEL_CONFIRM
+        # No keys: nothing will be pressed, the run reports the error.
+        return LEVEL_SAFE if all(c in self.safe_keys for c in _combos(call)) else LEVEL_CONFIRM
 
     def _site_level(self, url: str) -> int:
         """After outside text an address that is not just a site the user named needs a yes; one
@@ -961,7 +972,7 @@ class PcTools:
         """What `calls` will do, read out ("Chiudo YouTube, poi do l'invio in Tesi"); the second
         question says it too. "" when no call has a description. Keys that follow one another in
         one window are one sentence, the harmless ones before them included: a change of tab
-        decides where the Enter goes."""
+        decides where the Enter goes, an arrow what it does."""
         ids = {c.id for c in self._reply}
         reply = self._reply if all(c.id in ids for c in calls) else list(calls)
         asked = {c.id for c in calls}
@@ -972,13 +983,16 @@ class PcTools:
         parts: list[str] = []
         pressed: list[ToolCall] = []  # keys for one window, not said yet
         place = after = ""  # `after`: what to call that window once the keys have left it
+        away = False  # another window is in front of it, not another tab
 
-        def say_pressed() -> None:
-            nonlocal after
+        def say_pressed(more: bool = True) -> None:
+            nonlocal after, away
             if not pressed:
                 return
-            combos = [c for call in pressed for c in keys.parse_combos(call.args["keys"])]
-            what, left = keys.said(combos, after or place, self._kind_of_place(pressed[-1]))
+            combos = [c for call in pressed for c in _combos(call)]
+            kind = keys.Place.OTHER if away else self._kind_of_place(pressed[-1])
+            what, left = keys.said(combos, after or place, kind, more)
+            away = away or any(map(keys.leaves_window, combos))
             if not what and any(call.id in asked for call in pressed):
                 what = _SAY["cursor"].format(place=after or place)
             parts.append(what)
@@ -989,11 +1003,12 @@ class PcTools:
             if call.id in self._refused or (call.id not in asked and i > last):
                 continue
             if call.id not in asked and call.name != "press_keys":
-                say_pressed()
+                if call.name in _MOVE_THE_FRONT:
+                    say_pressed()
                 if call.name in ("focus_window", "open_app"):
-                    place = after = ""  # the keys that follow name their window again
+                    place, after, away = "", "", False  # the next keys name their window again
                 continue
-            if call.name == "press_keys" and not _presses(call, lambda combo: True):
+            if call.name == "press_keys" and not _combos(call):
                 continue  # a bad key: nothing will be pressed
             if call.name not in typing:
                 say_pressed()
@@ -1002,13 +1017,15 @@ class PcTools:
             here = _SAY["in"].format(window=_short(await self._front_title(call, reply)))
             if here != place:
                 say_pressed()
-                place, after = here, ""
+                place, after, away = here, "", False
             if call.name == "press_keys":
                 pressed.append(call)
             else:
                 say_pressed()
+                if away and call.args.get("window"):
+                    after, away = "", False  # it comes back in front for the text
                 parts.append(_SAY["type_into"].format(text=_text_said(call), place=after or place))
-        say_pressed()
+        say_pressed(more=False)
         what = _SAY["then"].join(p for p in parts if p)
         return what[:1].upper() + what[1:]
 
@@ -1060,7 +1077,9 @@ class PcTools:
             src = self.policy.check(source)
             target = files.move_target(src, destination, self.policy)
         except PathRefused:  # it waits for a call before it, or it will be refused
-            src, target = Path(source), self.policy.expand(destination) / Path(source).name
+            src, target = Path(source), self.policy.expand(destination)
+            if target.is_dir():
+                target = target / src.name
         folder, inside = target.parent, ""
         if folder == self.policy.home:
             where = _SAY["home"]
@@ -1068,7 +1087,7 @@ class PcTools:
             shown = folder.name or str(folder)
             if folder.parent == self.policy.home:
                 shown = _FOLDERS.get(shown.casefold(), shown)
-            elif shown.casefold() in _FOLDERS or shown in _FOLDERS.values():
+            elif shown.casefold() in _KNOWN_FOLDERS:
                 inside = _SAY["inside"].format(
                     name=_name_said(folder.parent.name)
                 )  # not the real one

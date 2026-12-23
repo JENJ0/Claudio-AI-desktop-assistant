@@ -127,6 +127,27 @@ def runs_a_line(combo: str) -> bool:
     return combo.split("+")[-1] == "enter" or combo in RUN_A_LINE
 
 
+def leaves_window(combo: str) -> bool:
+    """A canonical combination after which another window is in front, and nobody knows which."""
+    *mods, key = combo.split("+")
+    return (
+        combo == "alt+f4"
+        or combo.startswith("win")
+        or (key == "tab" and "alt" in mods)
+        or (key == "escape" and bool(mods))
+    )
+
+
+def runs_a_line_elsewhere(combos: Sequence[str]) -> bool:
+    """One of `combos` can run a line in a window that those before it brought in front."""
+    left = False
+    for combo in combos:
+        if left and runs_a_line(combo):
+            return True
+        left = left or leaves_window(combo)
+    return False
+
+
 def escape_text(text: str) -> str:
     """Text typed as-is: send_keys' special characters wrapped in braces, new lines as Enter."""
     out = []
@@ -190,7 +211,13 @@ _IN_A_FOLDER = {
     "backspace": "salgo di una cartella",
     "alt+up": "salgo di una cartella",
 }
-_IN_A_TERMINAL = {"ctrl+c": "interrompo il comando in corso", "tab": "completo il comando"}
+_RECALLS = "richiamo un comando di prima"
+_IN_A_TERMINAL = {
+    "ctrl+c": "interrompo il comando in corso",
+    "tab": "completo il comando",
+    "ctrl+p": _RECALLS,
+    **dict.fromkeys(("shift+enter", "ctrl+m", "ctrl+j"), "do l'invio"),
+}
 _BY_PLACE = {Place.FOLDER: _IN_A_FOLDER, Place.TERMINAL: _IN_A_TERMINAL}
 SELECT_ALL = "seleziono tutto"
 # After one of these what follows goes somewhere else: not to the title of before. So it is after
@@ -202,6 +229,7 @@ _LEAVES = {
     **dict.fromkeys(("ctrl+w", "ctrl+f4"), "nella scheda che resta"),
     "alt+f4": "nella finestra che resta",
 }
+_IN_A_FOLDER_LEAVES = frozenset({"enter", "backspace"})  # to the folder opened, or the one above
 # Right after a selection: what happens to it.
 _TO_SELECTED = {
     "delete": "{it} cancello",
@@ -213,10 +241,6 @@ _TO_SELECTED = {
 }
 _MOVES = frozenset({"up", "down", "left", "right", "home", "end", "page_up", "page_down"})
 _SILENT = frozenset({"escape", "ctrl+plus", "ctrl+minus", "ctrl+0"})  # and the zoom
-# What these act on depends on where the cursor is: a move right before them is said.
-_WHERE_THE_CURSOR_IS = frozenset(
-    {"enter", "ctrl+enter", "shift+enter", "space", "delete", "shift+delete", "backspace"}
-)
 _SPOKEN = {
     "ctrl": "control",
     "shift": "maiuscolo",
@@ -240,7 +264,7 @@ def _moved(combo: str, where: Place) -> str:
     if combo == "escape":
         return "esco dal riquadro aperto"
     if where is Place.TERMINAL and combo in ("up", "down"):
-        return "richiamo un comando di prima"
+        return _RECALLS
     return "mi sposto" if combo.split("+")[-1] in _MOVES else ""
 
 
@@ -259,10 +283,13 @@ def _by_name(combo: str) -> str:
     return f"uso {'la scorciatoia' if len(words) > 1 else 'il tasto'} {name}"
 
 
-def said(combos: Sequence[str], place: str, where: Place = Place.OTHER) -> tuple[str, str]:
+def said(
+    combos: Sequence[str], place: str, where: Place = Place.OTHER, more: bool = False
+) -> tuple[str, str]:
     """What canonical `combos`, pressed in the window called `place` ("in YouTube"), do: "cambio
-    scheda in YouTube e do l'invio lì", "" when they only move the cursor. Also what to call the
-    place that is in front afterwards, "" when it is still that one."""
+    scheda in YouTube e do l'invio lì". Also what to call the place that is in front afterwards,
+    "" when it is still that one. A move of the cursor is said before whatever follows it, which
+    acts where the cursor is: not before a selection, nor at the end unless there is `more`."""
     does: list[str] = []
     times: list[int] = []
     at: list[str | None] = []  # where each is done: "" in `place`, None nowhere to be said
@@ -278,17 +305,20 @@ def said(combos: Sequence[str], place: str, where: Place = Place.OTHER) -> tuple
         times.append(1)
         at.append(there)
 
+    def say_moves(but_selecting: bool = False) -> None:
+        for phrase in dict.fromkeys(_moved(m, where) for m in moves):
+            if phrase and (not but_selecting or phrase == _RECALLS):
+                add(phrase, after, counted=False)
+        moves.clear()
+
     for combo in combos:
         if _is_silent(combo):
             moves.append(combo)
             it = ""
             continue
-        if combo in _WHERE_THE_CURSOR_IS:
-            for phrase in dict.fromkeys(_moved(m, where) for m in moves):
-                if phrase:
-                    add(phrase, after, counted=False)
-        moves.clear()
-        if _selects(combo) or combo == "ctrl+a":
+        selecting = _selects(combo) or combo == "ctrl+a"
+        say_moves(but_selecting=selecting)
+        if selecting:
             files = where is Place.FOLDER and combo != "ctrl+a"
             it = "li" if files else "lo"
             some = f"seleziono {'dei file' if files else 'del testo'}"
@@ -298,10 +328,16 @@ def said(combos: Sequence[str], place: str, where: Place = Place.OTHER) -> tuple
         if it and combo in _TO_SELECTED:
             own = _TO_SELECTED[combo].format(it=it)
         it = ""
-        leaves_all = combo == "alt+tab" or combo.startswith("win")
-        add(own or _by_name(combo), None if leaves_all else after)
-        up = where is Place.FOLDER and combo == "backspace"
-        after = _LEAVES.get(combo, _THERE if up or leaves_all or not own else after)
+        nowhere = leaves_window(combo) and combo != "alt+f4"
+        if combo == "alt+f4" and after == _LEAVES[combo]:
+            own, nowhere = "chiudo anche quella che resta", True
+        add(own or _by_name(combo), None if nowhere else after)
+        opens = where is Place.FOLDER and combo in _IN_A_FOLDER_LEAVES
+        after = _LEAVES.get(combo, _THERE if opens or nowhere or not own else after)
+        if leaves_window(combo):
+            where = Place.OTHER
+    if more:
+        say_moves()
     if not does:
         return "", ""
     does = [d if n == 1 else f"{d} {n} volte" for d, n in zip(does, times, strict=True)]

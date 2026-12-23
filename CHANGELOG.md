@@ -99,8 +99,11 @@
 - Keys are asked about by what they do: "Do l'invio in WhatsApp. Confermi?", "Seleziono del testo e
   lo cancello in Tesi", no longer "Premo enter in ...". Only a shortcut with no sentence of its own
   is said by name. A change of tab before the Enter is in the question too: "Cambio scheda in
-  YouTube e do l'invio lì", and so is an arrow before it: in a terminal it runs the command of
-  before again. A move that cannot be done is refused before the question. A file moved: "Sposto fattura.pdf in Documenti".
+  YouTube e do l'invio lì", and so is an arrow or an Esc before any key, also with another call in
+  between: in a terminal it runs the command of before again. Only before a selection is it not. An
+  Enter or a paste after a change of window in the same call is refused: it could be a terminal. A
+  move that cannot be done is refused before the question. A file moved: "Sposto fattura.pdf in
+  Documenti".
 - "Chiudi..." is understood more often: two of the sentences Whisper gets as an example now say it
   (written wrong 18 times out of 136, before 64). While a question waits for a yes or a no they are
   the ones of before (`[stt] answer_prompt`).

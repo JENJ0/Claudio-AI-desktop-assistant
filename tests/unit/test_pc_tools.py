@@ -3043,16 +3043,29 @@ async def test_only_the_announcement_gives_way_to_the_question(
         ("~", "Sposto fattura.pdf nella tua cartella. Confermi?"),
         ("~/Downloads/..", "Sposto fattura.pdf nella tua cartella. Confermi?"),
         ("~/Documents/Download", "Sposto fattura.pdf in Download, dentro Documents. Confermi?"),
+        ("~/Documents/desktop", "Sposto fattura.pdf in desktop, dentro Documents. Confermi?"),
+        ("~/Documents/download", "Sposto fattura.pdf in Download, dentro Documents. Confermi?"),
     ],
 )
 async def test_a_move_says_the_file_and_the_folder_it_really_goes_to(
     pricing: Pricing, tools: PcTools, to: str, asked: str
 ) -> None:
-    (tools.policy.home / "Documents" / "Download").mkdir()
+    for name in ("Download", "desktop"):
+        (tools.policy.home / "Documents" / name).mkdir()
     move = use("move_file", source="~/Downloads/fattura.pdf", destination=to)
     said = [text("La sposto sul desktop."), move]
     client = ScriptedClient((["La sposto sul desktop."], "tool_use", said))
     assert await ask(acting_brain(pricing, client, tools), "sposta la fattura") == asked
+
+
+async def test_a_move_that_waits_for_the_one_before_says_its_new_name(tools: PcTools) -> None:
+    moves = [
+        call("move_file", source="~/Downloads/fattura.pdf", destination="~/Documents/b.pdf"),
+        call("move_file", source="~/Documents/b.pdf", destination="~/Desktop/c.pdf"),
+    ]
+    assert (await tools.question(moves)).endswith(
+        "poi sposto b.pdf in Desktop, con il nome c.pdf. Confermi?"
+    )
 
 
 async def test_a_free_action_drops_the_held_words_in_the_debug_log(
@@ -5428,6 +5441,13 @@ async def test_a_yes_already_given_asks_when_two_windows_have_that_name(
         (["ctrl+z", "ctrl+z", "ctrl+z"], "Annullo l'ultima modifica 3 volte in YouTube"),
         (["up", "enter"], "Mi sposto e do l'invio in YouTube"),
         (["escape", "enter"], "Esco dal riquadro aperto e do l'invio in YouTube"),
+        (["down", "ctrl+x"], "Mi sposto e taglio quello che è selezionato in YouTube"),
+        (["down", "tab", "enter"], "Mi sposto, passo al campo dopo e do l'invio in YouTube"),
+        (["enter", "down"], "Do l'invio in YouTube"),
+        (
+            ["alt+f4", "alt+f4", "alt+f4"],
+            "Chiudo la finestra in YouTube e chiudo anche quella che resta 2 volte",
+        ),
         (["ctrl+2", "enter"], "Uso la scorciatoia control 2 in YouTube e do l'invio lì"),
         (["alt+left", "enter"], "Torno alla pagina prima in YouTube e do l'invio lì"),
         (["win+r", "ctrl+v", "enter"], "Uso la scorciatoia Windows R, incollo e do l'invio lì"),
@@ -5456,6 +5476,16 @@ async def test_keys_are_asked_about_by_what_they_do(
         ("explorer.exe", ["enter"], "Apro quello che è selezionato in Lì"),
         (
             "explorer.exe",
+            ["enter", "delete"],
+            "Apro quello che è selezionato in Lì e cancello quello che è selezionato lì",
+        ),
+        (
+            "explorer.exe",
+            ["alt+tab", "backspace"],
+            "Passo a un'altra finestra e cancello all'indietro lì",
+        ),
+        (
+            "explorer.exe",
             ["backspace", "delete"],
             "Salgo di una cartella in Lì e cancello quello che è selezionato lì",
         ),
@@ -5466,6 +5496,28 @@ async def test_keys_are_asked_about_by_what_they_do(
             "Interrompo il comando in corso e do l'invio in Lì",
         ),
         ("powershell.exe", ["tab", "enter"], "Completo il comando e do l'invio in Lì"),
+        *(
+            (
+                "powershell.exe",
+                ["up", middle, "enter"],
+                f"Richiamo un comando di prima, {said} e do l'invio in Lì",
+            )
+            for middle, said in (
+                ("tab", "completo il comando"),
+                ("ctrl+v", "incollo"),
+                ("shift+home", "seleziono del testo"),
+            )
+        ),
+        *(
+            ("powershell.exe", [recall, enter], "Richiamo un comando di prima e do l'invio in Lì")
+            for recall in ("up", "ctrl+p")
+            for enter in ("shift+enter", "ctrl+m", "ctrl+j")
+        ),
+        (
+            "powershell.exe",
+            ["alt+tab", "up", "ctrl+c"],
+            "Passo a un'altra finestra, mi sposto e copio quello che è selezionato lì",
+        ),
     ],
 )
 async def test_the_same_key_does_another_thing_in_a_folder_and_in_a_terminal(
@@ -5483,6 +5535,65 @@ async def test_a_harmless_arrow_of_another_call_is_said_before_the_enter(
     calls = [_key("tu_1", "up"), _key("tu_2", "enter")]
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
     assert (await ask(b, "rifallo")).startswith("Richiamo un comando di prima e do l'invio in")
+
+
+@pytest.mark.parametrize(
+    ("window", "pressed", "said"),
+    [
+        (
+            Window(1, "Windows PowerShell", "powershell.exe", active=True),
+            ("up", "enter"),
+            ("Richiamo un comando di prima", "o l'invio in Windows PowerShell"),
+        ),
+        (
+            Window(1, "Download", "explorer.exe", active=True),
+            ("down", "delete"),
+            ("Mi sposto", "cancello quello che è selezionato in Download"),
+        ),
+    ],
+    ids=["terminal", "folder"],
+)
+@pytest.mark.parametrize("between", ["read_window", "list_windows", "focus_window", "close_window"])
+async def test_a_call_between_the_arrow_and_the_key_does_not_hide_the_arrow(
+    pricing: Pricing,
+    tools: PcTools,
+    desk: FakeDesktop,
+    window: Window,
+    pressed: tuple[str, str],
+    said: tuple[str, str],
+    between: str,
+) -> None:
+    desk.open_windows = [window, CODE]
+    middle = {
+        "read_window": [use("read_window", window="")],
+        "list_windows": [use("list_windows")],
+        "focus_window": [use("focus_window", window=window.title)],
+        "close_window": [
+            use("close_window", window=CODE.title),
+            use("focus_window", window=window.title),
+        ],
+    }[between]
+    calls = [_key("tu_1", pressed[0]), *middle, _key("tu_2", pressed[1])]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "x")
+    assert asked.startswith(said[0]) and said[1] in asked
+
+
+@pytest.mark.parametrize("leaves", ["alt+tab", "win", "win+r", "alt+f4", "alt+escape"])
+@pytest.mark.parametrize("runs", [("up", "enter"), ("ctrl+v",)], ids="-".join)
+async def test_a_key_that_runs_a_line_never_follows_a_change_of_window_in_one_call(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, leaves: str, runs: tuple[str, ...]
+) -> None:
+    """It could be a terminal, and the yes would be the plain one."""
+    b = acting_brain(
+        pricing,
+        ScriptedClient(([], "tool_use", [_key("tu_1", leaves, *runs)]), NOTHING_DONE),
+        tools,
+    )
+    assert await ask(b, "x") == "Non l'ho fatto."
+    assert not desk.done
+    before = call("press_keys", keys=[*runs, leaves])
+    assert tools.refusal(before, [before]) is None
 
 
 async def test_keys_that_only_move_the_cursor_are_still_a_question(
@@ -5581,6 +5692,15 @@ async def test_a_text_for_the_named_window_whose_tab_was_changed_says_there(
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
     asked = await ask(b, "cambia scheda e scrivi ciao")
     assert asked == 'Cambio scheda in YouTube, poi scrivo "ciao" lì. Confermi?'
+
+
+async def test_a_text_for_a_named_window_goes_to_it_after_a_change_of_window(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    calls = [_key("tu_1", "alt+tab"), use("type_text", text="ciao", window="youtube")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "scrivi ciao su youtube")
+    assert asked == 'Passo a un\'altra finestra, poi scrivo "ciao" in YouTube. Confermi?'
 
 
 async def test_a_window_brought_up_between_the_keys_is_named_again(
