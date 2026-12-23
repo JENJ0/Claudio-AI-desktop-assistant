@@ -388,6 +388,7 @@ PASTE = ("press_keys", {"keys": ["ctrl+v"]})
         ([*FIND_MARTA, ENTER, PASTE, ENTER], [False, True, True, True, False]),
         ([*FIND_MARTA, ENTER], [False, True, True]),  # the message comes in the next reply
         ([MESSAGE, ENTER], [False, False]),
+        ([("press_keys", {"keys": ["escape"]}), MESSAGE, ENTER], [False, False, False]),
         ([PASTE, ENTER], [False, False]),
         ([ENTER], [False]),
     ],

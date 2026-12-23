@@ -67,6 +67,7 @@ SCREENSHOT_SETTLE_S = 0.4  # a shot waits this long after the front window was m
 # Between the keys of a reply that searches first (a contact, then the message): the list must be
 # filtered before Enter, the chat open before the text.
 SEARCH_SETTLE_S = 0.8  # estimate, not measured on WhatsApp
+OPENS_A_SEARCH = frozenset({"ctrl+f", "ctrl+k", "ctrl+n", "ctrl+e"})
 # A program just opened shows its window before it draws in it (23/12: WhatsApp, 2.6 s after it was
 # opened): a shot of one colour is taken again, for this long at most.
 JUST_OPENED_S = 15.0
@@ -363,7 +364,8 @@ DEFINITIONS: list[dict[str, Any]] = [
         "user also asks to send it, or to run it in a terminal, call press_keys with enter right "
         "after it in this same reply: Claudio asks one question for both. The same when a chat "
         "program must first find the contact: its search keys, the name, enter, the message and "
-        "enter are all calls of one reply, each type_text with its window.",
+        "enter are all calls of one reply, each type_text with its window. "
+        "A program that is not open yet is opened first, in a reply of its own.",
         "input_schema": _schema({"text": _STR, "window": _WINDOW}, ["text"]),
     },
     {
@@ -892,7 +894,8 @@ class PcTools:
         if call.id not in ids[1:] or not written:
             return 0.0
         if len(written) == 1:  # one text: a search only if some key opened it
-            return SEARCH_SETTLE_S if written[0] > 0 else 0.0
+            opened = any(_presses(c, OPENS_A_SEARCH.__contains__) for c in keyboard[: written[0]])
+            return SEARCH_SETTLE_S if opened else 0.0
         return SEARCH_SETTLE_S if ids.index(call.id) <= written[-1] else 0.0
 
     def not_after(self, failed: Collection[str], call: ToolCall) -> str | None:
