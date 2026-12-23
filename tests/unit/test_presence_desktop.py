@@ -410,6 +410,27 @@ def test_a_panel_left_behind_is_seen_with_what_is_in_between(
     assert desktop.between == [] and not desktop.hidden
 
 
+@pytest.mark.parametrize("where", ["there", "away", "minimised", "gone"])
+def test_the_command_is_hidden_until_the_panel_is_in_its_place(
+    desktop: Desktop, win: FakeWindows, where: str
+) -> None:
+    """No window over its place says nothing of a panel that is slow, stuck or not started. It is
+    not covered, though: for the bar over the others nothing changes."""
+    panel = 40
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED | WS_EX_TOPMOST)
+    if where != "gone":
+        win.wins[panel] = Win("WindowsForms10", PLACE)
+        win.marked.add(panel)
+    if where == "away":
+        win.wins[panel].rect = (-20000, -20000, -18000, -18000)
+    if where == "minimised":
+        win.wins[panel].iconic = True
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    for by_any in (True, False):
+        assert not desktop.covered(BAR, PLACE, by_any)
+        assert desktop.hidden == (where != "there")
+
+
 def test_a_panel_just_clicked_is_not_left_behind(desktop: Desktop, win: FakeWindows) -> None:
     """It has come up by itself: the bar follows, the panel must not be called back."""
     panel = 40

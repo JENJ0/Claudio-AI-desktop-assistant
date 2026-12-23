@@ -226,7 +226,8 @@ class Show:
             left, top, width, high, _ = self._panel
             place = (left, top, left + width, top + high)
             covered = self._desktop.covered(self._bar.hwnds[0], place, self._hold)
-            if self._hold and not self._told_up and not self._desktop.hidden:
+            there = self.stage.plan(self.clock()).bar  # a game just come takes both away
+            if self._hold and there and not self._told_up and not self._desktop.hidden:
                 self._told_up = True  # looked at, not only told where to go: he can read it
                 self._tell({"up": True})
             if self._left_behind():

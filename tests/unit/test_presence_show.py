@@ -926,6 +926,18 @@ def test_over_a_game_no_command_is_in_sight() -> None:
     assert ups(stand) == 0
 
 
+def test_a_game_that_comes_at_that_moment_hides_the_command() -> None:
+    """The same look finds the game and the panel in its place: the bar is about to go."""
+    stand = Stand("think")
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    while not panels(stand):
+        assert stand.show.turn()
+    stand.desktop.view = View(False, 5)
+    stand.play(1)
+    assert ups(stand) == 0
+
+
 def test_the_exact_command_left_behind_is_called_until_it_is_in_sight(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
