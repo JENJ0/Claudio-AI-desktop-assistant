@@ -155,7 +155,11 @@ class CommandRecovery:
         heard = self.whisper.listen_again(audio, self._prompt)
         proposal = heard.text
         match = self._match(proposal)
-        if match is None or not recoverable(match.command) or loses_not(text, proposal):
+        if (
+            match is None
+            or not recoverable(match.command)
+            or (loses_not(text, proposal) and match.command.action != "stop")
+        ):
             # Whisper heard no command worth proposing, even when told about them.
             return Recovered(proposal, Verdict.DROP, {"recovery": proposal})
         first, fit = heard.fit([text, proposal])

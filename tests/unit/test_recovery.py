@@ -722,3 +722,11 @@ def test_a_proposal_that_loses_a_not_is_dropped(matcher: CommandMatcher) -> None
     whisper = FakeWhisper(proposal, {heard: -12.0, proposal: -4.0})
     found = recovery(whisper, matcher)(AUDIO, heard)
     assert found is not None and found.verdict is Verdict.DROP
+
+
+def test_a_stop_is_proposed_even_without_the_not(matcher: CommandMatcher) -> None:
+    """A lost stop costs more than one too many."""
+    heard, proposal = "Claudio, non basta.", "Claudio, no, basta."
+    whisper = FakeWhisper(proposal, {heard: -12.0, proposal: -4.0})
+    found = recovery(whisper, matcher)(AUDIO, heard)
+    assert found is not None and found.verdict is not Verdict.DROP

@@ -212,15 +212,15 @@ class LocalResponder:
         return match is not None or self.is_stop(text)  # also "basta, basta"
 
     def keeps_verb(self, heard: str, candidate: str) -> bool:
-        """A closed list correction never loses a "non" nor changes the verb: the command
-        `candidate` matches has its verb in `heard` ("chiudi chrome" never becomes "apri
-        chrome"). A candidate no
-        command matches (a memory request) passes, as before. While CLAUDIO is off the only
-        candidate understood is "accenditi", which the closed list is there to find (30/10:
-        "Grazie a te." was heard, "Dai, accenditi." was the second guess): it passes."""
+        """A closed list correction never loses a "non", unless it is a stop, nor changes the verb:
+        the command `candidate` matches has its verb in `heard` ("chiudi chrome" never becomes
+        "apri chrome"). A candidate no command matches (a memory request) passes, as before.
+        While CLAUDIO is off the only candidate understood is "accenditi", which the closed list
+        is there to find (30/10: "Grazie a te." was heard, "Dai, accenditi." was the second
+        guess): it passes."""
         if self.actions.system.off:
             return True
-        if loses_not(heard, candidate):
+        if loses_not(heard, candidate) and not self.is_stop(candidate):
             return False
         match = self.matcher.match(candidate)
         return match is None or self.matcher.verb_heard(heard, match.command)

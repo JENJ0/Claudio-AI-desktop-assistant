@@ -832,3 +832,8 @@ def test_the_closed_list_never_loses_a_not(
 ) -> None:
     r, _, _ = responder(matcher, None)
     assert not r.keeps_verb(heard, candidate) and r.keeps_verb(candidate, candidate)
+
+
+def test_the_closed_list_still_finds_a_stop(matcher: CommandMatcher) -> None:
+    r, _, _ = responder(matcher, None)
+    assert r.keeps_verb("Claudio, non basta.", "Claudio, no, basta.")
