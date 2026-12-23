@@ -74,6 +74,7 @@ def test_what_the_voice_says(written: str, said: str) -> None:
         "Sono $80 miliardi e €3,5 milioni",
         "Fa 1 km a 1 km/h con 1$",
         "Errore 0x80070005",
+        "Bonifico di 1,500 dollari",  # the English way: "1 virgola 500" would be another sum
         "Fai i % 2",
         "Perché? Sì: è così; punto!",
         "Vedi https://www.sito.it/pagina.html ora",

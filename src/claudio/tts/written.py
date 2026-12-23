@@ -72,7 +72,7 @@ _UNIT = re.compile(rf"(?<=\d)(km/h|[%€$£]|{'|'.join(_UNITS)})(?!\w)")
 _DATE = re.compile(r"(?<![\w/])(\d{1,2})/(0?[1-9]|1[0-2])/(\d{4})(?![\w/])")
 _TIME = re.compile(r"(?<![\w:\[])(\d{1,2}):([0-5]\d)(?![\w:])")
 _THOUSANDS = re.compile(r"(?<![\w.,])([1-9]\d{0,2}(?:\.\d{3})+|[1-9]\d{4,5})(?!\w|\.\d)")
-_DECIMALS = re.compile(r"(?<=\w),(0*)(\d*)(?!\w)")
+_DECIMALS = re.compile(r"(?<=\w),(?!\d{3}(?!\d))(0*)(\d*)(?!\w)")
 _CALL = re.compile(r"\w[(\[]|[)\]]\w")  # brackets of code, not of the sentence
 _BRACKETS = re.compile(r"(?<=\])\?|[()\[\]{}]")
 _DOT = re.compile(

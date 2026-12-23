@@ -5,7 +5,8 @@ short answer to Claude's recent question is not lost."""
 
 from __future__ import annotations
 
-from itertools import pairwise
+import asyncio
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ from claudio.brain.prompts import SYSTEM_PROMPT_TOOLS
 from claudio.config import PcSettings
 from claudio.cost.pricing import load_pricing
 from claudio.intake import Kind
-from claudio.pc.tools import DEFINITIONS, LEVELS, SEARCH_SETTLE_S, PcTools, ToolCall, Window
+from claudio.pc.tools import DEFINITIONS, LEVELS, PcTools, ToolCall, Window
 from claudio.router.actions import ActionRunner
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import ANSWER_WINDOW_S, LocalResponder
@@ -374,45 +375,63 @@ def pressed(desk: FakeDesktop) -> list[str]:
     return [what for kind, what in desk.done if kind == "keys"]
 
 
-async def keyboard_times(desk: FakeDesktop, home: Path, calls: list[ToolCall]) -> list[float]:
-    """When each of `calls`, of one reply, reached the keyboard."""
-    now, at = [0.0], []
-
-    def sleep(seconds: float) -> None:
-        now[0] += seconds
-
-    desk.open_windows = [Window(1, "WhatsApp", "WhatsApp.Root.exe", active=True)]
-    send = desk.send_keys
-    desk.send_keys = lambda keys: (at.append(now[0]), send(keys))[1]  # type: ignore[method-assign]
-    tools = PcTools(desk, PcSettings(), home=home, clock=lambda: now[0], sleep=sleep)
-    await tools.prepare(calls)
-    for each in calls:
-        assert not (await tools.run(each)).error
-    tools.close()
-    return at
+FIND_MARTA = [("press_keys", {"keys": ["ctrl+f"]}), ("type_text", {"text": "Marta"})]
+ENTER = ("press_keys", {"keys": ["enter"]})
+MESSAGE = ("type_text", {"text": "arrivo"})
+PASTE = ("press_keys", {"keys": ["ctrl+v"]})
 
 
+@pytest.mark.parametrize(
+    ("reply", "waits"),
+    [
+        ([*FIND_MARTA, ENTER, MESSAGE, ENTER], [False, True, True, True, False]),
+        ([*FIND_MARTA, ENTER, PASTE, ENTER], [False, True, True, True, False]),
+        ([*FIND_MARTA, ENTER], [False, True, True]),  # the message comes in the next reply
+        ([MESSAGE, ENTER], [False, False]),
+        ([PASTE, ENTER], [False, False]),
+        ([ENTER], [False]),
+    ],
+)
 async def test_a_search_has_the_time_to_find_before_the_next_keys(
-    desk: FakeDesktop, tmp_path: Path
+    tools: PcTools, reply: list[tuple[str, dict[str, Any]]], waits: list[bool]
 ) -> None:
-    """Enter pressed before the list is filtered opens another chat, or leaves the one that was
-    open: the message would go there."""
-    calls = [
-        ToolCall("a", "press_keys", {"keys": ["ctrl+f"]}),
-        ToolCall("b", "type_text", {"text": "Marta"}),
-        ToolCall("c", "press_keys", {"keys": ["enter"]}),
-        ToolCall("d", "type_text", {"text": "arrivo"}),
-        ToolCall("e", "press_keys", {"keys": ["enter"]}),
-    ]
-    at = await keyboard_times(desk, tmp_path, calls)
-    assert len(at) == 5
-    assert all(b - a > SEARCH_SETTLE_S - 0.01 for a, b in pairwise(at))
+    """Enter pressed before the list is filtered leaves the chat that was open: the message would
+    go there. After the message nothing is left to find: Enter goes at once."""
+    calls = [ToolCall(f"t{n}", name, args) for n, (name, args) in enumerate(reply)]
+    await tools.prepare(calls)
+    assert [tools.pause_before(c) > 0 for c in calls] == waits
 
 
-async def test_one_text_and_enter_do_not_wait(desk: FakeDesktop, tmp_path: Path) -> None:
-    calls = [
-        ToolCall("a", "type_text", {"text": "ciao"}),
-        ToolCall("b", "press_keys", {"keys": ["enter"]}),
+@pytest.mark.parametrize("how", ["cancelled", "stopped"])
+async def test_basta_while_the_search_is_waited_for_types_nothing_more(
+    tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The review of 23/12: the wait was after the last look at "basta", and the message went into
+    the window the user had moved to."""
+    monkeypatch.setattr("claudio.pc.tools.SEARCH_SETTLE_S", 0.3)
+    desk.open_windows = [
+        Window(1, "WhatsApp", "WhatsApp.Root.exe", active=True),
+        Window(2, "Capo - Teams", "ms-teams.exe"),
     ]
-    first, second = await keyboard_times(desk, tmp_path, calls)
-    assert second - first < 0.1
+    calls = [use(name, **args) for name, args in [*FIND_MARTA, ENTER, MESSAGE, ENTER]]
+    for n, each in enumerate(calls):
+        each.id = f"tu_{n}"
+    client = ScriptedClient(
+        ([], "tool_use", calls), (["Ecco."], "end_turn", []), (["Ecco."], "end_turn", [])
+    )
+    b = acting_brain(load_pricing(PRICES), client, tools)
+    await ask(b, "scrivi a Marta che arrivo e invia")
+    job = asyncio.create_task(ask(b, "sì"))
+    async with asyncio.timeout(5):
+        while len(pressed(desk)) < 3:
+            await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+    if how == "cancelled":
+        job.cancel()
+    else:
+        b.stop_acting()
+    desk.open_windows = [replace(w, active=w.handle == 2) for w in desk.open_windows]
+    await asyncio.gather(job, return_exceptions=True)
+    await ask(b, "che ore sono a Tokyo")
+    await asyncio.sleep(0.4)
+    assert pressed(desk) == ["^f", "Marta", "{ENTER}"]

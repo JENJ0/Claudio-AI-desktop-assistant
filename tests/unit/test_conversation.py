@@ -1688,6 +1688,8 @@ def test_a_stop_word_the_reply_says_is_not_a_stop(fake_vad, vad_settings, matche
     assert not assistant._says_stop("non serve a niente")  # its own echo
     assert assistant._says_stop("non serve basta")
     assert not assistant._says_stop("che ore sono")
+    assistant._reply_parts = ["Chiama StopAllTasks()."]  # the voice says it in three words
+    assert not assistant._says_stop("chiama stop all tasks")
 
 
 @pytest.mark.parametrize("mode", ["duck", "stop"])

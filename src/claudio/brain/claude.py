@@ -803,7 +803,13 @@ class ClaudeBrain:
                 turn.note_not_run([call.name])
                 results.append(_failed_result(call, why))
                 continue
-            if turn.stopped:  # it came while the call before this one was running
+            if pause := self.tools.pause_before(call):
+                try:
+                    await asyncio.sleep(pause)
+                except asyncio.CancelledError:
+                    self._not_started(turn, calls[calls.index(call) :])
+                    raise
+            if turn.stopped:  # it came while the call before this one was running, or in the pause
                 own = None
                 self._not_started(turn, [call])
                 results.append(_failed_result(call, STOPPED_RESULT))

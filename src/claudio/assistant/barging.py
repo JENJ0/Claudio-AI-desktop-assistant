@@ -35,6 +35,7 @@ from claudio.intake import (
 from claudio.metrics import Interaction
 from claudio.router.normalizer import heard_wake_word, normalize, said_in
 from claudio.safety.confirmation import Answer, parse_answer, says_thanks
+from claudio.tts.written import spoken
 
 log = logging.getLogger("claudio.app")
 
@@ -671,6 +672,7 @@ class BargingIn(Core):
         reply = "".join(self._reply_parts)
         said = set(normalize(reply, drop_fillers=False).split())
         said |= set(normalize(" ".join(self.speaker.played), drop_fillers=False).split())
+        said |= set(normalize(spoken(reply), drop_fillers=False).split())  # "StopAllTasks"
         return [
             w
             for w in normalize(text, drop_fillers=False).split()

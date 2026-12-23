@@ -294,6 +294,27 @@ async def test_a_window_that_turns_private_while_it_draws_is_not_shown(home: Pat
     tools.close()
 
 
+@pytest.mark.parametrize("front", [2, None])
+async def test_the_shot_taken_again_is_of_the_same_window(home: Path, front: int | None) -> None:
+    """The user goes elsewhere meanwhile: neither that window nor the whole screen is shown."""
+    desk = Drawing(empty=1000)
+    tools, clock = look_tools(desk, home)
+    await tools.run(OPEN)
+    wait = clock.sleep
+
+    def goes_elsewhere(seconds: float) -> None:
+        wait(seconds)
+        desk.open_windows = [replace(w, active=w.handle == front) for w in desk.open_windows]
+
+    clock.now += 1  # the front has settled: the first wait is the one between two shots
+    tools.sleep = goes_elsewhere
+    out = await tools.run(call("look_at_screen"))
+    assert not out.error and desk.shots > 1
+    shown = {title for kind, title in desk.done if kind == "screenshot"}
+    assert shown == {"Senza nome - Blocco note"}
+    tools.close()
+
+
 async def test_look_at_the_whole_screen(tools: PcTools, desk: FakeDesktop) -> None:
     await tools.run(call("look_at_screen", whole_screen=True))
     assert ("screenshot", None) in desk.done

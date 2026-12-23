@@ -64,8 +64,8 @@ WINDOW_POLL_S = 0.2
 WINDOW_SETTLE_S = 0.4  # a window that just appeared: its text field takes the focus a bit later
 # estimate: Windows' restore animation, ~200-250 ms, not measured
 SCREENSHOT_SETTLE_S = 0.4  # a shot waits this long after the front window was moved
-# Between the keys of a reply that writes twice (a contact to search for, then the message): the
-# list must be filtered before Enter, the chat open before the text.
+# Between the keys of a reply that searches first (a contact, then the message): the list must be
+# filtered before Enter, the chat open before the text.
 SEARCH_SETTLE_S = 0.8  # estimate, not measured on WhatsApp
 # A program just opened shows its window before it draws in it (23/12: WhatsApp, 2.6 s after it was
 # opened): a shot of one colour is taken again, for this long at most.
@@ -363,7 +363,7 @@ DEFINITIONS: list[dict[str, Any]] = [
         "user also asks to send it, or to run it in a terminal, call press_keys with enter right "
         "after it in this same reply: Claudio asks one question for both. The same when a chat "
         "program must first find the contact: its search keys, the name, enter, the message and "
-        "enter are all calls of one reply.",
+        "enter are all calls of one reply, each type_text with its window.",
         "input_schema": _schema({"text": _STR, "window": _WINDOW}, ["text"]),
     },
     {
@@ -881,6 +881,19 @@ class PcTools:
         if self._admin:
             return "Claudio is running as administrator: commands are never run like this"
         return None
+
+    def pause_before(self, call: ToolCall) -> float:
+        """Seconds to wait before running `call`, for a search its reply has just typed. Whoever
+        runs the calls waits, not the tool: "basta" must still stop it. Never before the Enter that
+        follows the message: what the user types meanwhile would go out with it."""
+        keyboard = [c for c in self._reply if c.name in ("press_keys", "type_text")]
+        ids = [c.id for c in keyboard]
+        written = [i for i, c in enumerate(keyboard) if _writes(c)]
+        if call.id not in ids[1:] or not written:
+            return 0.0
+        if len(written) == 1:  # one text: a search only if some key opened it
+            return SEARCH_SETTLE_S if written[0] > 0 else 0.0
+        return SEARCH_SETTLE_S if ids.index(call.id) <= written[-1] else 0.0
 
     def not_after(self, failed: Collection[str], call: ToolCall) -> str | None:
         return not_after(failed, call)
@@ -1549,8 +1562,6 @@ class PcTools:
             if not self._brought_to_front(window):
                 raise ToolFailed(f'"{self._shown(window)}" did not come to the front.')
             return f'"{self._shown(window)}" is now in front.'
-        if call.name in ("press_keys", "type_text"):
-            self._let_the_search_finish(call)
         if call.name == "press_keys":
             combos = keys.parse_combos(list(a.get("keys") or []))
             front = self._agreed_in_front(call.id)
@@ -1938,13 +1949,6 @@ class PcTools:
             f"<<<\n{text}\n>>>"
         )
 
-    def _let_the_search_finish(self, call: ToolCall) -> None:
-        """Before the keys of a reply with two texts, except its first ones."""
-        keyboard = [c for c in self._reply if c.name in ("press_keys", "type_text")]
-        texts = sum(c.name == "type_text" for c in keyboard)
-        if texts > 1 and call.id in [c.id for c in keyboard[1:]]:
-            self.sleep(SEARCH_SETTLE_S)
-
     def _wait_for_the_front(self) -> None:
         """A window Claudio has just moved is still animating: wait for the rest of the settle
         time before reading the windows and taking the shot."""
@@ -1954,15 +1958,6 @@ class PcTools:
 
     def _look(self, query: str, whole_screen: bool) -> ToolOutcome:
         start = self.clock()
-        shot, empty = self._shoot(query, whole_screen)
-        if start - self._opened_at < JUST_OPENED_S:
-            while empty and self.clock() - start < EMPTY_SHOT_WAIT_S:
-                self.sleep(EMPTY_SHOT_POLL_S)
-                shot, empty = self._shoot(query, whole_screen)  # with every check again
-        return shot
-
-    def _shoot(self, query: str, whole_screen: bool) -> tuple[ToolOutcome, bool]:
-        """A shot, and whether there is nothing in it yet (almost all of one colour)."""
         self._wait_for_the_front()
         window: Window | None = None
         if not whole_screen:
@@ -1972,8 +1967,20 @@ class PcTools:
                 if query.strip():
                     raise
                 window = None  # no active window (the desktop): the whole screen
-            if window is not None and self._private(window):
-                raise ToolFailed(PRIVATE_NO_SCREENSHOT)
+        shot, empty = self._shoot(window)
+        if start - self._opened_at < JUST_OPENED_S:
+            while empty and self.clock() - start < EMPTY_SHOT_WAIT_S:
+                self.sleep(EMPTY_SHOT_POLL_S)
+                if window is not None and (window := self._open_now(window)) is None:
+                    break  # closed meanwhile
+                shot, empty = self._shoot(window)  # that window again, with every check
+        return shot
+
+    def _shoot(self, window: Window | None) -> tuple[ToolOutcome, bool]:
+        """A shot of `window` (None: the whole screen), and whether there is nothing in it yet
+        (almost all of one colour)."""
+        if window is not None and self._private(window):
+            raise ToolFailed(PRIVATE_NO_SCREENSHOT)
         before = self.desktop.layers()
         origin = (0, 0)
         asked_box: privacy.Box | None = None

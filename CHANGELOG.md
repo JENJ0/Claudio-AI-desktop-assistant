@@ -13,7 +13,8 @@
 - Asked to write and send (or to run a line in a terminal), Claude puts the text and Enter in one
   reply, so CLAUDIO asks once: 10 requests of 10 with the real model, 2 of 10 before. With a contact
   to find, its search too: the message goes to the first result. Levels and "confermo" do not change.
-- Between a search and the message 0.8 s pass before each key, for the program to follow.
+- After a search 0.8 s pass before each key, up to the message, for the program to follow; "basta"
+  in that time stops what is left.
 
 ### Fixed: the empty picture of a program just opened
 - A picture of one colour, up to 15 s after CLAUDIO opened something, is taken again for 2 s at most.
