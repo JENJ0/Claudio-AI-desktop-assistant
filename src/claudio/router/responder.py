@@ -642,6 +642,8 @@ class LocalResponder:
                 extra={"route": "confirm_timeout"},
             )
             self._pending = None  # the phrase is a normal request
+        if self._fallback_waits():
+            self._keep_in_front(text)
         nameless = self.name_needed and not (self._addressed or named or heard_wake_word(text))
         match = self._asks_to_see(text)
         if match is not None and (not nameless or self._bar_alone(text)):
@@ -667,6 +669,15 @@ class LocalResponder:
             log.info("Risposta alla conferma di Claude: %r", text, extra={"route": "claude"})
             return self._ask_fallback(text)
         return None
+
+    def _keep_in_front(self, text: str) -> None:
+        """ "Chiudi la finestra" over Claude's question is about the window in front now: read
+        before the cancel, which would bring the one of before back."""
+        if parse_answer(text) is not Answer.UNCLEAR:
+            return
+        match = self.matcher.match(after_wake_word(text) if heard_wake_word(text) else text)
+        if match is not None:
+            self.actions.target(match)
 
     def _asks_to_see(self, text: str) -> Match | None:
         """The bar is asked for while a command waits for "confermo": it is to read it, also a

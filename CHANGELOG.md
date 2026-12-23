@@ -95,7 +95,7 @@
   code chose, by the first part of its title, in place of Claude's own words. That window comes in
   front first; after a no, or 60 s with no answer, the one of before is back, unless the user went to
   another or, at the 60 s, is using this one. A request written in the chat moves no window.
-  "Chiudi la finestra" said meanwhile is about the one of before.
+  "Chiudi la finestra" said meanwhile is about the one in front, which then stays there.
 - Keys are asked about by what they do: "Do l'invio in WhatsApp. Confermi?", "Seleziono del testo e
   lo cancello in Tesi", no longer "Premo enter in ...". Only a shortcut with no sentence of its own
   is said by name. A change of tab before the Enter is in the question too: "Cambio scheda in

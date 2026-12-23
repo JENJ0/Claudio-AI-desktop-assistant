@@ -13,6 +13,7 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -39,13 +40,16 @@ from claudio.pc.privacy import Layer
 from claudio.pc.terminal import CommandResult
 from claudio.pc.tools import DEFINITIONS, LEVELS, App, PcTools, ToolCall, Window
 from claudio.resume import DrainedStream
-from claudio.router.matcher import CommandMatcher
+from claudio.router.actions import ActionRunner, Target
+from claudio.router.matcher import CommandMatcher, load_commands
+from claudio.router.responder import LocalResponder
 from claudio.safety.confirmation import (
     ASK_AGAIN,
     ASK_AGAIN_EXPLICIT,
     ASK_FOR_THE_WORD,
     NEEDS_THE_WORD,
 )
+from tests.unit.test_actions import Recorder
 from tests.unit.test_claude_brain import (
     API_SAID,
     NETWORK_SAID,
@@ -5377,25 +5381,77 @@ async def test_keys_for_the_front_do_not_follow_the_window_brought_there(
     assert seen == [1]
 
 
-async def test_the_routers_window_in_front_is_the_one_of_before(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    """ "Chiudi la finestra" over the question: the user means his own, not the one just shown."""
-    from claudio.router.actions import Target
+def router_over(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, *calls: Any
+) -> tuple[LocalResponder, list[int]]:
+    """The router and Claude as `__main__` puts them together, and the windows the router closes."""
+    replies = [([], "tool_use", [c]) for c in calls]
+    b = acting_brain(pricing, ScriptedClient(*replies, WRITTEN, WRITTEN), tools)
+    closed: list[int] = []
 
     def real() -> Target:
         w = next(w for w in desk.open_windows if w.active)
         return Target(w.handle, w.title)
 
-    b = closing_brain(pricing, tools)
-    assert tools.front_for_router(real) == Target(1, "Senza nome - Blocco note")
-    await ask(b, "chiudi chrome")
-    assert tools.front_for_router(real) == Target(1, "Senza nome - Blocco note")
-    b.cancel_pending()  # said and, before the focus is back, asked
-    assert tools.front_for_router(real) == Target(1, "Senza nome - Blocco note")
+    ctx = replace(
+        Recorder().ctx(),
+        front_window=partial(tools.front_for_router, real),
+        close_window=lambda handle: closed.append(handle) or True,
+    )
+    router = LocalResponder(
+        CommandMatcher(load_commands(Path("config/commands.toml"))),
+        ActionRunner(ctx),
+        fallback=b.ask,
+        fallback_cancel=b.cancel_pending,
+        fallback_awaiting=lambda: b.awaiting,
+        fallback_repeats=b.repeats_waiting,
+    )
+    return router, closed
+
+
+async def heard(router: LocalResponder, words: str) -> str:
+    return "".join([chunk async for chunk in router.respond(words)])
+
+
+@pytest.mark.parametrize("words", ["chiudi la finestra", "Claudio, chiudi la finestra"])
+@pytest.mark.parametrize("silence", [False, True], ids=["at once", "after a silence"])
+async def test_the_window_in_front_is_the_one_the_question_brought_there(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, words: str, silence: bool
+) -> None:
+    """ "Chiudi la finestra" is always about the one in front (the user, 23/12): it stays there, and
+    the window of before does not come back while the router asks."""
+    router, _ = router_over(pricing, tools, desk, CLOSE_CHROME, use("close_window", window=""))
+    assert "Chiudo YouTube. Confermi?" in await heard(router, "chiudi youtube su chrome")
+    if silence:
+        router.cancel_pending(silence=True)
+    asked = await heard(router, words)
     await settled_pc(tools)
-    in_front(desk, 2)
-    assert tools.front_for_router(real) == Target(2, "YouTube - Google Chrome")
+    assert asked.endswith("Chiudo Google Chrome. Confermi?")
+    assert front(desk) == 2
+
+
+@pytest.mark.parametrize(
+    "words", ["no", "no, non chiudere la finestra", "che ore sono", "apri chrome"]
+)
+async def test_other_words_over_the_question_bring_the_window_of_before_back(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, words: str
+) -> None:
+    router, _ = router_over(pricing, tools, desk, CLOSE_CHROME)
+    await heard(router, "chiudi youtube su chrome")
+    await heard(router, words)
+    await settled_pc(tools)
+    assert front(desk) == 1
+
+
+async def test_a_yes_to_the_window_in_front_closes_that_one(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    router, closed = router_over(pricing, tools, desk, CLOSE_CHROME)
+    await heard(router, "chiudi youtube su chrome")
+    await heard(router, "chiudi la finestra")
+    await settled_pc(tools)
+    await heard(router, "sì")
+    assert closed == [2]
 
 
 @pytest.mark.parametrize("focus_first", [False, True])

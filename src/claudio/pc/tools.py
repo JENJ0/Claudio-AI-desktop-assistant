@@ -1227,12 +1227,13 @@ class PcTools:
             self._raised = None
 
     def front_for_router(self, real: Callable[[], Target | None]) -> Target | None:
-        """The window in front for "chiudi la finestra": while the one of a question is there
-        only to be seen, the one of before."""
+        """The window in front for "chiudi la finestra": always the one the user sees there (his
+        choice, 23/12). Brought there by a question, it stays: the one of before does not come
+        back when that question is over."""
         front, raised = real(), self._raised
-        if front is None or raised is None or front.handle != raised[1].handle:
-            return front
-        return Target(raised[0].handle, raised[0].title)
+        if front is not None and raised is not None and front.handle == raised[1].handle:
+            self._raised = None
+        return front
 
     async def _window_title(self, query: str) -> str:
         """The title of the window that would be used (so the user hears the real one)."""
