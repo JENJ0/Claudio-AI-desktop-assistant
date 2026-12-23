@@ -84,6 +84,12 @@
 - With an action waiting for the name, noise is no request: a "barra" out of a video showed the
   command, and "confermo" needed no name after it.
 - In the headset an answer begun over the question is heard after a louder voice of the user's too.
+- The result of a terminal command reaches Claude without PowerShell's progress bar: 640 characters
+  of XML, of the 2,000 he gets, in every command that loads a module.
+
+### Added: a report of a day of use
+- `scripts/usage_report.py` reads the logs of a day and prints what went wrong, with the time, and
+  latency and cost. It writes nothing and sends nothing.
 
 ### Added: silence for what is not for CLAUDIO
 - A phrase of the session without the name, or one at rest with the name in it, goes to Claude with

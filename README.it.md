@@ -2,23 +2,22 @@
 
 [English](README.md) | **Italiano**
 
-Assistente vocale per Windows: wake word, trascrizione, comandi e voce girano **sul PC**, gratis.
+Assistente vocale per Windows: wake word, trascrizione e comandi girano **sul PC**, gratis; la voce
+è online (ElevenLabs), con quelle locali di riserva.
 A quello che nessun comando locale capisce risponde Claude (API Anthropic: Sonnet 5.6 come modello
 principale; Haiku 5.5 per indovinare i comandi capiti male), con un budget giornaliero.
 Capisce e parla italiano.
 
 ```
 Microfono ─► openWakeWord ("Hey Claudio", "Claudio") ─► bip
-         └─► Silero VAD (fine frase) ─► faster-whisper (GPU) ─► router locale o Claude ─► voce di Voice (Qwen3-TTS, a gruppi di frasi; Kokoro se non parte)
+         └─► Silero VAD (fine frase) ─► faster-whisper (GPU) ─► router locale o Claude ─► voce (ElevenLabs; se non va, sul PC Voice e poi Kokoro)
 ```
 
-Stato: **v0.4.0** (30/10/2026): fasi 1-3 (comandi locali, Claude, controllo del PC) e i comandi
-vocali per la pausa, lo spegnimento ("spegniti"), la riaccensione ("accenditi") e la chiusura
-("chiuditi"); l'iterazione di affidabilità IT-0 è chiusa. Da allora (IT-1, ramo `it-1`, in prova):
-la memoria a lungo termine (fase 4), un solo CLAUDIO alla volta, riavviato dopo un crash, l'icona
-nella system tray, i comandi storpiati riascoltati, un ascolto più affidabile e la voce di Voice
-più uniforme. Mancano ancora i riassunti delle conversazioni (fase 4) e gli aggiornamenti
-automatici (fase 5). Le wake word sono le
+Stato: **v0.4.1** (05/11/2026). Da allora, per la prossima versione (vedi il
+[changelog](CHANGELOG.md), in inglese): la memoria a lungo termine, un solo CLAUDIO alla volta,
+riavviato dopo un crash, il suono del PC tolto dal microfono, una sessione d'ascolto di 60 secondi,
+il nome capito in qualsiasi punto della frase, cervello e barra sullo schermo. Mancano ancora il
+ricordo delle conversazioni recenti e gli aggiornamenti automatici. Le wake word sono le
 nostre, addestrate sulla voce del proprietario (vedi
 [scripts/wakeword/README.md](scripts/wakeword/README.md), in inglese; i file dei modelli non sono su
 Git): "Hey Claudio" e "Claudio" da solo, più debole, quindi Whisper conferma ogni sua rilevazione.
@@ -87,8 +86,6 @@ non si scrive niente. `[wakeword] name_anywhere = false` lo toglie.
 | "abbassa il volume" | volume giù |
 | "muto", "togli l'audio" | muto / riattiva |
 | "che ore sono", "che giorno è oggi" | risponde a voce |
-| "vai in pausa", "vai a dormire" | pausa: finché non dici "svegliati" non risponde ad altro |
-| "svegliati" | esce dalla pausa |
 | "spegniti" | spento: niente beep né risposte, niente Claude; ascolta solo la wake word, più severa (`[wakeword] off_threshold`), per "Claudio, accenditi"; dopo 30 s Whisper lascia la scheda video (circa 4 GB liberi). Di quello che dici da spento resta su disco solo la riaccensione e l'audio, senza le parole, di una frase con il nome che non ha acceso niente (`logs/audio/rejected/`, `off_name`); se Whisper aveva lasciato la scheda, tutte e due le registrazioni cominciano 2,5 s prima della chiamata |
 | "accenditi" | si riaccende; se Whisper ha lasciato la scheda servono circa 3 s dal nome, e quello che dici intanto viene sentito. «Accendi» dalla tray lo richiama subito |
 | "chiuditi" | chiude CLAUDIO |
@@ -96,7 +93,7 @@ non si scrive niente. `[wakeword] name_anywhere = false` lo toglie.
 | "chiudi la finestra" | chiude la finestra in primo piano, dopo "Confermi?" e un "sì" |
 | "metti in pausa la musica", "canzone successiva", "canzone precedente" | tasti media: play/pausa, successivo, precedente (Spotify, YouTube...) |
 | "ripeti", "non ho capito" | ripete l'ultima risposta |
-| "basta", "stop" | chiude la sessione d'ascolto; detto mentre Claudio parla, lo interrompe soltanto (resta in ascolto) |
+| "basta", "stop", "non parlare" | chiude la sessione d'ascolto; detto mentre Claudio parla, lo interrompe soltanto (resta in ascolto); anche in fondo a una frase con il nome ("No, Claudio, non parlare. Claudio, stop."), senza chiamare l'API |
 | "segna errore" | copia l'ultima frase (audio, testo, risposta, suggerimento di Whisper) in `samples/errori/`, fuori da Git e mai cancellata, per riguardare uno sbaglio; anche quella detta dopo, a riposo e senza il nome, dalla memoria |
 | "ok, grazie", "va bene, grazie", "abbiamo finito", "ho finito", "fermati" | chiude la sessione d'ascolto, anche mentre Claudio parla ("grazie" o "ok" da soli no); "grazie" da solo sopra una risposta la ferma, e Claudio resta in ascolto |
 
@@ -137,7 +134,8 @@ secondi dalla domanda, e la esegue solo una risposta con il nome ("Claudio, conf
 il nome non fa niente. Mentre parla, Claudio continua ad ascoltare. Una voce vicina al microfono
 (`barge_in_min_dbfs`, misurata prima del guadagno del microfono, almeno un quarto di secondo) abbassa subito la
 risposta; quando Whisper sente parole la risposta si ferma e quello che hai detto diventa la
-richiesta successiva, senza "Hey Claudio" ("basta" / "stop" ferma soltanto, vedi sopra); dopo
+richiesta successiva se comincia con il nome ("Claudio, che ore sono") o è un comando ("basta" /
+"stop" ferma soltanto, vedi sopra; `barge_in_needs_name = false` accetta ogni frase); dopo
 averle risposto riprende la risposta interrotta ("Dicevo: ...", `resume_s`) se era lunga (una
 storia, `resume_min_chars`), non una domanda né la risposta a una frase capita male. Se era rumore
 il volume torna normale. La sua voce che rientra dalle casse viene riconosciuta e ignorata, ma con
@@ -154,9 +152,10 @@ false` l'ascolto mentre parla, `barge_in_mode` come reagisce).
 
 I comandi locali vengono sempre prima e non costano nulla; Claude risponde al resto in
 streaming (Voice lo dice a gruppi di frasi). Ogni chiamata è registrata con token (cache inclusa) e costo in `data/spend.db`;
-`[cost] daily_budget` (2,58 USD) avvisa all'80 % e blocca Claude al 100 %. Nella finestra di
-conversazione (senza wake word) una frase va a Claude solo se sembra rivolta a lui (una domanda,
-"dimmi...", "spiegami...", o il nome): la TV non costa nulla. "basta" ferma la risposta e chiude
+`[cost] daily_budget` (2,58 USD) avvisa all'80 % e blocca Claude al 100 %. Nella sessione
+d'ascolto (senza wake word) una frase forse detta ad altri va a Claude con una nota, fino alla prima
+su cui tace (vedi "Uso"); `[conversation] only_addressed = true` gli manda solo le domande,
+"dimmi...", "spiegami..." o il nome. "basta" ferma la risposta e chiude
 lo stream; "ripeti" la ripete. Impostazioni: `[claude]` in `config/claudio.toml`
 (`enabled = false` per solo comandi locali).
 
@@ -180,10 +179,10 @@ frase nella finestra di conversazione che non sembrava rivolta a lui, rumore) ma
 un comando ("Spenditi.", "Audio Bust.") va a Haiku, che dice quale comando hai chiesto più
 probabilmente e quanto ne è sicuro: dall'80 % Claudio lo esegue, dal 50 % chiede prima "Hai
 detto: ...?" ("sì" lo esegue, "no" lascia stare, "no, alza il volume" fa quello), sotto ignora
-la frase come prima. Pausa, "spegniti" e "chiuditi" vengono sempre chiesti, "basta" mai (si
+la frase come prima. "spegniti" e "chiuditi" vengono sempre chiesti, "basta" mai (si
 ferma subito). Costa una chiamata (circa 0,0001 USD) solo una frase vicina a un comando;
 impostazioni in `[guess]`. Claude può anche eseguire i
-comandi di Claudio (volume, tasti multimediali, chat, spesa, pausa, "spegniti") quando una
+comandi di Claudio (volume, tasti multimediali, chat, spesa, "spegniti") quando una
 richiesta gli arriva storpiata ("Claudio, ok, la chata"). `uv run python scripts/replay_guess.py
 --dry` mostra quanto erano vicine a un comando le frasi scartate in `logs/metrics.jsonl`; senza
 `--dry` chiede anche a Haiku.
@@ -240,6 +239,8 @@ I livelli di sicurezza sono fissi nel codice (`src/claudio/pc/tools.py`), mai sc
 aprire, cercare, leggere e i tasti innocui (frecce, Pagina giù, Ctrl+C, Ctrl+T...) partono
 subito; digitare, chiudere una finestra, spostare un file e ogni altro tasto fanno chiedere a
 Claudio solo "Confermi?" (`confirm_brief = false` gli fa prima dire cosa farà). Solo un sì breve detto a voce lo esegue (mai dalla chat).
+Un sì a tasti o testo detto con un'altra finestra davanti riporta davanti quella nominata nella
+domanda; se è chiusa, privata o ha cambiato titolo non riceve niente.
 File: solo dentro la tua cartella utente (`roots = ["~"]`), mai sovrascritti; programmi e
 script non si aprono come file. I gestori di password non vengono mai letti. Ogni azione
 finisce nei log (`tools` in `metrics.jsonl`, "Azioni" in `conversazione.md`). Un'azione con un
@@ -271,6 +272,11 @@ Ogni avvio scrive `logs/sessions/<data>_<ora>/console.log` e `conversazione.md` 
 risposte, latenza, costo): basta mandare quella cartella, o farla leggere a Claude, invece di
 copiare la console. Restano le ultime 30 sessioni.
 
+`uv run python scripts/usage_report.py` (`--day 2026-12-23` per un altro giorno) legge i log di un
+giorno e scrive cosa è andato storto, con l'ora: comandi scartati, risposte perse, azioni non
+riuscite, frasi forse inventate da Whisper, richieste ripetute, avvisi nuovi; poi latenza per
+percorso e costo. Legge soltanto, e niente esce dal PC.
+
 ## Configurazione
 
 Tutto è in [config/claudio.toml](config/claudio.toml): microfono e uscita, soglie della wake word,
@@ -297,8 +303,8 @@ partenza. Il livello del microfono in Windows non viene toccato. Per regolarlo a
 `CLAUDIO_AUDIO__AUTO_GAIN=false` e `CLAUDIO_AUDIO__INPUT_GAIN_DB=12`. Le colonne `voce` e `guad`
 di `benchmark_latency.py --log` mostrano livello e guadagno di ogni richiesta.
 
-Spesa (pronta per la Fase 2, quando risponderà Claude): `[cost]` imposta il budget giornaliero
-(`daily_budget`, in dollari: 2,58 nella configurazione fornita, 1,0 se la riga manca). Ogni chiamata a Claude verrà scritta in `data/spend.db`
+Spesa: `[cost]` imposta il budget giornaliero
+(`daily_budget`, in dollari: 2,58 nella configurazione fornita, 1,0 se la riga manca). Ogni chiamata a Claude viene scritta in `data/spend.db`
 (SQLite) con modello, token in ingresso e in uscita, scritture e letture della cache
 (`cache_creation_input_tokens`, `cache_read_input_tokens`) e TTL, e il costo calcolato da
 [config/pricing.toml](config/pricing.toml), dove stanno prezzi e moltiplicatori della cache (mai
@@ -311,9 +317,13 @@ Lingua: Whisper trascrive sempre in italiano: non c'è riconoscimento della ling
 trascrizione in un'altra lingua. Il suo prompt, le frasi che legge come le parole dette un attimo
 prima, è `[stt] initial_prompt`.
 
-La voce è Voice (Qwen3-TTS, in un processo separato sulla GPU). Il suo modello addestrato non è nel
-repo: se manca, Claudio lo dice all'avvio e parla Nicola (Kokoro, maschile), o Paola (Piper) se
-Kokoro non si carica. Come installarlo: README inglese, sezione "Voice's voice". `CLAUDIO_TTS__ENGINE=kokoro` o `piper` ne fa la voce principale
+La voce è online, ElevenLabs: la chiave va in `.env` (`ELEVENLABS_API_KEY`) e la voce si sceglie con
+`eleven_voice_id` (quella nella configurazione è un segnaposto: metti la tua).
+Quello che Claudio dice va a ElevenLabs. All'80 % dei crediti del mese lo dice una volta; quando
+finiscono parla la voce locale fino al rinnovo. Se la rete o la chiave non vanno parla Voice
+(Qwen3-TTS, in un processo separato sulla GPU, caricato solo allora). Il suo modello addestrato non
+è nel repo: se manca parla Nicola (Kokoro, maschile), o Paola (Piper) se Kokoro non si carica. Come
+installarlo: README inglese, sezione "Voice's voice". `CLAUDIO_TTS__ENGINE=kokoro` o `piper` ne fa la voce principale
 (`CLAUDIO_TTS__VOICE=it_IT-riccardo-x_low` per Riccardo con Piper, maschile e la più veloce).
 La velocità di Kokoro e Piper si regola con `CLAUDIO_TTS__LENGTH_SCALE`
 (più basso = più veloce, 0.77 = +30%, il valore di serie); quella di Voice con `jack_speed`.
@@ -370,9 +380,8 @@ con codice 183 prima di caricare qualsiasi cosa, così due CLAUDIO non si conten
 
 Mentre CLAUDIO gira, la sua icona sta vicino all'orologio (`[startup] tray`, attiva di default;
 serve `pystray`, installato da `uv sync`). Il colore è lo stato: blu mentre carica i modelli, verde
-acceso, arancione in pausa, grigio spento ("spegniti"), e segue anche i comandi a voce. Il clic
-sinistro apre la chat; il menu del tasto destro lo spegne o riaccende, lo mette in pausa, apre la
-chat e chiude CLAUDIO. Senza `pystray` CLAUDIO funziona come prima, con un avviso nel log.
+acceso, grigio spento ("spegniti"), e segue anche i comandi a voce. Il clic sinistro apre la
+conversazione; il menu del tasto destro lo spegne o riaccende, apre la chat e chiude CLAUDIO. Senza `pystray` CLAUDIO funziona come prima, con un avviso nel log.
 
 ## Sullo schermo
 

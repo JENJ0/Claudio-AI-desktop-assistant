@@ -2,22 +2,21 @@
 
 **English** | [Italiano](README.it.md)
 
-A voice assistant for Windows: wake word, transcription, commands and voice run **on the PC**
-for free. What no local command understands is answered by Claude (Anthropic API: Sonnet 5.6 as
+A voice assistant for Windows: wake word, transcription and commands run **on the PC** for free;
+the voice is online (ElevenLabs), with local ones in reserve. What no local command understands is answered by Claude (Anthropic API: Sonnet 5.6 as
 the main model; Haiku 5.5 to guess misheard commands), with a daily budget. It
 understands and speaks Italian.
 
 ```
 Microphone ─► openWakeWord ("Hey Claudio", "Claudio") ─► beep
-           └─► Silero VAD (end of speech) ─► faster-whisper (GPU) ─► local router or Claude ─► Voice's voice (Qwen3-TTS, sentences in groups; Kokoro if it fails)
+           └─► Silero VAD (end of speech) ─► faster-whisper (GPU) ─► local router or Claude ─► voice (ElevenLabs; Voice, then Kokoro, on the PC if it fails)
 ```
 
-Status: **v0.4.1** (05/11/2026, fixes, see the changelog). v0.4.0 (30/10/2026): Phases 1-3 (local commands, Claude, PC control) and the voice
-commands to turn off ("spegniti"), turn on ("accenditi") and close ("chiuditi"); the
-first reliability iteration is closed. Since then (second iteration, branch `it-1`, being tested): long-term
-memory (Phase 4), one CLAUDIO at a time, restarted after a crash, an icon in the system tray,
-misheard commands heard again, steadier listening, an even voice for Voice. Not there yet:
-conversation summaries (Phase 4) and automatic updates (Phase 5). The wake words are our own, trained on the owner's voice (see
+Status: **v0.4.1** (05/11/2026). Since then, for the next version (see the
+[changelog](CHANGELOG.md)): long-term memory, one CLAUDIO at a time, restarted after a crash, the
+PC's own sound taken out of the microphone, a listening session of 60 seconds, the name understood
+anywhere in a phrase, brain and bar on the screen. Not there yet: recent conversations remembered,
+and automatic updates. The wake words are our own, trained on the owner's voice (see
 [scripts/wakeword/README.md](scripts/wakeword/README.md); the model files are not in Git):
 "Hey Claudio" and "Claudio" alone, which is weaker, so Whisper confirms each of its detections.
 Full specification (in Italian): [CLAUDE.md](CLAUDE.md).
@@ -186,10 +185,10 @@ after the beep: it can run the action.
 
 Local commands always come first and cost nothing; Claude answers the rest, streamed
 (Voice speaks it in groups of sentences). Each call is logged with its tokens (cache included) and cost in `data/spend.db`;
-`[cost] daily_budget` (2.58 USD) is announced at 80 % and blocks Claude at 100 %. In the
-conversation window (no wake word) a phrase goes to Claude only when it sounds addressed to it
-(a question, "dimmi...", "spiegami...", or the name), so the TV costs nothing. "basta" stops a
-reply and closes the API stream; "ripeti" repeats it. Settings: `[claude]` in
+`[cost] daily_budget` (2.58 USD) is announced at 80 % and blocks Claude at 100 %. In the listening
+session (no wake word) a phrase that may be for somebody else goes to Claude with a note, until the
+first one he is silent on (see "Usage"); `[conversation] only_addressed = true` sends him only
+questions, "dimmi...", "spiegami..." or the name. "basta" stops a reply and closes the API stream; "ripeti" repeats it. Settings: `[claude]` in
 `config/claudio.toml` (`enabled = false` for local only).
 
 The main model is **Sonnet 5.6** (adaptive thinking, low effort): it took the place of Sonnet 5.5
@@ -261,6 +260,8 @@ Safety levels are fixed in the code (`src/claudio/pc/tools.py`), never chosen by
 opening, searching, reading and harmless keys (arrows, Page Down, Ctrl+C, Ctrl+T...) run at once;
 typing, closing a window, moving a file and every other key make Claudio ask just "Confermi?"
 (`confirm_brief = false` reads the action out first). Only a short spoken yes runs it (never from the chat window).
+A yes to keys or text said while another window is in front brings back the window the question
+named; closed, private or with another title, that window gets nothing.
 Files: only inside your user folder (`roots = ["~"]`), never overwritten; programs and scripts
 are never opened as files. Password managers are never read. Every action is logged
 (`metrics.jsonl` field `tools`, "Azioni" in `conversazione.md`). An action with one tool cost
@@ -284,9 +285,21 @@ and system folders, machine registry writes, Defender/firewall changes, download
 encoded commands and elevation. It is a safety net, not a sandbox: read the command before
 saying "confermo". `commands = false` in `[pc]` removes the tool.
 
-## Voice's voice (default engine; model not included)
+## The online voice (default engine)
 
-The shipped config has `engine = "jack"` in `[tts]`: a Qwen3-TTS model of your own (RVC is loaded but not applied, `jack_rvc = "none"`: the worker still needs Applio and
+The shipped config has `engine = "elevenlabs"` in `[tts]`: put the key in `.env`
+(`ELEVENLABS_API_KEY`) and choose a voice with `eleven_voice_id`. The one in the config is a
+placeholder: put your own from the ElevenLabs library. What Claudio says goes to
+ElevenLabs. Each request's credits are kept in `data/spend.db`; at 80 % of the month's credits
+Claudio says so once, and when they are over the local voice speaks until they are back.
+
+When the network or the key fails, Voice speaks (below), then Kokoro, then Piper. Voice's worker is
+loaded only on the first failure (`jack_on_demand`) and closes once the online voice is back and he
+has been silent for `jack_idle_close_s`. `CLAUDIO_TTS__ENGINE=kokoro` needs no key and no network.
+
+## Voice's voice (local; model not included)
+
+With `engine = "jack"` in `[tts]`, or when the online voice fails, speaks a Qwen3-TTS model of your own (RVC is loaded but not applied, `jack_rvc = "none"`: the worker still needs Applio and
 the RVC model from step 1). It needs an NVIDIA
 GPU (~1.2 GB VRAM) and runs in a **separate worker process** with its own venv, so Claudio itself
 does not depend on torch. Without the model Claudio says "La voce di Voice non è partita"
@@ -297,7 +310,7 @@ at start and Kokoro speaks; `engine = "kokoro"` skips the attempt.
    (`rvc/Applio/logs/jack/jack_100e_2800s.pth`); other paths: `jack_*` keys in `[tts]`.
 2. Build the worker venv once: `powershell -File scripts\setup_jack_worker.ps1`.
 3. Try it alone: `models\voices\jack\worker\env\Scripts\python.exe scripts\try_jack.py --play`.
-4. Nothing to set: the shipped `config/claudio.toml` already has `engine = "jack"`.
+4. To make him the main voice: `engine = "jack"` in `config/claudio.toml`.
 5. Pick the pronunciation settings by ear: `uv run python scripts/jack_variants.py` (close
    Claudio first) makes every variant speak the same replies and writes the WAVs plus a
    report (Whisper's word error rate, first audio, longest pause) to `logs/jack-variants/`.
@@ -320,7 +333,7 @@ Claudio closed: `uv run python scripts/jack_takes.py --from-logs 3` (about 10 mi
 in `logs/jack-takes/report.md`); they then play from `data/jack_cache/` with no TTS. Run it
 again after changing `[tts.jack_words]` or Voice's checkpoint.
 
-The worker loads in 10-30 s, in the background: Claudio listens as soon as Whisper and the
+As the main voice, the worker loads at start in 10-30 s, in the background: Claudio listens as soon as Whisper and the
 wake word are loaded, and a reply asked meanwhile waits for Voice until `jack_first_wait_s`
 after the worker started (30 s, Claudio's own loading included; 0 = the fallback speaks at
 once). With less than `jack_min_free_vram_mb` (6000 MB) free on the graphics card at start,
@@ -361,6 +374,11 @@ as well ("apri chrome"); actions that need a confirmation must be asked by voice
 Every run writes `logs/sessions/<date>_<time>/console.log` and `conversazione.md` (requests,
 replies, latency, cost): send that folder, or let Claude read it, instead of copying the
 console. The newest 30 sessions are kept.
+
+`uv run python scripts/usage_report.py` (`--day 2026-12-23` for another day) reads the logs of a day
+and prints what went wrong, with the time: commands thrown away, answers lost, actions failed,
+phrases Whisper may have made up, requests said twice, new warnings; then latency by path and cost.
+It only reads, and nothing leaves the PC.
 
 ## Configuration
 
@@ -451,8 +469,8 @@ of Git; CLAUDIO says so aloud, and the start at login never records. `uv run pyt
 tools/echo_lab/tape_score.py samples/nastro/<folder> --lista <list.tsv>` scores such a tape
 with and without cancellation.
 
-Spending (ready for Phase 2, when Claude answers): `[cost]` sets the daily budget (`daily_budget`,
-in dollars: 2.58 in the shipped config, 1.0 if the line is missing). Every Claude call will be written to `data/spend.db` (SQLite) with
+Spending: `[cost]` sets the daily budget (`daily_budget`,
+in dollars: 2.58 in the shipped config, 1.0 if the line is missing). Every Claude call is written to `data/spend.db` (SQLite) with
 its model, input and output tokens, cache writes and reads (`cache_creation_input_tokens`,
 `cache_read_input_tokens`) and TTL, and its cost from [config/pricing.toml](config/pricing.toml),
 where the prices and cache multipliers live (never in the code). At 80 % CLAUDIO says so once a
@@ -464,7 +482,7 @@ Language: Whisper always transcribes in Italian: there is no language detection 
 transcription in another language. Its prompt, the sentences it reads as the words said just
 before, is `[stt] initial_prompt`.
 
-The voice is Voice (see "Voice's voice"); the fallback is Nicola (Kokoro, male), and Paola (Piper)
+The voice is online (see "The online voice"), then Voice; the last fallback is Nicola (Kokoro, male), and Paola (Piper)
 when Kokoro does not load. `CLAUDIO_TTS__ENGINE=kokoro` or `piper` makes one of them the main
 voice (`CLAUDIO_TTS__VOICE=it_IT-riccardo-x_low` for Riccardo with Piper, male and the fastest).
 `CLAUDIO_TTS__LENGTH_SCALE` sets the speed of
