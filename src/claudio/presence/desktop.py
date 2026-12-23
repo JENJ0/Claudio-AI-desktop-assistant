@@ -36,6 +36,7 @@ class Desktop:
         self._place: Rect = (0, 0, 0, 0)  # where
         self._next = 0  # whose turn it is after it, for Windows, if that is behind the wide bar
         self._chosen, self._chosen_at = 0, 0.0  # the last one he has clicked in
+        self.between: list[str] = []  # what kind of windows: see `covered`
 
     def size(self) -> tuple[int, int]:
         """The brain's window: one pixel taller than the screen, or Windows takes it for a
@@ -92,15 +93,17 @@ class Desktop:
     def covered(self, hwnd: int, place: Rect, by_any: bool) -> bool:
         """Is a window of others over the bar `hwnd` or over its panel, which has our mark,
         somewhere in `place`? One that is always on top counts only `by_any`: a click on his icon
-        would not uncover it."""
+        would not uncover it. `between` is left with those under the bar and over the panel."""
         others: list[int] = []  # Windows lists them from the top
         above = 0  # how many of them come before the last of ours
+        over_bar = 0  # and before the bar
 
         def visit(other: int, _: int) -> bool:
-            nonlocal above
+            nonlocal above, over_bar
             owner = self._api.GetAncestor(other, w32.GA_ROOTOWNER)
             if other == hwnd or self._api.GetPropW(other, WINDOW_CLASS):
                 above = len(others)
+                over_bar = above if other == hwnd else over_bar
             elif not self._api.GetPropW(owner, WINDOW_CLASS):  # else a list dropped from the panel
                 others.append(other)
             return True
@@ -108,6 +111,7 @@ class Desktop:
         self._api.EnumWindows(w32.EnumProc(visit), 0)
         if self._api.GetForegroundWindow() == self._front:  # else the order has just changed
             self._next = next(filter(self._has_turns, others[above:]), 0)
+        self.between = [self._class(h) for h in others[over_bar:above] if self._covers(h)]
         return any(self._is_over(other, place, by_any) for other in others[:above])
 
     def _is_over(self, hwnd: int, place: Rect, by_any: bool) -> bool:

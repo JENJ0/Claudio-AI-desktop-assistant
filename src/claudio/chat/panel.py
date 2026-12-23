@@ -141,7 +141,11 @@ class PanelWindow:
 
     def place(self, rect: Rect | None, after: int = 0) -> None:
         """Under the bar, and among the other windows right behind hers, `after`: on top of
-        everything if she is. None: away, and without the keyboard if it had it."""
+        everything if she is. None: away, and without the keyboard if it had it.
+
+        It goes up as she does (`Sheet.to_top`), over them all and then back behind her: asked only
+        to be behind her, Windows once moved it and left it under two windows (23/12). Whether it
+        has worked, the graphics sees (`Desktop.between`)."""
         if rect is None:
             self._width = self._dragged = 0
             self._set(None, (AWAY, AWAY, 0, 0), w32.SWP_NOSIZE | w32.SWP_NOZORDER)
@@ -151,6 +155,9 @@ class PanelWindow:
         left, top, self._width, high = rect
         self._after, high = after, self._dragged or high
         self._round_foot(self._width, high)
+        still = w32.SWP_NOSIZE | w32.SWP_NOMOVE
+        self._set(w32.HWND_NOTOPMOST, (0, 0, 0, 0), still)  # or it may be deaf to the next one
+        self._set(w32.HWND_TOPMOST, (0, 0, 0, 0), still)
         self._set(after, (left, top, self._width, high))
 
     def stretch(self, percent: float) -> None:

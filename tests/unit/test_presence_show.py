@@ -406,6 +406,7 @@ class FakeDesktop:
         self.view, self.screen, self.ready = OPEN, (3840, 2161), True
         self.own: Any = None
         self.over = False  # a window of others over the wide bar or its panel
+        self.between: list[str] = []  # those between the two: the panel has not come up with her
         self.asked_over: list[Any] = []
         self.pressed = 0  # the window in front, clicked since the last time it was asked
         self.under: list[Any] = []
@@ -834,6 +835,64 @@ def test_covered_the_usual_bar_is_over_everything() -> None:
     stand.play(0.4)
     assert not over.visible
     assert not stand.bar.drawn[-1]["bare"]
+
+
+def test_a_panel_left_behind_is_called_again(caplog: pytest.LogCaptureFixture) -> None:
+    """the user, 23/12: he asked for the conversation and it never came in front, nor from the icon.
+    Windows says «done» and has not done it."""
+    stand = Stand("listen")
+    stand.inbox.put(Size("big"))
+    stand.play(0.1)
+    stand.desktop.over, stand.desktop.between = True, ["Chrome_WidgetWin_1"]
+    before = len(panels(stand))
+    stand.play(0.6)
+    assert before < len(panels(stand)) <= before + 3
+    assert panels(stand)[-1] == panels(stand)[-2]  # the same place, told again
+    assert {"covered": True} not in stand.told and stand.overs[0].drawn == []  # it is coming
+    assert "Chrome_WidgetWin_1" in caplog.text
+    stand.desktop.over, stand.desktop.between = False, []
+    stand.play(1)
+    told = len(panels(stand))
+    stand.play(2)
+    assert len(panels(stand)) == told
+
+
+def test_a_panel_still_coming_up_is_not_called(caplog: pytest.LogCaptureFixture) -> None:
+    """It is another process: a look right after it was told finds it where it was."""
+    stand = Stand("listen")
+    stand.inbox.put(Size("big"))
+    while not panels(stand):
+        assert stand.show.turn()
+    stand.desktop.over, stand.desktop.between = True, ["Chrome_WidgetWin_1"]
+    stand.show._looked = float("-inf")
+    stand.play(0.03)
+    assert "rimasta dietro" not in caplog.text and {"covered": True} not in stand.told
+
+
+def test_a_panel_that_never_comes_up_is_not_called_for_ever() -> None:
+    stand = Stand("listen")
+    stand.desktop.over, stand.desktop.between = True, ["Chrome_WidgetWin_1"]
+    stand.inbox.put(Size("big"))
+    stand.play(4)
+    told = len(panels(stand))
+    assert told <= 6
+    assert {"covered": True} in stand.told and stand.overs[0].visible  # what he does is in sight
+    stand.play(4)
+    assert len(panels(stand)) == told
+    stand.inbox.put(Size("big"))  # asked for once more
+    stand.play(1)
+    assert len(panels(stand)) > told + 1
+
+
+def test_the_exact_command_left_behind_is_not_called_for_ever(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stand = Stand("think")
+    stand.desktop.over, stand.desktop.between = True, ["Chrome_WidgetWin_1"]
+    stand.inbox.put(Hold(True))
+    stand.inbox.put(Size("big", again=True))
+    stand.play(8)
+    assert caplog.text.count("rimasta dietro") == 4
 
 
 def test_the_time_left_and_the_question_are_in_the_bar_in_sight() -> None:

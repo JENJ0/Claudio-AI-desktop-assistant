@@ -97,7 +97,9 @@ def test_messages_before_ready_wait_in_order() -> None:
         "claudio.seen(true)",
         "claudio.news()",
     ]
-    assert {place[1:5] for place in stand.windows.places()} == {(1190, 110, 1459, 1209)}
+    assert {place[1:5] for place in stand.windows.places() if place[0] == BAR} == {
+        (1190, 110, 1459, 1209)
+    }
     assert stand.told == [{"ready": True}]
     stand.scripts.clear()
     style = {"color": "oro", "shape": "esagoni", "wide": 45, "high": 40.5}
@@ -158,8 +160,12 @@ def test_place_never_activates() -> None:
     stand.ready()
     stand.hear({"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR}, AWAY_NOW)
     away = QUIET | w32.SWP_NOSIZE | w32.SWP_NOZORDER
+    still = QUIET | w32.SWP_NOSIZE | w32.SWP_NOMOVE
     assert stand.windows.places() == [
-        (BAR, 1190, 110, 1459, 1209, QUIET),  # right behind the bar, wherever that is
+        # Up as the bar goes: asked only to be behind her, it once stayed under two windows (23/12).
+        (w32.HWND_NOTOPMOST, 0, 0, 0, 0, still),
+        (w32.HWND_TOPMOST, 0, 0, 0, 0, still),
+        (BAR, 1190, 110, 1459, 1209, QUIET),  # wherever that is
         (None, AWAY, AWAY, 0, 0, away),
     ]
 
