@@ -1375,9 +1375,14 @@ def test_the_process_gives_the_bar_what_he_chose(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(
         process,
         "Show",
-        lambda *who, **parts: SimpleNamespace(run=lambda: made.update(parts, style=who[2])),
+        lambda *who, **parts: SimpleNamespace(
+            run=lambda: made.update(parts, style=who[2], desktop=who[1])
+        ),
     )
+    monkeypatch.setattr(process, "Desktop", lambda **what: what)
+    monkeypatch.setattr(process.w32, "Screen", lambda: SimpleNamespace(lit="the real screen"))
     process.main()
+    assert made["desktop"] == {"lit": "the real screen"}
     assert made["style"] == Style("oro", "nucleo", 45, 40.5)
     made["new_bar"]((3840, 2161), made["style"], "key")
     assert made["bar"] == ((3840, 2161), PALETTES["oro"].accent, "key", 45, 40.5)
