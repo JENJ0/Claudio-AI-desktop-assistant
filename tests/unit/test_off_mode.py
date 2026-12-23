@@ -825,6 +825,18 @@ async def test_a_turn_on_after_a_phrase_left_halfway_keeps_its_phrase_and_no_oth
     assert row["text"] == TURNS_ON and row["continued_from"] == "<hidden: off>"
 
 
+async def test_a_cut_phrase_while_off_does_not_listen_to_more_of_the_room(
+    disk, fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    settings = vad_settings.model_copy(update={"max_utterance_s": 2.0})
+    said = f"Claudio, lo {WORD}."
+    assistant = on_disk(disk, fake_vad, settings, matcher, [said, said], continue_s=1.0)
+    assistant.system.apply("off")
+    frames = make_frames("silence", 160) + make_frames("speech", 3600)
+    await run_frames(assistant, frames + make_frames("silence", 1600))
+    assert rows(disk)[0]["speech_ms"] < 2000
+
+
 async def test_nothing_heard_while_off_is_not_logged_as_a_hidden_phrase(
     disk, fake_vad, vad_settings, make_frames, matcher
 ) -> None:

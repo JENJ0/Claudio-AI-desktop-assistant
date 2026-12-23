@@ -297,7 +297,8 @@ class LocalResponder:
         about again: _without_name). What closes the session never does ("ok, grazie" starts
         with a yes word)."""
         answer = parse_answer(text)
-        if answer is Answer.NO or self.closes_session(text):
+        # "Sì, non c'è problema" is no refusal: a yes word comes first, and it waits for the name.
+        if begins_with_no(text) or self.closes_session(text):
             return False
         words = strip_wake_words(normalize(text, drop_fillers=False).split())
         if not words or words[0] in YES_WORDS or answer is Answer.YES:
@@ -718,7 +719,9 @@ class LocalResponder:
         refusal = begins_with_no(text)
         if self._pending is not None and not refusal:
             match = self.matcher.match(after_i_said(text) or text)
-            if match is not None and _same_command(match, self._pending.match):
+            same = match is not None and _same_command(match, self._pending.match)
+            refusal = same and parse_answer(text) is Answer.NO  # "chiudi la finestra, no"
+            if match is not None and same and not refusal:
                 # As a new request: about the window in front now (22/12: three times ignored).
                 log.info("Ripetuto senza il nome: chiedo di nuovo (%s)", match.command.id)
                 self._pending, self._name_needed = None, False

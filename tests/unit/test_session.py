@@ -799,6 +799,88 @@ async def test_a_question_with_a_no_inside_after_the_silence_is_answered(matcher
     assert rec.closed == [] and not r.awaiting
 
 
+@pytest.mark.parametrize(
+    "yes", ["Sì, non c'è problema.", "Sì, perché no?", "Procedi, non aspettare."]
+)
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_yes_with_a_no_inside_does_not_open_the_question_again(
+    fake_vad, vad_settings, make_frames, matcher, kind: str, yes: str
+) -> None:
+    """Answered as another request, Claude could ask the same again: then a mere "sì" runs it."""
+    room, assistant, ran = asking(
+        fake_vad, vad_settings, make_frames, matcher, kind, [yes, "sì", "Claudio, sì"]
+    )
+    assistant.intake.claude_min_words, assistant.intake.only_addressed = 1, False
+    before: list[int] = []
+
+    async def note():
+        before.append(ran())
+        assert assistant.responder.needs_voice and assistant.responder.name_needed
+        return
+        yield
+
+    await room.run(
+        room.first_request(),
+        room.rows(2),
+        then_say(room, 0.4, 2),
+        note,
+        then_say(room, 0.4, 3),
+        note,
+        then_say(room, 0.4, 4),
+    )
+
+    assert before == [0, 0] and ran() == 1
+
+
+@pytest.mark.parametrize("refused", ["Chiudi la finestra, no.", "Chiudi la finestra? No."])
+async def test_the_command_said_again_with_a_no_is_not_asked_again(matcher, refused: str) -> None:
+    rec = Recorder()
+    r = responder(matcher, rec)
+
+    async def say(text: str, addressed: bool = False) -> str:
+        r.heard(Hearing(addressed=addressed))
+        return "".join([chunk async for chunk in r.respond(text)])
+
+    await say("chiudi la finestra", True)
+    r.cancel_pending(silence=True)
+    assert await say(refused) == "Non lo faccio."
+    assert rec.closed == [] and not r.awaiting
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_after_the_name_alone_a_yes_may_still_be_taken_back(
+    fake_vad, vad_settings, make_frames, matcher, kind: str
+) -> None:
+    """ "Claudio." "Sì" [0.6 s] "anzi no": the pause after the "sì" ran the action."""
+    texts = ["Claudio.", "sì, anzi no"]
+    room, assistant, ran = asking(fake_vad, vad_settings, make_frames, matcher, kind, texts)
+
+    async def yes_then_no():
+        async for f in room.quiet(lambda: assistant.responder.name_needed is False):
+            yield f
+        for f in make_frames("silence", 400):
+            yield f
+        async for f in room.say():
+            yield f
+        for f in make_frames("silence", 640):
+            yield f
+        assert assistant.state is State.LISTENING  # the phrase is not over
+        async for f in room.say():
+            yield f
+        async for f in room.rows(3):
+            yield f
+
+    async def name():
+        async for f in room.until(room.rows_at[1] + 0.4):
+            yield f
+        async for f in room.say():
+            yield f
+
+    await room.run(room.first_request(), room.rows(2), name, yes_then_no)
+
+    assert ran() == 0
+
+
 @pytest.mark.parametrize("kind", KINDS)
 async def test_another_request_without_the_name_drops_the_waiting_action(
     fake_vad, vad_settings, make_frames, matcher, kind: str

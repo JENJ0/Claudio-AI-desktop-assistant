@@ -35,7 +35,7 @@
 - After the name said alone, the request may pause for 800 ms from its first words, not 400:
   "Dimmi in breve" was answered over the rest of the request.
 - A phrase cut at the longest one always waits for its rest, though Whisper has put a full stop.
-  Not while an action waits for its yes.
+  Not while an action waits for its yes, nor while off.
 - Once a silence has followed "Confermi?", without the name only a phrase that begins with a "no"
   cancels the action: "È vero o no?", said by others, did. A question with a "no" inside it is
   answered as another request, and that drops the action as any other request does.
