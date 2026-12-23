@@ -1045,12 +1045,12 @@ class PcTools:
             )
         if call.name == "close_window":
             bound = self._closing.get(call.id)
-            window = self._open_now(bound) if bound else self._find_window(str(a.get("window", "")))
-            if window is None:
+            agreed = self._open_now(bound) if bound else self._find_window(str(a.get("window", "")))
+            if agreed is None:
                 raise ToolFailed("Not closed: the window the user agreed to is no longer open.")
-            self.desktop.close(window)
+            self.desktop.close(agreed)
             self._front_moved_at = self.clock()  # its fade-out must not land in a shot
-            return f'Asked "{self._shown(window)}" to close.'
+            return f'Asked "{self._shown(agreed)}" to close.'
         if call.name == "move_file":
             src = self.policy.check(str(a.get("source", "")))
             target = files.move(src, str(a.get("destination", "")), self.policy)
