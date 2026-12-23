@@ -486,6 +486,7 @@ def test_what_windows_calls_lives_as_long_as_who_asks() -> None:
     """Freed while Windows still calls it, the whole graphics falls (access violation)."""
     power = FakePower()
     lit = w32.Screen(power).lit  # all that the graphics keeps
+    del power.call  # it holds the structure too
     gc.collect()
     assert power.asked() is not None and lit()
 
