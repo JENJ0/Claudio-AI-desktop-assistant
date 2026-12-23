@@ -333,7 +333,7 @@ async def test_a_no_does_not_open_the_address(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     b, _ = await read_then_open(LEAK, pricing, tools)
-    assert (await ask(b, "no")).startswith("Va bene")
+    assert (await ask(b, "no")).startswith("Non lo faccio")
     assert not opened(desk)
 
 
