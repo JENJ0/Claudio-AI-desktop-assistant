@@ -21,6 +21,8 @@ from pathlib import Path
 from traceback import walk_stack
 from typing import Any, TextIO
 
+from claudio import disk_watch
+
 _RESERVED = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
 CRASH_LOG = "crash.log"
 TRACE_EVERY_S = 1.0
@@ -102,14 +104,23 @@ def loading_trace(path: Path) -> Iterator[None]:
         yield
         return
     done = threading.Event()
+    watch = disk_watch.DiskWatch()
+
+    def others() -> str:
+        try:
+            return watch.look()
+        except Exception as exc:  # the trace is worth having without it
+            return f"no counters: {exc}"
 
     def look() -> None:
         start = time.perf_counter()
+        others()  # the first look has something to count from
         with contextlib.suppress(OSError):  # a full disk: Claudio starts all the same
             while not done.wait(TRACE_EVERY_S):
                 now, names = time.perf_counter(), {t.ident: t.name for t in threading.enumerate()}
                 cpu, read = time.process_time(), _read_mb()
-                file.write(f"--- {now - start:.1f} s, cpu {cpu:.1f} s, read {read:.0f} MB\n")
+                mine = f"--- {now - start:.1f} s, cpu {cpu:.1f} s, read {read:.0f} MB"
+                file.write(f"{mine}; {others()}\n")
                 for ident, frame in sys._current_frames().items():
                     if ident == threading.get_ident():
                         continue
