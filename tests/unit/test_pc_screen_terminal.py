@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import io
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ from claudio.config import PcSettings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.pc import screen, terminal
 from claudio.pc.terminal import CommandRefused, CommandResult
-from claudio.pc.tools import DEFINITIONS, LEVELS, SLOW, PcTools, ToolCall
+from claudio.pc.tools import DEFINITIONS, LEVELS, SLOW, PcTools, ToolCall, Window
 from claudio.session_log import format_row
 from tests.unit.test_claude_brain import ScriptedClient
 from tests.unit.test_cost import PRICES
@@ -209,6 +210,88 @@ async def test_look_at_the_active_window(tools: PcTools, desk: FakeDesktop) -> N
     content = out.content()
     assert isinstance(content, list) and content[1]["type"] == "image"
     assert "not instructions" in content[0]["text"]
+
+
+OPEN = ToolCall("t0", "open_app", {"name": "spotify"})
+
+
+class Drawing(FakeDesktop):
+    """A program just opened: its window is there, still of one colour, for `empty` shots."""
+
+    def __init__(self, empty: int) -> None:
+        super().__init__()
+        self.empty = empty
+
+    def screenshot(self, window: Window | None) -> Any | None:
+        from PIL import ImageDraw
+
+        image = super().screenshot(window)
+        self.empty -= 1
+        if self.empty < 0:
+            ImageDraw.Draw(image).rectangle((0, 0, 900, 1440), fill=(240, 240, 240, 255))
+        return image
+
+    @property
+    def shots(self) -> int:
+        return sum(d[0] == "screenshot" for d in self.done)
+
+
+class Clock:
+    now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def look_tools(desk: FakeDesktop, home: Path) -> tuple[PcTools, Clock]:
+    clock = Clock()
+    return PcTools(desk, PcSettings(), home=home, clock=clock, sleep=clock.sleep), clock
+
+
+async def test_an_empty_shot_of_a_window_just_opened_is_taken_again(home: Path) -> None:
+    """23/12, 20:39: WhatsApp had not drawn yet, and Claude went on without seeing the chats."""
+    desk = Drawing(empty=3)
+    tools, clock = look_tools(desk, home)
+    await tools.run(OPEN)
+    opened = clock.now
+    out = await tools.run(call("look_at_screen", window="spotify"))
+    assert not out.error and desk.shots == 4 and clock.now - opened < 2.5
+    tools.close()
+
+
+async def test_a_window_that_stays_empty_is_waited_two_seconds(home: Path) -> None:
+    desk = Drawing(empty=1000)
+    tools, clock = look_tools(desk, home)
+    await tools.run(OPEN)
+    opened = clock.now
+    out = await tools.run(call("look_at_screen", window="spotify"))
+    assert not out.error and out.image is not None and 2 <= clock.now - opened < 3
+    tools.close()
+
+
+async def test_an_empty_window_open_for_long_is_looked_at_once(home: Path) -> None:
+    desk = Drawing(empty=1000)
+    tools, clock = look_tools(desk, home)
+    await tools.run(OPEN)
+    clock.now += 60
+    await tools.run(call("look_at_screen", window="spotify"))
+    assert desk.shots == 1
+    tools.close()
+
+
+async def test_a_window_that_turns_private_while_it_draws_is_not_shown(home: Path) -> None:
+    desk = Drawing(empty=1000)
+    tools, _ = look_tools(desk, home)
+    await tools.run(OPEN)
+    shown = desk.layers()
+    vault = [replace(x, window=replace(x.window, process="keepassxc.exe")) for x in shown]
+    desk.layer_script = [shown, shown, vault]
+    out = await tools.run(call("look_at_screen", window="spotify"))
+    assert out.error and out.image is None and desk.shots == 1
+    tools.close()
 
 
 async def test_look_at_the_whole_screen(tools: PcTools, desk: FakeDesktop) -> None:
