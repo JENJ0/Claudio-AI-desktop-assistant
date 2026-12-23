@@ -4,12 +4,14 @@ multi-agent review reproduced on the first version (30/10)."""
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
 from pathlib import Path
 
 import pytest
 
+from claudio.memory import store as memory_store
 from claudio.memory.prompt import (
     FACTS,
     HEADER,
@@ -65,6 +67,51 @@ def texts(store: MemoryStore) -> list[str]:
 
 
 # --- the store ----------------------------------------------------------------------------
+
+
+OLD_USER = "owner"  # how files made up to v0.4 name the user
+OLD_SCHEMA = f"""
+CREATE TABLE memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('fact', 'rule')),
+    source TEXT NOT NULL CHECK (source IN ('{OLD_USER}', 'claude')),
+    created REAL NOT NULL                  -- epoch seconds
+);
+INSERT INTO memories VALUES (2, 'tifo Napoli', 'fact', '{OLD_USER}', 1.5);
+INSERT INTO memories VALUES (3, 'chiamami capo', 'rule', 'claude', 2.5);
+INSERT INTO memories VALUES (9, 'dimenticato', 'fact', 'claude', 3.5);
+DELETE FROM memories WHERE id = 9;
+"""
+
+
+def old_file(path: Path) -> None:
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        db.executescript(OLD_SCHEMA)
+
+
+def test_a_file_with_the_old_source_is_converted_once(tmp_path: Path) -> None:
+    path = tmp_path / "memory.db"
+    old_file(path)
+    kept = [(2, "tifo Napoli", "fact", "user", 1.5), (3, "chiamami capo", "rule", "claude", 2.5)]
+    first = MemoryStore(path)
+    assert [(m.id, m.text, m.kind, m.source, m.created) for m in first.items()] == kept
+    converted = path.read_bytes()
+    again = MemoryStore(path)
+    assert path.read_bytes() == converted and again.items() == first.items()
+    assert again.add("mia sorella si chiama Anna")[0].id == 10  # a forgotten number stays used
+
+
+def test_a_failed_conversion_leaves_the_file_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "memory.db"
+    old_file(path)
+    before = path.read_bytes()
+    monkeypatch.setattr(memory_store, "_CONVERT", (*memory_store._CONVERT, "SELECT * FROM none"))
+    with pytest.raises(sqlite3.OperationalError):
+        MemoryStore(path)
+    assert path.read_bytes() == before
 
 
 def test_memories_survive_a_restart(tmp_path: Path) -> None:

@@ -37,15 +37,27 @@ Refusal = Literal["empty", "too_long", "sensitive", "full"]
 # handler sleeps longer than asked on Windows (about twice), and the voice waits meanwhile.
 BUSY_S = 0.25
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS memories (
+_SOURCES = "CHECK (source IN ('user', 'claude'))"
+_COLUMNS = f"""(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     text TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('fact', 'rule')),
-    source TEXT NOT NULL CHECK (source IN ('user', 'claude')),
+    source TEXT NOT NULL {_SOURCES},
     created REAL NOT NULL                  -- epoch seconds
-);
-"""
+)"""
+SCHEMA = f"CREATE TABLE IF NOT EXISTS memories {_COLUMNS};"
+# A file made up to v0.4 has another word for the user in its CHECK, which SQLite cannot alter:
+# the table is made again. The last number used is kept, so a forgotten one never comes back.
+_CONVERT = (
+    f"CREATE TABLE converted {_COLUMNS}",
+    "INSERT INTO converted SELECT id, text, kind,"
+    " CASE source WHEN 'claude' THEN 'claude' ELSE 'user' END, created FROM memories",
+    "DELETE FROM sqlite_sequence WHERE name = 'converted'",
+    "INSERT INTO sqlite_sequence SELECT 'converted', seq FROM sqlite_sequence"
+    " WHERE name = 'memories'",
+    "DROP TABLE memories",
+    "ALTER TABLE converted RENAME TO memories",
+)
 
 # On normalised text (lowercase, no accents, punctuation as spaces, digit groups joined).
 # Always a secret, value or not: "il pin del bancomat", "la chiave del wifi"...
@@ -127,6 +139,18 @@ def clean(text: str) -> str:
     return " ".join(text.split()).strip(_TRIM)
 
 
+def _convert_old(db: sqlite3.Connection) -> None:
+    """All or nothing: on any error the file stays as it was."""
+    made_with = "SELECT sql FROM sqlite_master WHERE name = 'memories'"
+    if _SOURCES in db.execute(made_with).fetchone()[0]:
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        for step in _CONVERT:
+            db.execute(step)
+    log.info("Memoria: file di una versione precedente convertito")
+
+
 class MemoryStore:
     def __init__(
         self,
@@ -170,6 +194,7 @@ class MemoryStore:
         try:
             db.execute("PRAGMA secure_delete = ON")  # a forgotten text is zeroed in the file
             db.executescript(SCHEMA)
+            _convert_old(db)
             with db:  # commit or roll back
                 yield db
         finally:
