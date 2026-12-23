@@ -53,8 +53,9 @@ def processes() -> dict[int, Used]:
         at += following
 
 
-def disk() -> tuple[int, int, int]:
-    """Bytes read, bytes written and idle time (100 ns) of the disk of C:, for everybody."""
+def disk() -> tuple[int, int, int, int, int]:
+    """Bytes read, bytes written, time spent reading, idle time (100 ns) and number of reads of
+    the disk of C:, for everybody."""
     import win32file
 
     share = win32file.FILE_SHARE_READ | win32file.FILE_SHARE_WRITE
@@ -63,22 +64,27 @@ def disk() -> tuple[int, int, int]:
         counters = win32file.DeviceIoControl(handle, IOCTL_DISK_PERFORMANCE, None, 88)
     finally:
         handle.Close()
-    read, written, _, _, idle = struct.unpack_from("<5q", counters)
-    return read, written, idle
+    read, written, reading, _, idle, reads = struct.unpack_from("<5qL", counters)
+    return read, written, reading, idle, reads
 
 
 class DiskWatch:
     def __init__(self) -> None:
-        self._before: tuple[float, tuple[int, int, int], dict[int, Used]] | None = None
+        self._before: tuple[float, tuple[int, ...], dict[int, Used]] | None = None
 
     def look(self) -> str:
-        """What happened since the look before, on one line; nothing the first time."""
-        now, disk_now, used_now = time.perf_counter(), disk(), processes()
+        """What happened since the look before, on one line; nothing the first time. Busy means
+        at least one request at a time, not a disk that can do no more: few reads, or long ones,
+        say who is slow. A process that ends between two looks is not named."""
+        disk_now = disk()  # first: its import, once, is not time the disk was busy
+        now, used_now = time.perf_counter(), processes()
         before, self._before = self._before, (now, disk_now, used_now)
         if before is None:
             return ""
         then, disk_then, used_then = before
-        read, written, idle = (b - a for a, b in zip(disk_then, disk_now, strict=True))
+        read, written, reading, idle, reads = (
+            b - a for a, b in zip(disk_then, disk_now, strict=True)
+        )
         busy = 100 * (1 - idle / TICKS_S / (now - then))
         did = {}
         for pid, used in used_now.items():
@@ -96,5 +102,7 @@ class DiskWatch:
             f"written {did[pid].written / MB:.0f} MB, cpu {did[pid].cpu / TICKS_S:.1f} s"
             for pid in dict.fromkeys(shown)
         )
-        disk_did = f"disk read {read / MB:.0f} MB, written {written / MB:.0f} MB"
+        each_ms = 1000 * reading / TICKS_S / max(reads, 1)
+        disk_did = f"disk read {read / MB:.0f} MB ({reads} of {each_ms:.1f} ms), "
+        disk_did += f"written {written / MB:.0f} MB"
         return f"{disk_did}, busy {min(max(busy, 0), 100):.0f}%; {who}"

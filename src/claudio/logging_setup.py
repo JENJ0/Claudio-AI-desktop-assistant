@@ -26,6 +26,7 @@ from claudio import disk_watch
 _RESERVED = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
 CRASH_LOG = "crash.log"
 TRACE_EVERY_S = 1.0
+TRACE_END_S = 2.0  # it asks Windows for counters: if one never answers, Claudio starts anyway
 TRACE_DEPTH = 40  # the innermost calls of each thread
 _crash_file: TextIO | None = None  # open for the whole run: faulthandler writes into it
 
@@ -98,7 +99,7 @@ def loading_trace(path: Path) -> Iterator[None]:
     shortcut: here to find why Whisper takes 48 s at the first start after the PC is switched
     on and 3-5 later (22/12/2026), out once that is known."""
     try:
-        file = open(path, "w", encoding="utf-8")  # noqa: SIM115 - closed below
+        file = open(path, "w", encoding="utf-8", errors="replace")  # noqa: SIM115 - closed below
     except OSError as exc:
         logging.getLogger(__name__).warning("Traccia del caricamento non apribile: %s", exc)
         yield
@@ -135,9 +136,10 @@ def loading_trace(path: Path) -> Iterator[None]:
         yield
     finally:
         done.set()
-        looker.join()
-        with contextlib.suppress(OSError):
-            file.close()
+        looker.join(TRACE_END_S)
+        if not looker.is_alive():  # else it is still writing
+            with contextlib.suppress(OSError):
+                file.close()
 
 
 class JsonFormatter(logging.Formatter):
