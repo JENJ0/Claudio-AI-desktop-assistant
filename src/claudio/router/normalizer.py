@@ -105,6 +105,7 @@ RULES = Rules(
     numbers=IT_NUMBERS,
     number_affixes=(r"(?:di\s+)?", r"(?:\s+volte)?"),  # "alza il volume di 10", "tre volte"
 )
+NOT = "non"
 _NON_WORD = re.compile(r"[^a-z0-9]+")
 _FILLERS = RULES.fillers
 # What ends a clause as Whisper writes it. Not ":": "scrivi: basta" says what to write.
@@ -126,6 +127,16 @@ def normalize(text: str, drop_fillers: bool = True) -> str:
         text = re.sub(rf"\b{phrase}\b", " ", text)
     words = [RULES.verb_forms.get(w, w) for w in strip_wake_words(text.split())]
     return " ".join(w for w in words if w not in RULES.articles and w not in RULES.fillers)
+
+
+def loses_not(heard: str, command: str) -> bool:
+    """`heard` has a "non" that `command` has not: it asks for something else, however close the
+    two are ("non aprire la cartella download" is 92 from its command)."""
+    return NOT in _bare(heard) and NOT not in _bare(command)
+
+
+def _bare(text: str) -> list[str]:
+    return normalize(text, drop_fillers=False).split()
 
 
 def is_wake_word(word: str) -> bool:

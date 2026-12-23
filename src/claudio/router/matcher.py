@@ -22,6 +22,7 @@ from claudio.router.normalizer import (
     after_i_said,
     extract_number,
     last_clauses,
+    loses_not,
     normalize,
     strip_wake_words,
 )
@@ -178,6 +179,8 @@ class CommandMatcher:
             for phrase, score, _ in process.extract(
                 norm, self._choices, scorer=fuzz.ratio, score_cutoff=self.threshold, limit=5
             ):
+                if loses_not(text, phrase):
+                    continue  # nor by its sound: Claude knows what the "non" is about
                 cmd = self._by_phrase[phrase]
                 if cmd.keywords is None or words & cmd.keywords:
                     return self._with_verb(text, Match(cmd, float(score), number))
@@ -236,6 +239,8 @@ class CommandMatcher:
         for phrase, score, _ in process.extract(
             key, self._sound_choices, scorer=fuzz.ratio, score_cutoff=self.threshold
         ):
+            if loses_not(text, self._sound_phrase[phrase]):
+                continue
             cmd = self._by_sound[phrase]
             if cmd.keywords is None or heard & {sound_key(w) for w in cmd.keywords}:
                 return self._with_verb(text, Match(cmd, float(score), number))

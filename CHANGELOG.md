@@ -7,6 +7,11 @@
   also when it is written in pieces: refused before the question, never run after "confermo". In a
   folder and in the Start menu, where one writes file names too, nothing changes.
 
+### Fixed: "non aprire Download" opened it
+- A phrase with a "non" that is not the command's own ("non ho capito", "non parlare") goes to
+  Claude instead of the closest local command. Whisper's other guesses and its second opinion no
+  longer lose that "non"; a guess that does is asked about first.
+
 ### Changed: Claude writes, the code speaks
 - The chat shows numbers, times, symbols and code names as one writes them (75.767, 14:35, 50%,
   `Program.cs`, C#); only the voice gets them in words (`tts/written.py`). The word lit in the bar

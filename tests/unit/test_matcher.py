@@ -377,3 +377,36 @@ def test_fuzzy_opposites_never_swap(matcher: CommandMatcher, text: str, command_
     match = matcher.match(text)
     assert match is not None and match.score < 100
     assert match.command.id == command_id
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Non aprire la cartella Download",
+        "Dai, non aprire la cartella Download!",
+        "Non aprire la calcolatrice",
+        "Non abbassare il volume",
+        "Claudio, non chiudere la finestra.",
+        "Ti ho detto di non aprire la cartella Download.",
+    ],
+)
+def test_a_not_that_no_command_has_goes_to_claude(matcher: CommandMatcher, text: str) -> None:
+    assert matcher.match(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "command_id"),
+    [
+        ("No, apri la cartella Download", "open_downloads"),
+        ("Chiudi la finestra, no", "close_window"),
+        ("Non ho capito.", "repeat"),
+        ("Non ho capitto.", "repeat"),  # near, and the "non" is the command's
+        ("Claudio, non parlare.", "stop"),
+        ("Non aprire la calcolatrice. Claudio, stop.", "stop"),
+    ],
+)
+def test_a_no_or_the_commands_own_not_change_nothing(
+    matcher: CommandMatcher, text: str, command_id: str
+) -> None:
+    match = matcher.match(text)
+    assert match is not None and match.command.id == command_id

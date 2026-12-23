@@ -21,7 +21,7 @@ import numpy as np
 from claudio.config import RecoverySettings
 from claudio.intake import Verdict, asked_or_done, words
 from claudio.router.matcher import Command, CommandMatcher, Match
-from claudio.router.normalizer import normalize, only_wake_words
+from claudio.router.normalizer import loses_not, normalize, only_wake_words
 from claudio.system import ON
 from claudio.wakeword.verifier import after_clipped_name
 
@@ -155,7 +155,7 @@ class CommandRecovery:
         heard = self.whisper.listen_again(audio, self._prompt)
         proposal = heard.text
         match = self._match(proposal)
-        if match is None or not recoverable(match.command):
+        if match is None or not recoverable(match.command) or loses_not(text, proposal):
             # Whisper heard no command worth proposing, even when told about them.
             return Recovered(proposal, Verdict.DROP, {"recovery": proposal})
         first, fit = heard.fit([text, proposal])

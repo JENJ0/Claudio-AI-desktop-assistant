@@ -715,3 +715,10 @@ def test_the_second_opinion_never_proposes_to_close_the_session() -> None:
     (closing,) = [cmd for cmd in commands if cmd.id == "end_session"]
     assert not recoverable(closing)
     assert "finito" not in command_prompt(commands) and "Basta." in command_prompt(commands)
+
+
+def test_a_proposal_that_loses_a_not_is_dropped(matcher: CommandMatcher) -> None:
+    heard, proposal = "Non aprire Chrome.", "Apri Chrome."
+    whisper = FakeWhisper(proposal, {heard: -12.0, proposal: -4.0})
+    found = recovery(whisper, matcher)(AUDIO, heard)
+    assert found is not None and found.verdict is Verdict.DROP

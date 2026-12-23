@@ -812,3 +812,23 @@ async def test_own_voice_and_silence_are_never_guessed(
 
 def _commands(matcher: CommandMatcher) -> list[Command]:
     return load_commands(COMMANDS_FILE)
+
+
+async def test_a_sure_guess_that_loses_a_not_is_asked(matcher: CommandMatcher) -> None:
+    r, _, _ = responder(matcher, Guess("alza il volume", 0.9, "volume_up"))
+    recovery = await r.guess(Doubt("Non alzare il volume.", "not_a_request", close=True))
+    assert recovery is not None and recovery.verdict is Verdict.ASK
+
+
+@pytest.mark.parametrize(
+    ("heard", "candidate"),
+    [
+        ("Non aprire la cartella download.", "Apri la cartella download."),
+        ("Non ricordarti che Anna è a Roma.", "Ricordati che Anna è a Roma."),
+    ],
+)
+def test_the_closed_list_never_loses_a_not(
+    matcher: CommandMatcher, heard: str, candidate: str
+) -> None:
+    r, _, _ = responder(matcher, None)
+    assert not r.keeps_verb(heard, candidate) and r.keeps_verb(candidate, candidate)

@@ -35,6 +35,7 @@ from claudio.router.normalizer import (
     extract_number,
     heard_wake_word,
     is_wake_word,
+    loses_not,
     normalize,
     said_in,
     strip_wake_words,
@@ -211,13 +212,16 @@ class LocalResponder:
         return match is not None or self.is_stop(text)  # also "basta, basta"
 
     def keeps_verb(self, heard: str, candidate: str) -> bool:
-        """A closed list correction never changes the verb: the command `candidate` matches
-        has its verb in `heard` ("chiudi chrome" never becomes "apri chrome"). A candidate no
+        """A closed list correction never loses a "non" nor changes the verb: the command
+        `candidate` matches has its verb in `heard` ("chiudi chrome" never becomes "apri
+        chrome"). A candidate no
         command matches (a memory request) passes, as before. While CLAUDIO is off the only
         candidate understood is "accenditi", which the closed list is there to find (30/10:
         "Grazie a te." was heard, "Dai, accenditi." was the second guess): it passes."""
         if self.actions.system.off:
             return True
+        if loses_not(heard, candidate):
+            return False
         match = self.matcher.match(candidate)
         return match is None or self.matcher.verb_heard(heard, match.command)
 
@@ -432,12 +436,13 @@ class LocalResponder:
             if command is None
             else verdict(guess, doubt, settings.act_at, settings.ask_at, action)
         )
-        # A verb never heard is asked, however sure Haiku is: "alza" must not be made up.
+        # A verb never heard, or a "non" lost, is asked, however sure Haiku is: "alza" must not
+        # be made up.
         if (
             command is not None
             and result is Verdict.ACT
             and action not in NEVER_ASKED
-            and not self.matcher.verb_heard(doubt.text, command)
+            and (loses_not(doubt.text, said) or not self.matcher.verb_heard(doubt.text, command))
         ):
             result = Verdict.ASK
         info.update(guess=said, guess_p=round(guess.probability, 2), guess_verdict=result.value)

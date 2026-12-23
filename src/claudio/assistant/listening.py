@@ -758,7 +758,7 @@ class Listening(Core):
         if self.responder.keeps_verb(text, candidate):
             return True
         log.info(
-            "Lista chiusa: %r scartata, il verbo non è in %r",
+            "Lista chiusa: %r scartata, cambia il verbo o perde il «non» di %r",
             self._kept(candidate),
             self._kept(text),
         )
