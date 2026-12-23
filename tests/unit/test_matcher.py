@@ -235,6 +235,12 @@ def test_only_the_word_bar_moves_the_bar() -> None:
         assert all({"barra", "chat"} & set(phrase.split()) for phrase in command.phrases)
 
 
+def test_closing_the_chat_again_closes_the_conversation(matcher: CommandMatcher) -> None:
+    """Not `close_bar`: that one does nothing without the graphics."""
+    match = matcher.match("Richiudi la chat.")
+    assert match is not None and match.command.id == "close_chat"
+
+
 def test_claudio_calls_it_the_chat() -> None:
     """the user's choice (23/12). He may say either word."""
     for command in load_commands(COMMANDS_FILE):

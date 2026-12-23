@@ -103,7 +103,7 @@ class CommandTool:
             return str(args.get("command", ""))
         if cmd.action == "system" and cmd.params.get("do") in FIRST_PERSON:
             return FIRST_PERSON[cmd.params["do"]]
-        return cmd.phrases[0].replace("barra", "chat")  # the name Claudio uses (the user, 23/12)
+        return cmd.phrases[0]
 
     def said_again(self, args: Mapping[str, Any], text: str) -> bool:
         """`text` is this command once more: close to one of its own phrases ("spegni" is 85.7

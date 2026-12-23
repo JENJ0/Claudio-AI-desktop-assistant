@@ -82,13 +82,6 @@ def test_only_what_claude_cannot_do_otherwise(tool: CommandTool) -> None:
     assert "volume_up (alza il volume)" in tool.definition["description"]
 
 
-def test_claudio_reads_the_bar_as_the_chat(tool: CommandTool) -> None:
-    """the user's choice (23/12). Whisper and Claude still know those commands by both words."""
-    read = {command: tool.phrase({"command": command}) for command in tool.commands}
-    assert read["expand_bar"] == "apri la chat" and read["hide_bar"] == "togli la chat"
-    assert not any("barra" in words for words in read.values())
-
-
 def test_switching_off_and_shutting_down_are_confirmed(tool: CommandTool) -> None:
     assert tool.level({"command": "shutdown"}) == 2
     assert tool.level({"command": "off"}) == 2

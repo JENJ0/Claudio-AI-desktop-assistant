@@ -353,6 +353,27 @@ async def test_the_words_after_a_clipped_name_are_compared(matcher: CommandMatch
     assert any(n.command.id == "volume_up" for n in fake.calls[0][1])
 
 
+@pytest.mark.parametrize(
+    ("command", "asked"),
+    [
+        ("expand_bar", "espandi la chat"),
+        ("hide_bar", "togli la chat"),
+        ("show_bar", "rimetti la chat"),
+        ("bigger_bar", "ingrandisci la chat"),
+        ("open_chat", "apri la chat"),
+    ],
+)
+async def test_a_guess_is_asked_about_as_the_chat(
+    matcher: CommandMatcher, command: str, asked: str
+) -> None:
+    """the user, 23/12: "barra" is never Claudio's word; a yes still runs that very command."""
+    r, _, _ = responder(matcher, Guess("la cosa di sopra", 0.6, command))
+    recovery = await r.guess(Doubt("Fila a barra.", "not_a_request", close=True))
+    assert recovery is not None and recovery.question == f"Hai detto: {asked}?"
+    found = matcher.match(recovery.said)
+    assert found is not None and found.command.id == command
+
+
 async def test_switching_off_is_always_asked(matcher: CommandMatcher) -> None:
     r, _, _ = responder(matcher, Guess("spegniti", 0.99, "off"))
     recovery = await r.guess(Doubt("Spenditi.", "not_a_request", close=True))

@@ -476,7 +476,8 @@ class LocalResponder:
         if match is not None and match.command.id == command.id:
             return said
         _, number = extract_number(normalize(said))
-        phrase = command.phrases[0]
+        # Claudio asks about it aloud, and his word is "chat", not "barra" (the user, 23/12).
+        phrase = next((p for p in command.phrases if "chat" in p), command.phrases[0])
         return f"{phrase} {number}" if number is not None else phrase
 
     def propose(self, text: str) -> str:
