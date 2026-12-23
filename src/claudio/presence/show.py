@@ -21,6 +21,8 @@ CHECK_S = 1.0  # how often the windows themselves are checked
 SETTLE_S = 1.5  # at rest, ring and wave have stopped by then: a bar alone is hardly drawn
 AGAIN_S = 60.0  # how long after a graphics error the brain is tried again
 PASSING_S = 0.5  # the panel, another process, comes over the others a little after the bar
+CALLS = 4  # to a panel left under a window that the bar is over
+CALL_AGAIN_S = 0.2  # it has had the time to come up
 
 
 class Show:
@@ -57,6 +59,7 @@ class Show:
         self._covered = False  # the wide bar or its panel, by a window of others: as told
         self._attached = self._told_error = False
         self._fronted = float("-inf")  # when the wide bar has last come in front
+        self._called, self._calls = float("-inf"), 0  # the panel: when, and how often in vain
         self._try_brain = float("-inf")
         self._second = float("inf")  # when to come in front once more
         self._looked = self._checked = self._next = float("-inf")
@@ -175,6 +178,7 @@ class Show:
             self._tell({"size": self.stage.size})
         called = quiet and self.stage.state not in (*QUIET, "speak")  # an announcement is not
         if isinstance(message, Size) or (called and self.stage.size == "big"):
+            self._calls = 0
             self._to_front()
 
     def _keep_its_turn(self, now: float) -> None:
@@ -205,7 +209,7 @@ class Show:
         under = self._bar.under()
         place = (*under, self._bar.hwnds[0]) if under else None
         if place != self._panel or (place and self._again):
-            self._panel, self._again = place, False
+            self._panel, self._again, self._called = place, False, self.clock()
             behind = {"after": place[4]} if place else {}
             self._tell({"panel": list(place[:4]) if place else None, **behind})
 
@@ -220,11 +224,26 @@ class Show:
             left, top, width, high, _ = self._panel
             place = (left, top, left + width, top + high)
             covered = self._desktop.covered(self._bar.hwnds[0], place, self._hold)
+            if self._left_behind():
+                return
             if covered and self._hold:
                 self._to_front()
         if covered != self._covered:
             self._covered = covered
             self._tell({"covered": covered})
+
+    def _left_behind(self) -> bool:
+        """The bar has come up and the panel has not: it is told again, a few times."""
+        between = self._desktop.between
+        if not between and self._calls:
+            log.info("Conversazione di nuovo dietro la sua barra, dopo %d richiami", self._calls)
+            self._calls = 0
+        if not between or self._calls >= CALLS:
+            return False
+        if self.clock() - self._called >= CALL_AGAIN_S:
+            self._calls, self._again = self._calls + 1, True
+            log.warning("Conversazione rimasta dietro a %s: la richiamo (%d)", between, self._calls)
+        return True
 
     def _check_windows(self, now: float) -> None:
         size = self._desktop.size()

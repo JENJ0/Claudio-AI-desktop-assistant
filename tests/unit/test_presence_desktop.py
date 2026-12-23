@@ -388,6 +388,37 @@ def test_a_service_window_of_the_panel_far_below_changes_nothing(
     assert not desktop.covered(BAR, PLACE, False)
 
 
+def test_a_panel_left_behind_is_seen_with_what_is_in_between(
+    desktop: Desktop, win: FakeWindows
+) -> None:
+    """The bar came up over Visual Studio Code, its panel stayed under it (23/12, 00:32:44)."""
+    panel, code, hidden = 40, 41, 42
+    win.wins[OTHER] = Win("Above", (0, 0, 10, 10))
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    win.wins[code] = Win("Chrome_WidgetWin_1", (0, 0, 3840, 2088))
+    win.wins[hidden] = Win("Never", (0, 0, 3840, 2088), visible=False)
+    win.wins[panel] = Win("WindowsForms10", PLACE)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    win.marked.add(panel)
+    assert desktop.covered(BAR, PLACE, False)
+    assert desktop.between == ["Chrome_WidgetWin_1"]
+    win.wins[code] = win.wins.pop(code)  # now under the panel
+    desktop.covered(BAR, PLACE, False)
+    assert desktop.between == []
+
+
+def test_a_panel_just_clicked_is_not_left_behind(desktop: Desktop, win: FakeWindows) -> None:
+    """It has come up by itself: the bar follows, the panel must not be called back."""
+    panel = 40
+    win.wins[panel] = Win("WindowsForms10", PLACE)
+    add(win, (0, 0, 3840, 2088))
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    win.marked.add(panel)
+    desktop.covered(BAR, PLACE, False)
+    assert desktop.between == []
+
+
 # ---------- the wide bar among the other windows ----------
 
 DOWN, PRESSED = -32768, 1  # GetAsyncKeyState: down now, pressed since somebody asked
