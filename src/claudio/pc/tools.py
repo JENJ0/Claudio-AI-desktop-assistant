@@ -161,6 +161,10 @@ KEYS_RUN = (
     "keys run what is written. Ask again with press_keys on its own, or use open_path, open_app or "
     "run_command."
 )
+LINE_CHANGED = (
+    "Nothing was pressed: other keys changed the line after it was written, so nobody can check "
+    "what this Enter would run. Use run_command, or let the user press Enter."
+)
 # Explorer's address bar, Run and the Start menu: an Enter there runs what is written.
 START_MENU = frozenset(
     {
@@ -582,6 +586,22 @@ def _why_forbidden(line: str) -> str | None:
     return None
 
 
+def _after_keys(line: str | None, combos: Sequence[str]) -> tuple[str | None, str | None]:
+    """The line after `combos`, None when they changed it in a way nobody can tell, and why their
+    Enter is refused, None when it may be pressed."""
+    for combo in combos:
+        if keys.enters_a_line(combo):
+            if why := LINE_CHANGED if line is None else _why_forbidden(line):
+                return line, why
+            # Shift+Enter runs the line in cmd, in PowerShell it goes on below.
+            line = None if line and combo == "shift+enter" else ""
+        elif line is not None and len(combo) == 1:
+            line += combo
+        elif line:
+            line = None
+    return line, None
+
+
 def _runs_what_is_written(program: str, call: ToolCall) -> bool:
     """Keys that can run a command in a window of `program`: they want "confermo"."""
     if _opens_things(program):
@@ -808,10 +828,10 @@ class PcTools:
         # knows which): they decide what the next one does.
         self._unsaid: dict[int, list[str]] = {}
         # What this request wrote where only commands go, by window, until an Enter: a forbidden
-        # command in two pieces is still one.
+        # command in two pieces is still one. None: keys changed it, and no Enter is pressed.
         # shortcut: not from one request to the next, where the user may have pressed Enter; read
         # the line from the window if pieces dictated one at a time ever matter.
-        self._line: dict[int, str] = {}
+        self._line: dict[int, str | None] = {}
         self._adrift = False  # a key of this reply changed window: Windows moves the front later
         self._in_question: set[str] = set()  # the calls of keys or text that a question said
         self._showing = False  # a question may have brought its window in front
@@ -1067,11 +1087,17 @@ class PcTools:
                 writes = call.name == "type_text" and _runs_lines(name)
                 if writes and len(str(call.args.get("text", ""))) > SENT_TEXT_CHARS:
                     refused.setdefault(call.id, LINE_TOO_LONG)
-                if writes and _only_commands(name, there.window.title if there.window else ""):
+                if _only_commands(name, there.window.title if there.window else ""):
                     handle = there.window.handle if there.window else 0
-                    line = lines_there.get(handle, "") + str(call.args.get("text", ""))
+                    line = lines_there.get(handle, "")
+                    if writes:
+                        written = str(call.args.get("text", ""))
+                        line = None if line is None else line + written
+                        why = _why_forbidden(written if line is None else line)
+                    else:
+                        line, why = _after_keys(line, _combos(call))
                     lines_there[handle] = line
-                    if why := _why_forbidden(line):
+                    if why:
                         refused.setdefault(call.id, why)
                 lines = sum(map(keys.enters_a_line, _combos(call)))
                 if (ran and (runs or writes)) or (_is_terminal(name) and lines > 1):
@@ -1609,10 +1635,13 @@ class PcTools:
             if runs and call.id not in self._runs:
                 raise ToolFailed(KEYS_RUN)  # nobody said "confermo" for it
             handle = front.handle if front is not None else 0
+            if front is not None and _only_commands(front.process, front.title):
+                line, why = _after_keys(self._line.get(handle, ""), combos)
+                if why:
+                    raise ToolFailed(why)
+                self._line[handle] = line
             mine = self._keep_unsaid(call, combos, handle)
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
-            if any(map(keys.enters_a_line, combos)):
-                self._line.pop(handle, None)
             self._front_moved_at = self.clock()
             now = self._active_or_none()
             changed = (now.handle if now is not None else 0) != handle
@@ -2098,11 +2127,11 @@ class PcTools:
             raise ToolFailed(NEW_LINE_RUNS)
         if window is not None and len(text) > SENT_TEXT_CHARS and _runs_lines(window.process):
             raise ToolFailed(LINE_TOO_LONG)
-        line = ""  # what is written there with this text, where only commands go
-        if window is not None and _only_commands(window.process, window.title):
-            line = self._line.get(window.handle, "") + text
-            if why := _why_forbidden(line):
-                raise ToolFailed(why)
+        commands = window is not None and _only_commands(window.process, window.title)
+        line = self._line.get(window.handle, "") if window is not None else ""
+        line = None if line is None else line + text  # what is written there with this text
+        if commands and (why := _why_forbidden(text if line is None else line)):
+            raise ToolFailed(why)
         # shortcut: the check is one instant; a program that takes the front later still gets the
         # keys: after a close_window of the same reply, from a call of an earlier round, or from
         # the user's own alt+tab. Upgrade if a live session shows it.
@@ -2122,7 +2151,7 @@ class PcTools:
                 "Call type_text again naming the window."
             )
         self._enter(text)
-        if window is not None and line:
+        if window is not None and commands:
             self._line[window.handle] = line
         self._note_ran_into(window)
         if call_id in self._in_question and window is not None:

@@ -4788,6 +4788,49 @@ async def test_a_forbidden_command_written_in_pieces_is_refused(
     assert await tools.prepare([rest]) == {}  # a line of its own
 
 
+def _writes_or_presses(i: int, step: str | list[str]) -> ToolCall:
+    if isinstance(step, str):
+        return ToolCall(f"c{i}", "type_text", {"text": step})
+    return ToolCall(f"c{i}", "press_keys", {"keys": step})
+
+
+@pytest.mark.parametrize("together", [False, True], ids=["many-replies", "one-reply"])
+@pytest.mark.parametrize(
+    "steps",
+    [
+        ["cd x", ["escape"], FORBIDDEN, ["enter"]],
+        ["cd x", ["ctrl+c"], FORBIDDEN, ["enter"]],
+        ["cd x", ["escape"], "Remove-Item -Recurse ", r"C:\Users", ["enter"]],
+        [r"C:\Users", ["home"], "Remove-Item -Recurse -Force ", ["enter"]],
+        [FORBIDDEN + "X", ["backspace"], ["enter"]],
+        [FORBIDDEN[:-1], ["s", "enter"]],
+        [FORBIDDEN[:-1], ["tab", "enter"]],
+        [["r", "m"], r" -Recurse -Force C:\Users", ["enter"]],
+        ["Remove-Item -Recurse -Force `", ["shift+enter"], r"C:\Users", ["enter"]],
+    ],
+)
+async def test_keys_never_hide_a_forbidden_command(
+    tools: PcTools, desk: FakeDesktop, steps: list[str | list[str]], together: bool
+) -> None:
+    """Review of 24/12: a key changed the line, and the list read another one."""
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    calls = [_writes_or_presses(i, step) for i, step in enumerate(steps)]
+    failed = []
+    for reply in [calls] if together else [[c] for c in calls]:
+        refused = await tools.prepare(reply)
+        for one in reply:
+            failed.append(one.id in refused or (await tools.run(one)).error)
+    assert any(failed)  # what makes it forbidden is not written, or its Enter is not pressed
+
+
+async def test_the_enter_of_a_line_nobody_touched_runs(tools: PcTools, desk: FakeDesktop) -> None:
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    for step in ("git ", "status", ["enter"], ["up"], ["enter"], ["y", "enter"], "dir", ["enter"]):
+        one = _writes_or_presses(0, step)
+        assert await tools.prepare([one]) == {}, step
+        assert not (await tools.run(one)).error, step
+
+
 async def test_a_terminal_found_only_at_the_typing_gets_no_forbidden_command(
     tools: PcTools, desk: FakeDesktop
 ) -> None:
@@ -6092,11 +6135,22 @@ async def test_an_arrow_of_the_reply_before_is_said_before_the_enter(
 async def test_an_arrow_after_the_text_is_in_the_next_question(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
+    desk.open_windows = [DOWNLOAD]
+    write = use("type_text", text="dir", window="download")
+    said = await rounds(pricing, tools, [write, _key("tu_1", "up")], [_key("tu_2", "enter")])
+    assert said[0] == 'Scrivo "dir" in Download. Confermi?'
+    assert said[1].startswith("Sposto il cursore e apro ")
+
+
+async def test_an_arrow_after_a_command_leaves_no_enter(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The arrow put another command there, which nobody can check (24/12)."""
     desk.open_windows = [SHELL_FRONT]
     write = use("type_text", text="dir", window="powershell")
     said = await rounds(pricing, tools, [write, _key("tu_1", "up")], [_key("tu_2", "enter")])
-    assert said[0] == 'Scrivo "dir" in Windows PowerShell. Confermi?'
-    assert said[1] == f"Richiamo un comando di prima ed {RUNS_IT}. Dì confermo per procedere."
+    assert said == ['Scrivo "dir" in Windows PowerShell. Confermi?', "Scritto."]
+    assert ("keys", "{ENTER}") not in desk.done
 
 
 async def test_keys_already_said_are_not_said_again(

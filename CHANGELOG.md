@@ -4,7 +4,8 @@
 
 ### Security: the deny list holds for a command written in a terminal
 - A line typed in a terminal or in the Run box goes through the same deny list as `run_command`,
-  also when it is written in pieces: refused before the question, never run after "confermo". In a
+  also when it is written in pieces: refused before the question, never run after "confermo". When
+  other keys change the line (Esc, Backspace, Tab, arrows), its Enter is refused. In a
   folder and in the Start menu, where one writes file names too, nothing changes.
 
 ### Fixed: "non aprire Download" opened it
