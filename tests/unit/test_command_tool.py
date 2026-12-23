@@ -73,13 +73,20 @@ def test_only_what_claude_cannot_do_otherwise(tool: CommandTool) -> None:
     assert {"show_bar", "hide_bar", "smaller_bar", "bigger_bar"} <= offered
     # Claude reads the first phrase of each: "crea barra", misheard, must find the right one.
     listed = tool.definition["description"]
-    for command in ("expand_bar (espandi la chat)", "close_bar (richiudi la chat)"):
+    for command in ("expand_bar (apri la barra)", "close_bar (chiudi la barra)"):
         assert command in listed
-    assert '"la barra" is the same thing' in listed
+    assert '"la barra" is the same thing' in listed and '"la chat" when you name them' in listed
     # Claude opens apps and folders itself, knows the time; "basta" and "ripeti" never reach it.
     assert not offered & {"open_chrome", "open_downloads", "tell_time", "stop"}
     assert not offered & {"repeat", "close_window"}
     assert "volume_up (alza il volume)" in tool.definition["description"]
+
+
+def test_claudio_reads_the_bar_as_the_chat(tool: CommandTool) -> None:
+    """the user's choice (23/12). Whisper and Claude still know those commands by both words."""
+    read = {command: tool.phrase({"command": command}) for command in tool.commands}
+    assert read["expand_bar"] == "apri la chat" and read["hide_bar"] == "togli la chat"
+    assert not any("barra" in words for words in read.values())
 
 
 def test_switching_off_and_shutting_down_are_confirmed(tool: CommandTool) -> None:

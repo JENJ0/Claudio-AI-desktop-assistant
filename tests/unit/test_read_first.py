@@ -299,7 +299,9 @@ async def test_where_a_yes_is_enough_the_bar_asks_for_the_yes(talk: Talk) -> Non
     assert await talk.says("Claudio, chat") == HERE_IT_IS
 
 
-@pytest.mark.parametrize("phrase", ["barra", "apri la chat"])
+@pytest.mark.parametrize(
+    "phrase", ["barra", "apri la chat", "apri chat", "Aprila chat.", "puoi aprire la chat"]
+)
 async def test_after_a_silence_the_bar_needs_no_name(talk: Talk, phrase: str) -> None:
     """the user, 22 and 23/12: showing it runs nothing. Then "confermo" alone is enough, as he is told,
     for as long as after any question."""

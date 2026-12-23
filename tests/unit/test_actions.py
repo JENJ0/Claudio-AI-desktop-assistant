@@ -242,7 +242,7 @@ def test_without_the_bar_there_is_nothing_to_widen(matcher, rec, fallen: bool) -
     if presence:
         presence.given_up = True
     runner = ActionRunner(rec.ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
-    assert runner.execute(matcher.match("espandi")) == "Qui la chat non c'è."
+    assert runner.execute(matcher.match("espandi")) == "Qui non si può."
     assert not chat.open_now
     assert runner.execute(matcher.match("apri la chat")) == "Apro la chat."
     assert chat.open_now
@@ -364,7 +364,7 @@ def test_bar_without_the_graphics_says_so(matcher, rec) -> None:
     fallen.given_up = True
     for presence in (None, fallen):
         said = ActionRunner(rec.ctx(), presence=presence).execute(match)  # type: ignore[arg-type]
-        assert said == "Qui la chat non c'è."
+        assert said == "Qui non si può."
 
 
 def test_chat_without_launcher_says_so(matcher, rec) -> None:

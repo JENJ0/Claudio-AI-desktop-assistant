@@ -236,9 +236,9 @@ def test_only_the_word_bar_moves_the_bar() -> None:
 
 
 def test_claudio_calls_it_the_chat() -> None:
-    """the user's choice (23/12). He may say either word; the first phrase is what Claudio says."""
+    """the user's choice (23/12). He may say either word."""
     for command in load_commands(COMMANDS_FILE):
-        said = (command.reply, *map(str, command.params.values()), command.phrases[0])
+        said = (command.reply, command.confirm, *map(str, command.params.values()))
         assert not any("barra" in words.lower() for words in said), command.id
 
 
@@ -246,7 +246,7 @@ def test_claudio_calls_it_the_chat() -> None:
     "verb",
     [
         *("togli", "rimuovi", "leva", "rimpicciolisci", "diminuisci"),
-        *("ingrandisci", "aumenta", "rimetti", "espandi", "richiudi"),
+        *("ingrandisci", "aumenta", "rimetti", "espandi"),
     ],
 )
 def test_chat_and_bar_are_the_same_word(matcher: CommandMatcher, verb: str) -> None:

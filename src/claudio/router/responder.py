@@ -684,9 +684,10 @@ class LocalResponder:
     def _bar_alone(self, text: str) -> bool:
         """After a silence "barra" or "apri la chat" is enough, without the name (the user, 22 and
         23/12): showing a command runs nothing, and only "confermo" can then. Not "chat" alone,
-        which a video says, nor for what a mere "sì" would run, like a web address."""
-        said = f" {normalize(text, drop_fillers=False)} "
-        asked = " barra " in said or " apri la chat " in said
+        which a video says, nor for what a mere "sì" would run, like a web address. Any "apri":
+        `_asks_to_see` has already found the chat in it, and Whisper writes "aprila chat"."""
+        words = normalize(text, drop_fillers=False).split()
+        asked = "barra" in words or any(word.startswith("apri") for word in words)
         return asked and self._waiting_level() >= LEVEL_EXPLICIT
 
     async def _show_command(self, match: Match) -> AsyncIterator[str]:
