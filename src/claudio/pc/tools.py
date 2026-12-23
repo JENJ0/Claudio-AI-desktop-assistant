@@ -406,6 +406,7 @@ ALSO_CALLED = {
     "microsoft powerpoint": "powerpoint",
     "microsoft outlook": "outlook",
 }
+PRIVATE_CALLED = "private window"  # as list_windows shows one to Claude, without the program
 PRIVATE_NAME_CHARS = 4  # "KeePass" is KeePassXC, whose title is never looked at
 
 
@@ -426,7 +427,7 @@ def _how_named(window: Window, name: str, private: bool = False) -> int | None:
         words = _words(called)
         if not words.strip():
             continue
-        if called == program or (
+        if called in (program, PRIVATE_CALLED if private else program) or (
             private
             and len(called) >= PRIVATE_NAME_CHARS
             and program.startswith(called.replace(" ", ""))

@@ -1413,6 +1413,8 @@ def test_the_stop_and_the_cut_are_wired_where_built(tmp_path: Path, desk: FakeDe
         responder.claude_replied = True
         responder.reply_cut(["Ciao."])
         assert turn.heard == "Ciao."
+        front = responder.actions.ctx.front_window  # "chiudi la finestra"
+        assert front.func == brain.tools.front_for_router
     finally:
         brain.tools.close()
 
@@ -4068,6 +4070,7 @@ async def test_a_window_the_same_reply_opens_may_be_closed_by_its_name(
         ("Microsoft Edge", CODE, Window(5, "Bing - Microsoft\u200b Edge", "msedge.exe")),
         ("Gestione Attivita", CODE, Window(5, "Gestione attività", "Taskmgr.exe")),
         ("KeePass", CODE, Window(5, "KeePassXC", "keepassxc.exe")),
+        ("private window", CODE, Window(5, "KeePassXC", "keepassxc.exe")),
     ],
 )
 async def test_a_name_means_the_window_it_names_not_the_one_in_front(
@@ -5313,14 +5316,38 @@ async def test_a_window_that_does_not_come_in_front_is_asked_about_all_the_same(
     assert [d for d in desk.done if d[0] == "close"] == [("close", "YouTube - Google Chrome")]
 
 
-async def test_off_or_stopped_no_window_moves(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+@pytest.mark.parametrize("why", ["off", "stopped"])
+@pytest.mark.parametrize("when", ["before", "while it comes up"])
+async def test_off_or_stopped_the_window_of_before_stays(
+    pricing: Pricing,
+    tools: PcTools,
+    desk: FakeDesktop,
+    monkeypatch: pytest.MonkeyPatch,
+    why: str,
+    when: str,
 ) -> None:
     b = closing_brain(pricing, tools)
-    b.silenced = lambda: True
+    off: list[bool] = []
+    b.silenced = lambda: bool(off)
+
+    def stop() -> None:
+        off.append(True) if why == "off" else b.stop_acting()
+
+    if when == "before":
+        prepare = tools.prepare
+
+        async def prepared(calls: Any) -> dict[str, str]:
+            stop()
+            return await prepare(calls)
+
+        monkeypatch.setattr(tools, "prepare", prepared)
+    else:
+        focus = desk.focus
+        monkeypatch.setattr(desk, "focus", lambda w: (focus(w), stop() if w.handle == 2 else None))
     assert await ask(b, "chiudi chrome") == ""
     await settled_pc(tools)
-    assert front(desk) == 1
+    assert front(desk) == 1 and not b.awaiting
+    assert when != "before" or not [d for d in desk.done if d[0] == "focus"]
 
 
 async def test_keys_for_the_front_do_not_follow_the_window_brought_there(
@@ -5578,3 +5605,36 @@ async def test_a_refused_key_is_not_in_the_question(
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
     asked = await ask(b, "chiudi, salva e invia")
     assert asked == "Chiudo YouTube, poi do l'invio in Senza nome. Confermi?"
+
+
+async def test_a_private_window_is_never_found_by_its_title(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows.append(Window(4, "banca.kdbx - KeePassXC", "keepassxc.exe"))
+    close = call("close_window", window="banca.kdbx")
+    assert close.id in await tools.prepare([close])
+
+
+async def test_a_yes_already_given_never_goes_by_a_window_that_only_looks_like_it(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """focus_window alone in its reply, the text without a window in the next one."""
+    desk.open_windows = [Window(1, "Appunti", "x.exe", active=True), CODE]
+    tools.begin_request(said="ho detto scrivi", confirmed=True)
+    focus = call("focus_window", window=GONE)
+    await tools.prepare([focus])
+    assert (await tools.run(focus)).error
+
+
+async def test_after_a_yes_the_window_of_before_is_forgotten(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """WhatsApp shown and written in, then the Enter refused: he stays in WhatsApp."""
+    write = use("type_text", text="ciao", window="chrome")
+    client = ScriptedClient(([], "tool_use", [write]), ([], "tool_use", [PRESS_ENTER]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi ciao su chrome e invia")
+    assert "l'invio" in await ask(b, "sì")
+    await ask(b, "no")
+    await settled_pc(tools)
+    assert front(desk) == 2

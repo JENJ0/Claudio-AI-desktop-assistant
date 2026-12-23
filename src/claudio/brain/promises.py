@@ -29,7 +29,7 @@ _INTENTION = rf"(?:dovrei|devo|vado\s+a|vado\s+ad|sto\s+per|vorrei)\s+{_INFINITI
 _NOW = re.compile(rf"\b(?:{_PRESENT}|{_PROGRESSIVE}|{_INTENTION})\b", re.IGNORECASE)
 _DONE = re.compile(rf"\b{_PAST}\b", re.IGNORECASE)
 _NOT = re.compile(r"\bnon\b", re.IGNORECASE)
-_SENTENCE = re.compile(r"[^.!?\n]+[.!?]*")
+_SENTENCE = re.compile(r"(?:[^.!?\n]|[.!?](?=\w))+[.!?]*")  # the dot of "chrome.py" ends nothing
 
 
 def promises_action(text: str, ran: bool = False) -> bool:
@@ -49,8 +49,16 @@ def promises_action(text: str, ran: bool = False) -> bool:
 
 
 def without_promises(text: str) -> str:
-    """`text` without the sentences that announce an action, also as a question ("Lo chiudo?")."""
-    kept = (
-        s.strip() for s in _SENTENCE.findall(text) if not promises_action(s.replace("?", "."), True)
-    )
+    """`text` without what announces an action, also as a question ("Lo chiudo?"). What comes
+    before it in the same sentence stays ("Perdi le modifiche: chiudo Word.")."""
+    kept = (_before_the_promise(s.strip()) for s in _SENTENCE.findall(text))
     return " ".join(s for s in kept if s)
+
+
+def _before_the_promise(sentence: str) -> str:
+    while promises_action(sentence.replace("?", "."), ran=True):
+        cut = max(sentence.rfind(mark) for mark in ",;:")
+        if cut < 0:
+            return ""
+        sentence = sentence[:cut].rstrip() + "."
+    return sentence
