@@ -163,7 +163,7 @@ KEYS_RUN = (
 )
 LINE_CHANGED = (
     "Nothing was pressed: other keys changed the line after it was written, so nobody can check "
-    "what this Enter would run. Use run_command, or let the user press Enter."
+    "what this Enter would run. Let the user press Enter, or use run_command."
 )
 # Explorer's address bar, Run and the Start menu: an Enter there runs what is written.
 START_MENU = frozenset(
@@ -567,6 +567,10 @@ def _runs_lines(program: str) -> bool:
     return _is_terminal(program) or _opens_things(program)
 
 
+# The pieces of a line, as they were written; None: keys changed it and nobody knows how.
+Line = tuple[str, ...] | None
+
+
 def _only_commands(program: str, title: str) -> bool:
     """A window where every line is a command: a terminal or the Run box. In a folder or the Start
     menu one writes names too, and "Foto & (2024)" is on the deny list."""
@@ -586,17 +590,26 @@ def _why_forbidden(line: str) -> str | None:
     return None
 
 
-def _after_keys(line: str | None, combos: Sequence[str]) -> tuple[str | None, str | None]:
-    """The line after `combos`, None when they changed it in a way nobody can tell, and why their
-    Enter is refused, None when it may be pressed."""
+def _why_forbidden_after(pieces: Line, text: str = "") -> str | None:
+    """Why the line is refused with `text` after its `pieces`. A program may have taken the first
+    ones, as the pager of "git log" takes a "q": the line may start at any of them."""
+    written = [*(pieces or ()), text]
+    return next(
+        filter(None, (_why_forbidden("".join(written[i:])) for i in range(len(written)))), None
+    )
+
+
+def _after_keys(line: Line, combos: Sequence[str]) -> tuple[Line, str | None]:
+    """The line after `combos`, and why their Enter is refused, None when it may be pressed."""
     for combo in combos:
+        letter = combo.removeprefix("shift+")
         if keys.enters_a_line(combo):
-            if why := LINE_CHANGED if line is None else _why_forbidden(line):
+            if why := LINE_CHANGED if line is None else _why_forbidden_after(line):
                 return line, why
-            # Shift+Enter runs the line in cmd, in PowerShell it goes on below.
-            line = None if line and combo == "shift+enter" else ""
-        elif line is not None and len(combo) == 1:
-            line += combo
+            # With Shift, Ctrl or Alt some terminals run the line and others keep it.
+            line = None if line and combo != "enter" else ()
+        elif line is not None and len(letter) == 1 and (letter == combo or letter.isalpha()):
+            line = (*line, letter)
         elif line:
             line = None
     return line, None
@@ -828,10 +841,10 @@ class PcTools:
         # knows which): they decide what the next one does.
         self._unsaid: dict[int, list[str]] = {}
         # What this request wrote where only commands go, by window, until an Enter: a forbidden
-        # command in two pieces is still one. None: keys changed it, and no Enter is pressed.
+        # command in two pieces is still one.
         # shortcut: not from one request to the next, where the user may have pressed Enter; read
         # the line from the window if pieces dictated one at a time ever matter.
-        self._line: dict[int, str | None] = {}
+        self._line: dict[int, Line] = {}
         self._adrift = False  # a key of this reply changed window: Windows moves the front later
         self._in_question: set[str] = set()  # the calls of keys or text that a question said
         self._showing = False  # a question may have brought its window in front
@@ -1089,11 +1102,11 @@ class PcTools:
                     refused.setdefault(call.id, LINE_TOO_LONG)
                 if _only_commands(name, there.window.title if there.window else ""):
                     handle = there.window.handle if there.window else 0
-                    line = lines_there.get(handle, "")
+                    line = lines_there.get(handle, ())
                     if writes:
                         written = str(call.args.get("text", ""))
-                        line = None if line is None else line + written
-                        why = _why_forbidden(written if line is None else line)
+                        why = _why_forbidden_after(line, written)
+                        line = None if line is None else (*line, written)
                     else:
                         line, why = _after_keys(line, _combos(call))
                     lines_there[handle] = line
@@ -1635,13 +1648,16 @@ class PcTools:
             if runs and call.id not in self._runs:
                 raise ToolFailed(KEYS_RUN)  # nobody said "confermo" for it
             handle = front.handle if front is not None else 0
-            if front is not None and _only_commands(front.process, front.title):
-                line, why = _after_keys(self._line.get(handle, ""), combos)
-                if why:
-                    raise ToolFailed(why)
-                self._line[handle] = line
+            commands = front is not None and _only_commands(front.process, front.title)
+            line, why = _after_keys(self._line.get(handle, ()), combos)
+            if commands and why:
+                raise ToolFailed(why)
             mine = self._keep_unsaid(call, combos, handle)
+            if commands:
+                self._line[handle] = None  # if Windows fails halfway
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
+            if commands:
+                self._line[handle] = line
             self._front_moved_at = self.clock()
             now = self._active_or_none()
             changed = (now.handle if now is not None else 0) != handle
@@ -2128,9 +2144,8 @@ class PcTools:
         if window is not None and len(text) > SENT_TEXT_CHARS and _runs_lines(window.process):
             raise ToolFailed(LINE_TOO_LONG)
         commands = window is not None and _only_commands(window.process, window.title)
-        line = self._line.get(window.handle, "") if window is not None else ""
-        line = None if line is None else line + text  # what is written there with this text
-        if commands and (why := _why_forbidden(text if line is None else line)):
+        line = self._line.get(window.handle, ()) if window is not None else ()
+        if commands and (why := _why_forbidden_after(line, text)):
             raise ToolFailed(why)
         # shortcut: the check is one instant; a program that takes the front later still gets the
         # keys: after a close_window of the same reply, from a call of an earlier round, or from
@@ -2150,9 +2165,11 @@ class PcTools:
                 "Not typed: that window needs the user's yes. "
                 "Call type_text again naming the window."
             )
+        if window is not None and commands:
+            self._line[window.handle] = None  # if Windows fails halfway
         self._enter(text)
         if window is not None and commands:
-            self._line[window.handle] = line
+            self._line[window.handle] = None if line is None else (*line, text)
         self._note_ran_into(window)
         if call_id in self._in_question and window is not None:
             self._use_up(call, 0 if self._adrift else window.handle)

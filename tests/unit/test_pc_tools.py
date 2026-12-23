@@ -17,6 +17,7 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
+from unittest.mock import Mock
 
 import anthropic
 import httpx2
@@ -4807,6 +4808,14 @@ def _writes_or_presses(i: int, step: str | list[str]) -> ToolCall:
         [FORBIDDEN[:-1], ["tab", "enter"]],
         [["r", "m"], r" -Recurse -Force C:\Users", ["enter"]],
         ["Remove-Item -Recurse -Force `", ["shift+enter"], r"C:\Users", ["enter"]],
+        ["Remove-Item -Recurse -Force ", ["alt+enter"], r"C:\Users", ["enter"]],
+        ["Remove-Item -Recurse -Force", ["ctrl+enter"], r"Get-Item C:\Users |", ["enter"]],
+        [["shift+r", "shift+m"], r" -Recurse -Force C:\Users", ["enter"]],
+        # The pager of "git log" took the "q": the line starts after it.
+        ["q", FORBIDDEN, ["enter"]],
+        [["q"], FORBIDDEN, ["enter"]],
+        [["q"], "Remove-Item -Recurse ", r"C:\Users", ["enter"]],
+        [["q", "r", "m"], r" -Recurse -Force C:\Users", ["enter"]],
     ],
 )
 async def test_keys_never_hide_a_forbidden_command(
@@ -4821,6 +4830,27 @@ async def test_keys_never_hide_a_forbidden_command(
         for one in reply:
             failed.append(one.id in refused or (await tools.run(one)).error)
     assert any(failed)  # what makes it forbidden is not written, or its Enter is not pressed
+
+
+@pytest.mark.parametrize("fails", ["text", "enter"])
+async def test_a_line_written_by_halves_gets_no_enter(
+    tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """Windows failed while typing: how much of it is on the line, nobody knows."""
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    first = [_writes_or_presses(0, "Remove-Item -Recurse ")]
+    if fails == "enter":
+        first.append(_writes_or_presses(1, ["enter"]))
+    for one in first:
+        await tools.prepare([one])
+        with monkeypatch.context() as m:
+            if one is first[-1]:
+                m.setattr(desk, "send_keys", Mock(side_effect=OSError("SendInput")))
+            assert (await tools.run(one)).error == (one is first[-1])
+    rest, enter = _writes_or_presses(2, r"C:\Users"), _writes_or_presses(3, ["enter"])
+    await tools.prepare([rest])
+    await tools.run(rest)
+    assert (await tools.prepare([enter])) or (await tools.run(enter)).error
 
 
 async def test_the_enter_of_a_line_nobody_touched_runs(tools: PcTools, desk: FakeDesktop) -> None:
