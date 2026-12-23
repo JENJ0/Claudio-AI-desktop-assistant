@@ -660,9 +660,8 @@ class ClaudeBrain:
         action.turn.stopped = False  # a phrase said over the question is its answer: calls may run
         self._fold_cut(action.turn)
         # "Ho detto scrivi ciao" says nothing of a sending that Claude put beside it, or after it.
-        names = [*(c.name for c in action.calls), *(d.split()[0] for d in action.turn.done)]
-        writes = "type_text" in names
-        sends = writes and self.tools is not None and self.tools.sends(action.calls)
+        ran = {done.split()[0] for done in action.turn.done}
+        sends = self.tools is not None and self.tools.sends_a_text(action.calls, ran)
         said_yes = confirmed and action.level < LEVEL_EXPLICIT and not sends
         yes = said_yes or self._repeats(action, text)
         answer = Answer.YES if yes else parse_answer(text, action.level)

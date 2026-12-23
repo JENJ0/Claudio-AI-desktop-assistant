@@ -599,8 +599,16 @@ def _sends(call: ToolCall) -> bool:
 
 
 def _sends_or_runs(call: ToolCall) -> bool:
-    """Keys that can send, open or run what is written, whatever the window."""
-    return _sends(call) or _presses(call, lambda c: keys.runs_a_line(c) or keys.opens_or_runs(c))
+    return _presses(call, _sends_combo)
+
+
+def _sends_combo(combo: str) -> bool:
+    """It can send, open or run what is written, whatever the window."""
+    return keys.sends(combo) or keys.runs_a_line(combo) or keys.opens_or_runs(combo)
+
+
+def _writes(call: ToolCall) -> bool:
+    return call.name == "type_text" or _presses(call, lambda c: c in keys.PASTES)
 
 
 def _sends_a_long_text(call: ToolCall, calls: Sequence[ToolCall]) -> bool:
@@ -874,8 +882,13 @@ class PcTools:
             if call.id in refused:
                 failed.add(call.name)
 
-    def sends(self, calls: Sequence[ToolCall]) -> bool:
-        return any(map(_sends_or_runs, calls))
+    def sends_a_text(self, calls: Sequence[ToolCall], ran: Collection[str]) -> bool:
+        """`calls` send a text that they, or those of this request that `ran` (by name), wrote or
+        pasted."""
+        wrote = {"type_text", "press_keys"} & {*ran, *(c.name for c in calls if _writes(c))}
+        return bool(wrote) and any(
+            _presses(c, lambda k: k not in keys.PASTES and _sends_combo(k)) for c in calls
+        )
 
     def shown(self, calls: Sequence[ToolCall]) -> str:
         """What the chat window shows besides the spoken question: the exact command or address."""
@@ -970,7 +983,7 @@ class PcTools:
             elif (
                 self._said_yes
                 and where
-                and not _is_terminal(where)
+                and not _runs_lines(where)  # the Enter after it does not say the text
                 and not await self._call(self._many_named, call, calls[:i])  # he must hear which
             ):
                 self._agreed.add(call.id)
@@ -2012,7 +2025,7 @@ class PcTools:
         agreed = call_id in self._agreed
         lost = agreed and (
             window is None
-            or _is_terminal(window.process)
+            or _runs_lines(window.process)
             or self._yes_window not in (None, window.handle)
         )
         if lost:

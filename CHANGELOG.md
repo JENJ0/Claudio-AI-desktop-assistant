@@ -25,6 +25,11 @@
 - Off, the audio of a phrase with the name but no "accenditi" is kept among the rejected ones
   (`off_name`), its words nowhere.
 
+### Fixed: a long request is no longer cut
+
+- A request may last 30 s, not 15: eight of the 34 long ones of 23/12 were cut in the middle, and the
+  rest was thrown away. A phrase cut there and left halfway now really waits 2 s for its rest.
+
 ### Added: "Claudio, segna errore"
 - The last phrase heard, its recording included, is copied into `samples/errori/`, where nothing
   deletes it. A phrase said at rest without the name after it is copied too: its audio was only in
