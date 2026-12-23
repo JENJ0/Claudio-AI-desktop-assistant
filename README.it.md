@@ -339,7 +339,9 @@ più tardi. Windows Defender esamina ognuno di circa 5.400 file la prima volta c
 l'uno. Per questo la libreria di Claude, 3.650 file, si importa da un archivio solo, `data/bundle`:
 CLAUDIO lo crea da sé in 3 s quando è pronto, e di nuovo quando la libreria cambia. All'accesso
 quella parte ora si carica in 9 s invece di 48, ma l'avvio intero non è più corto: tutto si carica
-insieme, e Whisper ci mette ancora 48 s. Il perché non si sa ancora: non è il numero dei file.
+insieme, e Whisper ci mette 38-48 s. Aspetta il disco: il suo modello, 3.250 MB, si legge a 130 MB
+al secondo (misurato il 23/12/2026), contro 4,4 s in tutto quando il file è già in memoria. Che cosa
+freni la lettura non si sa ancora.
 Quello che ancora manca si aspetta mentre il
 resto carica: l'uscita audio (circa 20 s al massimo), la rete (10), il microfono (sempre). Se hai
 registrato il task prima della v0.5.0, rilancia `install`.

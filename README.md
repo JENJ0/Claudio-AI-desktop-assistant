@@ -491,8 +491,9 @@ Most of it is still the loading, about 50 s at the first start after the PC is s
 each. So Claude's library, 3,650 of them, is imported from one archive, `data/bundle`: CLAUDIO makes
 it by himself in 3 s once he is ready, and again when the library changes. At the login that part
 now loads in 9 s instead of 48, but the whole start is not shorter: everything loads at the same
-time, and Whisper still takes 48 s. Why, is not known yet: it is not the number of files. What is
-not there yet is waited for while the rest loads: the audio
+time, and Whisper takes 38-48 s. He waits for the disk: his model, 3,250 MB, is read at 130 MB per
+second (measured on 23/12/2026), against 4.4 s in all once the file is in memory. What holds the
+reading back is not known yet. What is not there yet is waited for while the rest loads: the audio
 output (about 20 s at most), the network (10), the microphone (for ever). If you installed the task
 before v0.5.0, run `install` again.
 

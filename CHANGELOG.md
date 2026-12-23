@@ -150,9 +150,10 @@
   switched on, about 50 s against 3-8. Windows Defender looks at each file the first time it is
   opened: Claude's library, 3,650 files of 5,400, is now imported from one archive that CLAUDIO makes
   by himself (`data/bundle`), 9 s instead of 48, and scikit-learn is no longer loaded. The whole
-  start is not shorter yet: Whisper, loaded at the same time, still takes 48 s. **Run `python -m claudio.autostart install` again.** The
-  audio output and the network are waited for, if they are late, while the
-  models load.
+  start is not shorter yet: Whisper, loaded at the same time, takes 38-48 s, because he waits for
+  the disk (3,250 MB read at 130 MB per second; 4.4 s in all with the file in memory). What holds
+  the reading back is not known yet. **Run `python -m claudio.autostart install` again.** The
+  audio output and the network are waited for, if they are late, while the models load.
 - `python -m claudio.shortcuts install` puts CLAUDIO on the desktop and in the Start menu. Clicked
   while he is running, the icon turns him on if he was off and opens the conversation; clicked
   again it closes it. The tray icon opens and closes it too.
