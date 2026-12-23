@@ -168,6 +168,8 @@ START_MENU = frozenset(
         *("searchapp.exe", "searchui.exe"),  # Windows 10
     }
 )
+# The Run box is a window of Explorer: only its title tells it from a folder.
+RUN_BOX_TITLES = frozenset({"esegui", "run"})
 NEW_LINE_SENDS = (
     "Nothing was typed: the text has a new line or a tab and could not be pasted. Typed key by "
     "key it is an Enter or a Tab, which may send. Write it without, or try again."
@@ -561,6 +563,25 @@ def _runs_lines(program: str) -> bool:
     return _is_terminal(program) or _opens_things(program)
 
 
+def _only_commands(program: str, title: str) -> bool:
+    """A window where every line is a command: a terminal or the Run box. In a folder or the Start
+    menu one writes names too, and "Foto & (2024)" is on the deny list."""
+    run_box = program.casefold() == "explorer.exe" and title.casefold() in RUN_BOX_TITLES
+    return run_box or _is_terminal(program)
+
+
+def _why_forbidden(line: str) -> str | None:
+    """Why `line` is refused where it can run, as run_command would; None when it may be written."""
+    if not line.strip():
+        return None
+    try:
+        terminal.check(line)
+    except CommandRefused as exc:
+        log.warning("Riga rifiutata: %r (%s)", line, exc)
+        return str(exc)
+    return None
+
+
 def _runs_what_is_written(program: str, call: ToolCall) -> bool:
     """Keys that can run a command in a window of `program`: they want "confermo"."""
     if _opens_things(program):
@@ -786,6 +807,11 @@ class PcTools:
         # The harmless keys that ran and no question said, by the window they went to (0: nobody
         # knows which): they decide what the next one does.
         self._unsaid: dict[int, list[str]] = {}
+        # What this request wrote where only commands go, by window, until an Enter: a forbidden
+        # command in two pieces is still one.
+        # shortcut: not from one request to the next, where the user may have pressed Enter; read
+        # the line from the window if pieces dictated one at a time ever matter.
+        self._line: dict[int, str] = {}
         self._adrift = False  # a key of this reply changed window: Windows moves the front later
         self._in_question: set[str] = set()  # the calls of keys or text that a question said
         self._showing = False  # a question may have brought its window in front
@@ -848,6 +874,7 @@ class PcTools:
         self._ran_into.clear()
         self._told = self._telling = None
         self._unsaid.clear()
+        self._line.clear()
         self._in_question.clear()
 
     def refusal(self, call: ToolCall, calls: Sequence[ToolCall]) -> str | None:
@@ -1019,6 +1046,7 @@ class PcTools:
             self._free.clear()
             self._agreed.clear()
         asks = any(self.level(call) > LEVEL_SAFE for call in calls)
+        lines_there = dict(self._line)
         ran = False  # a command of this reply is in the question: the next one takes its own
         for call in calls:
             if call.name == "run_command":
@@ -1039,6 +1067,12 @@ class PcTools:
                 writes = call.name == "type_text" and _runs_lines(name)
                 if writes and len(str(call.args.get("text", ""))) > SENT_TEXT_CHARS:
                     refused.setdefault(call.id, LINE_TOO_LONG)
+                if writes and _only_commands(name, there.window.title if there.window else ""):
+                    handle = there.window.handle if there.window else 0
+                    line = lines_there.get(handle, "") + str(call.args.get("text", ""))
+                    lines_there[handle] = line
+                    if why := _why_forbidden(line):
+                        refused.setdefault(call.id, why)
                 lines = sum(map(keys.enters_a_line, _combos(call)))
                 if (ran and (runs or writes)) or (_is_terminal(name) and lines > 1):
                     refused[call.id] = ONE_COMMAND_EACH
@@ -1577,6 +1611,8 @@ class PcTools:
             handle = front.handle if front is not None else 0
             mine = self._keep_unsaid(call, combos, handle)
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
+            if any(map(keys.enters_a_line, combos)):
+                self._line.pop(handle, None)
             self._front_moved_at = self.clock()
             now = self._active_or_none()
             changed = (now.handle if now is not None else 0) != handle
@@ -2062,6 +2098,11 @@ class PcTools:
             raise ToolFailed(NEW_LINE_RUNS)
         if window is not None and len(text) > SENT_TEXT_CHARS and _runs_lines(window.process):
             raise ToolFailed(LINE_TOO_LONG)
+        line = ""  # what is written there with this text, where only commands go
+        if window is not None and _only_commands(window.process, window.title):
+            line = self._line.get(window.handle, "") + text
+            if why := _why_forbidden(line):
+                raise ToolFailed(why)
         # shortcut: the check is one instant; a program that takes the front later still gets the
         # keys: after a close_window of the same reply, from a call of an earlier round, or from
         # the user's own alt+tab. Upgrade if a live session shows it.
@@ -2081,6 +2122,8 @@ class PcTools:
                 "Call type_text again naming the window."
             )
         self._enter(text)
+        if window is not None and line:
+            self._line[window.handle] = line
         self._note_ran_into(window)
         if call_id in self._in_question and window is not None:
             self._use_up(call, 0 if self._adrift else window.handle)

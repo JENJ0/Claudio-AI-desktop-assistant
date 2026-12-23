@@ -2,6 +2,11 @@
 
 ## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
 
+### Security: the deny list holds for a command written in a terminal
+- A line typed in a terminal or in the Run box goes through the same deny list as `run_command`,
+  also when it is written in pieces: refused before the question, never run after "confermo". In a
+  folder and in the Start menu, where one writes file names too, nothing changes.
+
 ### Changed: Claude writes, the code speaks
 - The chat shows numbers, times, symbols and code names as one writes them (75.767, 14:35, 50%,
   `Program.cs`, C#); only the voice gets them in words (`tts/written.py`). The word lit in the bar

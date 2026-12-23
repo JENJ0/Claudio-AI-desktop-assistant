@@ -4749,6 +4749,63 @@ async def test_a_terminal_found_only_at_the_typing_gets_no_new_line(
 TERMINAL = Window(4, "Terminale", "WindowsTerminal.exe")
 
 
+FORBIDDEN = r"Remove-Item -Recurse -Force C:\Users"
+RUN_BOX = Window(4, "Esegui", "explorer.exe")
+
+
+@pytest.mark.parametrize("where", [TERMINAL, RUN_BOX], ids=["terminal", "run"])
+async def test_a_forbidden_command_is_refused_run_or_written(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, where: Window
+) -> None:
+    """The deny list of run_command holds for a line written where only commands go (23/12)."""
+    desk.open_windows.append(where)
+    for calls in (
+        [use("run_command", command=FORBIDDEN, purpose="pulire")],
+        [use("type_text", text=FORBIDDEN, window=where.title), _key("tu_1", "enter")],
+    ):
+        no = (["No."], "end_turn", [text("No.")])
+        client = ScriptedClient(([], "tool_use", calls), no, no)
+        b = acting_brain(pricing, client, tools)
+        assert await ask(b, "cancella tutto") == "No."  # not even asked
+        assert "blocked for safety" in last_results(client)[0]["content"]
+        await ask(b, "confermo")
+        assert not typed(desk) and not [d for d in desk.done if d[0] == "command"]
+
+
+async def test_a_forbidden_command_written_in_pieces_is_refused(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    first = ToolCall("a", "type_text", {"text": "Remove-Item -Recurse "})
+    rest = ToolCall("b", "type_text", {"text": r"C:\Users"})
+    assert list(await tools.prepare([first, rest])) == ["b"]
+    await tools.prepare([first])
+    assert not (await tools.run(first)).error
+    assert "blocked for safety" in (await tools.prepare([rest]))["b"]  # in the next reply too
+    enter = call("press_keys", keys=["enter"])
+    await tools.prepare([enter])
+    await tools.run(enter)
+    assert await tools.prepare([rest]) == {}  # a line of its own
+
+
+async def test_a_terminal_found_only_at_the_typing_gets_no_forbidden_command(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    out = await tools.run(call("type_text", text=FORBIDDEN))
+    assert out.error and "blocked for safety" in out.text and not typed(desk)
+
+
+@pytest.mark.parametrize("program", ["explorer.exe", "SearchHost.exe", "chrome.exe"])
+async def test_a_name_that_looks_forbidden_is_written_where_files_are_named(
+    tools: PcTools, desk: FakeDesktop, program: str
+) -> None:
+    desk.open_windows = [Window(1, "Foto", program, active=True)]
+    name = call("type_text", text="Foto & (2024)")
+    assert await tools.prepare([name]) == {}
+    assert not (await tools.run(name)).error
+
+
 async def test_enter_in_a_terminal_wants_confermo(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
