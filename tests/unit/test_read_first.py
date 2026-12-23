@@ -5,6 +5,7 @@ are pretend ones."""
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -61,7 +62,7 @@ class Talk:
     def _start(self, hear: Callable[[dict[str, Any]], None], *style: Any) -> FakePanel:
         self.panels.append(FakePanel(hear, style))
         if self.page_comes:
-            asyncio.get_running_loop().call_soon(hear, {"ready": True})
+            asyncio.get_running_loop().call_soon(self.panels[-1].hear, {"ready": True})
         return self.panels[-1]
 
     async def says(self, text: str) -> str:
@@ -89,6 +90,16 @@ async def talk(
     scene = Scene(fake_vad, vad_settings, matcher, legs, desk=desk, home=tmp_path, window_s=60.0)
     yield Talk(scene, desk)
     await scene.close()
+
+
+async def test_the_words_he_is_told_to_say_are_heard(talk: Talk) -> None:
+    """Said whole Whisper writes them right, six times out of six; "chat" alone never did."""
+    assert SEE_FIRST == "Prima va letto: dì apri la chat."
+    await talk.says(ASK)
+    assert await talk.says("confermo") == SEE_FIRST
+    assert await talk.says("Apri la chat.") == HERE_IT_IS
+    await talk.says("confermo")
+    assert talk.ran
 
 
 async def test_over_a_game_he_reads_it_and_then_it_runs(talk: Talk) -> None:
@@ -230,7 +241,7 @@ async def test_when_it_is_too_late_the_bar_stops_saying_it(
     await talk.silence()
     await talk.scene.advance(0.5)
     # Never seen, over a game: «confermo» would only be told to read it first.
-    assert screen.sent[-1]["words"] == "Di' «Claudio, barra»"
+    assert screen.sent[-1]["words"] == "Di' «Claudio, apri la chat»"
     talk.screen.says(panel=PLACE, after=BAR)
     await asyncio.sleep(0.05)
     assert screen.sent[-1]["words"] == "Di' «Claudio, confermo»"
@@ -253,7 +264,13 @@ async def test_after_a_silence_a_voice_without_the_name_runs_nothing(talk: Talk)
 
 @pytest.mark.parametrize(
     ("phrase", "level"),
-    [("chat", 3), ("voglio scrivere", 3), ("espandi", 3), ("barra", 2), ("apri la barra", 2)],
+    [
+        *(
+            (words, 3)
+            for words in ("chat", "la chat", "mostra la chat", "voglio scrivere", "espandi")
+        ),
+        *((words, 2) for words in ("barra", "apri la barra", "apri la chat")),
+    ],
 )
 async def test_after_a_silence_only_the_bar_and_only_for_a_command(
     talk: Talk, phrase: str, level: int
@@ -282,18 +299,35 @@ async def test_where_a_yes_is_enough_the_bar_asks_for_the_yes(talk: Talk) -> Non
     assert await talk.says("Claudio, chat") == HERE_IT_IS
 
 
-async def test_after_a_silence_the_bar_needs_no_name(talk: Talk) -> None:
-    """the user, 22/12: showing it runs nothing. Then "confermo" alone is enough, as he is told, for
-    as long as after any question."""
+@pytest.mark.parametrize(
+    "phrase", ["barra", "apri la chat", "apri chat", "Aprila chat.", "puoi aprire la chat"]
+)
+async def test_after_a_silence_the_bar_needs_no_name(talk: Talk, phrase: str) -> None:
+    """the user, 22 and 23/12: showing it runs nothing. Then "confermo" alone is enough, as he is told,
+    for as long as after any question."""
     await talk.says(ASK)
     await talk.silence()
-    assert await talk.says("barra") == HERE_IT_IS
+    assert await talk.says(phrase) == HERE_IT_IS
     await talk.silence()
     await talk.says("confermo")
     assert not talk.ran and talk.scene.brain.awaiting
-    assert await talk.says("barra") == HERE_IT_IS
+    assert await talk.says(phrase) == HERE_IT_IS
     await talk.says("confermo")
     assert talk.ran
+
+
+@pytest.mark.parametrize("phrase", ["La barra.", "Ok, la barra."])
+async def test_the_bar_with_its_article_shows_the_command(
+    talk: Talk, phrase: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """the user's own words (22/12, 18:31 and 18:32). Alone "la barra" is a "chiudi la barra" that
+    lost its verb and opens nothing; while a command waits it is asked for to read it. The second
+    one cancelled the command."""
+    await talk.says(ASK)
+    with caplog.at_level(logging.INFO, "claudio.router.responder"):
+        assert await talk.says(phrase) == HERE_IT_IS
+    assert "Mostro il comando che aspetta «confermo»" in caplog.text
+    assert talk.scene.brain.awaiting and not talk.ran
 
 
 @pytest.mark.parametrize("phrase", ["no, mostra la chat", "no"])
@@ -320,6 +354,50 @@ async def test_a_page_not_there_yet_shows_nothing(talk: Talk) -> None:
     await talk.says(ASK)
     assert await talk.says("confermo") == SEE_FIRST
     talk.panels[-1].hear({"ready": True})
+    await talk.says("confermo")
+    assert talk.ran
+
+
+async def test_a_page_that_is_stuck_runs_nothing(talk: Talk) -> None:
+    """The panel is where it has to be, and the command has never appeared in it."""
+    talk.screen.game = talk.page_comes = False
+    await talk.says(ASK)
+    page = talk.panels[-1]
+    page.stuck = True
+    page.hear({"ready": True})
+    for _ in range(2):
+        assert await talk.says("confermo") == SEE_FIRST
+        assert await talk.says("barra") == HERE_IT_IS
+    assert not talk.ran
+    page.stuck = False
+    page.writes()
+    await talk.says("confermo")
+    assert talk.ran
+
+
+async def test_a_panel_left_under_other_windows_is_not_read(talk: Talk) -> None:
+    """What happened to the conversation on 23/12, with a command that waits."""
+    talk.screen.game = talk.screen.comes_up = False
+    await talk.says(ASK)
+    talk.screen.says(covered=True)
+    assert await talk.says("confermo") == SEE_FIRST
+    assert not talk.ran
+    talk.screen.comes_up = True
+    assert await talk.says("barra") == HERE_IT_IS
+    await talk.says("confermo")
+    assert talk.ran
+
+
+async def test_with_the_graphics_already_given_up_it_is_read_in_the_framed_window(
+    talk: Talk,
+) -> None:
+    talk.screen.given_up = True
+    talk.screen.says(size="hidden", panel=None)
+    await talk.says(ASK)
+    assert talk.window.is_open
+    talk.window.close()  # by hand, before he has read it
+    assert await talk.says("confermo") == SEE_FIRST
+    assert await talk.says("barra") == HERE_IT_IS and talk.window.is_open
     await talk.says("confermo")
     assert talk.ran
 

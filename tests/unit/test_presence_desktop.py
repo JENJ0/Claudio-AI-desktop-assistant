@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import ctypes as C
+import gc
+import uuid
+import weakref
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
 
+from claudio.presence import win32 as w32
 from claudio.presence.desktop import Desktop, cut
 from claudio.presence.win32 import (
     SWP_ASYNCWINDOWPOS,
@@ -400,11 +405,119 @@ def test_a_panel_left_behind_is_seen_with_what_is_in_between(
     win.wins[panel] = Win("WindowsForms10", PLACE)
     win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
     win.marked.add(panel)
-    assert desktop.covered(BAR, PLACE, False)
-    assert desktop.between == ["Chrome_WidgetWin_1"]
+    assert desktop.covered(BAR, PLACE, True)
+    assert desktop.between == ["Chrome_WidgetWin_1"] and desktop.hidden
     win.wins[code] = win.wins.pop(code)  # now under the panel
     desktop.covered(BAR, PLACE, False)
-    assert desktop.between == []
+    assert desktop.between == [] and not desktop.hidden
+
+
+@pytest.mark.parametrize(
+    ("rects", "hidden"),
+    [
+        ([(2600, 1300, 3800, 2000)], False),  # a film in a corner: he could not get it away
+        ([(1190, 110, 2650, 1319)], False),  # all but a line
+        ([PLACE], True),
+        ([(0, 0, 3840, 2160)], True),
+        ([(0, 0, 2000, 2160), (2000, 0, 3840, 2160)], True),  # two of them, side by side
+    ],
+)
+def test_one_always_on_top_hides_the_command_only_if_it_covers_it_all(
+    desktop: Desktop, win: FakeWindows, rects: list[tuple[int, int, int, int]], hidden: bool
+) -> None:
+    """the user's choice (23/12)."""
+    panel = 40
+    for i, rect in enumerate(rects):
+        win.wins[50 + i] = Win("Film", rect, ex=WS_EX_TOPMOST)
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED | WS_EX_TOPMOST)
+    win.wins[panel] = Win("WindowsForms10", PLACE, ex=WS_EX_TOPMOST)
+    win.marked.add(panel)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    assert desktop.covered(BAR, PLACE, True)
+    assert desktop.hidden is hidden
+    for i in range(len(rects)):  # the same, but under the panel
+        win.wins[50 + i] = win.wins.pop(50 + i)
+    desktop.covered(BAR, PLACE, True)
+    assert not desktop.hidden
+
+
+def test_with_the_screen_off_the_command_is_hidden(win: FakeWindows) -> None:
+    """the user's choice (23/12): nobody can read it. For the windows nothing changes."""
+    panel, lit = 40, [False]
+    desktop = Desktop(win, win, lambda: lit[0])
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED | WS_EX_TOPMOST)
+    win.wins[panel] = Win("WindowsForms10", PLACE)
+    win.marked.add(panel)
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    assert not desktop.covered(BAR, PLACE, True) and desktop.hidden
+    lit[0] = True
+    assert not desktop.covered(BAR, PLACE, True) and not desktop.hidden
+
+
+class FakePower:
+    """`powrprof`: it says how the screen is as soon as it is asked, then at every change."""
+
+    def __init__(self, fails: int = 0) -> None:
+        self.fails = fails
+
+    def PowerSettingRegisterNotification(self, guid: Any, flags: int, ask: Any, _out: Any) -> int:
+        assert (bytes(guid._obj), flags) == (uuid.UUID(w32.SESSION_DISPLAY).bytes_le, 2)
+        self.asked = weakref.ref(ask._obj)  # Windows keeps nothing alive
+        self.call = ask._obj.call
+        if not self.fails:
+            self.says(1)
+        return self.fails
+
+    def says(self, state: int) -> None:
+        self.call(None, 0x8013, C.pointer(w32.PowerSetting(length=4, value=state)))
+
+
+def test_windows_says_when_the_screen_goes_off() -> None:
+    power = FakePower()
+    screen = w32.Screen(power)
+    said = [screen.lit()]
+    for state in (2, 0, 1):  # dimmed, off, on
+        power.says(state)
+        said.append(screen.lit())
+    assert said == [True, True, False, True]
+
+
+def test_what_windows_calls_lives_as_long_as_who_asks() -> None:
+    """Freed while Windows still calls it, the whole graphics falls (access violation)."""
+    power = FakePower()
+    lit = w32.Screen(power).lit  # all that the graphics keeps
+    del power.call  # it holds the structure too
+    gc.collect()
+    assert power.asked() is not None and lit()
+
+
+def test_if_windows_does_not_say_the_screen_is_taken_for_lit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Or no command could ever be confirmed."""
+    assert w32.Screen(FakePower(fails=5)).lit()
+    assert "schermo" in caplog.text
+
+
+@pytest.mark.parametrize("where", ["there", "away", "minimised", "gone"])
+def test_the_command_is_hidden_until_the_panel_is_in_its_place(
+    desktop: Desktop, win: FakeWindows, where: str
+) -> None:
+    """No window over its place says nothing of a panel that is slow, stuck or not started. It is
+    not covered, though: for the bar over the others nothing changes."""
+    panel = 40
+    win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED | WS_EX_TOPMOST)
+    if where != "gone":
+        win.wins[panel] = Win("WindowsForms10", PLACE)
+        win.marked.add(panel)
+    if where == "away":
+        win.wins[panel].rect = (-20000, -20000, -18000, -18000)
+    if where == "minimised":
+        win.wins[panel].iconic = True
+    win.wins[PROGMAN] = win.wins.pop(PROGMAN)  # Windows lists them from the top
+    for by_any in (True, False):
+        assert not desktop.covered(BAR, PLACE, by_any)
+        assert desktop.hidden == (where != "there")
 
 
 def test_a_panel_just_clicked_is_not_left_behind(desktop: Desktop, win: FakeWindows) -> None:

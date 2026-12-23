@@ -264,13 +264,13 @@ class LocalResponder:
     def yes_with_name(self) -> str:
         """What the action that waits wants to hear after the name, once the name is needed: for
         the bar, that says it. "" when the yes alone is enough, or nothing waits. A command never
-        seen is read first: "barra"."""
+        seen is read first: "apri la chat"."""
         if not self.name_needed:
             return ""
         if self._waiting_level() < LEVEL_EXPLICIT:
             return "sì"
         chat = self.actions.chat
-        return "barra" if chat is not None and chat.hides_command else "confermo"
+        return "apri la chat" if chat is not None and chat.hides_command else "confermo"
 
     def _waiting_level(self) -> int:
         if self._pending is not None:
@@ -478,7 +478,8 @@ class LocalResponder:
         if match is not None and match.command.id == command.id:
             return said
         _, number = extract_number(normalize(said))
-        phrase = command.phrases[0]
+        # Claudio asks about it aloud, and his word is "chat", not "barra" (the user, 23/12).
+        phrase = next((p for p in command.phrases if "chat" in p), command.phrases[0])
         return f"{phrase} {number}" if number is not None else phrase
 
     def propose(self, text: str) -> str:
@@ -674,20 +675,27 @@ class LocalResponder:
             return None
         if parse_answer(text) is Answer.NO:  # "no, mostra la chat"
             return None
-        match = self.matcher.match(after_wake_word(text) if heard_wake_word(text) else text)
+        said = after_wake_word(text) if heard_wake_word(text) else text
+        match = self.matcher.match(said)
+        if match is None:  # "la barra", else a "chiudi la barra" that has lost its verb
+            words = normalize(said).split()
+            match = self.matcher.match("barra") if words in (["la", "barra"], ["barra"]) else None
         if match is None or match.command.action not in ("bar", "chat"):
             return None
         return match if match.command.params["do"] in ("show", "open", "bigger") else None
 
     def _bar_alone(self, text: str) -> bool:
-        """After a silence "barra" is enough, without the name (the user, 22/12): showing a command
-        runs nothing, and only "confermo" can then. Not "chat", which a video says, nor for
-        what a mere "sì" would run, like a web address."""
+        """After a silence "barra" or "apri la chat" is enough, without the name (the user, 22 and
+        23/12): showing a command runs nothing, and only "confermo" can then. Not "chat" alone,
+        which a video says, nor for what a mere "sì" would run, like a web address. Any "apri":
+        `_asks_to_see` has already found the chat in it, and Whisper writes "aprila chat"."""
         words = normalize(text, drop_fillers=False).split()
-        return "barra" in words and self._waiting_level() >= LEVEL_EXPLICIT
+        asked = "barra" in words or any(word.startswith("apri") for word in words)
+        return asked and self._waiting_level() >= LEVEL_EXPLICIT
 
     async def _show_command(self, match: Match) -> AsyncIterator[str]:
         assert self.actions.chat is not None
+        log.info("Mostro il comando che aspetta «confermo»: %s", match.command.id)
         self.last_route = {"route": "local", "command": match.command.id}
         self.actions.chat.open()
         if self.fallback_shown is not None:

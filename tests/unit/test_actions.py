@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from pathlib import Path
 
@@ -207,19 +208,21 @@ def test_chat_opens_once_and_closes(matcher, rec) -> None:
         assert match is not None
         return runner.execute(match)
 
-    assert say("apri la chat") == "Apro la barra."
-    assert say("fammi scrivere") == "La barra è già aperta."
-    assert say("chiudi la chat") == "Chiudo la barra."
-    assert say("chiudi la chat") == "La barra è già chiusa."
+    assert say("apri la chat") == "Apro la chat."
+    assert say("fammi scrivere") == "La chat è già aperta."
+    assert say("chiudi la chat") == "Chiudo la chat."
+    assert say("chiudi la chat") == "La chat è già chiusa."
     assert chat.calls == ["open", "open", "close", "close"]
 
 
-@pytest.mark.parametrize("phrase", ["apri la barra", "espandi", "espandi la barra"])
+@pytest.mark.parametrize(
+    "phrase", ["apri la barra", "espandi", "espandi la barra", "espandi la chat"]
+)
 def test_the_wide_bar_opens_by_voice(matcher, rec, phrase: str) -> None:
     chat, presence = FakeChat(), FakePresence()
     match = matcher.match(phrase)
     runner = ActionRunner(rec.ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
-    assert (runner.execute(match), chat.open_now) == ("Ecco la barra.", True)
+    assert (runner.execute(match), chat.open_now) == ("Ecco la chat.", True)
 
 
 def test_chiudi_la_barra_closes_the_conversation_and_not_the_bar(matcher, rec) -> None:
@@ -229,7 +232,7 @@ def test_chiudi_la_barra_closes_the_conversation_and_not_the_bar(matcher, rec) -
     match = matcher.match("chiudi la barra")
     assert runner.execute(match) == ""  # it is seen: nothing to say
     assert (chat.open_now, presence.sent) == (False, [])
-    assert runner.execute(match) == "La barra è già chiusa."
+    assert runner.execute(match) == "La chat è già chiusa."
 
 
 @pytest.mark.parametrize("fallen", [True, False])
@@ -239,9 +242,9 @@ def test_without_the_bar_there_is_nothing_to_widen(matcher, rec, fallen: bool) -
     if presence:
         presence.given_up = True
     runner = ActionRunner(rec.ctx(), chat=chat, presence=presence)  # type: ignore[arg-type]
-    assert runner.execute(matcher.match("espandi")) == "Qui la barra non c'è."
+    assert runner.execute(matcher.match("espandi")) == "Qui non si può."
     assert not chat.open_now
-    assert runner.execute(matcher.match("apri la chat")) == "Apro la barra."
+    assert runner.execute(matcher.match("apri la chat")) == "Apro la chat."
     assert chat.open_now
 
 
@@ -262,12 +265,14 @@ def test_chiudi_something_is_not_chiudi(matcher, phrase: str) -> None:
     assert match is None or match.command.id != "close_panel"
 
 
-def test_chiuditi_closes_the_panel_first_and_claudio_second(matcher, rec) -> None:
+def test_chiuditi_closes_the_panel_first_and_claudio_second(matcher, rec, caplog) -> None:
+    caplog.set_level(logging.INFO, "claudio.router.actions")
     chat, system = FakeChat(open_now=True), SystemControl()
     runner = ActionRunner(rec.ctx(), system=system, chat=chat)  # type: ignore[arg-type]
     match = matcher.match("chiuditi")
     assert runner.execute(match) == ""
     assert (chat.open_now, system.stopping) == (False, False)
+    assert "chiudo solo la conversazione" in caplog.text  # the log said "shutdown" alone
     assert runner.execute(match) == "A presto."
     assert system.stopping
 
@@ -277,7 +282,7 @@ def test_chiuditi_says_so_when_what_it_closes_was_behind_a_window(matcher, rec) 
     chat, system = FakeChat(open_now=True), SystemControl()
     chat.in_sight = False
     runner = ActionRunner(rec.ctx(), system=system, chat=chat)  # type: ignore[arg-type]
-    assert runner.execute(matcher.match("chiuditi")) == "Ho chiuso la barra."
+    assert runner.execute(matcher.match("chiuditi")) == "Ho chiuso la chat."
     assert (chat.open_now, system.stopping) == (False, False)
 
 
@@ -359,13 +364,13 @@ def test_bar_without_the_graphics_says_so(matcher, rec) -> None:
     fallen.given_up = True
     for presence in (None, fallen):
         said = ActionRunner(rec.ctx(), presence=presence).execute(match)  # type: ignore[arg-type]
-        assert said == "Qui la barra non c'è."
+        assert said == "Qui non si può."
 
 
 def test_chat_without_launcher_says_so(matcher, rec) -> None:
     match = matcher.match("apri la chat")
     assert match is not None
-    assert ActionRunner(rec.ctx()).execute(match) == "Qui la barra non si può aprire."
+    assert ActionRunner(rec.ctx()).execute(match) == "Qui la chat non si può aprire."
 
 
 def test_no_test_can_press_a_real_key() -> None:

@@ -386,7 +386,7 @@ _SAY = {
     "in": "in {window}",
     "there": "lì",
     "home": "nella tua cartella",
-    "run_command": "{notice}. Per {purpose}: il comando è nella barra",
+    "run_command": "{notice}. Per {purpose}: il comando è nella chat",
     "open_website": "apro {host}",
     "open_website_data": "apro {host}, con altri dati nell'indirizzo",
     "claudio_command": "{phrase}",

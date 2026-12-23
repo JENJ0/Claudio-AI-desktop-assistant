@@ -37,6 +37,7 @@ from claudio.presence.messages import (
     Stop,
     Style,
     as_bool,
+    as_number,
     as_style,
     as_text,
     as_word,
@@ -107,7 +108,9 @@ _MAKERS: dict[str, Callable[[dict[str, Any]], Place | Script | Photo | Stop]] = 
     "say": lambda fields: _call("say", as_text(fields["text"])),
     "word": _word,
     "heard": lambda fields: _call("heard", as_text(fields["text"])),
-    "command": lambda fields: _call("command", as_text(fields["text"])),
+    "command": lambda fields: _call(
+        "command", as_text(fields["text"]), as_number(fields["number"])
+    ),
     "style": lambda fields: _call("style", *astuple(as_style(fields))),
     "news": lambda _: _call("news"),
     "photo": lambda fields: Photo(as_bool(fields["on"])),
@@ -463,7 +466,8 @@ def main() -> None:
     assert page is not None
 
     def born() -> None:
-        from System import Action
+        # .NET's own: pythonnet makes it while the program runs, no file has its types.
+        from System import Action  # pyright: ignore[reportMissingImports]
 
         native: Any = page.native
         window = PanelWindow(int(native.Handle.ToInt64()))

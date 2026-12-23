@@ -52,7 +52,9 @@ class Clickable:
         double, self.clicked_at = now - self.clicked_at < DOUBLE_CLICK_S, now
         if double:
             return
-        if self.in_sight and not only_open:
+        close = self.in_sight and not only_open
+        log.info("Clic sull'icona: %s la conversazione", "chiudo" if close else "apro")
+        if close:
             self.close()
         else:
             self.open()

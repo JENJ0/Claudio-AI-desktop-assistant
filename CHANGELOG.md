@@ -182,9 +182,10 @@
   switched on, about 50 s against 3-8. Windows Defender looks at each file the first time it is
   opened: Claude's library, 3,650 files of 5,400, is now imported from one archive that CLAUDIO makes
   by himself (`data/bundle`), 9 s instead of 48, and scikit-learn is no longer loaded. The whole
-  start is not shorter yet: Whisper, loaded at the same time, still takes 48 s. **Run `python -m claudio.autostart install` again.** The
-  audio output and the network are waited for, if they are late, while the
-  models load.
+  start is not shorter yet: Whisper, loaded at the same time, takes 38-48 s, because he waits for
+  the disk (3,250 MB read at 130 MB per second; 4.4 s in all with the file in memory). What holds
+  the reading back is not known yet. **Run `python -m claudio.autostart install` again.** The
+  audio output and the network are waited for, if they are late, while the models load.
 - `python -m claudio.shortcuts install` puts CLAUDIO on the desktop and in the Start menu. Clicked
   while he is running, the icon turns him on if he was off and opens the conversation; clicked
   again it closes it. The tray icon opens and closes it too.
@@ -202,7 +203,10 @@
   day, search, the sentence being said, a box to write in. `claudio --ui` shows the same page.
 - A command that waits for "confermo" widens the bar by itself, never over a game, and shows its
   exact text before the question is said, only for as long as "confermo" would run that very
-  command; after the answer the bar goes back as it was, unless somebody is using it.
+  command; after the answer the bar goes back as it was, unless somebody is using it. "Confermo"
+  runs it only once the page has said that it is written and, after that, the panel has been seen in
+  its place, with the screen on and no other window over it. One always on top hides it only if
+  nothing of the panel is left in sight.
 - The conversation is kept ready away from the screen (about 300 MB), and is there as soon as the
   bar is wide. CLAUDIO's messages have an outline of their own.
 - At rest the bar does not go away: it is small, dark and still, and its keys can be clicked. "+"
@@ -216,10 +220,11 @@
   bar is over it, small at rest and normal while he listens, thinks or speaks. "+" there brings the
   conversation back.
 - After a silence, when "confermo" alone is no longer enough, the bar says what is: "Di' «Claudio,
-  confermo»", in amber, with the time left, or "Di' «Claudio, barra»" for a command not read yet. It
+  confermo»", in amber, with the time left, or "Di' «Claudio, apri la chat»" for a command not read yet. It
   goes when it is too late.
-- CLAUDIO calls it the bar, no longer the chat ("il comando è nella barra", "Apro la barra."); "apri
-  la chat" still works.
+- Bar and conversation have one name, "la chat" ("il comando è nella chat", "Apro la chat."). By voice
+  "chat" and "barra" are the same: "togli", "rimetti", "espandi", "ingrandisci", "rimpicciolisci la
+  chat". A command not read yet is asked for with "apri la chat".
 - The wide bar is a window like the others: the one clicked last is over it, and when that one is
   closed or minimized the bar has its turn again. It comes back in front when it is clicked, asked
   for, or CLAUDIO is called, and stays over all of them while a command in it waits for "confermo".
@@ -243,7 +248,7 @@
   or with empty lines in a row, is refused: it would not look like what it does. For an address the
   page says that "sì" is enough.
 - "Confermo" does not run a command that has never been in sight, as over a game in full screen, where
-  the bar is not there: "barra" shows it over that window without cancelling it, also a second time,
+  the bar is not there, or with the conversation left under other windows: "barra" shows it over that window without cancelling it, also a second time,
   and leaves a full minute to read it.
 - "Chiuditi" says so when the conversation it closes was behind a window.
 - A file dropped on the conversation does not take its place, and a page that falls comes back by

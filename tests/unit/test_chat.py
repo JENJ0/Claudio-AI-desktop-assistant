@@ -277,6 +277,7 @@ def panel_client(store, heard: list) -> TestClient:
         ({"do": "touched"}, {"touched": True}),
         ({"do": "clicked"}, {"clicked": True}),
         ({"do": "close"}, {"close": True}),
+        ({"do": "shown", "number": 7}, {"shown": 7}),
         (
             {"do": "style", "color": "oro", "shape": "esagoni", "wide": 45, "high": 40.5},
             {"style": ["oro", "esagoni", 45, 40.5]},

@@ -5,7 +5,6 @@ launching anything."""
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -103,7 +102,9 @@ def _run(args: list[str]) -> None:
 
 def _open_path(path: str) -> None:
     if sys.platform == "win32":
-        os.startfile(path)
+        from claudio.pc import shell  # here: the scripts that listen must not load claudio.pc
+
+        shell.open_item(path)
     else:
         subprocess.Popen(["xdg-open", path])
 
@@ -305,8 +306,9 @@ class ActionRunner:
         says so when it was behind a window: nothing would be seen."""
         if match.command.params["do"] == SHUTDOWN and self.chat is not None and self.chat.is_open:
             seen = self.chat.in_sight
+            log.info("Conversazione aperta: chiudo solo la conversazione")
             self.chat.close()
-            return "" if seen else "Ho chiuso la barra."
+            return "" if seen else "Ho chiuso la chat."
         changed = self.system.apply(match.command.params["do"])
         return None if changed else str(match.command.params.get("already") or "")
 

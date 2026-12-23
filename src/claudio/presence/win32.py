@@ -5,11 +5,15 @@ from __future__ import annotations
 
 import ctypes as C
 import functools
+import logging
+import uuid
 from collections.abc import Callable
 from ctypes import wintypes as W
 from typing import Any
 
 from claudio.presence import WINDOW_CLASS
+
+log = logging.getLogger(__name__)
 
 HWND = W.HWND
 LONG_PTR = C.c_ssize_t
@@ -49,6 +53,21 @@ WM_APP = 0x8000
 PM_REMOVE = 1
 QS_ALLINPUT, MWMO_INPUTAVAILABLE = 0x04FF, 0x0004
 DPI_PER_MONITOR_V2 = -4
+SESSION_DISPLAY = "2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5"  # GUID_SESSION_DISPLAY_STATUS
+DEVICE_NOTIFY_CALLBACK = 2
+
+
+class PowerSetting(C.Structure):
+    """POWERBROADCAST_SETTING, with a number inside."""
+
+    _fields_ = (("guid", C.c_byte * 16), ("length", W.DWORD), ("value", W.DWORD))
+
+
+PowerProc = C.WINFUNCTYPE(W.ULONG, C.c_void_p, W.ULONG, C.POINTER(PowerSetting))
+
+
+class PowerAsk(C.Structure):
+    _fields_ = (("call", PowerProc), ("context", C.c_void_p))
 
 
 class WindowClass(C.Structure):
@@ -198,6 +217,10 @@ kernel32 = typed(
     {"GetCurrentThreadId": (W.DWORD, ()), "GetModuleHandleW": (W.HMODULE, (W.LPCWSTR,))},
 )
 dwmapi = typed("dwmapi", {"DwmGetWindowAttribute": (C.c_long, (HWND, W.DWORD, _PTR, W.DWORD))})
+powrprof = typed(
+    "powrprof",
+    {"PowerSettingRegisterNotification": (W.DWORD, (_PTR, W.DWORD, _PTR, C.POINTER(W.HANDLE)))},
+)
 
 OnMessage = Callable[[int, int], None]  # message, lparam
 _listeners: dict[int, OnMessage] = {}
@@ -268,3 +291,25 @@ def waker() -> Callable[[], None]:
     """What another thread calls to end the `idle` of this one."""
     thread = kernel32.GetCurrentThreadId()
     return lambda: user32.PostThreadMessageW(thread, WM_APP, 0, 0) and None
+
+
+class Screen:
+    """Has Windows switched the screen off? One switched off by its own button may not be known."""
+
+    def __init__(self, power: Any = powrprof) -> None:
+        self._on = True
+        # Windows calls it for as long as this process lives, at once the first time: kept here.
+        self._ask = PowerAsk(call=PowerProc(self._changed))
+        guid = (C.c_byte * 16).from_buffer_copy(uuid.UUID(SESSION_DISPLAY).bytes_le)
+        error = power.PowerSettingRegisterNotification(
+            C.byref(guid), DEVICE_NOTIFY_CALLBACK, C.byref(self._ask), C.byref(W.HANDLE())
+        )
+        if error:
+            log.warning("Non saprò se lo schermo è spento (errore %d)", error)
+
+    def _changed(self, _context: Any, _kind: int, setting: Any) -> int:
+        self._on = setting.contents.value != 0  # 0 off, 1 on, 2 dimmed
+        return 0
+
+    def lit(self) -> bool:
+        return self._on

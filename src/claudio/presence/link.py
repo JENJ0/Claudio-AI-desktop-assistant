@@ -104,10 +104,10 @@ class Presence:
     def subscribe(self, listener: Callable[[dict[str, Any]], None]) -> None:
         """Called, on the thread that listens to the graphics, when the bar changes size
         (`{"size": ...}`), when the panel has to go to the place under it, right behind the
-        bar's window (`{"panel": [x, y, width, height], "after": ...}`; None: no place), and when
-        a window of others
-        comes over the wide bar or leaves it (`{"covered": ...}`). Without the graphics the place
-        is None; once it has given up, the size is "hidden"."""
+        bar's window (`{"panel": [x, y, width, height], "after": ...}`; None: no place), when the
+        command of that number has been seen there, not under other windows (`{"up": 7}`), and
+        when a window of others comes over the wide bar or leaves it (`{"covered": ...}`). Without
+        the graphics the place is None; once it has given up, the size is "hidden"."""
         self._listeners.append(listener)
 
     def _tell(self, answer: dict[str, Any]) -> None:

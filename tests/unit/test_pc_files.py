@@ -69,6 +69,39 @@ def test_programs_are_not_opened(policy: PathPolicy) -> None:
         files.check_openable(policy.check("~/Downloads/setup.exe"))
 
 
+@pytest.mark.parametrize("twin", [".exe", ".COM", ".bat", ".cmd", ".pif", ".lnk"])
+def test_a_file_without_an_extension_beside_a_program_is_not_opened(
+    policy: PathPolicy, home: Path, twin: str
+) -> None:
+    """Asked for `LEGGIMI`, Windows may start `LEGGIMI.cmd` next to it."""
+    for name in ("LEGGIMI", "relazione.pdf copia", "nota.txt", "BLOODBORNE.lnk"):
+        (home / name).write_text("x")
+    (home / "BLOODBORNE").mkdir()
+    files.check_openable(policy.check("~/LEGGIMI"))
+    for name in (f"LEGGIMI{twin}", f"relazione.pdf copia{twin}", f"nota.txt{twin}"):
+        (home / name).write_text("x")
+    for name in ("LEGGIMI", "relazione.pdf copia"):
+        with pytest.raises(PathRefused, match="program"):
+            files.check_openable(policy.check(f"~/{name}"))
+    files.check_openable(policy.check("~/nota.txt"))  # .txt is known: nothing is added to it
+    files.check_openable(policy.check("~/BLOODBORNE"))  # a folder is opened as itself
+    files.check_openable(Path(Path.cwd().anchor))
+
+
+@pytest.mark.parametrize("name", [".bat", ".CMD", ".js"])
+def test_a_file_that_is_only_an_extension_is_a_program(
+    policy: PathPolicy, home: Path, name: str
+) -> None:
+    (home / name).write_text("x")  # pathlib sees no suffix here, Windows does
+    with pytest.raises(PathRefused, match="program"):
+        files.check_openable(policy.check(f"~/{name}"))
+
+
+def test_a_file_named_like_an_extension_is_not_a_program(policy: PathPolicy, home: Path) -> None:
+    (home / "PY").write_text("x")  # no dot: for Windows it has no extension at all
+    files.check_openable(policy.check("~/PY"))
+
+
 def test_search_terms_are_cleaned() -> None:
     assert files.search_terms("fattura' OR 1=1; --") == ["fattura", "OR", "1", "1"]
     assert files.search_terms("report_2026.pdf") == ["report_2026.pdf"]
@@ -115,6 +148,30 @@ def test_move_and_rename(policy: PathPolicy, home: Path) -> None:
     src = policy.check("~/Downloads/fattura luce.pdf")
     target = files.move(src, "~/Documents/luce ottobre.pdf", policy)
     assert target.name == "luce ottobre.pdf"
+
+
+@pytest.mark.parametrize("name", ["Nota: luce.pdf", "altro.txt:flusso"])
+def test_a_colon_in_the_new_name_loses_nothing(policy: PathPolicy, home: Path, name: str) -> None:
+    """Windows would write a hidden stream, and the file would be gone."""
+    src = policy.check("~/Downloads/fattura luce.pdf")
+    with pytest.raises(PathRefused, match="name"):
+        files.move(src, f"~/Documents/{name}", policy)
+    assert src.read_text() == "x" and not list((home / "Documents").iterdir())
+
+
+def test_a_move_that_fails_leaves_everything_where_it_was(
+    policy: PathPolicy, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A move is a rename or nothing: never a copy that deletes behind itself."""
+
+    def busy(*_: object) -> None:
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(os, "rename", busy)
+    with pytest.raises(PathRefused, match=r"not moved.*open in a program"):
+        files.move(policy.check("~/Downloads"), "~/Documents", policy)
+    assert (home / "Downloads" / "fattura luce.pdf").exists()
+    assert not list((home / "Documents").iterdir())
 
 
 def test_shorten(home: Path) -> None:

@@ -254,7 +254,7 @@ async def test_command_asks_for_confermo_and_shows_the_command(
     b.on_show = lambda command, _waits: opened.append(command)
     reply = await ask(b, "quali programmi usano più memoria?")
     assert reply == (
-        "Legge soltanto. Per vedere i programmi che usano più memoria: il comando è nella barra. "
+        "Legge soltanto. Per vedere i programmi che usano più memoria: il comando è nella chat. "
         "Dì confermo per procedere."
     )
     assert LIST not in reply  # never read aloud

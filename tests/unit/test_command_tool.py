@@ -75,6 +75,7 @@ def test_only_what_claude_cannot_do_otherwise(tool: CommandTool) -> None:
     listed = tool.definition["description"]
     for command in ("expand_bar (apri la barra)", "close_bar (chiudi la barra)"):
         assert command in listed
+    assert '"la barra" is the same thing' in listed and '"la chat" when you name them' in listed
     # Claude opens apps and folders itself, knows the time; "basta" and "ripeti" never reach it.
     assert not offered & {"open_chrome", "open_downloads", "tell_time", "stop"}
     assert not offered & {"repeat", "close_window"}

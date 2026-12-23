@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from claudio.pc import privacy, terminal
+from claudio.pc import privacy, shell, terminal
 from claudio.pc.files import INDEX_KINDS, SHORTCUTS, Found, index_path, shortcuts
 from claudio.pc.privacy import Layer
 from claudio.pc.terminal import CommandResult
@@ -147,7 +147,7 @@ class WindowsDesktop:
         subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app.target}"])
 
     def open_path(self, path: Path) -> None:
-        os.startfile(str(path))
+        shell.open_item(path)
 
     def open_url(self, url: str, browser: str | None) -> bool:
         if not url.startswith("https://"):

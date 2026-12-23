@@ -53,8 +53,9 @@ ASK_FOR_THE_WORD = "{what}. Serve la parola confermo, per procedere."
 NEEDS_THE_WORD = "Senza la parola confermo non lo faccio."  # nothing waits after it
 # "Confermo" to a command never seen, as over a game in full screen: it is read first (the user,
 # 22/12). For their echo, as above: no word of a no in them, and a yes word is never the last.
-# Short: "barra" said over the first one is taken for its echo.
-SEE_FIRST = "Prima va letto: dì barra per vederlo."
+# What to say is a whole phrase (the user, 23/12): Whisper wrote "chat" alone wrong twice out of twice
+# ("Cappato", "Matta"), "apri la chat" right six times out of six. Heard back, it only shows it.
+SEE_FIRST = "Prima va letto: dì apri la chat."
 HERE_IT_IS = "Eccolo. Dì confermo dopo averlo letto."
 
 # Normalised (lowercase, no accents or punctuation). A refusal anywhere, also in the name's

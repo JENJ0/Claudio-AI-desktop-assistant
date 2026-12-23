@@ -83,7 +83,7 @@ def test_messages_before_ready_wait_in_order() -> None:
     stand = Stand()
     stand.hear(
         {"do": "say", "text": 'Cancello «tre» "file".'},
-        {"do": "command", "text": "del C:\\x\n</script>"},
+        {"do": "command", "text": "del C:\\x\n</script>", "number": 7},
         {"do": "heard", "text": "Che «ora» è?"},
         {"do": "place", "rect": [1190, 110, 1459, 1209], "after": BAR},
         {"do": "news"},
@@ -92,7 +92,7 @@ def test_messages_before_ready_wait_in_order() -> None:
     stand.ready()
     assert stand.scripts == [
         'claudio.say("Cancello \\u00abtre\\u00bb \\"file\\".")',
-        'claudio.command("del C:\\\\x\\n</script>")',
+        'claudio.command("del C:\\\\x\\n</script>", 7)',
         'claudio.heard("Che \\u00abora\\u00bb \\u00e8?")',
         "claudio.seen(true)",
         "claudio.news()",
@@ -107,6 +107,24 @@ def test_messages_before_ready_wait_in_order() -> None:
     assert stand.scripts[-1] == 'claudio.style("oro", "esagoni", 45, 40.5)'
     stand.ready()  # said twice: nothing is done again
     assert len(stand.scripts) == 1
+
+
+def test_the_page_says_that_the_command_is_written() -> None:
+    stand = Stand()
+    stand.ready()
+    stand.panel.from_page({"shown": 7})
+    assert stand.told[-1] == {"shown": 7}
+    page = (Path(panel_module.__file__).parent / "static/index.html").read_text("utf-8")
+    body = page[page.index("  command(text, number) {") : page.index("  seen(on) {")]
+    assert body.index("code.textContent = text") < body.index('tell("shown", { number })')
+
+
+@pytest.mark.parametrize("number", [True, "7", None])
+def test_a_command_without_its_number_is_not_shown(number: Any) -> None:
+    stand = Stand()
+    stand.ready()
+    stand.hear({"do": "command", "text": "del", "number": number})
+    assert stand.scripts == []
 
 
 def test_the_page_never_splits_a_sentence_by_itself() -> None:
