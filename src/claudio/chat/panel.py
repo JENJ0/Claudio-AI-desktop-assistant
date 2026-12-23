@@ -466,7 +466,8 @@ def main() -> None:
     assert page is not None
 
     def born() -> None:
-        from System import Action
+        # .NET's own: pythonnet makes it while the program runs, no file has its types.
+        from System import Action  # pyright: ignore[reportMissingImports]
 
         native: Any = page.native
         window = PanelWindow(int(native.Handle.ToInt64()))

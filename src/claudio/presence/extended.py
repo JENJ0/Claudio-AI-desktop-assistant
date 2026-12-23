@@ -172,7 +172,8 @@ class ExtendedBar(Clickable):
         self.waiting: Callable[[], bool] = lambda: False  # an action waits for a spoken yes
         self.on_style: Callable[[str, str, int, float], None] = lambda *_style: None
         self._presence, self._start_panel, self._window = presence, start_panel, window
-        self._idle_s, self._loop, self._style = idle_s, loop, style
+        self._idle_s, self._loop = idle_s, loop
+        self._style: tuple[str, str, int, float] = style
         self._panel: PanelProcess | None = None
         self._falls: list[float] = []  # when, in the last ten minutes
         self._closing = False
