@@ -5,6 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 SW_SHOWNORMAL = 1
+# What ShellExecute sets by itself and ShellExecuteEx does not. Without the first a failure opens
+# a window that stops the caller until a click; the second is for threads with no message loop.
+SEE_MASK_FLAG_NO_UI = 0x400
+SEE_MASK_NOASYNC = 0x100
 
 
 def open_item(path: Path | str) -> None:
@@ -19,7 +23,9 @@ def open_item(path: Path | str) -> None:
     try:
         item, _ = shell.SHParseDisplayName(str(path), 0)
         shell.ShellExecuteEx(
-            fMask=shellcon.SEE_MASK_INVOKEIDLIST, lpIDList=item, nShow=SW_SHOWNORMAL
+            fMask=shellcon.SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+            lpIDList=item,
+            nShow=SW_SHOWNORMAL,
         )
     except (pywintypes.error, pywintypes.com_error) as exc:
         raise OSError(f"Windows did not open {path}: {exc}") from exc

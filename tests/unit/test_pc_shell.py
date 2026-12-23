@@ -37,6 +37,8 @@ def test_a_folder_opens_even_with_a_program_of_its_name_beside_it(
     (call,) = started
     assert Path(shell.SHGetPathFromIDListW(call["lpIDList"])) == tmp_path / name
     assert call["fMask"] & shellcon.SEE_MASK_INVOKEIDLIST == shellcon.SEE_MASK_INVOKEIDLIST
+    # as os.startfile did: no error window that would stop Claudio, no return before it is done
+    assert call["fMask"] & 0x400 and call["fMask"] & 0x100
     assert "lpFile" not in call and call["nShow"] == 1  # 0, the default, is a hidden window
 
 
