@@ -282,6 +282,19 @@ async def test_a_typed_i_said_it_never_confirms_a_spoken_question(
     assert rec.closed == []
 
 
+async def test_i_said_it_is_no_yes_to_a_question_that_was_only_written(
+    fake_vad: Any, vad_settings: Any, matcher: CommandMatcher
+) -> None:
+    """Written, "chiudi la finestra" is told to be asked aloud: then "Confermi?" comes first."""
+    rec = Recorder()
+    r = local(matcher, rec, Monotonic())
+    assistant = typed_assistant(fake_vad, vad_settings, r)
+    assistant.on_heard = r.heard
+    await assistant.handle_typed("chiudi la finestra")
+    await say(r, "ho detto chiudi la finestra")
+    assert rec.closed == [] and r.awaiting
+
+
 async def test_a_typed_yes_never_confirms_claudes_question(
     fake_vad: Any, vad_settings: Any, matcher: CommandMatcher
 ) -> None:

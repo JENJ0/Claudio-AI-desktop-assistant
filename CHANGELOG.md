@@ -88,7 +88,9 @@
   Nor does a name said far from the microphone.
 - "Chiudo la finestra X. Confermi?" closes X, also when another window is in front at the yes; asked
   again it says the title of now, and two windows with one name are both named and both closed.
-- "Ho detto X" written in the chat is no yes to a question asked aloud, like a written "sì".
+  With no name it is the one in front at the question, and only as the first thing of the reply.
+- "Ho detto X" written in the chat is no yes to a question asked aloud, like a written "sì"; said
+  aloud it is no yes to a request that was only written.
 - Of two actions of the same kind in one reply, the one that failed is said though the other worked.
 - In the headset an answer begun over the question is heard after a louder voice of the user's too.
 - The result of a terminal command reaches Claude without PowerShell's progress bar: 640 characters

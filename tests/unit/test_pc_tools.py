@@ -3881,55 +3881,131 @@ async def test_the_yes_closes_the_window_the_question_named(
     assert [d for d in desk.done if d[0] == "close"] == [("close", "Senza nome - Blocco note")]
 
 
+@pytest.mark.parametrize("asked_again", [False, True])
 async def test_a_yes_closes_nothing_when_the_named_window_is_gone(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, asked_again: bool
 ) -> None:
     desk.open_windows.append(Window(4, "appunti - Blocco note", "notepad.exe"))
     client = ScriptedClient(([], "tool_use", [use("close_window", window="blocco note")]), WRITTEN)
     b = acting_brain(pricing, client, tools)
     await ask(b, "chiudi il blocco note")
     desk.open_windows = [w for w in desk.open_windows if w.handle != 1]
+    if asked_again:
+        await ask(b, "boh forse")
     await ask(b, "sì")
     assert not [d for d in desk.done if d[0] == "close"]
 
 
-async def test_the_window_in_front_after_another_call_is_found_at_the_yes(
+@pytest.mark.parametrize(
+    "first",
+    [
+        use("focus_window", window="chrome"),
+        use("open_app", name="spotify"),
+        use("press_keys", keys=["ctrl+s"]),
+        use("list_windows"),
+    ],
+    ids=lambda call: call.name,
+)
+async def test_a_close_with_no_name_after_another_call_is_refused_before_the_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, first: SimpleNamespace
+) -> None:
+    """The other call may move the front: Claude must name the window, and the user is not asked."""
+    client = ScriptedClient(([], "tool_use", [first, use("close_window", window="")]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    assert "Chiudo" not in await ask(b, "fallo e chiudi")
+    if b.awaiting:  # the keys alone
+        await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+async def test_the_one_in_front_is_not_the_app_opened_a_round_before(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """[focus Chrome, close the one in front]: at the question Notepad is still in front."""
-    calls = [use("focus_window", window="chrome"), use("close_window", window="")]
+    """ "Apri Spotify e chiudi questa finestra": his window is not there yet, and at the yes the user
+    is in Chrome. Once Chrome was closed, once Spotify."""
+    client = ScriptedClient(
+        ([], "tool_use", [use("open_app", name="spotify")]),
+        ([], "tool_use", [use("close_window", window="")]),
+        WRITTEN,
+    )
+    b = acting_brain(pricing, client, tools)
+    assert '"Senza nome - Blocco note"' in await ask(b, "apri spotify e chiudi questa finestra")
+    in_front(desk, 2)
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "Senza nome - Blocco note")]
+
+
+async def test_a_close_with_nothing_in_front_at_the_question_closes_nothing_later(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    in_front(desk, 99)
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="")]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi")
+    in_front(desk, 2)
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+@pytest.mark.parametrize("twice", ["Relazione - Word", "YouTube - Google Chrome"])
+async def test_the_same_close_twice_never_takes_a_window_that_only_looks_like_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, twice: str
+) -> None:
+    desk.open_windows += [
+        Window(4, "Relazione - Word", "winword.exe"),
+        Window(5, "Tesi - Word", "winword.exe"),
+        Window(6, "Posta - Google Chrome", "chrome.exe"),
+    ]
+    calls = [use("close_window", window=twice), use("close_window", window=twice)]
+    calls[1].id = "tu_2"
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
-    assert '"YouTube - Google Chrome"' in await ask(b, "vai su chrome e chiudilo")
+    await ask(b, "chiudila")
+    await ask(b, "sì")
+    assert {d for d in desk.done if d[0] == "close"} == {("close", twice)}
+
+
+async def test_a_window_not_open_at_the_question_is_closed_only_by_its_name(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="zzz qqq")]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi zzz")
+    desk.open_windows.append(Window(4, "zzz qq", "altro.exe"))  # like it, and not it
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+async def test_a_failed_look_at_the_second_question_does_not_lose_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="chrome")]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi chrome")
+
+    def broken(window: Window) -> Window | None:
+        raise OSError("RPC")
+
+    with monkeypatch.context() as m:
+        m.setattr(tools, "_open_now", broken)
+        assert '"YouTube - Google Chrome"' in await ask(b, "boh forse")
     await ask(b, "sì")
     assert [d for d in desk.done if d[0] == "close"] == [("close", "YouTube - Google Chrome")]
 
 
-@pytest.mark.parametrize("window", ["", "word"])
 async def test_a_close_after_another_call_is_for_the_window_of_the_question(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop, window: str
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     """ "Salva e chiudi" about Word, whose title changes: Ctrl+S is refused, he is in Chrome, and
     Chrome was closed."""
     desk.open_windows.append(Window(4, "Relazione - Word", "winword.exe"))
     in_front(desk, 4)
-    calls = [_key("tu_1", "ctrl+s"), use("close_window", window=window)]
+    calls = [_key("tu_1", "ctrl+s"), use("close_window", window="word")]
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
     await ask(b, "salva e chiudi")
     desk.open_windows[-1] = Window(4, "Relazione 2 - Word", "winword.exe")
     in_front(desk, 2)
     await ask(b, "sì")
-    closed = [d for d in desk.done if d[0] == "close"]
-    assert closed in ([], [("close", "Relazione 2 - Word")])
-
-
-async def test_the_one_in_front_of_an_app_not_open_yet_is_not_closed_blind(
-    pricing: Pricing, tools: PcTools, desk: FakeDesktop
-) -> None:
-    calls = [use("open_app", name="spotify"), use("close_window", window="")]
-    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
-    await ask(b, "apri spotify e chiudi")
-    await ask(b, "sì")
-    assert not [d for d in desk.done if d[0] == "close"]
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "Relazione 2 - Word")]
 
 
 async def test_two_closes_with_one_name_are_for_two_windows(

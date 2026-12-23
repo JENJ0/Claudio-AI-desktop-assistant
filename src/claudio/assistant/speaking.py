@@ -76,7 +76,7 @@ class Speaking(Core):
                 if rest is not None:
                     inter.info["reply"] = rest.rest
             if self.responder.needs_voice:  # level 2-3: confirmed by voice only, never armed here
-                self.responder.cancel_pending()
+                self.responder.cancel_pending(cut=True)  # nor by "ho detto X": it was never asked
                 note = TYPED_NEEDS_VOICE
                 inter.info["reply"] = note
                 outcome = "needs_voice"
