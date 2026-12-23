@@ -326,10 +326,10 @@ async def test_level_2_refused_or_unclear_does_nothing(matcher: CommandMatcher) 
     rec = Recorder()
     r = responder(matcher, rec)
     await say(r, "chiudi la finestra")
-    assert await say(r, "no") == "Va bene, non lo faccio."
+    assert await say(r, "no") == "Non lo faccio."
     await say(r, "chiudi la finestra")
     assert await say(r, "apri chrome") == ASK_AGAIN.format(what="Chiudi la finestra")
-    assert await say(r, "apri chrome") == "Non ho capito: non lo faccio."  # the second time
+    assert await say(r, "apri chrome") == "Non lo faccio."  # the second time
     assert rec.closed == [] and rec.ran == []  # Chrome was not opened either
     assert r.last_route["answer"] == "unclear"
 

@@ -202,6 +202,24 @@ def test_level_counts_speech_only_and_spots_clipping(fake_vad, vad_settings, mak
     assert 0.05 < stats["clipped"] < 0.2  # one frame of five, mostly at full scale
 
 
+@pytest.mark.parametrize(("long_pause", "ends"), [(False, 2), (True, 1)])
+def test_a_short_phrase_may_have_the_longer_pause_from_the_start(
+    fake_vad, vad_settings, make_frames, long_pause: bool, ends: int
+) -> None:
+    """23/12 20:27:19: "Dimmi in breve." and, 0.7 s later, "Cosa devo fare per questo?"."""
+    ep = Endpointer(fake_vad, vad_settings)
+    ep.reset(long_pause=long_pause)
+    ep.restart()  # the same phrase still to come: the same pause
+    first = feed(ep, make_frames("speech", 800) + make_frames("silence", 640))
+    assert first.count(EndpointEvent.END) == ends - 1
+    if long_pause:
+        rest = make_frames("speech", 800) + make_frames("silence", 880)
+        assert feed(ep, rest) == [EndpointEvent.END]
+        ep.reset()  # the next phrase has the usual one
+        short = make_frames("speech", 800) + make_frames("silence", 480)
+        assert feed(ep, short) == [EndpointEvent.START, EndpointEvent.END]
+
+
 def test_extend_waits_for_the_rest_of_the_phrase(fake_vad, vad_settings, make_frames) -> None:
     ep = Endpointer(fake_vad, vad_settings)
     feed(ep, make_frames("speech", 800) + make_frames("silence", 480))

@@ -573,7 +573,7 @@ async def test_a_thanks_over_the_reply_is_no_yes_to_a_question_nobody_heard(
 async def test_a_request_over_the_reply_gets_its_own_answer(
     make_scene, home: Path, replies: tuple[Any, ...]
 ) -> None:
-    """An armed "Confermi?" took the new request for its answer: "Non ho capito: non lo faccio"
+    """An armed "Confermi?" took the new request for its answer: "Non lo faccio"
     instead of the time."""
     desk = FakeDesktop()
     scene = make_scene(*replies, sentence_frames=PLAY, chunk_wait=9, desk=desk, home=home)
@@ -598,7 +598,7 @@ async def test_certo_hey_claudio_cancels_the_question_and_opens_the_window(
     await scene.until(lambda: scene.brain.awaiting and scene.listening_again())
     await scene.say("Certo. Hey Claudio.")
     await scene.until(lambda: len(scene.rows) == 2 and scene.listening_again())
-    assert scene.speaker.spoken[-1] == "Va bene, non lo faccio."
+    assert scene.speaker.spoken[-1] == "Non lo faccio."
     assert scene.row(1)["outcome"] == "ok" and not scene.brain.awaiting
     assert not typed_anything(desk)
     assert scene.assistant.state is State.LISTENING  # the window is open for the request

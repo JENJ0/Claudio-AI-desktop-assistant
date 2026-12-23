@@ -109,7 +109,7 @@ async def test_a_long_unclear_phrase_does_not_replace_the_pending_action(
     assert await ask(b, "che ore sono adesso in Giappone") == ASK_AGAIN_EXPLICIT.format(
         what="Legge soltanto. Per vedere i programmi che usano più memoria: il comando è nella chat"
     )
-    assert await ask(b, "che ore sono adesso in Giappone") == "Non ho capito: non lo faccio."
+    assert await ask(b, "che ore sono adesso in Giappone") == "Non lo faccio."
     assert not [d for d in desk.done if d[0] == "command"] and not b.awaiting
     assert len(client.calls) == 1
 

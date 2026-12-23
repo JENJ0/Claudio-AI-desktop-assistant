@@ -744,7 +744,8 @@ class BargingIn(Core):
         """The phrase was only the wake word (said again, or its tail after an early detection):
         listen for the request, starting from what was heard while transcribing. Said while
         CLAUDIO already listened (the conversation window, a barge-in) it is a new call: its beep.
-        After a real wake word it is the wake word's own tail: no second beep."""
+        After a real wake word it is the wake word's own tail: no second beep. The request may
+        pause to think from its first words (23/12: cut 0.4 s after "Dimmi in breve")."""
         log.info("Solo la wake word: ascolto la richiesta")
         inter.info["relisten"] = inter.info.pop("text")
         inter.info["relisten_logprob"] = round(
@@ -758,10 +759,10 @@ class BargingIn(Core):
             self.responder.name_said()
         if self.responder.needs_voice:  # an action waits: only the short time for its answer
             inter.info["answer_window"] = True
-            self.endpointer.reset()
+            self.endpointer.reset(long_pause=True)
         else:
             left_s = None if self._session_until is None else self._session_left_s()
-            self.endpointer.reset(timeout_s=left_s)
+            self.endpointer.reset(timeout_s=left_s, long_pause=True)
         heard_by = inter.info.get("wake_word")
         if heard_by in (CONVERSATION, BARGE_IN, ANYWHERE) and not self._silenced():
             self._beep("wake")  # off: only "accenditi" counts, no beep

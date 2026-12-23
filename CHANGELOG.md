@@ -48,6 +48,18 @@
 - Off, the audio of a phrase with the name but no "accenditi" is kept among the rejected ones
   (`off_name`), its words nowhere.
 
+### Fixed: after an evening of use (23/12)
+- After the name said alone, the request may pause for 800 ms from its first words, not 400:
+  "Dimmi in breve" was answered over the rest of the request.
+- A phrase cut at the longest one always waits for its rest, though Whisper has put a full stop.
+  Not while an action waits for its yes, nor while off.
+- Once a silence has followed "Confermi?", without the name only a phrase that begins with a "no"
+  cancels the action: "È vero o no?", said by others, did. A question with a "no" inside it is
+  answered as another request, and that drops the action as any other request does.
+- An action not done is always "Non lo faccio.", refused or not understood.
+- The conversation no longer comes in front when the listening goes on after a reply or a phrase
+  that was not for CLAUDIO.
+
 ### Fixed: a long request is no longer cut
 
 - A request may last 30 s, not 15: eight of the 34 long ones of 23/12 were cut in the middle, and the

@@ -662,6 +662,41 @@ def test_the_wide_bar_comes_in_front_when_called_and_then_lets_others_over_it() 
     assert stand.bar.done[-1] == "top"  # small and normal are always in sight, from now
 
 
+@pytest.mark.parametrize("before", ["think", "speak", "ask"])
+def test_listening_that_goes_on_does_not_bring_the_wide_bar_in_front(before: str) -> None:
+    """23/12 20:32:42: «Perfetto», not for him, and the conversation covered the editor again.
+    After a reply or a dropped phrase he rests for an instant, and listens again."""
+    stand = Stand("rest")
+    stand.inbox.put(Size("big"))
+    stand.play(1)
+    for state in ("listen", before):
+        stand.inbox.put(StateIs(state))
+        stand.play(1)
+    fronts = stand.bar.done.count("front")
+    stand.inbox.put(StateIs("rest"))
+    stand.play(0.1)
+    stand.inbox.put(StateIs("listen"))
+    stand.play(1)
+    assert stand.bar.done.count("front") == fronts
+    stand.inbox.put(StateIs("rest"))
+    stand.play(1)
+    stand.inbox.put(StateIs("listen"))  # called, from a rest that is one
+    stand.play(1)
+    assert stand.bar.done.count("front") == fronts + 1
+
+
+def test_turned_on_by_voice_the_wide_bar_comes_in_front() -> None:
+    """«Accenditi»: off for long, at rest for an instant."""
+    stand = Stand("off")
+    stand.inbox.put(Size("big"))
+    stand.play(2)
+    before = stand.bar.done.count("front")
+    stand.inbox.put(StateIs("rest"))
+    stand.inbox.put(StateIs("listen"))
+    stand.play(1)
+    assert stand.bar.done.count("front") == before + 1
+
+
 def test_a_click_in_the_window_already_in_front_covers_the_wide_bar() -> None:
     """Windows brings up a window when it changes to it: the one he was writing in, with the
     conversation over it, stayed behind (seen on the screen, 22/12)."""

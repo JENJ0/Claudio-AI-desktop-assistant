@@ -20,6 +20,7 @@ RAISE_S = 0.08  # Windows brings a window over the others some milliseconds afte
 CHECK_S = 1.0  # how often the windows themselves are checked
 SETTLE_S = 1.5  # at rest, ring and wave have stopped by then: a bar alone is hardly drawn
 AGAIN_S = 60.0  # how long after a graphics error the brain is tried again
+REST_S = 0.5  # at rest for less, between a phrase and the next: nobody has called him
 PASSING_S = 0.5  # the panel, another process, comes over the others a little after the bar
 CALLS = 4  # to a panel left under a window that the bar is over
 CALL_AGAIN_S = 0.2  # it has had the time to come up
@@ -62,6 +63,7 @@ class Show:
         self._called, self._calls = float("-inf"), 0  # the panel: when, and how often in vain
         self._written = 0  # the command to say, once, that it is in sight: the page has it
         self._try_brain = float("-inf")
+        self._quiet_since = float("-inf")  # at rest or off
         self._second = float("inf")  # when to come in front once more
         self._looked = self._checked = self._next = float("-inf")
 
@@ -178,7 +180,10 @@ class Show:
             self._bar.hide()  # it takes the place of the one over the others, as small as that
         if self.stage.size != before:  # Claudio does not know where a step, or a click, leads
             self._tell({"size": self.stage.size})
+        if self.stage.quiet and not quiet:
+            self._quiet_since = now
         called = quiet and self.stage.state not in (*QUIET, "speak")  # an announcement is not
+        called = called and now - self._quiet_since >= REST_S
         if isinstance(message, Size) or (called and self.stage.size == "big"):
             self._calls = 0
             self._to_front()

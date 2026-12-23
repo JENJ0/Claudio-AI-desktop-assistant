@@ -36,8 +36,8 @@ ASK_LEVEL_2 = "Confermi?"
 WINDOW_IN_FRONT = "la finestra in primo piano"  # `{window}` when no window was captured
 # The answer word comes first (16/11): its echo ends before the answer window opens.
 ASK_LEVEL_3 = "Dì confermo per procedere."  # short (23/10): the summary comes before
-CANCELLED = "Va bene, non lo faccio."
-NOT_UNDERSTOOD = "Non ho capito: non lo faccio."
+CANCELLED = "Non lo faccio."
+NOT_UNDERSTOOD = CANCELLED  # the same words, chosen by the user (23/12)
 # The one second chance of an answer not heard: `what` is the action, read out, with no
 # closing punctuation of its own. No "sì o no" (16/11): the answer word no longer ends
 # the question. The action alone (23/11): the words "Non ho capito" carried a no ("non", its
@@ -146,6 +146,12 @@ def parse_answer(text: str, level: int = LEVEL_CONFIRM) -> Answer:
         return Answer.YES if explicit and _only_yes(words) else Answer.UNCLEAR
     said_yes = YES_WORDS.intersection(words) or any(p in joined for p in YES_PHRASES)
     return Answer.YES if said_yes and _only_yes(words) else Answer.UNCLEAR
+
+
+def begins_with_no(text: str) -> bool:
+    """How a phrase without the name refuses an action once a silence has followed its question:
+    a "no" further on may be anybody's (23/12: "È vero o no?", a voice far away)."""
+    return not NO_WORDS.isdisjoint(normalize(text, drop_fillers=False).split()[:1])
 
 
 def _ok_for_va_bene(words: list[str]) -> list[str]:

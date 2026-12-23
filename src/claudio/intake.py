@@ -23,7 +23,7 @@ from claudio.router.normalizer import (
     normalize,
     only_wake_words,
 )
-from claudio.safety.confirmation import Answer, parse_answer, says_ok_grazie
+from claudio.safety.confirmation import Answer, begins_with_no, parse_answer, says_ok_grazie
 from claudio.wakeword.verifier import unclear, wake_confirmed
 
 CONVERSATION = "conversation"  # the wake_word of a phrase heard in the conversation window
@@ -184,6 +184,7 @@ class Heard:
     speech_dbfs: float | None = None  # loudest 32 ms of speech; None: not measured
     segments: Sequence[Segment] = ()  # empty: Whisper's confidence is not known
     continued: bool = False  # already waited once for the rest of a phrase left halfway
+    cut: bool = False  # ended at max_utterance_s: the voice went on
     deaf_voice_ms: int = 0  # voice the window heard while deaf, before an answer (0: none)
     # dB under the request that led to the question, both before the gain; None: not known
     below_request_db: float | None = None
@@ -272,9 +273,9 @@ class RequestFilter:
         name_heard. While a question is open, a yes or no that carries the name ("No,
         Claudio.") is the answer, not the name alone."""
         if self._unnamed_after_silence(text, heard, responder):
-            # It never confirms: a "no" cancels, another request is answered, the rest is
-            # for others and the action keeps waiting.
-            if parse_answer(text) is Answer.NO or (
+            # It never confirms: a phrase that begins with a "no" cancels, another request is
+            # answered, the rest is for others and the action keeps waiting.
+            if begins_with_no(text) or (
                 not prompt_copy(text, heard)
                 and not self.noise_cause(text, heard)
                 and not self._for_others(text, heard, responder)
@@ -315,13 +316,19 @@ class RequestFilter:
             return self._answer(text, heard)
         if self._for_others(text, heard, responder):
             return Decision(Kind.NOT_REQUEST, text, "others_talking")
-        if heard.wake_word == CONVERSATION and not self.is_request(text, responder):
+        # Whisper puts a full stop where the voice was cut; what makes it a request may follow.
+        # No action waits here: the phrase heard whole has fewer figures to be judged by.
+        may_wait = self.continue_incomplete and not heard.continued
+        cut = may_wait and heard.cut
+        in_session = heard.wake_word == CONVERSATION
+        if in_session and not cut and not self.is_request(text, responder):
             return Decision(Kind.NOT_REQUEST, text, "not_a_request")
         if (cause := self.noise_cause(text, heard)) and not responder.understands(text):
             return Decision(Kind.NOISE, text, cause)
+        if cut:
+            return Decision(Kind.CONTINUE, text, "cut")
         if (
-            self.continue_incomplete
-            and not heard.continued
+            may_wait
             and incomplete(text)
             and (normalize(text) in BEGINNINGS or not responder.understands(text))
         ):

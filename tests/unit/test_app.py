@@ -1149,10 +1149,8 @@ async def test_what_was_held_stops_at_the_timeout(fake_vad, vad_settings, make_f
 async def test_wake_word_twice_then_gives_up(fake_vad, vad_settings, make_frames) -> None:
     stt = FakeStt(text="Hey Claudio.")
     assistant, _, speaker, responder = build(fake_vad, vad_settings, stt, {1})
-    phrase = make_frames("speech", 400) + make_frames("silence", 480)
-    await run_frames(
-        assistant, make_frames("silence", 80) + phrase + make_frames("silence", 80) + phrase
-    )
+    phrase = make_frames("speech", 400) + make_frames("silence", 960)
+    await run_frames(assistant, make_frames("silence", 80) + phrase + phrase)
     assert len(stt.heard) == 2 and responder.seen == []
     assert speaker.beeps == ["wake", "cancel"]
     assert assistant.history[-1]["outcome"] == "empty"
@@ -1605,6 +1603,42 @@ async def test_nothing_more_said_answers_the_first_part(
     assert responder.seen == ["Dimmi..."]
     assert len(stt.heard) == 1  # the same audio is not transcribed twice
     assert assistant.history[-1]["outcome"] == "ok" and assistant.state is State.IDLE
+
+
+async def test_the_request_after_the_name_alone_may_pause(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    """23/12 20:27:19: "Claudio." [a pause] "Dimmi in breve." was answered 0.4 s after "breve",
+    over the rest of the request."""
+    whole = "Dimmi in breve cosa devo fare per questo."
+    stt = FakeStt(text=["Hey Claudio.", whole])
+    assistant, _speaker, responder = build_continuing(fake_vad, vad_settings, stt)
+    frames = (
+        make_frames("silence", 80)
+        + make_frames("speech", 480)
+        + make_frames("silence", 1200)
+        + make_frames("speech", 800)
+        + make_frames("silence", 640)
+        + make_frames("speech", 1200)
+        + make_frames("silence", 1200)
+    )
+    await run_frames(assistant, frames)
+    assert responder.seen == [whole] and len(stt.heard) == 2
+    assert len(stt.heard[1]) > 2.6 * 16000  # both parts
+
+
+async def test_a_phrase_cut_at_the_longest_one_waits_for_the_rest(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    """23/12 20:27:55: cut at 29.9 s with the voice going on, and Whisper had put its full stop."""
+    stt = FakeStt(text=["Ti spiego tutto.", "Ti spiego tutto, dimmi le nozioni nuove."], delay=0.1)
+    settings = vad_settings.model_copy(update={"max_utterance_s": 2.0})
+    assistant, _speaker, responder = build_continuing(fake_vad, settings, stt)
+    frames = make_frames("silence", 80) + make_frames("speech", 3200) + make_frames("silence", 1200)
+    await run_frames(assistant, frames)
+    assert responder.seen == ["Ti spiego tutto, dimmi le nozioni nuove."]
+    assert len(stt.heard[1]) > len(stt.heard[0]) + 16000
+    assert [row["outcome"] for row in assistant.history] == ["ok"]
 
 
 async def test_a_finished_phrase_is_answered_at_once(fake_vad, vad_settings, make_frames) -> None:

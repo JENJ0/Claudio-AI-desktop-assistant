@@ -639,7 +639,9 @@ WINDOW_NAMED = "Chiudo YouTube"
 SECOND_QUESTION = ASK_AGAIN.format(what=WINDOW_NAMED)
 
 
-@pytest.mark.parametrize(("answer", "reply"), [("no", "Va bene"), ("boh forse", SECOND_QUESTION)])
+@pytest.mark.parametrize(
+    ("answer", "reply"), [("no", "Non lo faccio"), ("boh forse", SECOND_QUESTION)]
+)
 async def test_anything_but_yes_cancels(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, answer: str, reply: str
 ) -> None:
@@ -3032,7 +3034,7 @@ async def test_only_the_announcement_gives_way_to_the_question(
     client = ScriptedClient(([words], "tool_use", [text(words), CHROME_CLOSE]))
     b = acting_brain(pricing, client, tools)
     assert await ask(b, "chiudi chrome") == said + CLOSE_ASKED
-    assert (await ask(b, "no")).startswith("Va bene")
+    assert (await ask(b, "no")).startswith("Non lo faccio")
     assert b._history[-1][1].count(CLOSE_ASKED) == 1  # once, not twice
 
 
@@ -3525,7 +3527,7 @@ async def test_an_answer_not_heard_asks_once_more_then_cancels(
     assert await ask(b, blank) == SECOND_QUESTION
     assert b.awaiting and b.last_call["confirm"] == "asked_again"
     assert b.last_call["asked_again"] is True  # the metrics row counts it
-    assert await ask(b, blank) == "Non ho capito: non lo faccio."
+    assert await ask(b, blank) == "Non lo faccio."
     assert not b.awaiting and not closed(desk)
 
 
@@ -3544,7 +3546,7 @@ async def test_a_no_after_the_second_question_cancels(pricing: Pricing, tools: P
     b = closing_chrome(pricing, tools)
     await ask(b, "chiudi chrome")
     await ask(b, "")
-    assert (await ask(b, "no")).startswith("Va bene")
+    assert (await ask(b, "no")).startswith("Non lo faccio")
 
 
 async def test_the_second_question_waits_a_full_ttl(pricing: Pricing, tools: PcTools) -> None:
@@ -4364,7 +4366,7 @@ async def test_an_unheard_question_said_again_still_allows_one_real_second_quest
     assert "Scrivo" in await ask(b, "sì")  # the unheard question again: not counted
     second = ASK_AGAIN.format(what=f'Scrivo "{"p" * 80}..." in YouTube')
     assert await ask(b, "boh") == second  # the second question
-    assert (await ask(b, "boh")) == "Non ho capito: non lo faccio."  # and no third
+    assert (await ask(b, "boh")) == "Non lo faccio."  # and no third
     assert not b.awaiting and not typed(desk)
 
 
@@ -4376,7 +4378,7 @@ async def test_any_other_phrase_over_an_unheard_question_cancels_it(
     await ask(b, "scrivi su chrome")
     b.reply_cut([])
     b.stop_acting()
-    assert await ask(b, phrase) == "Non ho capito: non lo faccio."
+    assert await ask(b, phrase) == "Non lo faccio."
     assert not b.awaiting and not typed(desk)
 
 
@@ -5130,7 +5132,7 @@ async def test_an_unheard_question_is_said_again_at_most_once(
     assert "Scrivo" in await ask(b, "sì")  # said again
     b.reply_cut([])  # and cut once more, before it played: nobody heard it
     b.stop_acting()
-    assert await ask(b, "sì") == "Non ho capito: non lo faccio."  # cancelled, never answered
+    assert await ask(b, "sì") == "Non lo faccio."  # cancelled, never answered
     assert not b.awaiting and not typed(desk)
 
 
@@ -5674,7 +5676,7 @@ async def test_the_window_in_front_is_the_one_the_question_brought_there(
         router.cancel_pending(silence=True)
     asked = await heard(router, words, addressed=not silence)
     await settled_pc(tools)
-    assert asked == "Chiudo Google Chrome. Confermi?"  # no "Va bene, non lo faccio" before it
+    assert asked == "Chiudo Google Chrome. Confermi?"  # no "Non lo faccio" before it
     assert front(desk) == 2
 
 

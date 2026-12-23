@@ -294,7 +294,7 @@ async def test_a_sentence_with_confermo_does_not_forget_everything(
     assert await say(r, said) == ASK_AGAIN_EXPLICIT.format(
         what="Dimentica tutto"
     )  # asked once more
-    assert await say(r, said) == "Non ho capito: non lo faccio."
+    assert await say(r, said) == "Non lo faccio."
     assert len(store) == 1
 
 
