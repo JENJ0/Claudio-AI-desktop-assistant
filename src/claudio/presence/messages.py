@@ -72,9 +72,11 @@ class Style:
 
 @dataclass(frozen=True)
 class Hold:
-    """The exact command waits for «confermo»: the wide bar stays over every other window."""
+    """The exact command waits for «confermo»: the wide bar stays over every other window. With a
+    number the page has written it, and the graphics says when that one is in sight."""
 
     on: bool
+    number: int = 0
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,10 @@ def _seconds(value: Any) -> float:
 
 def as_bool(value: Any) -> bool:
     return bool(checked(value, isinstance(value, bool)))
+
+
+def as_number(value: Any) -> int:
+    return int(checked(value, type(value) is int and value >= 0))
 
 
 def _state(fields: dict[str, Any]) -> StateIs:
@@ -140,7 +146,7 @@ _MAKERS: dict[str, Callable[[dict[str, Any]], Message]] = {
     "size": _size,
     "style": as_style,
     "photo": lambda fields: Photo(as_bool(fields["on"])),
-    "hold": lambda fields: Hold(as_bool(fields["on"])),
+    "hold": lambda fields: Hold(as_bool(fields["on"]), as_number(fields.get("number", 0))),
     "stop": lambda _: Stop(),
 }
 

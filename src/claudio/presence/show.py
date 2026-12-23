@@ -60,7 +60,7 @@ class Show:
         self._attached = self._told_error = False
         self._fronted = float("-inf")  # when the wide bar has last come in front
         self._called, self._calls = float("-inf"), 0  # the panel: when, and how often in vain
-        self._told_up = False  # that the command is in sight, since the panel was last told
+        self._written = 0  # the command to say, once, that it is in sight: the page has it
         self._try_brain = float("-inf")
         self._second = float("inf")  # when to come in front once more
         self._looked = self._checked = self._next = float("-inf")
@@ -155,8 +155,9 @@ class Show:
             elif isinstance(message, Style):
                 self._dress(message)
             elif isinstance(message, Hold):
-                self._hold = message.on
-                if self.stage.size == "big":
+                changed = message.on != self._hold
+                self._hold, self._written = message.on, message.number
+                if changed and self.stage.size == "big":
                     self._to_front()
             else:
                 self._take(message, now)
@@ -211,7 +212,6 @@ class Show:
         place = (*under, self._bar.hwnds[0]) if under else None
         if place != self._panel or (place and self._again):
             self._panel, self._again, self._called = place, False, self.clock()
-            self._told_up = False
             behind = {"after": place[4]} if place else {}
             self._tell({"panel": list(place[:4]) if place else None, **behind})
 
@@ -227,9 +227,9 @@ class Show:
             place = (left, top, left + width, top + high)
             covered = self._desktop.covered(self._bar.hwnds[0], place, self._hold)
             there = self.stage.plan(self.clock()).bar  # a game just come takes both away
-            if self._hold and there and not self._told_up and not self._desktop.hidden:
-                self._told_up = True  # looked at, not only told where to go: he can read it
-                self._tell({"up": True})
+            if self._written and there and not self._desktop.hidden:
+                self._tell({"up": self._written})  # looked at, after it was written: he can read it
+                self._written = 0
             if self._left_behind():
                 return
             if covered and self._hold:

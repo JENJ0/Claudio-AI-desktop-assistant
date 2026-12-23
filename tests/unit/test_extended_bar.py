@@ -80,7 +80,8 @@ class FakeGraphics:
     def __init__(self, size: str = "normal") -> None:
         self.size, self.given_up, self.answers = size, False, True
         self.comes_up = True  # the panel, when told: not under the windows of others
-        self.placed = self.held = False
+        self.placed = False
+        self.asked = 0  # the command to say it has seen
         self.sent: list[dict[str, Any]] = []
         self.order: list[str] = []
         self.listeners: list[Callable[[dict[str, Any]], None]] = []
@@ -92,7 +93,8 @@ class FakeGraphics:
         self.sent.append(message)
         if self.answers and message["do"] == "size" and message["size"] != self.size:
             self.says(size=message["size"])
-        self.held = message.get("on", self.held) if message["do"] == "hold" else self.held
+        if message["do"] == "hold" and self.answers:
+            self.asked = message.get("number", 0)
         self.looks()
 
     def says(self, **answer: Any) -> None:
@@ -105,9 +107,10 @@ class FakeGraphics:
 
     def looks(self) -> None:
         """At the windows, as it does all the time: it says when the command is in sight."""
-        if self.answers and self.held and self.placed and self.comes_up:
+        if self.answers and self.asked and self.placed and self.comes_up:
+            number, self.asked = self.asked, 0
             for listener in self.listeners:
-                listener({"up": True})
+                listener({"up": number})
 
     @contextlib.contextmanager
     def photo(self) -> Iterator[None]:
@@ -118,12 +121,28 @@ class FakeGraphics:
 
 class FakePanel:
     def __init__(self, hear: Callable[[dict[str, Any]], None], style: tuple[Any, ...]) -> None:
-        self.hear, self.style, self.stopped = hear, style, False
+        self._tell, self.style, self.stopped = hear, style, False
         self.sent: list[dict[str, Any]] = []
         self.order: list[str] = []
+        self.ready, self.stuck = False, False  # its page
+        self.asked = 0  # the command to say it has written
+
+    def hear(self, answer: dict[str, Any]) -> None:
+        self._tell(answer)
+        self.ready = self.ready or "ready" in answer
+        self.writes()
 
     def send(self, **message: Any) -> None:
         self.sent.append(message)
+        if message["do"] == "command":
+            self.asked = message["number"] if message["text"] else 0
+            self.writes()
+
+    def writes(self) -> None:
+        """The page: what came before it was ready, and what comes now."""
+        if self.asked and self.ready and not self.stuck:
+            number, self.asked = self.asked, 0
+            self._tell({"shown": number})
 
     def stop(self) -> None:
         self.stopped = True
@@ -557,9 +576,9 @@ def test_the_command_opens_it_and_the_answer_puts_it_back(size: str, ready: bool
     stand.bar.state("responding")
     show(stand)
     assert stand.graphics.size == "big"
-    assert stand.panel.sent == [{"do": "command", "text": "del *.tmp"}]
+    assert [(m["do"], m["text"]) for m in stand.panel.sent] == [("command", "del *.tmp")]
     answer(stand)
-    assert stand.panel.last("command") == {"do": "command", "text": ""}
+    assert stand.panel.last("command")["text"] == ""
     assert stand.graphics.size == size
 
 
@@ -592,10 +611,8 @@ def test_the_command_in_a_bar_already_wide_leaves_it_wide() -> None:
     stand.bar.state("responding")
     show(stand)
     # On top, and there to stay: another window may come in front while he asks.
-    assert stand.graphics.sent[-2:] == [
-        {"do": "hold", "on": True},
-        {"do": "size", "size": "big", "again": True},
-    ]
+    assert {"do": "hold", "on": True} in stand.graphics.sent
+    assert stand.graphics.sent[-1] == {"do": "size", "size": "big", "again": True}
     assert stand.panel.last("command")["text"] == "del *.tmp"
     answer(stand)
     assert stand.graphics.sent[-1] == {"do": "hold", "on": False}
@@ -615,7 +632,7 @@ def test_a_command_closed_by_hand_is_there_when_it_opens_again() -> None:
     show(stand)
     stand.graphics.says(size="normal")  # «−»
     stand.graphics.says(size="big")
-    assert stand.panel.last("command") == {"do": "command", "text": "del *.tmp"}
+    assert stand.panel.last("command")["text"] == "del *.tmp"
     answer(stand)
     assert stand.graphics.size == "big"  # he wanted it like this: it is not put back
 
@@ -827,7 +844,8 @@ async def test_over_a_game_a_command_is_read_before_it_runs(
     assert one.desk.done == [] and one.amber == SHOWN and router.needs_voice
     graphics.sent.clear()
     assert await says(phrase) == HERE_IT_IS
-    assert graphics.sent == [{"do": "size", "size": "big"}]  # not `again`: over the game too
+    sizes = [m for m in graphics.sent if m["do"] == "size"]
+    assert sizes == [{"do": "size", "size": "big"}]  # not `again`: over the game too
     graphics.says(panel=PLACE, after=BAR)
     assert not bar.hides_command
     await says("confermo")
@@ -905,6 +923,95 @@ def test_a_page_ready_after_the_game_has_come_shows_no_command() -> None:
     stand.graphics.says(panel=None)
     stand.panel.hear({"ready": True})
     assert stand.bar.hides_command
+
+
+def test_a_page_that_is_stuck_shows_no_command() -> None:
+    """The window is in its place, with nothing over it, and the command is not written in it."""
+    stand = Stand().opened()
+    stand.panel.stuck = True
+    show(stand)
+    stand.graphics.says(panel=PLACE, after=BAR)
+    assert stand.bar.hides_command
+    stand.panel.stuck = False  # only slow
+    stand.panel.writes()
+    assert not stand.bar.hides_command
+
+
+@pytest.mark.parametrize("second", ["del *.tmp", "Get-Item"])
+def test_a_page_stuck_on_the_first_command_does_not_show_the_second(second: str) -> None:
+    """Also when it is the same one, asked about again."""
+    stand = Stand().opened()
+    show(stand)
+    first = stand.panel.last("command")["number"]
+    stand.panel.stuck = True
+    show(stand, second)
+    stand.panel.hear({"shown": first})  # late
+    stand.graphics.says(panel=PLACE, after=BAR)
+    stand.graphics.says(up=first)  # on its way since before
+    assert stand.bar.hides_command
+
+
+def test_seen_before_the_page_had_written_it_is_not_read() -> None:
+    """The panel is in sight while the page is slow, and under a window when it writes."""
+    stand = Stand().opened()
+    stand.panel.stuck = True
+    show(stand)
+    stand.graphics.comes_up = False
+    stand.panel.stuck = False
+    stand.panel.writes()
+    assert stand.bar.hides_command
+    stand.graphics.comes_up = True
+    stand.graphics.looks()
+    assert not stand.bar.hides_command
+
+
+def test_a_panel_started_again_has_to_write_it_too() -> None:
+    """The graphics was about to look at the one before: that says nothing of this one."""
+    stand = Stand().opened()
+    stand.graphics.comes_up = False
+    show(stand)
+    old = stand.panel.last("command")["number"]
+    stand.panel.hear({"gone": True})
+    stand.bar.open()
+    stand.graphics.says(panel=PLACE, after=BAR)
+    assert len(stand.panels) == 2 and stand.panel.last("command")["text"] == "del *.tmp"
+    stand.graphics.says(up=old)
+    assert stand.bar.hides_command
+    stand.graphics.comes_up = True
+    stand.panel.hear({"ready": True})
+    assert not stand.bar.hides_command
+
+
+def test_written_too_late_it_does_not_keep_the_bar_over_the_others() -> None:
+    stand = Stand().opened()
+    stand.panel.stuck = True
+    show(stand)
+    number = stand.panel.last("command")["number"]
+    stand.bar.waiting = lambda: False
+    stand.loop.play(1)
+    stand.panel.hear({"shown": number})
+    assert [m for m in stand.graphics.sent if m["do"] == "hold"][-1] == {"do": "hold", "on": False}
+
+
+def test_asking_for_the_bar_tries_again_what_was_lost() -> None:
+    """An order that did not arrive: «Prima va letto» for ever, with the command in sight."""
+    stand = Stand().opened()
+    stand.graphics.answers = False
+    show(stand)
+    stand.graphics.answers = True
+    stand.graphics.looks()
+    assert stand.bar.hides_command
+    stand.bar.open()
+    assert not stand.bar.hides_command
+
+
+def test_asking_for_the_bar_does_not_move_what_he_is_reading() -> None:
+    """Written again, a long command goes back to its first line."""
+    stand = Stand().opened()
+    show(stand)
+    told = len(stand.panel.sent)
+    stand.bar.open()
+    assert len(stand.panel.sent) == told and not stand.bar.hides_command
 
 
 def test_every_command_has_to_be_read() -> None:

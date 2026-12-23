@@ -191,8 +191,9 @@ class ExtendedBar(Clickable):
         self._lent = False  # widened by a command, for its answer only: nobody uses it
         self._covered = False  # open, but behind another window
         self._placed = False  # the panel is under the bar; not over a game, that hides both
-        self._up = False  # and it has been seen there, with no window over it
-        self._ready = False  # its page is there
+        # A new one every time the panel is told the command. The page says it back when it has
+        # written it, then the graphics when it has looked: an old answer is about something else.
+        self._number = 0
         self._read = False  # the command that waits has been in sight
         self._logged = "chiusa"  # where the log says the conversation is
         presence.subscribe(lambda answer: self._soon(self._graphics_said, answer))
@@ -219,7 +220,8 @@ class ExtendedBar(Clickable):
     @property
     def hides_command(self) -> bool:
         """The one waiting has never been where he can read it: a game in full screen is over the
-        bar, the panel has fallen, is not ready or is under other windows. Once read it may go.
+        bar, the panel has fallen, is under other windows or has not written it. Once read it may
+        go.
         A window always on top that touches it does not count: he would have no way out. In the
         framed window it is read under the reply."""
         return self.holds_command and not self._read and not self._window.is_open
@@ -231,6 +233,8 @@ class ExtendedBar(Clickable):
             return self._window.open()
         was = self.in_sight
         self._presence.send(do="size", size=BIG)
+        if self.hides_command:  # whatever was lost on the way, asking for it tries again
+            self._soon(self._write_command)
         return not was
 
     def close(self) -> bool:
@@ -287,15 +291,15 @@ class ExtendedBar(Clickable):
 
     def _graphics_said(self, answer: Answer) -> None:
         if "panel" in answer:
-            self._placed, self._up = answer["panel"] is not None, False
+            self._placed = answer["panel"] is not None
             place = {k: answer[k] for k in ("after",) if k in answer}
             if self._panel:
                 self._panel.send(do="place", rect=answer["panel"], **place)
             if place:  # asked for, called or clicked: it has come in front
                 self._start_minute()
-        if "up" in answer:
-            self._up = True
-            self._see()
+        if answer.get("up") == self._number:
+            log.info("Comando %d in vista", self._number)
+            self._read = True
         if "covered" in answer:
             self._covered = answer["covered"]
         if "size" in answer:
@@ -338,7 +342,7 @@ class ExtendedBar(Clickable):
         if self._word:
             self._panel.send(do="word", **asdict(self._word))
         if self._amber:
-            self._panel.send(do="command", text=self._amber)
+            self._write_command()
 
     def _shrunk(self) -> None:
         self._stop_minute()
@@ -346,16 +350,17 @@ class ExtendedBar(Clickable):
         if self._presence.given_up:  # there is no bar left to hold it
             if self._panel:
                 self._panel.stop()
-            self._panel, self._ready = None, False
+            self._panel = None
             if self._amber:
                 self._window.open()  # it must still be read somewhere
         elif self._panel:
             self._panel.send(do="place", rect=None)  # at once: the graphics says it a little later
 
     def _panel_said(self, answer: Answer) -> None:
-        if "ready" in answer:
-            self._ready = True
-            self._see()
+        if "shown" in answer:
+            if answer["shown"] == self._number:  # another one if it is over
+                log.info("Comando %d scritto nella conversazione", self._number)
+                self._presence.send(do="hold", on=True, number=self._number)
         elif "touched" in answer:
             self._lent = False  # it must not go away under his fingers
             self._start_minute()
@@ -369,14 +374,10 @@ class ExtendedBar(Clickable):
         elif "close" in answer:
             self._go_back()
         elif "gone" in answer:
-            self._panel, self._ready = None, False
+            self._panel = None
             if self._presence.size == BIG:
                 self._go_back()
             self._revive()
-
-    def _see(self) -> None:
-        if self._amber and self._ready and self._up:
-            self._read = True
 
     def _revive(self) -> None:
         now = self._loop.time()
@@ -388,8 +389,8 @@ class ExtendedBar(Clickable):
             log.warning("Pannello caduto %d volte in 10 minuti: solo a richiesta", len(self._falls))
 
     def _show_command(self, command: str, waits: Callable[[], bool]) -> None:
-        self._command, self._waits, self._read, self._up = command, waits, False, False
-        self._check_command()
+        self._command, self._waits, self._read = command, waits, False
+        self._check_command(new=True)
         if self._presence.size != BIG:
             self._before, self._lent = self._presence.size, True
         elif not self._panel:  # just fallen: the bar is on its way back
@@ -425,7 +426,12 @@ class ExtendedBar(Clickable):
         if self._panel:
             self._panel.send(do="word", **asdict(word))
 
-    def _check_command(self) -> None:
+    def _write_command(self) -> None:
+        self._number += 1
+        if self._panel:
+            self._panel.send(do="command", text=self._amber, number=self._number)
+
+    def _check_command(self, new: bool = False) -> None:
         """At every state, and now and then: «confermo» runs what is waiting now, so another
         command, or one that is over, must not be in sight."""
         if self._check:
@@ -434,13 +440,11 @@ class ExtendedBar(Clickable):
         if not self._command:
             return
         amber = self._command if self._waits() else ""
-        if amber != self._amber:
+        if new or amber != self._amber:  # the same one, asked about again, is read again
             self._amber = amber
             # Over every other window, and it stays there: one may open while he is asking.
             self._presence.send(do="hold", on=bool(amber))
-            if self._panel:
-                self._panel.send(do="command", text=amber)
-            self._see()
+            self._write_command()
         if amber or self._state not in RESTING or self.waiting():
             self._check = self._loop.call_later(COMMAND_CHECK_S, self._check_command)
             return

@@ -171,7 +171,9 @@
   day, search, the sentence being said, a box to write in. `claudio --ui` shows the same page.
 - A command that waits for "confermo" widens the bar by itself, never over a game, and shows its
   exact text before the question is said, only for as long as "confermo" would run that very
-  command; after the answer the bar goes back as it was, unless somebody is using it.
+  command; after the answer the bar goes back as it was, unless somebody is using it. "Confermo"
+  runs it only once the page has said that it is written and, after that, the panel has been seen in
+  its place, with no other window over it (one always on top does not count).
 - The conversation is kept ready away from the screen (about 300 MB), and is there as soon as the
   bar is wide. CLAUDIO's messages have an outline of their own.
 - At rest the bar does not go away: it is small, dark and still, and its keys can be clicked. "+"

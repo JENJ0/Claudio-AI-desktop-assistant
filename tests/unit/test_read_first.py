@@ -62,7 +62,7 @@ class Talk:
     def _start(self, hear: Callable[[dict[str, Any]], None], *style: Any) -> FakePanel:
         self.panels.append(FakePanel(hear, style))
         if self.page_comes:
-            asyncio.get_running_loop().call_soon(hear, {"ready": True})
+            asyncio.get_running_loop().call_soon(self.panels[-1].hear, {"ready": True})
         return self.panels[-1]
 
     async def says(self, text: str) -> str:
@@ -335,6 +335,23 @@ async def test_a_page_not_there_yet_shows_nothing(talk: Talk) -> None:
     await talk.says(ASK)
     assert await talk.says("confermo") == SEE_FIRST
     talk.panels[-1].hear({"ready": True})
+    await talk.says("confermo")
+    assert talk.ran
+
+
+async def test_a_page_that_is_stuck_runs_nothing(talk: Talk) -> None:
+    """The panel is where it has to be, and the command has never appeared in it."""
+    talk.screen.game = talk.page_comes = False
+    await talk.says(ASK)
+    page = talk.panels[-1]
+    page.stuck = True
+    page.hear({"ready": True})
+    for _ in range(2):
+        assert await talk.says("confermo") == SEE_FIRST
+        assert await talk.says("barra") == HERE_IT_IS
+    assert not talk.ran
+    page.stuck = False
+    page.writes()
     await talk.says("confermo")
     assert talk.ran
 

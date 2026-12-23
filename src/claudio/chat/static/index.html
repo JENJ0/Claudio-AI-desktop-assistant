@@ -449,8 +449,8 @@ window.claudio = {
     });
   },
   /** The exact command that waits for «confermo», or the address that waits for a yes; "" takes
-      it away. */
-  command(text) {
+      it away. Said back by its number once it is written: only then may «confermo» run it. */
+  command(text, number) {
     if (text) find(false);
     const word = /^PS> /m.test(text) ? "confermo" : "sì", [says, code] = $("command").children;
     says.textContent = `${word === "sì" ? "Indirizzo" : "Comando"} esatto. Parte solo se dici «${word}»; `
@@ -462,6 +462,7 @@ window.claudio = {
     });
     code.scrollTop = 0;             // from its beginning, always
     fits();
+    if (text) tell("shown", { number });  // no animation frame: see "ready"
   },
   /** On the screen, or away from it: there it reads nothing by itself. Said again every time the
       panel comes in front: only from away does it go to the end, he may be reading higher up. */

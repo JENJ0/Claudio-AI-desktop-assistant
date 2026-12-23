@@ -44,11 +44,12 @@ class Typed(BaseModel):
 class FromPanel(BaseModel):
     """What the page under the wide bar says to the process that holds it (panel.py)."""
 
-    do: Literal["ready", "touched", "clicked", "close", "style", "stretch"]
+    do: Literal["ready", "touched", "clicked", "close", "style", "stretch", "shown"]
     color: str = Field("", max_length=50)
     shape: str = Field("", max_length=50)
     wide: int = 0
     high: float = 0
+    number: int = 0
     token: str = Field(max_length=200)
 
     @model_validator(mode="after")
@@ -63,6 +64,8 @@ class FromPanel(BaseModel):
     def answer(self) -> dict[str, Any]:
         if self.do == "style":
             return {"style": [self.color, self.shape, self.wide, self.high]}
+        if self.do == "shown":
+            return {"shown": self.number}
         return {self.do: self.high if self.do == "stretch" else True}
 
 
