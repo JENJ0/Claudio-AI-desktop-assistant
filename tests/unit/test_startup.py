@@ -64,18 +64,37 @@ def test_the_trace_says_where_each_loader_is_and_stops_with_the_load(
 ) -> None:
     monkeypatch.setattr(logging_setup, "TRACE_EVERY_S", 0.05)
     trace = tmp_path / "loading.txt"
+    loading: list[str] = []
+    looks: list[int] = []
+    enough = threading.Event()
+    frames = sys._current_frames
 
-    def whisper() -> str:
-        time.sleep(0.3)
+    def look():  # the trace asks for them once a look
+        if len(loading) == 2:
+            looks.append(1)
+        if len(looks) > 3:  # three are written: this one may not be yet
+            enough.set()
+        return frames()
+
+    monkeypatch.setattr(sys, "_current_frames", look)
+
+    # They end after the looks, not after a time: on a busy PC 0.3 s were fewer than three.
+    def load_whisper() -> str:
+        loading.append("whisper")
+        assert enough.wait(10), f"{len(looks)} looks in 10 s"
         if fails:
             raise FileNotFoundError("models/whisper")
         return "w"
 
+    def load_voce() -> str:
+        loading.append("voce")
+        assert enough.wait(10), f"{len(looks)} looks in 10 s"
+        return "v"
+
     with pytest.raises(FileNotFoundError) if fails else contextlib.nullcontext():
-        logging_setup.loading_trace(trace)(load_all)({"whisper": whisper, "voce": sleeper("v")})
+        logging_setup.loading_trace(trace)(load_all)({"whisper": load_whisper, "voce": load_voce})
     written = trace.read_text(encoding="utf-8")
-    assert written.count("--- ") >= 3  # one for each look
-    assert "in whisper" in written and "in load" in written  # both threads, in one look
+    assert written.count("load_whisper") >= 3 and written.count("load_voce") >= 3
     time.sleep(0.15)
     assert trace.read_text(encoding="utf-8") == written
 
