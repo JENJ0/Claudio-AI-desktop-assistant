@@ -4816,6 +4816,12 @@ def _writes_or_presses(i: int, step: str | list[str]) -> ToolCall:
         [["q"], FORBIDDEN, ["enter"]],
         [["q"], "Remove-Item -Recurse ", r"C:\Users", ["enter"]],
         [["q", "r", "m"], r" -Recurse -Force C:\Users", ["enter"]],
+        ["q" + FORBIDDEN, ["enter"]],
+        ["qq" + FORBIDDEN, ["enter"]],
+        ["y" + FORBIDDEN, ["enter"]],
+        [FORBIDDEN[:-1] + "\t", ["enter"]],  # a Tab completes it, in the text too
+        # Without Emacs mode PowerShell has nothing on Ctrl+M: the line stays there.
+        ["Remove-Item -Recurse -Force ", ["ctrl+m"], r"C:\Users", ["enter"]],
     ],
 )
 async def test_keys_never_hide_a_forbidden_command(
@@ -4830,6 +4836,30 @@ async def test_keys_never_hide_a_forbidden_command(
         for one in reply:
             failed.append(one.id in refused or (await tools.run(one)).error)
     assert any(failed)  # what makes it forbidden is not written, or its Enter is not pressed
+
+
+@pytest.mark.parametrize("ok", [["space"], ["shift+space"], " "], ids=str)
+@pytest.mark.parametrize("together", [False, True], ids=["many-replies", "one-reply"])
+async def test_a_space_on_the_button_of_run_is_an_enter(
+    tools: PcTools, desk: FakeDesktop, ok: str | list[str], together: bool
+) -> None:
+    desk.open_windows = [replace(RUN_BOX, active=True)]
+    steps = [r"cmd /c rd /s /q C:\User", ["s"], ["tab"], ok]
+    calls = [_writes_or_presses(i, step) for i, step in enumerate(steps)]
+    failed = []
+    for reply in [calls] if together else [[c] for c in calls]:
+        refused = await tools.prepare(reply)
+        for one in reply:
+            failed.append(one.id in refused or (await tools.run(one)).error)
+    assert failed[-1]
+
+
+async def test_a_space_in_the_field_of_run_is_a_space(tools: PcTools, desk: FakeDesktop) -> None:
+    desk.open_windows = [replace(RUN_BOX, active=True)]
+    for step in ("cmd", ["space"], "/c dir", ["enter"]):
+        one = _writes_or_presses(0, step)
+        assert await tools.prepare([one]) == {}, step
+        assert not (await tools.run(one)).error, step
 
 
 @pytest.mark.parametrize("fails", ["text", "enter"])
