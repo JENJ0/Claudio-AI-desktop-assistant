@@ -1159,6 +1159,17 @@ async def test_continuo_over_the_resumed_story_is_read_in_the_closed_list(make_s
     assert api_calls(scene) == 1
 
 
+async def test_do_not_go_on_is_never_read_as_go_on(make_scene) -> None:
+    assistant = make_scene().assistant
+    assistant.closed_list = lambda audio: ["Claudio, continua."]
+    audio = np.zeros(1600, dtype=np.float32)
+    heard = "Claudio, non continuare."
+    assert await assistant._resume_in_closed_list(audio, heard) == heard
+    assert (
+        await assistant._resume_in_closed_list(audio, "Claudio, continuo.") == "Claudio, continua."
+    )
+
+
 async def test_the_time_cut_by_another_time_goes_back_to_the_story(make_scene) -> None:
     """The time took 10 s (Qwen3-TTS failed), so the user asked again over it. The
     story the first local answer was going back to goes on after the second one."""

@@ -33,7 +33,7 @@ from claudio.intake import (
     echo_of,
 )
 from claudio.metrics import Interaction
-from claudio.router.normalizer import heard_wake_word, normalize, said_in
+from claudio.router.normalizer import heard_wake_word, loses_not, normalize, said_in
 from claudio.safety.confirmation import Answer, parse_answer, says_thanks
 from claudio.tts.written import spoken
 
@@ -419,7 +419,9 @@ class BargingIn(Core):
         except Exception:
             log.exception("Lista chiusa sopra la risposta non riuscita")
             return text
-        found = next((c for c in candidates if self.responder.is_resume(c)), None)
+        found = next(
+            (c for c in candidates if self.responder.is_resume(c) and not loses_not(text, c)), None
+        )
         if found is None:
             return text
         log.info("Lista chiusa sopra la risposta: %r -> %r", self._kept(text), found)
