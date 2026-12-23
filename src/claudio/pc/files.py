@@ -11,7 +11,6 @@ import heapq
 import logging
 import os
 import re
-import shutil
 import threading
 import time
 import unicodedata
@@ -33,6 +32,9 @@ RUNNABLE = frozenset(
     | {".jar", ".pif", ".appref-ms", ".application", ".msc", ".inf", ".scf", ".gadget"}
     | {".settingcontent-ms", ".appx", ".msix", ".appinstaller", ".dll", ".sys", ".py", ".pyw"}
 )
+# Asked for a file with no extension, Windows may start one of these beside it. A folder is
+# opened as itself (pc/shell.py), whatever is beside it.
+TWINS = (".pif", ".com", ".exe", ".bat", ".lnk", ".cmd")
 KINDS = ("document", "picture", "music", "video", "folder")
 # Windows Search's System.Kind values for each kind (folders are matched by item type).
 INDEX_KINDS = {"document": "document", "picture": "picture", "music": "music", "video": "video"}
@@ -152,8 +154,15 @@ class PathPolicy:
 
 
 def check_openable(path: Path) -> None:
-    if path.is_file() and path.suffix.lower() in RUNNABLE:
+    if not path.is_file():
+        return
+    # Not `suffix`: a file called only ".bat" has none for pathlib, and runs all the same.
+    extension = path.name.rpartition(".")[2].lower()
+    if "." + extension in RUNNABLE:
         raise PathRefused(f"{path.name} is a program or script: open_path does not run programs")
+    bare = "." not in path.name or " " in extension  # for Windows "a.pdf copia" has none either
+    if bare and any(path.with_name(path.name + twin).exists() for twin in TWINS):
+        raise PathRefused(f"a program called {path.name} is beside it: Windows may start that one")
 
 
 def search_terms(query: str) -> list[str]:
@@ -484,11 +493,17 @@ def move(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
     target = parent / dst.name
     if not policy.allowed(target):
         raise PathRefused(f"outside the allowed folders: {dst_raw}")
+    if ":" in dst.name:  # a hidden stream of a file, not a name: what is written there is lost
+        raise PathRefused(f"not a file name: {dst.name}")
     if target.exists():
         raise PathRefused(f"already exists, not overwritten: {target.name}")
     if src.is_dir() and target.is_relative_to(src):
         raise PathRefused("a folder cannot be moved inside itself")
-    shutil.move(str(src), str(target))
+    try:
+        # Not shutil.move: when the rename fails it copies, through junctions too, and deletes.
+        os.rename(src, target)
+    except OSError as exc:
+        raise PathRefused(f"not moved: {exc.strerror or exc}") from exc
     return target
 
 

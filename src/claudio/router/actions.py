@@ -5,7 +5,6 @@ launching anything."""
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -16,6 +15,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from claudio.chat.launcher import ChatWindow
 from claudio.cost.tracker import CostTracker
+from claudio.pc import shell
 from claudio.presence.link import Presence
 from claudio.router.matcher import Match
 from claudio.system import SHUTDOWN, SystemControl
@@ -103,7 +103,7 @@ def _run(args: list[str]) -> None:
 
 def _open_path(path: str) -> None:
     if sys.platform == "win32":
-        os.startfile(path)
+        shell.open_item(path)
     else:
         subprocess.Popen(["xdg-open", path])
 
