@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ctypes as C
+import gc
 import uuid
+import weakref
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -477,6 +479,16 @@ def test_windows_says_when_the_screen_goes_off() -> None:
         power.says(state)
         said.append(screen.lit())
     assert said == [True, True, False, True]
+
+
+def test_what_windows_calls_lives_as_long_as_who_asks() -> None:
+    """Freed while Windows still calls it, the whole graphics falls (access violation)."""
+    power = FakePower()
+    lit = w32.Screen(power).lit  # all that the graphics keeps
+    call = weakref.ref(power.call)
+    del power
+    gc.collect()
+    assert call() is not None and lit()
 
 
 def test_if_windows_does_not_say_the_screen_is_taken_for_lit(
