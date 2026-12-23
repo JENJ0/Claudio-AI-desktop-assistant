@@ -133,7 +133,7 @@ def drop_old_lines(path: Path, cutoff: float) -> int:
 
 
 class RestLog:
-    """The text of the phrases said at rest without the name, one JSON line each (the user, 22/12):
+    """The text of the phrases said at rest without the name, one JSON line each (22/12):
     to find a name Whisper missed. They may be other people's words, so they are kept nowhere
     else, and for less time than the other logs."""
 
@@ -223,7 +223,7 @@ def format_row(row: dict[str, Any]) -> str:
             head += f" ({row['command']})"
     lines = [head, ""]
     if row.get("text"):
-        lines.append(f"**the user:** {row['text']}")
+        lines.append(f"**Utente:** {row['text']}")
     if row.get("reply"):
         lines.append(f"**Claudio:** {row['reply']}")
     if row.get("tools"):

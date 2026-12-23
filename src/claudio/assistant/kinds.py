@@ -19,9 +19,9 @@ ECHO_MARGIN_DB = 3.0  # a voice must be this much louder than the echo to lower 
 HELD_FRAMES = 100  # frames kept while transcribing (~8 s), replayed if we listen again
 LEAD_IN_S = PREWAKE_S  # one breath: how much of the audio before the detection Whisper gets
 # What Whisper hears to check the name. The "claudio" model fires late, on the next word when
-# the user speaks in one breath: in 1.5 s the "C" was cut off and Whisper wrote "l'audio" (25/10).
+# The user speaks in one breath: in 1.5 s the "C" was cut off and Whisper wrote "l'audio" (25/10).
 WAKE_CHECK_S = 2.5
-REST_MAX_S = 8.0  # the longest phrase heard at rest, in memory only (the user, 21/12)
+REST_MAX_S = 8.0  # the longest phrase heard at rest, in memory only (21/12)
 WAKE_CHECK_DELAY_S = 0.2  # the check's clip ends this long after the block that started it
 QUIET_SPEECH_DBFS = -30.0  # loudest 32 ms of a phrase below this: the microphone is too quiet
 NOT_FOR_ME = "not_for_me"  # the outcome of a phrase Claude met with silence
@@ -76,7 +76,7 @@ class BargeIn:
     (the TV and the echo do not): AutoGain moves by up to 12 dB, the room does not.
     `needs_name`: a new request said over the reply must have the name ("Claudio, che ore
     sono") or be a local command; "basta" always works. With speakers the reply's echo is
-    never taken for a request (the user 26/10: it answered its own voice).
+    never taken for a request (26/10: it answered its own voice).
     `echo_similarity`: 0-100, a phrase whose letters are this close to what was just said
     is the echo (echo.py); 0 = only the word check."""
 

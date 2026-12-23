@@ -154,7 +154,7 @@ async def test_basta_in_a_slice_stops_the_reply_at_once(
 async def test_what_is_not_for_claudio_is_kept_apart(
     fake_vad, vad_settings, make_frames, matcher: CommandMatcher
 ) -> None:
-    """With its text in the log: what was said over the reply and left alone (the user 30/10:
+    """With its text in the log: what was said over the reply and left alone (30/10:
     keep it, with a cap, only on the PC)."""
     saved: list[tuple[str, float]] = []
     speaker = LongSpeaker()
@@ -292,7 +292,7 @@ async def test_a_phrase_still_going_over_a_question_answers_it(
     on without the beep of a window for the answer, and the action stays armed for it. On a
     microphone and output pair whose echo prova M measured (the headset's microphone) it goes
     before the answer window's deaf start (T7, Ruling 16), and that window opens without its
-    beep too (the user, T7 fix round 1)."""
+    beep too (T7 fix round 1)."""
     speaker = CueSpeaker()
     speaker.output_name = output
     barge = slicing_barge(vad_settings, lambda audio: "Claudio, sì.")
@@ -362,7 +362,7 @@ def window_assistant(fake_vad, vad_settings, matcher, stt: EchoStt, **kwargs):
 async def test_a_phrase_begun_while_the_window_was_deaf_keeps_its_start(
     fake_vad, vad_settings, matcher: CommandMatcher
 ) -> None:
-    """the user starts "apri Chrome" while the reply's end is still in the room: the frames the
+    """The user starts "apri Chrome" while the reply's end is still in the room: the frames the
     window did not listen to are the start of the phrase, not lost."""
     stt = EchoStt(["che ore sono", "apri chrome"], echo="")
     meter: list[int] = []

@@ -282,7 +282,7 @@ def test_question_never_says_a_private_title() -> None:
     assert shown == "Chiudo Blocco note."
 
 
-def test_user_answers_stay_after_english_goes() -> None:
+def test_the_users_answers_stay_after_english_goes() -> None:
     """Words the user says in Italian that look English keep their meaning."""
     assert parse_answer("ok") is Answer.YES and parse_answer("confermo") is Answer.YES
     assert parse_answer("stop") is Answer.NO and parse_answer("lascia stare") is Answer.NO
@@ -506,7 +506,7 @@ CLOSING_WORDS = [
 @pytest.mark.parametrize("text", [*CLOSING_WORDS, "Claudio, ok grazie"])
 @pytest.mark.parametrize("level", [2, 3])
 def test_a_closing_thanks_is_not_a_yes(text: str, level: int) -> None:
-    """the user ends the listening session with these words: they must not run an action."""
+    """The user ends the listening session with these words: they must not run an action."""
     assert parse_answer(text, level) is Answer.UNCLEAR
 
 

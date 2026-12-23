@@ -46,7 +46,7 @@ class Recorder:
             close_window=self.close,
             now=lambda: datetime(2026, 10, 18, 14, 5),
             folder_lookup=lambda _id: self.folder,
-            home=Path("/home/user"),
+            home=Path("/home/utente"),
         )
 
 
@@ -90,7 +90,7 @@ def test_known_folder_is_preferred() -> None:
 
 def test_folder_fallback_to_home(matcher, rec) -> None:
     run(matcher, rec, "apri la cartella download")
-    assert rec.opened == [str(Path("/home/user") / "Downloads")]
+    assert rec.opened == [str(Path("/home/utente") / "Downloads")]
 
 
 def test_volume_default_steps_and_number(matcher, rec) -> None:

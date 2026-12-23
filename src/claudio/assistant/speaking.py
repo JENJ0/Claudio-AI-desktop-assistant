@@ -46,7 +46,7 @@ class Speaking(Core):
             await asyncio.sleep(0.05)
         suspended = self._suspend_session()  # no await since `free`
         inter = Interaction(clock=self.clock, info={"wake_word": "typed", "text": text})
-        self._others_talking = False  # the user is here: his spoken answer needs no name
+        self._others_talking = False  # The user is here: his spoken answer needs no name
         inter.mark("stt_done")
         outcome = "ok"
         route_before = self.responder.last_route
@@ -177,7 +177,7 @@ class Speaking(Core):
             self._unsaid_rest = CutReply(drained, played, self.clock(), rest=rest, handle=handle)
 
     def _story_rest(self, resume: CutReply | None) -> bool:
-        """Only a story waits for "continua" (the user, 13/11): never a short answer, which
+        """Only a story waits for "continua" (13/11): never a short answer, which
         would take the story's place. A resumed reply was judged a story the first time."""
         if resume is None or resume.dropped or self.barge_in is None:
             return False

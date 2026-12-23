@@ -248,7 +248,7 @@ def test_prudent_setting_asks_for_every_key(desk: FakeDesktop, home: Path) -> No
 
 
 async def test_level_2_asks_only_confermi_by_default(tools: PcTools) -> None:
-    """the user (23/10): "Confermi?" alone, without repeating the action."""
+    """The user (23/10): "Confermi?" alone, without repeating the action."""
     assert await tools.question([call("other_tool")]) == "Confermi?"
 
 
@@ -269,7 +269,7 @@ async def test_level_2_asks_only_confermi_by_default(tools: PcTools) -> None:
 async def test_a_close_and_a_text_always_say_the_window_in_short(
     tools: PcTools, desk: FakeDesktop, title: str, said: str
 ) -> None:
-    """the user, 23/12: "chiudo chrome.py", never the program; also after Claude's own words."""
+    """23/12: "chiudo chrome.py", never the program; also after Claude's own words."""
     desk.open_windows = [Window(1, title, "programma.exe", active=True)]
     assert await tools.question([call("close_window", window="")]) == f"Chiudo {said}. Confermi?"
     into = call("type_text", text="ciao")
@@ -344,7 +344,7 @@ async def test_long_text_is_pasted(tools: PcTools, desk: FakeDesktop) -> None:
 
 
 async def test_folder_found_near_home(tools: PcTools, desk: FakeDesktop, home: Path) -> None:
-    """the user had to dictate the path of Desktop\\PROGETTI (23/10)."""
+    """The user had to dictate the path of Desktop\\PROGETTI (23/10)."""
     (home / "Desktop" / "PROGETTI").mkdir(parents=True)
     out = await tools.run(call("open_path", path="~\\Progetti"))
     assert not out.error and ("open", (home / "Desktop" / "PROGETTI").resolve()) in desk.done
@@ -1742,7 +1742,7 @@ def test_both_outside_text_lists_agree() -> None:
     assert not {"open_app", "open_path", "type_text"} & pc_tools.SLOW  # no "Ci guardo"
 
 
-# --- the clipboard comes back as it was: the user's copy is never lost -------------------------------
+# --- the clipboard comes back as it was: the user's copy is never lost ----------------------
 
 CF_DIB, CF_HDROP, CF_UNICODETEXT = 8, 15, 13
 HTML, RTF = 49000, 49001
@@ -3585,7 +3585,7 @@ async def test_a_plain_yes_at_level_3_is_told_which_word_is_needed(
     pricing: Pricing, tools: PcTools, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """22/12 21:53: four «sì» to Enter in a terminal got the same question back and then «Non ho
-    capito», until the user lost his temper: he was understood, the word was the wrong one."""
+    capito», until the user lost patience: they were understood, the word was the wrong one."""
     monkeypatch.setattr(tools, "level", lambda c: 3)
     b = closing_chrome(pricing, tools)
     await ask(b, "chiudi chrome")
@@ -3816,7 +3816,7 @@ async def test_a_yes_after_the_front_changed_types_nothing_and_names_the_new_win
     )
     b = acting_brain(pricing, client, tools)
     assert await ask(b, "scrivi ciao") == CIAO_IN_CHROME
-    in_front(desk, 3)  # the user alt-tabbed to KeePassXC meanwhile
+    in_front(desk, 3)  # The user alt-tabbed to KeePassXC meanwhile
     await ask(b, "sì")
     assert not typed(desk)
     [result] = last_results(client)
@@ -4009,8 +4009,8 @@ async def test_a_close_with_no_name_after_another_call_is_refused_before_the_que
 async def test_the_one_in_front_is_not_the_app_opened_a_round_before(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """ "Apri Spotify e chiudi questa finestra": his window is not there yet, and at the yes the user
-    is in Chrome. Once Chrome was closed, once Spotify."""
+    """ "Apri Spotify e chiudi questa finestra": that window is not there yet, and at the yes the
+    user is in Chrome. Once Chrome was closed, once Spotify."""
     client = ScriptedClient(
         ([], "tool_use", [use("open_app", name="spotify")]),
         ([], "tool_use", [use("close_window", window="")]),
@@ -4421,7 +4421,7 @@ async def test_keys_after_an_open_app_name_the_app_and_go_to_its_window(
 async def test_writing_and_sending_are_one_question(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """the user, 23/12: one question for a task. Notepad in front: both go to Chrome, and that is
+    """23/12: one question for a task. Notepad in front: both go to Chrome, and that is
     what he hears."""
     client = ScriptedClient(([], "tool_use", [INTO_CHROME_CIAO, ENTER]), WRITTEN)
     b = acting_brain(pricing, client, tools)
@@ -4749,7 +4749,7 @@ TERMINAL = Window(4, "Terminale", "WindowsTerminal.exe")
 async def test_enter_in_a_terminal_wants_confermo(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """It runs the line written there, and commands are level 3 (the user, 22/12)."""
+    """It runs the line written there, and commands are level 3 (22/12)."""
     desk.open_windows.append(TERMINAL)
     client = ScriptedClient(
         ([], "tool_use", [use("type_text", text="del appunti.txt", window="terminale")]),
@@ -4981,7 +4981,7 @@ INTO_GONE = use("type_text", text="ciao", window=GONE)
 async def test_a_title_that_is_no_longer_there_gets_no_keys_in_one_like_it(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, calls: list[Any]
 ) -> None:
-    """After "Scrivo nella posta. Confermi?" the user did not hear that it was Visual Studio Code."""
+    """After "Scrivo nella posta. Confermi?" the user did not hear it was Visual Studio Code."""
     desk.open_windows = [Window(4, "tools.py - ascolto - Visual Studio Code", "Code.exe")]
     said = [text("Scrivo nella posta. "), *calls]
     client = ScriptedClient((["Scrivo nella posta. "], "tool_use", said), NOTHING_DONE)
@@ -5388,7 +5388,7 @@ async def test_a_closing_thanks_does_not_run_a_level_2_action(
     assert not [d for d in desk.done if d[0] == "close"] and b.awaiting
 
 
-# --- the window of the question comes in front (the user, 23/12) ----------------------------------
+# --- the window of the question comes in front (23/12) ----------------------------------
 
 CLOSE_CHROME = use("close_window", window="chrome")
 
@@ -5544,7 +5544,7 @@ async def test_a_counter_in_the_title_that_goes_when_it_is_shown_stops_nothing(
     assert len(typed(desk)) == 1
 
 
-async def test_a_window_user_went_to_meanwhile_stays_in_front(
+async def test_a_window_the_user_went_to_meanwhile_stays_in_front(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
     b = closing_brain(pricing, tools)
@@ -5665,7 +5665,7 @@ async def heard(router: LocalResponder, words: str, addressed: bool = True) -> s
 async def test_the_window_in_front_is_the_one_the_question_brought_there(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, words: str, silence: bool
 ) -> None:
-    """ "Chiudi la finestra" is always about the one in front (the user, 23/12): it stays there, and
+    """ "Chiudi la finestra" is always about the one in front (23/12): it stays there, and
     the window of before does not come back while the router asks."""
     router, _ = router_over(pricing, tools, desk, CLOSE_CHROME, use("close_window", window=""))
     assert "Chiudo YouTube. Confermi?" in await heard(router, "chiudi youtube su chrome")
@@ -5737,7 +5737,7 @@ async def test_a_yes_already_given_asks_when_two_windows_have_that_name(
     assert tools.level(calls[-1]) == 2
 
 
-# --- keys, said as what they do (the user, 23/12) -------------------------------------------------
+# --- keys, said as what they do (23/12) -------------------------------------------------
 
 RUNS_IT = "eseguo quello che è scritto sulla riga"  # an Enter in a terminal, whatever came before
 
@@ -5767,7 +5767,7 @@ RUNS_IT = "eseguo quello che è scritto sulla riga"  # an Enter in a terminal, w
         (["up", "enter"], "Do l'invio in YouTube"),  # only where they decide what runs
         (["escape", "enter"], "Do l'invio in YouTube"),
         *(
-            (["down", erases], f"Sposto il cursore e {said} in YouTube")  # the user, 23/12
+            (["down", erases], f"Sposto il cursore e {said} in YouTube")  # 23/12
             for erases, said in (
                 ("delete", "cancello quello che è selezionato"),
                 ("shift+delete", "cancello per sempre quello che è selezionato"),
@@ -6302,7 +6302,7 @@ CANCELS = "cancello quello che è selezionato"
 async def test_an_arrow_is_said_before_a_deletion_everywhere(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, replies: list[list[Any]]
 ) -> None:
-    """It decides which mail goes (the user, 23/12); an Enter alone stays short."""
+    """It decides which mail goes (23/12); an Enter alone stays short."""
     desk.open_windows = [OUTLOOK]
     *before, last = await rounds(pricing, tools, *replies, yes="sì")
     asked = last if last.endswith("Confermi?") else before[-1]
@@ -6441,7 +6441,7 @@ async def test_a_key_after_another_window_came_in_front_is_not_said_as_in_the_fo
 async def test_an_enter_where_it_can_run_what_is_written_wants_confermo(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, program: str, pressed: list[str]
 ) -> None:
-    """The address bar, Run and Start run a command like a terminal (the user, 23/12)."""
+    """The address bar, Run and Start run a command like a terminal (23/12)."""
     desk.open_windows = [Window(1, "Lì", program, active=True)]
     b = acting_brain(
         pricing, ScriptedClient(([], "tool_use", [_key("tu_1", *pressed)]), WRITTEN), tools

@@ -88,7 +88,7 @@ def judge() -> TakeJudge:
 
 
 def text_for(seconds: float) -> str:
-    return "x" * round(16 * seconds)  # 16 characters a second: Voice's usual pace
+    return "x" * round(16 * seconds)  # 16 characters a second: Qwen3-TTS's usual pace
 
 
 def test_a_take_in_jacks_usual_register_passes(judge: TakeJudge) -> None:

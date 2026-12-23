@@ -104,7 +104,7 @@ def test_a_claude_request_reads_like_a_chat() -> None:
     }
     text = format_row(row)
     assert "## 16:32:44 · hey_claudio 1.00 · ok · claude" in text
-    assert "**the user:** Quanto dista Napoli?" in text
+    assert "**Utente:** Quanto dista Napoli?" in text
     assert "**Claudio:** Da dove parti?" in text
     assert "M1 2698 ms" in text and "Claude prima parola 950 ms" in text
     assert "claude-haiku-5-5 324 in / 101 out = 0.00008 $" in text
@@ -145,7 +145,7 @@ def test_a_full_row_is_written_in_a_fixed_order() -> None:
     assert format_row(row) == (
         "\n## 16:32:44 · claudio 0.90 · ok · router (apri chrome)\n"
         "\n"
-        "**the user:** apri chrome\n"
+        "**Utente:** apri chrome\n"
         "**Claudio:** Fatto.\n"
         "**Azioni:** apri Chrome; digita ciao\n"
         "**Comando proposto:** `dir C:\\`\n"
@@ -176,7 +176,7 @@ def test_metrics_rows_reach_the_conversation(tmp_path: Path, session: Path) -> N
     writer = MetricsWriter(tmp_path / "metrics.jsonl", ConversationLog(session))
     inter = Interaction(info={"wake_word": "hey_claudio", "outcome": "ok", "text": "che ore sono"})
     writer.write(inter)
-    assert "**the user:** che ore sono" in (session / CONVERSATION_FILE).read_text(encoding="utf-8")
+    assert "**Utente:** che ore sono" in (session / CONVERSATION_FILE).read_text(encoding="utf-8")
 
 
 def test_a_near_miss_stays_in_the_metrics_and_out_of_the_conversation(
@@ -230,7 +230,7 @@ def test_a_row_json_cannot_encode_does_not_stop_the_request(
     )
     row = writer.write(inter)
     assert row["outcome"] == "ok"
-    assert "**the user:** che ore sono" in (session / CONVERSATION_FILE).read_text(encoding="utf-8")
+    assert "**Utente:** che ore sono" in (session / CONVERSATION_FILE).read_text(encoding="utf-8")
     written = tmp_path / "metrics.jsonl"
     assert not written.exists() or written.read_text(encoding="utf-8") == ""  # no half a line
 

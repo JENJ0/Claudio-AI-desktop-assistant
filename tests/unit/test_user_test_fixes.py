@@ -1,4 +1,4 @@
-"""Fixes from the user's test of v0.3.0 (23/10): weak wakes, Sonnet for detail, Voice's pace."""
+"""Fixes from the user's test of v0.3.0 (23/10): weak wakes, Sonnet for detail, Qwen3-TTS's pace."""
 
 from __future__ import annotations
 

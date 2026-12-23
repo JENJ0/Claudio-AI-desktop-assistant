@@ -83,7 +83,7 @@ class StreamingSpeaker:
         self.synth = synth
         self.first_clause_chars = first_clause_chars  # the first piece may end at a comma
         # > 0: the sentences of a reply are said together, up to this many characters per
-        # piece (Voice keeps one voice); 0: sentence by sentence, the first one at once.
+        # piece (Qwen3-TTS keeps one voice); 0: sentence by sentence, the first one at once.
         self.group_chars = group_chars
         self.group_first_chars = group_first_chars  # the first piece leaves at this length
         self.group_pause_s = group_pause_s  # or once Claude's text stops for this long
@@ -137,7 +137,7 @@ class StreamingSpeaker:
     async def render_stream(
         self, sentence: str, hear: Hear | None = None
     ) -> AsyncIterator[tuple[np.ndarray, int]]:
-        """The audio of a sentence. A synth with stream() (Voice) is played as it is generated,
+        """The audio of a sentence. A synth with stream() (Qwen3-TTS) is played as it is generated,
         so the first words start before the sentence is finished. `hear` is told when each
         character is said, by the voices that know it."""
         synth = self.synth
@@ -155,7 +155,7 @@ class StreamingSpeaker:
                 chunks.close()  # an abandoned stream stops the worker
 
     def warm_up(self) -> None:
-        """The first sentence of a voice is slow: say one now. Online voices and Voice's worker
+        """The first sentence of a voice is slow: say one now. Online voices and Qwen3-TTS
         need no warming, so the end of the fallback chain is warmed instead (it speaks if the
         others are not there in time)."""
         base = self.synth
@@ -181,7 +181,7 @@ class StreamingSpeaker:
     ) -> None:
         self._reset_for_reply()
         # Rendering runs ahead of playback: the next sentences are ready before they are due
-        # (Voice's whole-sentence RVC needs it); "basta" drops whatever is queued. The first
+        # (the whole-sentence RVC needs it); "basta" drops whatever is queued. The first
         # piece of each sentence carries its text.
         queue: asyncio.Queue[Piece | None] = asyncio.Queue(maxsize=16)
         producer = asyncio.create_task(self._produce(text_stream, queue))
@@ -213,7 +213,7 @@ class StreamingSpeaker:
         self.duck(None)
         self.played = []
         self.first_sound_delay_s = 0.0
-        if begin := getattr(self.synth, "begin_reply", None):  # Voice: one voice per reply
+        if begin := getattr(self.synth, "begin_reply", None):  # Qwen3-TTS: one voice per reply
             begin()
 
     async def _produce(

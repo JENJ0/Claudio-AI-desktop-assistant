@@ -495,7 +495,7 @@ def test_threshold_pick_prefers_recall_within_the_false_wake_target() -> None:
 
 
 def test_claudia_may_wake_claudio_and_no_synthetic_negative_says_it() -> None:
-    """the user does not mind "Claudia" waking CLAUDIO, and refusing it taught the single-word
+    """The user does not mind "Claudia" waking CLAUDIO, and refusing it taught the single-word
     model to refuse "Claudio" in his own voice too."""
     texts = [*phrases.NEGATIVE_PROMPTS]
     for lang in phrases.ADVERSARIAL:

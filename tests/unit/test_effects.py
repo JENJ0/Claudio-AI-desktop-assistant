@@ -88,7 +88,7 @@ async def test_a_changed_set_of_effects_is_told_again(tmp_path) -> None:
     await make_guard(tmp_path, read, said).run(HEADSET)
     read.effects = [Effect(NS, True), Effect(AGC, True), Effect(DEEP_NS, True)]
     await make_guard(tmp_path, read, said).run(HEADSET)
-    read.effects = [Effect(NS, False)]  # the user turned them off: forgotten
+    read.effects = [Effect(NS, False)]  # The user turned them off: forgotten
     await make_guard(tmp_path, read, said).run(HEADSET)
     read.effects = [Effect(NS, True)]  # Windows turned it back on
     await make_guard(tmp_path, read, said).run(HEADSET)
@@ -391,13 +391,13 @@ async def test_a_notice_found_while_running_waits_for_sono_pronto() -> None:
 
 
 async def test_a_warning_is_told_even_if_sono_pronto_failed(tmp_path) -> None:
-    """announce_ready raised (Voice's start, in a thread): the check still tells its warning and
+    """announce_ready raised (Qwen3-TTS's start, in a thread): the check still tells its warning and
     ends cleanly, with no exception left unread in its task."""
     from claudio.__main__ import announce_after
 
     assistant = Announcer()
     ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-    ready.set_exception(RuntimeError("Voice non è partito"))
+    ready.set_exception(RuntimeError("Qwen3-TTS non è partito"))
     say = announce_after(ready, assistant)
     await EffectsGuard(say, tmp_path / STATE, FakeReader([Effect(NS, True)])).run(HEADSET)
     assert assistant.said == [TOLD_NS]
@@ -420,7 +420,7 @@ async def test_closing_before_sono_pronto_says_nothing_and_remembers_nothing(tmp
     with contextlib.suppress(asyncio.CancelledError):
         await waiting
     assert not ready.cancelled()
-    ready.cancel()  # "chiuditi" while Voice still loads: run_assistant cancels announce_ready
+    ready.cancel()  # "chiuditi" while Qwen3-TTS still loads: run_assistant cancels announce_ready
     with contextlib.suppress(asyncio.CancelledError):
         await task
     assert assistant.said == []
@@ -595,5 +595,5 @@ def test_no_endpoint_or_more_than_one_is_an_error(name, endpoints, error) -> Non
         ("Webcam", "Webcam"),
     ],
 )
-def test_the_microphone_is_named_as_user_knows_it(friendly, spoken) -> None:
+def test_the_microphone_is_named_as_the_user_knows_it(friendly, spoken) -> None:
     assert spoken_name(friendly) == spoken

@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 KEEP_S = 15.0  # level history kept per microphone
 REPORT_AFTER_S = 5.0  # the line telling what the other microphones heard, after every open
-# Never watched (the user): held open, a Bluetooth headset's hands-free microphone switches the
+# Never watched: held open, a Bluetooth headset's hands-free microphone switches the
 # headphones to hands-free, mono and low quality. Chosen in Windows, it is used as usual.
 NOT_WATCHED = ("hands-free",)
 

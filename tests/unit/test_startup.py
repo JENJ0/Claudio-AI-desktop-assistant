@@ -191,7 +191,7 @@ async def test_the_scipy_loaders_preload_before_their_work(tmp_path, monkeypatch
     monkeypatch.setattr(transcriber, "WhisperTranscriber", fake("whisper"))
     monkeypatch.setattr(vad, "SileroVad", fake("vad"))
     monkeypatch.setattr(detector, "OpenWakeWordDetector", fake("wake word"))
-    base = _with_engine("kokoro")  # no Voice worker started
+    base = _with_engine("kokoro")  # no Qwen3-TTS worker started
     settings = base.model_copy(update={"startup": base.startup.model_copy(update={"tray": False})})
     with pytest.raises(Stop):
         await entry.run_assistant(settings, tmp_path)
@@ -428,7 +428,7 @@ def test_jack_notice_also_with_the_elevenlabs_engine() -> None:
     notices = startup_notices(
         _with_engine("elevenlabs"), jack_running=False, stt_device="cuda", online_ok=True
     )
-    assert "La voce di Voice non è partita: uso quella di riserva." in notices
+    assert "La voce locale non è partita: uso quella di riserva." in notices
 
 
 @pytest.mark.parametrize("engine", ["jack", "kokoro", "piper"])
@@ -500,7 +500,7 @@ def online(problem: str | None, exhausted: bool | Exception):
 
 def test_jack_on_demand_only_with_the_online_voice_and_the_setting() -> None:
     assert jack_on_demand(_on_demand("elevenlabs", True))
-    assert not jack_on_demand(_on_demand("elevenlabs", False))  # off: Voice at start
+    assert not jack_on_demand(_on_demand("elevenlabs", False))  # off: Qwen3-TTS at start
     assert not jack_on_demand(_on_demand("jack", True))
 
 
@@ -508,7 +508,7 @@ def test_jack_is_needed_now_unless_the_online_voice_answered_with_credits_left()
     assert not jack_needed_now(online(problem=None, exhausted=False))
     assert jack_needed_now(online(problem="HTTP 401", exhausted=False))
     assert jack_needed_now(online(problem=None, exhausted=True))
-    assert jack_needed_now(object())  # no key: Voice is the voice on top
+    assert jack_needed_now(object())  # no key: Qwen3-TTS is the voice on top
 
 
 def test_unreadable_credits_do_not_stop_the_start(caplog) -> None:
@@ -579,7 +579,7 @@ def test_text_mode_on_demand_returns_jack_without_starting_it(monkeypatch) -> No
     monkeypatch.setattr(entry, "build_base_synth", lambda settings: ("base", "Kokoro"))
     synth, name = entry._jack_over_base(_on_demand("elevenlabs", True), None)
     assert isinstance(synth, FakeJack) and synth.fallback == "base"
-    assert not started and "Voice" in name
+    assert not started and "Qwen3-TTS" in name
 
 
 # -- reviewer's extra tests (G12 final review) -------------------------------------------------
@@ -930,7 +930,7 @@ class IconWindow(Clickable):
 
 @pytest.mark.parametrize("off", [True, False])
 def test_the_second_click_on_his_icon_closes_the_conversation(off: bool) -> None:
-    """the user, 22/12. Off, the click is to have him back, not to send him away."""
+    """22/12. Off, the click is to have him back, not to send him away."""
     from claudio.system import OFF, SystemControl
 
     system, window = SystemControl(), IconWindow(in_sight=True)

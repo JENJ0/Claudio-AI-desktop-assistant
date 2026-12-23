@@ -1,4 +1,4 @@
-"""Text as Voice's voice should read it: the fine-tuned Qwen3 learned from spoken Italian, so
+"""Text as the Qwen3-TTS voice should read it: the fine-tuned Qwen3 learned from spoken Italian, so
 symbols, acronyms, Markdown and emoji are guessed (often in another language). They become
 plain Italian words first, mark_stress writes the accent on the words stressed before the
 second-to-last syllable ("accènditi"), then digits_to_words_it spells the numbers."""
@@ -13,7 +13,7 @@ from claudio.tts.loanwords import UnknownWords
 from claudio.tts.number_words import digits_to_words_it
 from claudio.tts.stress_it import StressLexicon, mark_stress, words_of
 
-# Loaded once on import (~0.1 s, when Voice's worker is made), not on a reply's first piece.
+# Loaded once on import (~0.1 s, when the Qwen3-TTS worker is made), not on a reply's first piece.
 STRESS = StressLexicon.load()
 UNKNOWN = UnknownWords()  # English words outside [tts.jack_words], logged once each
 
@@ -170,7 +170,7 @@ def to_spoken_it(
     UNKNOWN.note(text, table)  # before acronyms are spelled: "PDF" is not a word to respell
     text = _CAPS.sub(_caps, text)
     text = _APOSTROPHE_ACCENT.sub(lambda m: _ACCENTED[m.group(1)], text)
-    # Before the numbers become words: "tredici", "dodici" are words Voice says every day.
+    # Before the numbers become words: "tredici", "dodici" are words Qwen3-TTS says every day.
     text = mark_stress(text, stress, leave=table)
     text = digits_to_words_it(text)
     return _SPACES.sub(" ", text).strip()

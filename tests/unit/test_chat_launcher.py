@@ -62,7 +62,7 @@ def test_startup_notices_only_when_degraded() -> None:
     )
     assert startup_notices(jack, jack_running=True, stt_device="cuda") == []
     notices = startup_notices(jack, jack_running=False, stt_device="cpu")
-    assert len(notices) == 3 and "Voice" in notices[0] and "log" in notices[-1]
+    assert len(notices) == 3 and "voce locale" in notices[0] and "log" in notices[-1]
     piper = jack.model_copy(update={"tts": settings.tts.model_copy(update={"engine": "piper"})})
     assert startup_notices(piper, jack_running=False, stt_device="cuda") == []
 

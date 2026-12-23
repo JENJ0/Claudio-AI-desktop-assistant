@@ -574,7 +574,7 @@ def test_a_long_check_is_written_to_its_end(seconds: float, tokens: int) -> None
 
 def test_off_every_model_wants_the_same_score() -> None:
     off = WakeWordSettings().off_threshold
-    assert off == 0.6  # the user, 22/12: 6 false calls an hour, all the turn-ons over 0.897
+    assert off == 0.6  # 22/12: 6 false calls an hour, all the turn-ons over 0.897
     assert at_least({"hey_claudio": 0.25, "claudio": 0.7}, off) == {
         "hey_claudio": 0.6,
         "claudio": 0.7,

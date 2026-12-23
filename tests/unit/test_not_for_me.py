@@ -403,7 +403,7 @@ async def test_no_note_after_the_name_alone_at_rest(resting, pricing) -> None:  
 async def test_after_a_phrase_for_others_claude_needs_the_name(
     fake_vad, vad_settings, make_frames, matcher, pricing
 ) -> None:
-    """the user's card, 22/12: with a video on, 25 phrases of it went to Claude, who answered 10 of
+    """The user's card, 22/12: with a video on, 25 phrases of it went to Claude, who answered 10 of
     them, and each answer opened the session again. After the first one met with silence only the
     name, or a command he knows, is heard; the name puts things back."""
     texts = [

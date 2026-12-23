@@ -61,8 +61,8 @@ async def test_split_stream() -> None:
 
 def test_first_clause_ends_at_a_comma_once_long_enough() -> None:
     s = SentenceSplitter(first_clause_chars=15)
-    assert s.feed("Ciao the user, sto bene") == []  # the first comma comes too early
-    assert s.feed(", grazie per averlo") == ["Ciao the user, sto bene,"]
+    assert s.feed("Ciao Marco, sto bene") == []  # the first comma comes too early
+    assert s.feed(", grazie per averlo") == ["Ciao Marco, sto bene,"]
     assert s.feed(" chiesto, davvero. Tu") == ["grazie per averlo chiesto, davvero."]  # whole
     assert s.flush() == ["Tu"]
 
@@ -117,7 +117,7 @@ async def test_a_cut_reply_drops_its_unfinished_sentence(
     chunks: list[str], expected: list[str]
 ) -> None:
     assert [s async for s in split_stream(_raw(*((0, c) for c in chunks)))] == expected
-    # Voice's path (group_stream reads the raw chunks itself, IT-1 latenza) drops it too.
+    # The local voice's path (group_stream reads the raw chunks itself, IT-1 latenza) drops it too.
     from claudio.tts.sentence_splitter import group_stream
 
     pieces = await _collect(group_stream(_raw(*((0, c) for c in chunks)), 220))
@@ -129,8 +129,8 @@ def test_a_cut_reply_said_again_has_no_fragment() -> None:
     from claudio.protocols import CUT_SHORT
     from claudio.tts.sentence_splitter import joined_reply
 
-    parts = ["C'era una volta Voice. ", "Poi arrivò. Attra", CUT_SHORT, " Mi fermo qui."]
-    assert joined_reply(parts) == "C'era una volta Voice. Poi arrivò. Mi fermo qui."
+    parts = ["C'era una volta Marco. ", "Poi arrivò. Attra", CUT_SHORT, " Mi fermo qui."]
+    assert joined_reply(parts) == "C'era una volta Marco. Poi arrivò. Mi fermo qui."
     assert joined_reply(["Ciao,\n", "amico.  "]) == "Ciao,
 amico."  # untouched without a cut
 

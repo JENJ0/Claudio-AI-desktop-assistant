@@ -141,7 +141,7 @@ def test_on_wasapi_the_microphone_in_use_is_left_out_by_its_index(mics) -> None:
 def test_bluetooth_hands_free_microphones_are_never_watched(
     mics, monkeypatch: pytest.MonkeyPatch, in_use: int, opened: list[int]
 ) -> None:
-    """Holding one open switches the headphones to hands-free (the user: the AirPods). Chosen in
+    """Holding one open switches the headphones to hands-free (the AirPods). Chosen in
     Windows, it is the microphone in use as usual."""
     sd = mics(candidates=(1, 15, 25, 26))
     monkeypatch.setattr(capture, "pick_device", lambda spec, kind, default=None: in_use)

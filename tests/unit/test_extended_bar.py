@@ -348,7 +348,7 @@ def test_a_click_in_the_panel_brings_the_bar_too() -> None:
 
 
 def test_the_panel_is_ready_before_anybody_asks_for_it() -> None:
-    """Starting it takes a second, and the bar was wide long before (the user, 22/12)."""
+    """Starting it takes a second, and the bar was wide long before (22/12)."""
     stand = Stand()
     stand.bar.get_ready()
     assert not stand.panels  # not while he says that he is ready
@@ -822,8 +822,8 @@ async def test_after_the_silence_the_amber_waits_for_the_name(
 async def test_over_a_game_a_command_is_read_before_it_runs(
     asking: Any, matcher: CommandMatcher, phrase: str
 ) -> None:
-    """the user's choice (22/12): the bar is not over a game, so "confermo" runs nothing until he has
-    asked for it, and asking for it does not cancel the command."""
+    """The user's choice (22/12): the bar is not over a game, so "confermo" runs nothing until they
+    ask for it, and asking for it does not cancel the command."""
     one = asking(([], "tool_use", DATE), (["Fatto."], "end_turn", []))
     brain, bar, graphics = one.brain, one.stand.bar, one.stand.graphics
     router = LocalResponder(

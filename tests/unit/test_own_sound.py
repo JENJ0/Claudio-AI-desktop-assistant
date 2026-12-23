@@ -50,7 +50,7 @@ def tone(amplitude: int, hz: float) -> np.ndarray:
 
 
 ECHO = tone(6000, 440.0)  # CLAUDIO's own sound coming back from the speakers
-VOICE = tone(16000, 220.0)  # the user at the microphone
+VOICE = tone(16000, 220.0)  # The user at the microphone
 ECHO_PEAK = 0.3  # float audio below this is the echo, above it the user
 
 
@@ -309,7 +309,7 @@ async def test_a_yes_with_voice_lost_while_deaf_runs_nothing(
 def answer_on_disk(
     fake_vad, vad_settings, matcher, disk: Path
 ) -> tuple[Assistant, FakeSpeaker, Recorder]:
-    """the user says "chiudi la finestra", then "sì" to "Confermi?": WAVs and notes in `disk`."""
+    """The user says "chiudi la finestra", then "sì" to "Confermi?": WAVs and notes in `disk`."""
     stt = EchoStt(["chiudi la finestra", "sì"], echo="Confermi?")
     sink = UtteranceRecorder(disk)
     return assistant_for(fake_vad, vad_settings, matcher, stt, FakeWake({3}), audio_sink=sink)
@@ -1461,7 +1461,7 @@ async def test_the_questions_echo_on_the_monitor_sets_the_floor(fake_vad, vad_se
     assert rec.closed == []
 
 
-async def test_the_start_of_users_voice_never_raises_the_echo(
+async def test_the_start_of_the_users_voice_never_raises_the_echo(
     fake_vad, vad_settings, matcher
 ) -> None:
     """Caso 13: the echo at -50 dBFS, the user's soft first sound at -40 (no voice yet for the
@@ -1606,7 +1606,7 @@ async def test_each_reply_measures_its_own_echo_only_while_it_sounds(
 
 GAIN_DB = 20.0  # FakeVad hears a voice only over about -23 dBFS: the levels below are before it
 ECHO_DBFS = -50.0  # the question's echo, before the gain: the floor is -40 (+10, over -42)
-VOICE_DBFS = -30.0  # the user, before the gain (prova S: -22 to -46)
+VOICE_DBFS = -30.0  # The user, before the gain (prova S: -22 to -46)
 PROFILE_21_20_01 = [-89.0, -34.0, -33.0, -46.0, -30.0, -33.0]  # «Confermo.», all of it deaf
 
 
@@ -1654,7 +1654,7 @@ def answering(
     microphone: str | None = HEADSET_MIC,
     **kwargs,
 ) -> tuple[Assistant, HeldSpeaker, Recorder]:
-    """the user asks "chiudi la finestra" into `microphone` (None: no automatic gain) boosted by
+    """The user asks "chiudi la finestra" into `microphone` (None: no automatic gain) boosted by
     GAIN_DB; the question comes out of `output` (the monitor: with the headset's microphone,
     a pair prova M measured), the listener over the reply measures its echo, and the answer
     window is deaf for `deaf_frames` frames (160 ms still queued + its tail, at most 7)."""
@@ -1883,7 +1883,7 @@ async def test_without_the_echo_measured_nothing_deaf_is_kept(
         (HEADSET_MIC, HEADSET_OUT, True),
         ("MICROFONO (2- WIRELESS STEREO H", "odyssey g80sd (nvidia)", True),
         ("Microfono (Wireless Stereo Head", MONITOR, True),  # the dongle in its other port
-        (WEBCAM_MIC, MONITOR, False),  # the user's usual pair without the headset: never measured
+        (WEBCAM_MIC, MONITOR, False),  # The user's usual pair without the headset: never measured
         (WEBCAM_MIC, HEADSET_OUT, False),
         (HEADSET_MIC, "Altoparlanti (Bluetooth)", False),
         (HEADSET_MIC, "", False),  # the output's name could not be read
@@ -2023,7 +2023,7 @@ async def test_an_echo_quieter_than_the_tail_level_keeps_its_own_floor(
     ("over", "kept"),
     [
         pytest.param(-34.0, False, id="what AEC3 leaves of the question"),
-        pytest.param(-24.0, True, id="the user"),
+        pytest.param(-24.0, True, id="user"),
     ],
 )
 async def test_what_was_heard_while_the_question_played_must_beat_its_echo(
@@ -2333,7 +2333,7 @@ async def test_a_voice_too_short_over_the_reply_leaves_its_length_and_level(
 async def test_a_voice_as_short_as_a_stop_over_the_reply_reaches_whisper(
     fake_vad, vad_settings, matcher, voice_ms: int, heard: bool
 ) -> None:
-    """the user's card of 22/12: on the tapes of 21/12 a lone «stop» lasts 8 or 9 windows of the
+    """The user's card of 22/12: on the tapes of 21/12 a lone «stop» lasts 8 or 9 windows of the
     VAD, and at 300 ms (10) CLAUDIO heard 5 of 11."""
     assistant = speaking(fake_vad, vad_settings, matcher, input_gain_db=GAIN_DB)
     assert assistant.barge_in is not None
@@ -2372,7 +2372,7 @@ async def test_only_a_short_voice_over_the_reply_leaves_that_line(
 # --- in the headset a voice taken for the echo is not the echo's level (G5 D4, Task 2) -----
 
 PLAYING = "Ecco il Blocco note in primo piano."  # 23/11 11:48:27, headset + headset
-OVER_IT = "Chiudi il blocco note."  # the user's request, said over it: taken for the echo
+OVER_IT = "Chiudi il blocco note."  # The user's request, said over it: taken for the echo
 
 
 def saying_it(
@@ -2520,7 +2520,7 @@ def test_the_echo_level_follows_the_pair(
     ("speech_dbfs", "ducks", "echo_dbfs", "gain_db"),
     [
         (-24.0, [], None, 0.0),  # the echo itself: waits for Whisper at full volume
-        (-21.0, [0.15], None, 0.0),  # the user's quietest voice over the reply: lowered
+        (-21.0, [0.15], None, 0.0),  # The user's quietest voice over the reply: lowered
         (-24.0, [], -40.0, 0.0),  # the expected echo replaces whatever level was learnt
         # The webcam works at +3 dB live and the expected echo is written before the gain:
         (-21.0, [], None, 3.0),  # -24 before the gain: the echo itself
@@ -2774,7 +2774,7 @@ async def test_a_phrase_like_the_reply_is_kept_where_its_echo_does_not_come_back
     kept: bool,
 ) -> None:
     """22/12 18:32: "chiudi la barra" said at once after "Ecco la barra." was dropped as
-    CLAUDIO's own voice. On trial (the user): on a measured pair it is a request, and noted."""
+    CLAUDIO's own voice. On trial: on a measured pair it is a request, and noted."""
     stt = EchoStt(["chiudi la chat", "apri la chat"], echo="")  # after "Chiudo la chat."
     voice = FakeSpeaker()
     voice.output_name = output

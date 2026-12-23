@@ -722,7 +722,7 @@ async def test_a_request_over_the_reply_stops_it_and_is_answered(
     assert second["outcome"] == "ok"
     assert speaker.ducks[:2] == [0.3, None]  # lowered at once, full volume for the next reply
     assert speaker.beeps[0] == "wake" and speaker.beeps.count("wake") >= 1
-    # Then the cut reply goes on (the user, 25/10): nothing of it had played in the fake.
+    # Then the cut reply goes on (25/10): nothing of it had played in the fake.
     assert speaker.spoken[-1] == "Dicevo: Sono le 14 e 5." and second["resumed"] is True
     assert second["reply"] == "Oggi è domenica 18 ottobre 2026."  # the log keeps the answer
 
@@ -1157,7 +1157,7 @@ def test_the_reply_echo_is_not_a_request(fake_vad, vad_settings, matcher) -> Non
     assert assistant._is_talking_to_me("Claudio")  # the name alone
     assert not assistant._is_talking_to_me("eh")
     assert not assistant._is_talking_to_me("")
-    # the user's log, 25/10: Whisper wrote a noise as "Mm-hmm." and it stopped the story.
+    # The user's log, 25/10: Whisper wrote a noise as "Mm-hmm." and it stopped the story.
     assert not assistant._is_talking_to_me("Mm-hmm.")
     assert not assistant._is_talking_to_me("Ehm, mh.")
 
@@ -1290,7 +1290,7 @@ def test_needs_name_still_lets_basta_and_commands_through(fake_vad, vad_settings
 
 
 def test_a_misheard_echo_is_not_a_request(fake_vad, vad_settings, matcher) -> None:
-    """the user's log 26/10 19:41: Whisper turned the reply's echo into new words."""
+    """The user's log 26/10 19:41: Whisper turned the reply's echo into new words."""
     speaker = FakeSpeaker()
     assistant, _, _, _ = build(
         fake_vad, vad_settings, matcher, ["x"], speaker=speaker, barge_in=barge(vad_settings, [])
@@ -1650,7 +1650,7 @@ async def test_once_its_echo_is_known_the_reply_stops_lowering_itself(
 async def test_the_wake_word_does_not_hear_claudios_own_sounds(
     fake_vad, vad_settings, matcher
 ) -> None:
-    """the user 28/10: the low beep that ends a conversation woke the "claudio" model."""
+    """28/10: the low beep that ends a conversation woke the "claudio" model."""
     assistant, _, _, _ = build(fake_vad, vad_settings, matcher, ["x"])
     assistant.own_sound.tail_ms = 400
     frame = np.zeros(1280, dtype=np.int16)  # 80 ms
@@ -1988,7 +1988,7 @@ def asking(
     output: str = MONITOR,
     **kwargs,
 ) -> tuple[Assistant, PieceSpeaker, Recorder, list[np.ndarray]]:
-    """the user asks for an action into the headset's microphone boosted by GAIN_DB; the reply comes
+    """The user asks for an action into the headset's microphone boosted by GAIN_DB; the reply comes
     out of `output` (by default the monitor: a pair with a measured echo). The listener over the
     reply is the shipped one (a new request over it needs the name) and its Whisper writes `over`,
     phrase by phrase; the answer window is deaf for 7 frames. Also returns the audio that Whisper
@@ -2078,7 +2078,7 @@ def test_only_the_sentence_that_asks_ends_the_question() -> None:
     asked = "Chiudo Blocco note. Confermi?"
 
     assert ends_question("Confermi?", asked)
-    assert ends_question("Chiudo Blocco note. Confermi?", asked)  # one piece: Voice's groups
+    assert ends_question("Chiudo Blocco note. Confermi?", asked)  # one piece: Qwen3-TTS's groups
     assert not ends_question("Chiudo Blocco note.", asked)
     assert not ends_question("", asked)
     assert not ends_question("Va bene. Confermi?", asked)
@@ -2169,7 +2169,7 @@ LOUD_ECHO_DBFS = -36.0  # the question's echo louder than measured: over -42, un
 async def test_a_phrase_left_alone_over_the_reply_raises_the_floor_over_the_question(
     fake_vad, vad_settings, matcher, caplog, output: str
 ) -> None:
-    """Final-review decision (the user): on a measured output louder than on 17/11, the echo of «Chiudo
+    """Final-review decision: on a measured output louder than on 17/11, the echo of «Chiudo
     Blocco note.» comes back over -42 and Whisper mangles it. Left alone, its level before the gain
     still raises the floor 10 dB over it; the echo of «Confermi?», as loud and written «Confermo.»,
     stays under the floor: the question's echo, no yes. Before, only an echo written as the reply's
@@ -2278,7 +2278,7 @@ async def test_a_yes_from_the_tv_over_the_question_on_the_headset_runs_nothing(
 async def test_a_yes_said_over_the_sentence_before_the_question_answers_it(
     fake_vad, vad_settings, matcher, caplog
 ) -> None:
-    """Early answer (the user 20/11): a «sì» begun over «Chiudo Blocco note.», the
+    """Early answer (20/11): a «sì» begun over «Chiudo Blocco note.», the
     sentence right before «Confermi?», answers the question as one begun over it: the question
     stops and the window closes. On 19/11 both «Confermo.» began there and were lost."""
     stt = HeardStt(["chiudi la finestra", "Sì."])
@@ -2592,7 +2592,7 @@ async def test_a_yes_waiting_behind_the_check_of_the_echo_still_answers(
         speaker.next()
         async for f in until(assistant, lambda: len(speaker.played) >= 2):
             yield f
-        for f in [*raw(-25.0, 5), *several(SILENCE, 5)]:  # the user, while Whisper is busy
+        for f in [*raw(-25.0, 5), *several(SILENCE, 5)]:  # The user, while Whisper is busy
             yield f
         gate.set()
         for f in several(SILENCE, 40):
@@ -2702,7 +2702,7 @@ async def test_a_check_still_running_when_the_answer_window_opens_answers_nothin
     await asyncio.sleep(0.05)
     if opened:
         assistant._listen_for_answer()  # the question ended: its window
-        assistant._set_state(State.TRANSCRIBING)  # the user answered there
+        assistant._set_state(State.TRANSCRIBING)  # The user answered there
         assistant._listen_while_thinking()
     gate.set()
     await assistant.wait_idle()
@@ -2744,7 +2744,7 @@ async def test_a_phrase_waiting_behind_a_stale_check_is_stale_too(
     assistant._judge_barge_phrase(listener)  # the «sì», waiting its turn
     await asyncio.sleep(0.05)
     assistant._listen_for_answer()  # the question ended: its window
-    assistant._set_state(State.TRANSCRIBING)  # the user answered there, the listener on again
+    assistant._set_state(State.TRANSCRIBING)  # The user answered there, the listener on again
     assistant._listens_while_thinking = True
     gate.set()
     while assistant._checks:  # also the check a phrase waiting behind it would start
@@ -2841,7 +2841,7 @@ async def test_a_phrase_longer_than_what_is_kept_loses_its_head_and_is_never_a_y
 async def test_level_3_over_its_question_takes_only_its_explicit_word(
     fake_vad, vad_settings, said: str, closed: list[int], window: str
 ) -> None:
-    """Level 3 (the user, 16/11): «confermo» said over «Dì confermo per procedere.» confirms, its
+    """Level 3 (16/11): «confermo» said over «Dì confermo per procedere.» confirms, its
     explicit word, though it sounds like the question's own; a plain «sì» is no answer at
     level 3 and is left alone, as before."""
     stt = HeardStt(["cancella tutto", said])

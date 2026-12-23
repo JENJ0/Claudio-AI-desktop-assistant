@@ -71,7 +71,7 @@ def test_the_duck_volume_follows_the_pair(
 async def test_the_reply_ducks_deeper_on_the_webcam_with_the_monitor(
     fake_vad, vad_settings, make_frames, matcher
 ) -> None:
-    """26/11 (W2, the user): the room's voices on the webcam with the monitor: 0.15 (-16.5 dB)."""
+    """26/11 (W2): the room's voices on the webcam with the monitor: 0.15 (-16.5 dB)."""
     speaker = LongSpeaker()
     speaker.output_name = MONITOR
     assistant, _, _, _ = build(

@@ -1,7 +1,7 @@
 """Which paths Claudio may touch, and the file actions that need no Windows API.
 
 Every path Claude sends is resolved (symlinks and junctions followed) and must sit inside one
-of the allowed roots (`[pc] roots`, by default the user's user folder). "*" allows any local
+of the allowed roots (`[pc] roots`, by default the user's folder). "*" allows any local
 drive; network paths (\\\\server\\share) never. Opening a runnable file (.exe, .bat, .lnk...)
 is refused: launching programs goes through `open_app`, which only knows the Start menu."""
 
@@ -88,7 +88,7 @@ class PathPolicy:
         self.roots = [self.expand(r) for r in roots if r != ANYWHERE]
 
     def expand(self, raw: str) -> Path:
-        """ "~\\Downloads" -> C:\\Users\\the user\\Downloads; forward slashes accepted."""
+        """ "~\\Downloads" -> C:\\Users\\utente\\Downloads; forward slashes accepted."""
         text = raw.strip().strip('"').strip()
         if text == "~" or text.startswith(("~/", "~\\")):
             text = str(self.home) + text[1:]
@@ -118,7 +118,7 @@ class PathPolicy:
         home = str(self.home).replace("/", "\\").casefold() + "\\"
         if text.startswith("~\\"):
             text = text[2:]
-        elif text.casefold().startswith(home):  # C:\Users\the user\Progetti
+        elif text.casefold().startswith(home):  # C:\Users\utente\Progetti
             text = text[len(home) :]
         if not text or "\\" in text or ":" in text:
             return None  # a real path that is wrong: not guessed
@@ -517,7 +517,7 @@ def move(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
 
 
 def shorten(path: Path, home: Path) -> str:
-    """C:\\Users\\the user\\Downloads\\a.pdf -> ~\\Downloads\\a.pdf: fewer tokens, same path."""
+    """C:\\Users\\utente\\Downloads\\a.pdf -> ~\\Downloads\\a.pdf: fewer tokens, same path."""
     try:
         return "~" + os.sep + str(path.relative_to(home))
     except ValueError:

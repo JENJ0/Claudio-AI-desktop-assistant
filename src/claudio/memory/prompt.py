@@ -22,7 +22,7 @@ from claudio.memory.relevance import rank
 from claudio.memory.store import Memory, MemoryStore
 
 HEADER = """\
-Your long-term memory: what the user asked you to remember, in the user's own words ("io", "mio" \
+Your long-term memory: what the user asked you to remember, in their own words ("io", "mio" \
 mean the user), each with its number and the day it was said; "by you" marks what you saved \
 yourself. A newer memory replaces an older one it contradicts. Use it when it helps; never \
 read it out unless the user asks."""

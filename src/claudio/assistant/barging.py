@@ -109,7 +109,7 @@ class BargingIn(Core):
         shortcut: the boundary of an answer over the question (the sentence
         right before it) is early. A piece counts from when its first block goes to the player,
         not when it is heard, and a phrase from its START, 300 ms after the voice began; with
-        the fallback voice in groups (Voice, Kokoro: jack_group_chars) the piece before may hold
+        the fallback voice in groups (Qwen3-TTS, Kokoro: jack_group_chars) the piece before may hold
         more sentences. The session of 19/11 showed two answers begun 1.45 and 0.56 s before
         «Confermi?», over the sentence before (both were lost). Upgrade when a live session
         shows an answer begun earlier still, or a «sì» over the sentence before not meant as one."""
@@ -273,7 +273,7 @@ class BargingIn(Core):
             return
         if self._barge_checking:
             # Still looking at the last phrase: this one waits its turn, never dropped
-            # (the user 28/10: with the echo keeping Whisper busy, some "stop" were lost).
+            # (28/10: with the echo keeping Whisper busy, some "stop" were lost).
             prev = self._barge_pending
             if prev is not None:
                 audio, dbfs = np.concatenate((prev[0], audio)), max(prev[1], dbfs)
@@ -449,7 +449,7 @@ class BargingIn(Core):
             self.speaker.duck(None)
 
     def _thanks_stop(self, text: str, dbfs: float | None) -> bool:
-        """ "Grazie" or "ok, grazie" over a reply stops it (the user, 22/12). Whisper makes up a lone
+        """ "Grazie" or "ok, grazie" over a reply stops it (22/12). Whisper makes up a lone
         "Grazie." on noise, so only as a whole phrase, louder than the reply's echo, while the
         reply is being spoken, and never while an action waits for its yes."""
         return (
@@ -491,7 +491,7 @@ class BargingIn(Core):
     def _left_alone(self, dbfs: float | None) -> None:
         """A phrase over the reply that Whisper heard and Claudio did not take (its echo, words
         not for it, anything else): its level before the gain is this reply's echo too, so an
-        answer over the question must be louder than it (the user: a voice over the reply
+        answer over the question must be louder than it (a voice over the reply
         before the question makes the answer wait for the window, as before the answer over the
         question)."""
         if self.reply_echo is not None and dbfs is not None:
@@ -632,7 +632,7 @@ class BargingIn(Core):
         return played
 
     def _go_on_asked(self, audio: np.ndarray, text: str, dbfs: float | None) -> None:
-        """ "continua" said over a reply (the user, 13/11): with an older reply still waiting, this
+        """ "continua" said over a reply (13/11): with an older reply still waiting, this
         one stops and that one goes on; else it asks for what is playing, which goes on."""
         older = self._can_resume() or self._pending_rest is not None
         if older and not self._is_echo(text):

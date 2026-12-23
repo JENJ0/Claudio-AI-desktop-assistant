@@ -324,7 +324,7 @@ async def test_chiudi_over_confermi_never_cancels_it(
 async def test_chiudi_with_the_exact_command_in_sight_is_a_no(
     matcher: CommandMatcher, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """the user, 22/12: the bar opened by itself to show it, and "chiudi" sends both away."""
+    """22/12: the bar opened by itself to show it, and "chiudi" sends both away."""
     ask_first = use("run_command", command="Get-Date", purpose="vedere l'ora")
     client = ScriptedClient(([], "tool_use", [ask_first]))
     b = acting_brain(load_pricing(PRICES), client, tools)

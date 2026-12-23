@@ -1,5 +1,5 @@
 """Claudio's fixed replies: the lines he says word for word again and again. Shared by
-scripts/jack_takes.py (Voice's takes chosen in advance) and the ElevenLabs cache."""
+scripts/jack_takes.py (local takes chosen in advance) and the ElevenLabs cache."""
 
 from __future__ import annotations
 

@@ -86,7 +86,7 @@ class Waking(Core):
             self._beep("wake")
         elif "second_chance" in info or "name_scored" in info:
             # Off, a soft tick once Whisper heard the name (or the sound scored as it):
-            # "I heard you, say accenditi" (the user 30/10). Never on the model's score alone,
+            # "I heard you, say accenditi" (30/10). Never on the model's score alone,
             # which fires on noise.
             self._beep("tick")
         recent = self._recent.get()

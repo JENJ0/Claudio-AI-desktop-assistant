@@ -204,33 +204,33 @@ class TtsSettings(BaseModel):
     use_cuda: bool = False
     # Engine "jack": a worker process with its own venv; paths are relative to models_dir.
     jack_python: Path = Path("voices/jack/worker/env/Scripts/python.exe")
-    jack_checkpoint: Path = Path("voices/jack/ft/1.7B-calmo/checkpoint-epoch-7")  # the user, 29/10
+    jack_checkpoint: Path = Path("voices/jack/ft/1.7B-calmo/checkpoint-epoch-7")  # 29/10
     jack_rvc_model: Path = Path("voices/jack/rvc/Applio/logs/jack/jack_100e_2800s.pth")
     jack_applio: Path = Path("voices/jack/rvc/Applio")
     jack_startup_timeout_s: float = Field(default=90.0, gt=0)
     jack_sentence_timeout_s: float = Field(default=15.0, gt=0)
-    # Claudio listens while Voice's worker is still loading: a reply in that time waits for
-    # Voice until this long after the worker started (Claudio's own loading counts too),
+    # Claudio listens while the Qwen3-TTS worker is still loading: a reply in that time waits for
+    # Qwen3-TTS until this long after the worker started (Claudio's own loading counts too),
     # then the fallback voice speaks it (0 = fallback at once).
     jack_first_wait_s: float = Field(default=30.0, ge=0)
-    # Free graphics memory needed to load Voice (alone, with Whisper already loaded: 6132 MiB
-    # measured). With less (a game holding the card) replies do not wait for Voice and he is
+    # Free graphics memory needed to load Qwen3-TTS (alone, with Whisper already loaded: 6132 MiB
+    # measured). With less (a game holding the card) replies do not wait for Qwen3-TTS and it is
     # not loaded on demand: the fallback voice speaks. 0 = never check.
     jack_min_free_vram_mb: int = Field(default=6000, ge=0)
-    # Voice's worker loads on first need instead of at start (only with engine "elevenlabs"),
+    # The Qwen3-TTS worker loads on first need instead of at start (only with engine "elevenlabs"),
     # and ElevenLabs closes it after this many seconds without audio once the online voice
     # works (0 = never close; only with jack_on_demand). The real values are in claudio.toml;
     # here both are off.
     jack_on_demand: bool = False
     jack_idle_close_s: float = Field(default=0.0, ge=0)
-    # Voice's pace: < 1 slower (0.9 = 10% slower, the user 23/10); the pitch stays the same. With
+    # The local voice's pace: < 1 slower (0.9 = 10% slower, 23/10); the pitch stays the same. With
     # RVC the audio is resampled before it and RVC raises the pitch back; without RVC
     # ("none") a time stretch (WSOLA) changes the pace only.
-    jack_speed: float = Field(default=1.0, ge=0.7, le=1.3)  # the user 28/10: no slowing
-    # Voice says a reply's sentences together, up to this many characters per piece: one
-    # generation keeps one voice, sentence by sentence the tone drifts (the user 28/10; measured
+    jack_speed: float = Field(default=1.0, ge=0.7, le=1.3)  # 28/10: no slowing
+    # Qwen3-TTS says a reply's sentences together, up to this many characters per piece: one
+    # generation keeps one voice, sentence by sentence the tone drifts (28/10; measured
     # on long paragraphs: same-voice score 0.69 vs 0.63). Long replies start a little later.
-    # A piece much longer than 12 s loses its timbre past that (the user 29/10),
+    # A piece much longer than 12 s loses its timbre past that (29/10),
     # so a longer reply goes out in several pieces. 220 chars came out at 13-13.5 s (30/10);
     # A/B on 8 long replies, 170 vs 220: pieces over 12 s 1 vs 3, loudness drift inside a
     # piece 1.8 vs 2.5 dB, same Whisper WER, a third more pieces (the user chose 170, 31/10).
@@ -238,7 +238,7 @@ class TtsSettings(BaseModel):
     jack_group_chars: int = Field(default=170, ge=0, le=2000)
     # A piece takes only the text already written by Claude: the first one leaves once it
     # has this many characters (or the reply is over), the rest of the reply follows in one
-    # piece while it plays (the user 29/10: end of speech to first sound up to 3.4 s waiting for 220
+    # piece while it plays (29/10: end of speech to first sound up to 3.4 s waiting for 220
     # characters).
     jack_group_first_chars: int = Field(default=40, ge=0, le=2000)
     # ...or once Claude's text has stopped for this long, shorter: Claude is running a tool
@@ -246,49 +246,49 @@ class TtsSettings(BaseModel):
     # jack_group_first_chars.
     jack_group_pause_ms: int = Field(default=200, ge=0, le=5000)
     # Qwen3 sampling: lower is steadier (fewer odd stresses), higher is livelier.
-    jack_temperature: float = Field(default=0.7, ge=0.1, le=1.5)  # the user's pick by ear, 24/10
-    # Every generation draws its own take of Voice, so the timbre changed from one reply to
-    # the next (the user 29/10). The same seed before each piece gives the same draws: the
+    jack_temperature: float = Field(default=0.7, ge=0.1, le=1.5)  # The user's pick by ear, 24/10
+    # Every generation draws its own take of the voice, so the timbre changed from one reply to
+    # the next (29/10). The same seed before each piece gives the same draws: the
     # voice stays one. -1 = a new draw each time (the old behaviour).
     jack_seed: int = Field(default=7, ge=-1)
     # Nucleus sampling on Qwen3's codes: the rare codes cut off are where the odd, robotic
     # or too high takes come from. 1.0 = off.
     jack_top_p: float = Field(default=0.9, gt=0, le=1.0)
-    # How RVC converts Qwen3's voice: "blocks" of 250 ms as it is generated (first
+    # How RVC turns Qwen3's voice: "blocks" of 250 ms as it is generated (first
     # audio ~0.3 s, more mangled words), "sentence" whole (clearer, the audio waits for the
     # sentence), "auto" blocks for a reply's first sentence and whole for the next ones,
     # "none" Qwen3 alone: right stress and melody (the user's A/B, 28/10), timbre as the
     # checkpoint makes it.
-    jack_rvc: Literal["blocks", "sentence", "auto", "none"] = "none"  # the user, 28/10
+    jack_rvc: Literal["blocks", "sentence", "auto", "none"] = "none"  # 28/10
     # RVC pitch cleanup against the "robotic at times" tone: the pitch buckets of the
     # streamed first sentence as in training (Applio's realtime path had them ~2 semitones
     # off) and octave errors, jitter and tiny unvoiced holes removed from whole sentences.
     jack_pitch_fix: bool = False  # off until the user's A/B (scripts/jack_variants.py C vs F)
-    # Words Voice says wrong, written as he should say them (any case): English words read
+    # Words Qwen3-TTS says wrong, written as it should say them (any case): English words read
     # in English, "PC" merged into "pace". Edit in claudio.toml [tts.jack_words].
     jack_words: dict[str, str] = Field(default_factory=dict)
     # Level guard in the worker: every take is brought to this loudness as it is generated,
     # its peaks limited instead of clipped (30/10: takes from -28 to -9.5 LUFS, jumps of
     # +15.7 dB inside a reply). -24 is the median of that day: Windows' volume stays right
-    # (the user, 30/10). 0 = off.
+    # (30/10). 0 = off.
     jack_lufs: float = Field(default=-24.0, ge=-40, le=0)
     # Every take is checked before it is played: a high, loud or babbling one is
     # generated again with the next seed (8 of the 36 takes of 30/10). Pieces after the first
     # are checked whole while the one before plays; the first piece of a reply on its first
-    # chunk, and generated again only when that shows it is bad (the user 30/10: accepted).
+    # chunk, and generated again only when that shows it is bad (30/10: accepted).
     jack_take_check: bool = True
     jack_take_retries: int = Field(default=2, ge=0, le=5)
     # ...for the first piece of a reply, which the listener waits for: each costs ~0.8 s
     # (measured 30/10). 0 = the first piece is never held back.
     jack_first_retries: int = Field(default=1, ge=0, le=2)
-    # Voice's usual register, the reference of "too high": the measured
+    # The local voice's usual register, the reference of "too high": measured
     # (checkpoint 1.7B-calmo). Another checkpoint may need its own: scripts/jack_takes.py
     # prints it.
     jack_usual_hz: float = Field(default=132.0, gt=50, lt=400)
     # The first piece of a reply may end at a comma once it is this long: the voice starts
     # before the whole first sentence has arrived from Claude (0 = whole sentences only).
     first_clause_chars: int = Field(default=25, ge=0, le=200)
-    # Engine "elevenlabs": the online voice; Voice, then Kokoro/Piper, take over when it fails.
+    # Engine "elevenlabs": the online voice; Qwen3-TTS, then Kokoro/Piper, take over when it fails.
     # The key is ELEVENLABS_API_KEY in .env (Settings.elevenlabs_api_key).
     eleven_voice_id: str = Field(default="YourVoiceIdHere", pattern=r"^[A-Za-z0-9]{1,64}$")
     eleven_model: str = Field(default="eleven_v4_turbo", min_length=1)
@@ -302,7 +302,7 @@ class TtsSettings(BaseModel):
 
     @property
     def jack_in_chain(self) -> bool:
-        """Voice's worker is part of the voice chain (as the voice or as ElevenLabs' fallback)."""
+        """The Qwen3-TTS worker is in the voice chain (as the voice or as ElevenLabs' fallback)."""
         return self.engine in ("jack", "elevenlabs")
 
 
@@ -321,7 +321,7 @@ class StartupSettings(BaseModel):
     # Load Whisper, wake word, voice and Claude at the same time (threads) instead of one
     # after the other. Off = the old sequential start, if a model misbehaves when loaded so.
     parallel: bool = True
-    # Say a short "ready" once everything, Voice's voice included, has loaded.
+    # Say a short "ready" once everything, the Qwen3-TTS voice included, has loaded.
     announce_ready: bool = True
     # The icon in the system tray (tray.py): the state by its color and a menu.
     tray: bool = True
@@ -397,7 +397,7 @@ class ConversationSettings(BaseModel):
     # in the reply (None: no cap).
     echo_level_margin_db: float | None = Field(default=None, ge=0, le=30)
     # true: a new request over the reply needs the name ("Claudio, che ore sono") or a local
-    # command; "basta" always works. With speakers the echo is never a request (the user 26/10).
+    # command; "basta" always works. With speakers the echo is never a request (26/10).
     barge_in_needs_name: bool = True
     # 0-100: a phrase this close (letter by letter) to what was just said is the reply's echo.
     echo_similarity: float = Field(default=70.0, ge=0, le=100)
@@ -412,7 +412,7 @@ class ConversationSettings(BaseModel):
     # The answer tail of an output by its name: the first key found in it, any case, wins.
     answer_echo_tail_by_output: dict[str, int] = Field(default_factory=dict)
     # A reply cut by a new request ("che ore sono?") goes on after it is answered ("Dicevo:
-    # ..."), if that took less than this many seconds (0 = never; the user 25/10) and the reply
+    # ..."), if that took less than this many seconds (0 = never; 25/10) and the reply
     # had at least resume_min_chars: a story or an explanation, never an answer or a question.
     resume_s: float = Field(default=60.0, ge=0, le=600)
     resume_min_chars: int = Field(default=200, ge=0, le=5000)
@@ -579,14 +579,14 @@ class ClaudeSettings(BaseModel):
 
 
 class PcSettings(BaseModel):
-    """Claude acts on the PC with tools (Phase 3). the user chose "Equilibrata" (23/10): harmless
+    """Claude acts on the PC with tools (Phase 3). The user chose "Equilibrata" (23/10): harmless
     keys without a question, apps from the Start menu, files only in the user folder."""
 
     model_config = ConfigDict(extra="forbid")  # a removed or misspelled key stops the start
 
     enabled: bool = True  # false (or not Windows): Claude answers but cannot act
     max_rounds: int = Field(default=4, ge=1, le=10)  # tool round trips per request
-    # Level 2: only "Confermi?" (the user, 23/10). False: the action is read out first. Level 3
+    # Level 2: only "Confermi?" (23/10). False: the action is read out first. Level 3
     # always says what will run: an explicit yes needs to know to what.
     confirm_brief: bool = True
     roots: list[str] = Field(default_factory=lambda: ["~"])  # "*" = any local drive
@@ -631,7 +631,7 @@ class PcSettings(BaseModel):
     command_timeout_s: float = Field(default=30.0, gt=0, le=120)
     command_output_chars: int = Field(default=2000, ge=200, le=10000)  # output sent back to Claude
     bridge: bool = True  # "Ci guardo" before a slow action when Claude said nothing yet
-    # Typing into these programs (their process name, any case) needs no yes (the user, 23/10).
+    # Typing into these programs (their process name, any case) needs no yes (23/10).
     # "blocco note" is the app's name, which only predicts it: the process lets the keys through.
     free_typing: list[str] = Field(default_factory=lambda: ["blocco note", "notepad"])
     paste_min_chars: int = Field(
@@ -665,7 +665,7 @@ class ChatSettings(BaseModel):
     """The chat window (`claudio --ui`): what is written there reaches the running assistant."""
 
     typed: bool = True  # answer the messages written in the window
-    speak_typed: bool = False  # the user's choice (23/10): a written message gets a written reply
+    speak_typed: bool = False  # The user's choice (23/10): a written message gets a written reply
     poll_s: float = Field(default=0.3, ge=0.05, le=5)  # how often the assistant looks for new ones
     max_age_s: float = Field(
         default=120.0, gt=0
@@ -686,7 +686,7 @@ class MemorySettings(BaseModel):
     max_items: int = Field(default=500, ge=1, le=5000)
     max_chars: int = Field(default=300, ge=20, le=2000)  # one memory: a spoken sentence
     tools: bool = True  # Claude may save and forget too (needs [pc] enabled)
-    # Claude saves lasting preferences without being asked, and says so (the user 30/10)
+    # Claude saves lasting preferences without being asked, and says so (30/10)
     learn: bool = True
 
 
@@ -698,7 +698,7 @@ class LoggingSettings(BaseModel):
     # reply that was not for CLAUDIO, apart in logs/audio/rejected/, at most this many WAVs
     # (~80 KB each). They tune and retrain the wake word. 0 = none.
     keep_rejected: int = Field(default=200, ge=0)
-    # Every piece Voice says, as a WAV in the session folder (jack/), with its pitch in the
+    # Every piece Qwen3-TTS says, as a WAV in the session folder (jack/), with its pitch in the
     # log: the robotic or too high takes are flagged there (local only).
     save_voice: bool = True
     keep_sessions: int = Field(

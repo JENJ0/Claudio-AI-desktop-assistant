@@ -58,13 +58,13 @@ class CommandTool:
             "description": (
                 "Run one of Claudio's own commands: the volume, the music and video keys, "
                 'the conversation under Claudio\'s bar, that bar on the screen (both are "la chat" '
-                'when you name them; when the user says it, "la barra" is the same thing), '
+                'when you name them; when the user says it, "la barra" is the same), '
                 "today's AI spending or switching Claudio off. Use it whenever the user asks for "
                 "one of these, also when the words came out misheard. "
                 f"Commands: {listed}. number: only when "
-                "the user said how many (volume steps of 2 percent, songs to skip). last: true only "
-                "when this command is all the user asked for: Claudio then confirms it aloud himself "
-                "and you get no result back, so write nothing before or after it."
+                "the user said how many (volume steps of 2 percent, songs to skip). last: true "
+                "only when this command is all the user asked for: Claudio then confirms it aloud "
+                "himself and you get no result back, so write nothing before or after it."
             ),
             "input_schema": {
                 "type": "object",

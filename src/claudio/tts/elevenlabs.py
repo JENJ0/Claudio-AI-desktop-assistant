@@ -131,7 +131,7 @@ class ElevenLabsSynth:
         clock: Callable[[], float] = time.monotonic,
     ) -> str | None:
         """`probe`, asked again for NETWORK_WAIT_S while nobody answers: a voice taken for lost
-        loads Voice on the card. The other models load meanwhile."""
+        loads Qwen3-TTS on the card. The other models load meanwhile."""
         began = clock()
         while (problem := self.probe()) and self._no_answer:
             if clock() - began >= NETWORK_WAIT_S:
@@ -201,8 +201,8 @@ class ElevenLabsSynth:
         yield from self._fallback_chunks(text, generation)
 
     def _release_fallback(self) -> None:
-        """After an online success the network works: let an idle fallback (Voice's worker, with
-        its GPU memory) close. A failure here only reaches the log, never the voice."""
+        """After an online success the network works: let an idle fallback (the Qwen3-TTS
+        worker, with its GPU memory) close. A failure here only reaches the log, never the voice."""
         if self.fallback_idle_s <= 0:
             return
         close = getattr(self.fallback, "close_if_idle", None)

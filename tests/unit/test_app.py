@@ -1478,7 +1478,7 @@ async def test_typed_message_is_answered_in_silence(fake_vad, vad_settings, tmp_
     assistant, _, speaker, responder = build(fake_vad, vad_settings, FakeStt(), set(), tmp_path)
     reply = await assistant.handle_typed("apri chrome")
     assert reply == "Apro Chrome." and responder.seen == ["apri chrome"]
-    assert speaker.spoken == [] and speaker.beeps == []  # the user's choice: written reply only
+    assert speaker.spoken == [] and speaker.beeps == []  # The user's choice: written reply only
     row = assistant.history[-1]
     assert row["wake_word"] == "typed" and row["text"] == "apri chrome"
     assert row["reply"] == "Apro Chrome." and row["outcome"] == "ok"
@@ -1530,7 +1530,7 @@ async def test_serve_inbox_answers_the_window(fake_vad, vad_settings, tmp_path) 
     assert responder.seen == ["apri chrome"]
 
 
-# --- startup: "Sono pronto" once Voice has loaded, between two requests -------------------
+# --- startup: "Sono pronto" once Qwen3-TTS has loaded, between two requests -------------------
 
 
 async def test_announce_waits_for_the_request_in_progress(fake_vad, vad_settings) -> None:
@@ -1575,7 +1575,7 @@ def build_continuing(fake_vad, vad_settings, stt: FakeStt, continue_s: float = 2
 async def test_a_phrase_left_halfway_waits_for_the_rest(
     fake_vad, vad_settings, make_frames
 ) -> None:
-    # 26/10: "Apri Chrome e cerca..." [the user thinks] "Dainese Moto" was answered at the pause
+    # 26/10: "Apri Chrome e cerca..." [a pause] "Dainese Moto" was answered at the pause
     stt = FakeStt(text=["Apri Chrome e cerca...", "Apri Chrome e cerca Dainese Moto."], delay=0.1)
     assistant, speaker, responder = build_continuing(fake_vad, vad_settings, stt)
     frames = (

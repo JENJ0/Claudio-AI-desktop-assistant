@@ -1,4 +1,4 @@
-"""The table of Voice's good takes: a seed per text, and fixed replies saved as WAV."""
+"""The table of Qwen3-TTS's good takes: a seed per text, and fixed replies saved as WAV."""
 
 import json
 import logging

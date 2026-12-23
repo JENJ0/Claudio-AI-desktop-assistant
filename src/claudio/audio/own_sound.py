@@ -3,7 +3,7 @@
 Every sound of CLAUDIO's own (a beep, a reply, an announcement) reaches the microphone while
 it plays and for a while after the player has handed it over: the output device still has
 part of it queued (more with HDMI or Bluetooth speakers) and the room keeps its echo. The
-wake word and the windows that open after CLAUDIO spoke do not listen then (the user 28/10: the
+wake word and the windows that open after CLAUDIO spoke do not listen then (28/10: the
 beep that closes a conversation woke the "claudio" model again and again).
 
 Time is counted in microphone samples, the clock every listener lives by: a frame is 80 ms

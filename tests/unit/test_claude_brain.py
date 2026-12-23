@@ -344,7 +344,7 @@ CLOSING = " Mi fermo qui: se vuoi, continuo."
 async def test_a_reply_cut_at_the_token_limit_ends_with_a_closing_sentence(
     pricing: Pricing,
 ) -> None:
-    """30/10: Haiku stopped at the token limit inside "Attraverso" and Voice said "Attra". The
+    """30/10: Haiku stopped at the token limit inside "Attraverso" and Qwen3-TTS said "Attra". The
     marker tells the voice to drop the fragment; the closing sentence after it stays in the
     history, so "continua" makes sense to Claude."""
     b = brain(pricing, FakeClient(CUT_STORY, stop="max_tokens"))
@@ -513,7 +513,7 @@ async def test_tv_in_the_window_costs_nothing(
 async def test_window_answers_everything_when_asked_to(
     fake_vad, vad_settings, make_frames, matcher, pricing
 ) -> None:
-    """the user's choice (23/10): "La chat non funziona." is answered too, until "basta"."""
+    """The user's choice (23/10): "La chat non funziona." is answered too, until "basta"."""
     client = FakeClient(["Vediamo."])
     assistant, speaker, _, r = build_conversation(
         fake_vad, vad_settings, matcher, ["che ore sono", "la chat non funziona", "boh"]

@@ -592,7 +592,7 @@ def test_the_startup_wires_the_rest(matcher, monkeypatch, anywhere: bool) -> Non
     if not anywhere:
         assert assistant.room is None and assistant.hear_at_rest is None
         return
-    assert assistant.room.settings.max_utterance_s == 8.0  # the user, 21/12
+    assert assistant.room.settings.max_utterance_s == 8.0  # 21/12
     assert assistant.room.settings.end_silence_ms == settings.vad.end_silence_ms
     assert assistant.room.vad is not vad  # a state of its own
     assert assistant.hear_at_rest is stt.hear_at_rest and assistant.room_log == log.append

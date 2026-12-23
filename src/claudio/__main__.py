@@ -325,8 +325,8 @@ def build_brain(
 
 
 def make_jack(settings: Settings, session: Path | None = None) -> JackSynth:
-    """Voice's worker, not started yet; its fallback voice is set by build_synth(). With a
-    `session` folder (and logging.save_voice) every piece Voice says is saved and checked
+    """The Qwen3-TTS worker, not started yet; its fallback voice is set by build_synth(). With a
+    `session` folder (and logging.save_voice) every piece Qwen3-TTS says is saved and checked
     there, in jack/. Takes are checked before they are played (jack_take_check) and each
     text keeps the seed of its good take in data/jack_takes.json."""
     from claudio.tts.jack import JackSynth, worker_command
@@ -364,8 +364,8 @@ def make_jack(settings: Settings, session: Path | None = None) -> JackSynth:
 
 def build_synth(settings: Settings, jack: JackSynth | None = None) -> tuple[Any, str]:
     """The configured voice; Piper if Kokoro cannot start, so Claudio always speaks.
-    With engine "jack" that voice is the fallback of Voice's worker. With "elevenlabs" the
-    online voice is on top, Voice (or the base voice) is its fallback, and it is probed at
+    With engine "jack" that voice is the fallback of the Qwen3-TTS worker. With "elevenlabs" the
+    online voice is on top, Qwen3-TTS (or the base voice) is its fallback, and it is probed at
     build (a failed probe keeps it in the chain). `jack` is the worker made by run_assistant
     (already starting in the background, or not started yet when it loads on demand); without
     it one is made here: started and waited for (--text), or left unstarted on demand."""
@@ -380,7 +380,7 @@ def build_synth(settings: Settings, jack: JackSynth | None = None) -> tuple[Any,
 
 
 def _jack_over_base(settings: Settings, jack: JackSynth | None) -> tuple[Any, str]:
-    """Voice with the base voice as his fallback; the base voice alone if Voice does not start.
+    """Qwen3-TTS with the base voice as its fallback; the base voice alone if it does not start.
     On demand (engine "elevenlabs") a worker made here is returned unstarted: it loads at the
     first need."""
     from claudio.tts.jack import WorkerError
@@ -392,10 +392,10 @@ def _jack_over_base(settings: Settings, jack: JackSynth | None) -> tuple[Any, st
             try:
                 jack.start()
             except WorkerError as exc:
-                log.warning("Voice non disponibile (%s): uso %s", exc, fallback_name)
+                log.warning("Qwen3-TTS non disponibile (%s): uso %s", exc, fallback_name)
                 return fallback, fallback_name
     jack.fallback = fallback
-    return jack, f"Voice (fallback {fallback_name})"
+    return jack, f"Qwen3-TTS (fallback {fallback_name})"
 
 
 def make_elevenlabs(settings: Settings, fallback: Any) -> ElevenLabsSynth | None:
@@ -593,7 +593,7 @@ def build_speaker(
 
 def group_chars(tts: TtsSettings, synth: Any) -> int:
     """How many characters of a reply go to the voice together (0 = sentence by sentence),
-    by the voice actually on top of the chain: with no ElevenLabs key Voice speaks."""
+    by the voice actually on top of the chain: with no ElevenLabs key Qwen3-TTS speaks."""
     from claudio.tts.elevenlabs import ElevenLabsSynth
     from claudio.tts.jack import JackSynth
 
@@ -610,14 +610,14 @@ def online_voice_ok(synth: Any) -> bool:
 
 
 def jack_on_demand(settings: Settings) -> bool:
-    """True when Voice's worker is not loaded at start while ElevenLabs may answer."""
+    """True when the Qwen3-TTS worker is not loaded at start while ElevenLabs may answer."""
     return settings.tts.engine == "elevenlabs" and settings.tts.jack_on_demand
 
 
 def jack_needed_now(synth: Any) -> bool:
-    """True when Voice must load at start: the voice on top is not ElevenLabs (no key), its
+    """True when Qwen3-TTS must load at start: the voice on top is not ElevenLabs (no key), its
     probe found a problem, or its credits are finished. Unreadable credits count as not
-    finished (a line in the log): the first failed sentence starts Voice by itself."""
+    finished (a line in the log): the first failed sentence starts Qwen3-TTS by itself."""
     if not online_voice_ok(synth):
         return True
     if synth.credits is None:
@@ -625,13 +625,13 @@ def jack_needed_now(synth: Any) -> bool:
     try:
         return bool(synth.credits.exhausted())
     except Exception as exc:
-        log.warning("Crediti ElevenLabs non leggibili all'avvio (%s): Voice non parte ora", exc)
+        log.warning("Crediti ElevenLabs non leggibili all'avvio (%s): Qwen3-TTS non parte ora", exc)
         return False
 
 
 def start_jack(jack: JackSynth, settings: Settings, jack_error: list[Exception | None]) -> bool:
-    """Start Voice's worker in the background (the graphics card checked first); True when
-    the card is busy and replies do not wait for him."""
+    """Start the Qwen3-TTS worker in the background (the graphics card checked first); True when
+    the card is busy and replies do not wait for it."""
     need = settings.tts.jack_min_free_vram_mb
     wait_s = jack_wait_s(settings, read_gpu() if need else None)
     jack.start_in_background(jack_error.append, wait_s)
@@ -639,15 +639,15 @@ def start_jack(jack: JackSynth, settings: Settings, jack_error: list[Exception |
 
 
 def jack_wait_s(settings: Settings, gpu: GpuMemory | None) -> float | None:
-    """How long replies may wait for Voice's worker while it loads: not at all when the
+    """How long replies may wait for the Qwen3-TTS worker while it loads: not at all when the
     graphics card is already full (a game): it loaded in 21 s, or never (30/10), and every
     reply meanwhile waited up to jack_first_wait_s. None = the configured wait."""
     need = settings.tts.jack_min_free_vram_mb
     if gpu is None or not need or gpu.free_mb >= need:
         return None
     log.warning(
-        "Scheda video occupata (libera %d MB su %d%s): finché Voice non è pronto risponde la "
-        "voce di riserva",
+        "Scheda video occupata (libera %d MB su %d%s): finché Qwen3-TTS non è pronto "
+        "risponde la voce di riserva",
         gpu.free_mb,
         gpu.total_mb,
         f", calcolo al {gpu.busy_pct}%" if gpu.busy_pct is not None else "",
@@ -665,12 +665,12 @@ def startup_notices(
     tape_on: bool = False,
 ) -> list[str]:
     """What Claudio says out loud at startup when it runs degraded: a warning in the console
-    alone went unnoticed (on 23/10 Voice's worker failed and Kokoro answered all evening)."""
+    alone went unnoticed (on 23/10 the Qwen3-TTS worker failed and Kokoro answered all evening)."""
     notices: list[str] = []
     if settings.tts.engine == "elevenlabs" and not online_ok:
         notices.append("La voce online non è partita: uso quella locale.")
     if settings.tts.jack_in_chain and not jack_running:
-        notices.append("La voce di Voice non è partita: uso quella di riserva.")
+        notices.append("La voce locale non è partita: uso quella di riserva.")
         if gpu_busy:  # a fact, maybe not the cause: the cause is in the log
             notices.append("All'avvio la scheda video era quasi piena.")
     if settings.stt.device == "auto" and stt_device == "cpu":
@@ -1130,7 +1130,7 @@ async def _run_assistant(
 
     models = settings.resolve(settings.models_dir)
     t0 = time.perf_counter()
-    # Voice's worker is a process of its own. With engine "jack" it starts here and loads
+    # The Qwen3-TTS worker is a process of its own. With engine "jack" it starts here and loads
     # (8-30 s) while everything else does; with ElevenLabs on demand it starts only below,
     # after the probe, if the online voice fails. Either way Claudio listens without waiting
     # for it (a reply meanwhile waits jack_first_wait_s from its start, or not at all when a
@@ -1196,10 +1196,10 @@ async def _run_assistant(
     speaker: StreamingSpeaker = loaded["voce"]
     if jack is not None and on_demand:
         if jack_needed_now(speaker.synth):
-            log.info("Voce online non disponibile all'avvio: carico Voice")
+            log.info("Voce online non disponibile all'avvio: carico Qwen3-TTS")
             gpu_busy = start_jack(jack, settings, jack_error)
         else:
-            log.info("Voice su richiesta: non lo carico finché ElevenLabs risponde")
+            log.info("Qwen3-TTS su richiesta: non lo carico finché ElevenLabs risponde")
     responder: LocalResponder = loaded["claude"]
     speaker.player.start_when_there()
     log.info(
@@ -1394,14 +1394,14 @@ async def announce_ready(
     credit_notice: str | None = None,
     tape_on: bool = False,
 ) -> None:
-    """Once Voice's worker has loaded too (or failed), say so: the notices of a degraded start
-    and a short "ready", in Voice's voice when it is there. Claudio already listens by then."""
+    """Once the Qwen3-TTS worker has loaded too (or failed), say so: the notices of a degraded start
+    and a short "ready", in the Qwen3-TTS voice when it is there. Claudio already listens."""
     if jack is not None:
         await asyncio.to_thread(jack.wait_started)
     jack_running = jack is not None and not (jack_error and jack_error[0])
     if jack is not None and not jack_running:
         log.warning(
-            "Voice non disponibile (%s): uso %s", jack_error[0], type(jack.fallback).__name__
+            "Qwen3-TTS non disponibile (%s): uso %s", jack_error[0], type(jack.fallback).__name__
         )
     log.info("Avvio completo in %.1f s", time.perf_counter() - t0)
     notices = startup_notices(

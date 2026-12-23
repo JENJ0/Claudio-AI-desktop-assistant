@@ -1,4 +1,4 @@
-"""Loudness by BS.1770 and the level guard of Voice's worker (pure numpy: no GPU)."""
+"""Loudness by BS.1770 and the level guard of the Qwen3-TTS worker (pure numpy: no GPU)."""
 
 import json
 import math

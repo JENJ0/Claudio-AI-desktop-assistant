@@ -151,7 +151,7 @@ async def test_index_results_outside_home_still_walk_the_folders(
 
     progetti = tmp_path / "Desktop" / "PROGETTI"
     progetti.mkdir(parents=True)
-    desk.index = [Found(Path("/Utenti/the user/Desktop/PROGETTI"), 0.0)]
+    desk.index = [Found(Path("/Utenti/utente/Desktop/PROGETTI"), 0.0)]
     out = await tools.run(ToolCall("t1", "search_files", {"query": "Progetti", "kind": "folder"}))
     assert "PROGETTI" in out.text and "Utenti" not in out.text
 
@@ -159,10 +159,10 @@ async def test_index_results_outside_home_still_walk_the_folders(
 @pytest.mark.parametrize(
     ("url", "wanted"),
     [
-        ("file:C:/Users/the user/Desktop/PROGETTI", Path("C:/Users/the user/Desktop/PROGETTI")),
+        ("file:C:/Users/utente/Desktop/PROGETTI", Path("C:/Users/utente/Desktop/PROGETTI")),
         (
-            "FILE:C:/Users/the user/Desktop/UNIVERSITA'/TESI",
-            Path("C:/Users/the user/Desktop/UNIVERSITA'/TESI"),
+            "FILE:C:/Users/utente/Desktop/UNIVERSITA'/TESI",
+            Path("C:/Users/utente/Desktop/UNIVERSITA'/TESI"),
         ),
         ("mapi://{S-1-5}/Inbox", None),
         ("file:", None),

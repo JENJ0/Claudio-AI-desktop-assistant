@@ -65,7 +65,7 @@ def _kernel32() -> Any:
 def _create_mutex(name: str) -> tuple[int, int]:
     """(handle or 0, GetLastError) of CreateMutexW: the existing mutex or a new one.
     Not owned (bInitialOwner False): the name existing is the lock. The handle is not
-    inherited (no security attributes), so Voice's worker and the chat window never keep it
+    inherited (no security attributes), so the Qwen3-TTS worker and the chat window never keep it
     alive after CLAUDIO ends."""
     handle = _kernel32().CreateMutexW(None, False, name)
     return handle or 0, ctypes.get_last_error()

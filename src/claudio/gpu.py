@@ -1,5 +1,5 @@
 """How full the graphics card is, read with nvidia-smi (it comes with the NVIDIA driver: no
-package to install). Voice's worker needs a few GB of it: with a game holding the card it
+package to install). The Qwen3-TTS worker needs a few GB of it: with a game holding the card it
 loaded in 21 s, or never (30/10 morning: no answer in 90 s).
 
 Only the first card is read: CLAUDIO's PC has one. With several, the order of nvidia-smi
@@ -79,7 +79,7 @@ class GpuSampler:
     what is there at once, and when that is older than `max_age_s` starts one refresh in a
     daemon thread (closing the program does not wait for it). The first row may get None.
     The sampler never runs on the reply path; JackSynth.can_start() does read the card there
-    before loading or restarting Voice's worker (after an ElevenLabs or Voice failure), at most
+    before loading or restarting the Qwen3-TTS worker (after one of the two voices failed), at most
     once per 30 s pause while the card is full."""
 
     def __init__(

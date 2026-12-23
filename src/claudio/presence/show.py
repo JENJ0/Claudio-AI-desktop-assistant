@@ -49,8 +49,8 @@ class Show:
         self._size, self._bar_size = (0, 0), "normal"
         self._brain: Any = None
         self._bar: Any = None
-        # The usual bar, in sight while a window covers the wide one: what he does always is (the user,
-        # 22/12). The wide one stays behind with the conversation, as its title.
+        # The usual bar, in sight while a window covers the wide one: what Claudio does always is
+        # (22/12). The wide one stays behind with the conversation, as its title.
         self._over: Any = None
         # The place under the bar and the bar's window, as told to Claudio.
         self._panel: tuple[int, ...] | None = None

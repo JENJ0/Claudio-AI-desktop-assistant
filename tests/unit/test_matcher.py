@@ -102,7 +102,7 @@ POSITIVE = [
     ("Nascondi la chat", "close_chat"),
     ("Claudio, chiudi la chat per favore", "close_chat"),
     ("Ora spegniti", "off"),
-    ("Claudio, chiuditi.", "shutdown"),  # the user 25/10
+    ("Claudio, chiuditi.", "shutdown"),  # 25/10
     ("Chiuditi pure", "shutdown"),
     ("Ora chiuditi", "shutdown"),
     ("Puoi chiuderti?", "shutdown"),
@@ -145,7 +145,7 @@ POSITIVE = [
     ("Espandi la barra", "expand_bar"),
     ("Claudio, espandi la barra.", "expand_bar"),
     ("Espandi la barra, per favore", "expand_bar"),
-    ("Claudio, apri la barra.", "expand_bar"),  # the user 22/12: the conversation, like the icon
+    ("Claudio, apri la barra.", "expand_bar"),  # 22/12: the conversation, like the icon
     ("Claudio, apri barra.", "expand_bar"),
     ("Claudio, chiudi la barra.", "close_bar"),
     ("Chiudi la barra", "close_bar"),
@@ -242,7 +242,7 @@ def test_closing_the_chat_again_closes_the_conversation(matcher: CommandMatcher)
 
 
 def test_claudio_calls_it_the_chat() -> None:
-    """the user's choice (23/12). He may say either word."""
+    """The user's choice (23/12). He may say either word."""
     for command in load_commands(COMMANDS_FILE):
         said = (command.reply, command.confirm, *map(str, command.params.values()))
         assert not any("barra" in words.lower() for words in said), command.id

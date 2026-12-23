@@ -440,7 +440,7 @@ def test_a_style_saved_before_there_were_measures_is_still_good(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, saved: str, wide: int
 ) -> None:
     file = tmp_path / "presence.json"
-    file.write_text(f'{{"color": "oro", "shape": "esagoni"{saved}}}', "utf-8")  # the user's, 22/12
+    file.write_text(f'{{"color": "oro", "shape": "esagoni"{saved}}}', "utf-8")  # The user's, 22/12
     found = load_style(file, PresenceSettings(wide=30, high=70))
     assert found == PresenceSettings(color="oro", shape="esagoni", wide=wide, high=70)
     assert not caplog.records

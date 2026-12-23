@@ -395,7 +395,7 @@ def test_build_synth_chains_elevenlabs_jack_and_the_base(monkeypatch, tmp_path) 
     assert isinstance(synth, ElevenLabsSynth)
     assert isinstance(synth.fallback, jack_module.JackSynth)
     assert synth.fallback.fallback is base
-    assert name == "ElevenLabs (fallback Voice (fallback Kokoro im_nicola))"
+    assert name == "ElevenLabs (fallback Qwen3-TTS (fallback Kokoro im_nicola))"
 
 
 def test_build_synth_without_jack_chains_elevenlabs_to_the_base(monkeypatch, tmp_path) -> None:
@@ -424,7 +424,7 @@ def test_build_synth_without_the_key_keeps_jack(monkeypatch, tmp_path, caplog) -
     with caplog.at_level(logging.WARNING):
         synth, name = entry.build_synth(_settings(tmp_path, key=False))
     assert isinstance(synth, jack_module.JackSynth) and synth.fallback is base
-    assert name == "Voice (fallback Kokoro im_nicola)"
+    assert name == "Qwen3-TTS (fallback Kokoro im_nicola)"
     assert any("ELEVENLABS_API_KEY" in r.getMessage() for r in caplog.records)
     assert "sk_" not in caplog.text
 
@@ -540,7 +540,7 @@ def test_build_speaker_groups_by_the_voice_on_top(monkeypatch, tmp_path) -> None
     _fake_probe(monkeypatch)
     cases = (
         ("elevenlabs", True, 111),
-        ("elevenlabs", False, 170),  # no key: Voice speaks, with his own grouping
+        ("elevenlabs", False, 170),  # no key: Qwen3-TTS speaks, with its own grouping
         ("jack", True, 170),
         ("kokoro", True, 0),
     )

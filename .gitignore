@@ -23,7 +23,7 @@ logs/*
 !logs/.gitkeep
 data/*
 !data/.gitkeep
-# Voice's pronunciation data, built from Wiktionary (scripts/build_lexicon_it.py, CC BY-SA 4.0)
+# Pronunciation data for Qwen3-TTS, built from Wiktionary (scripts/build_lexicon_it.py, CC BY-SA 4.0)
 !data/stress_it.tsv
 !data/respell_en.tsv
 samples/

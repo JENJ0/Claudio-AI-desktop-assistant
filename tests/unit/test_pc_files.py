@@ -13,7 +13,7 @@ from claudio.pc.files import PathPolicy, PathRefused
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    home = tmp_path / "the user"
+    home = tmp_path / "utente"
     (home / "Downloads").mkdir(parents=True)
     (home / "Documents").mkdir()
     (home / "Downloads" / "fattura luce.pdf").write_text("x")

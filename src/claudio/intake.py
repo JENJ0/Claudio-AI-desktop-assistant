@@ -143,10 +143,10 @@ class Recovery:
 
 
 # The actions of the commands a recovered phrase is never done on alone, however sure:
-# switching Claudio off or on, closing it (the user 30/10: "spegniti" is always asked).
+# switching Claudio off or on, closing it (30/10: "spegniti" is always asked).
 ALWAYS_ASKED = frozenset({"system"})
 # ...and the ones never asked about: "Hai detto: basta?" keeps talking to someone who wants
-# silence, and a wrong "basta" only ends the conversation (the user 30/10: it stops at once).
+# silence, and a wrong "basta" only ends the conversation (30/10: it stops at once).
 NEVER_ASKED = frozenset({"stop"})
 
 
@@ -196,7 +196,7 @@ class Heard:
 # Measured: copies of the prompt had 63-384 ms of voice for 5 words, said for real 928-1760 ms.
 PROMPT_COPY_MS_PER_WORD = 120
 # Far too much voice for the words: 811-2,566 ms each where Whisper invented them (02, 22 and
-# 23/12, a video). the user's requests of five words or more: 561 at most, and one at 1,014 that
+# 23/12, a video). The user's requests of five words or more: 561 at most, and one at 1,014 that
 # Whisper was sure of.
 SLOW_MS_PER_WORD = 700
 
@@ -340,7 +340,7 @@ class RequestFilter:
 
     @staticmethod
     def _for_others(text: str, heard: Heard, responder: Responder) -> bool:
-        """Somebody else is talking in the room (the user, 22/12: Claude answered 10 phrases of a
+        """Somebody else is talking in the room (22/12: Claude answered 10 phrases of a
         video out of 25): until the session ends only the name, or a command, is for him."""
         return (
             heard.others_talking
@@ -405,7 +405,7 @@ class RequestFilter:
         return "too_much_voice" if heard.voice_ms / said > SLOW_MS_PER_WORD else ""
 
     def _not_from_here(self, text: str, heard: Heard) -> str:
-        """Why a phrase cannot be an answer of the user's: made up, or said far away. "" if it can."""
+        """Why a phrase cannot be the user's answer: made up, or said far away. "" if it can."""
         if self.noise_cause(text, heard) == "too_much_voice":
             return "too_much_voice"
         noise = self.noise
@@ -639,7 +639,7 @@ def content_words(text: str) -> int:
 
 
 # CLAUDIO's own voice heard again through the speakers, as Whisper writes it: rarely the same
-# words ("Ciao, capitano" -> "ciao capitore", "dell'universo è in linea" -> "dell'università e
+# words ("dell'universo è in linea" -> "dell'università e
 # lì", "il grande mistero" -> "che grande vista": logs of 26/10).
 ECHO_SHARE = 0.6  # this share of the heard words sounds like words of the reply
 ECHO_WORD = 75  # rapidfuzz ratio of a heard word to a reply word: the same word, misheard

@@ -52,7 +52,7 @@ HALLUCINATIONS_EXACT = {
     "you",
     "bye bye",
 }
-THANKS = frozenset({"grazie", "grazie mille", "thank you", "thanks"})  # the user's own, alone
+THANKS = frozenset({"grazie", "grazie mille", "thank you", "thanks"})  # The user's own, alone
 ECHO_MIN_WORDS = 6  # shorter pieces of the prompt are also real requests ("apri chrome")
 ECHO_END_WORDS = 2  # ...but the prompt's last words are what Whisper repeats on unclear audio
 _PIECES = re.compile(r"[.,;:!?\u2026]+")

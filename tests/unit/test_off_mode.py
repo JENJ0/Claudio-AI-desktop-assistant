@@ -223,7 +223,7 @@ async def test_off_is_silent_until_accenditi(
     fake_vad, vad_settings, make_frames, matcher: CommandMatcher
 ) -> None:
     """Off, Whisper checks every detection: only the name wakes CLAUDIO, with a soft tick
-    (the user 30/10), and of what follows only "accenditi" is answered."""
+    (30/10), and of what follows only "accenditi" is answered."""
     texts = ["Claudio, spegniti.", "Claudio, apri Chrome.", "Claudio, accenditi."]
     heard = ["Claudio, apri", "che ore sono", "Claudio, accenditi."]
     assistant, speaker, system, wake, rec, checks = build(
@@ -729,7 +729,7 @@ async def test_the_closed_list_while_off_leaves_nothing_on_disk(
     ("names", "phrases", "guesses"),
     [
         pytest.param([f"Lo {WORD} è finito."], [], [[f"Il {WORD}."]], id="no name, no accenditi"),
-        # The audio of a name with no turn-on after it is kept (the user, 22/12): its words are not.
+        # The audio of a name with no turn-on after it is kept (22/12): its words are not.
         pytest.param([f"Claudio, lo {WORD}"], [f"Claudio, lo {WORD}."], [], id="the name"),
         pytest.param([seg(WORD, ratio=3.0)], [], [], id="whisper: a repetition"),
         pytest.param(

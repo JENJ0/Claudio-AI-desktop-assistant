@@ -47,7 +47,7 @@ class Records(Core):
             if said_off:
                 deaf = deaf[:0]  # the window's deaf start before the turn-on: heard while off too
             # Not a phrase said over the reply: louder than usual, with the reply's echo in it
-            # (the user 25/10: the gain fell to +0 dB after one and the next requests were -42 dBFS).
+            # (25/10: the gain fell to +0 dB after one and the next requests were -42 dBFS).
             if self.endpointer.started and inter.info.get("wake_word") != BARGE_IN:
                 if self.level is None:
                     self._check_level(stats["speech_dbfs"])
@@ -81,7 +81,7 @@ class Records(Core):
 
     def _keep_name_heard_off(self) -> None:
         """Off, the name was heard and no turn-on followed: the audio alone is kept, among the
-        rejected ones, to hear what went wrong (the user, 22/12). Neither row nor log quotes it."""
+        rejected ones, to hear what went wrong (22/12). Neither row nor log quotes it."""
         if self.rejected_sink is None:
             return
         try:
@@ -297,7 +297,7 @@ class Records(Core):
     def _hears_itself(self, own: bool) -> bool:
         """While CLAUDIO's own sound may be in the microphone the wake word does not listen
         and nothing is kept for the second chance or the lead-in: Whisper never hears CLAUDIO
-        say the name (the user 28/10: the low beep that closes a conversation woke the "claudio"
+        say the name (28/10: the low beep that closes a conversation woke the "claudio"
         model at 0.6-0.8, beep after beep). Then the model starts clean."""
         if own:
             self._wake_stale = True

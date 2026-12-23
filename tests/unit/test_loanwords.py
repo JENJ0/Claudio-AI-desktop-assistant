@@ -78,11 +78,11 @@ def test_proposals_file(tmp_path) -> None:
     assert load_proposals(tmp_path / "missing.tsv") == {}
 
 
-def test_the_built_proposals_agree_with_users_picks_by_ear() -> None:
+def test_the_built_proposals_agree_with_the_users_picks_by_ear() -> None:
     if not PROPOSALS.exists():
         pytest.skip("data/respell_en.tsv not built")
     proposals = load_proposals()
-    # the user chose these by ear on 24-25/10 ([tts.jack_words]); Wiktionary's IPA gives the same.
+    # The user chose these by ear on 24-25/10 ([tts.jack_words]); Wiktionary's IPA gives the same.
     assert {k: proposals[k] for k in ("browser", "computer", "mouse", "password")} == {
         "browser": "bràuser",
         "computer": "compiùter",

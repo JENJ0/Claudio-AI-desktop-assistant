@@ -260,7 +260,7 @@ def check(command: str) -> None:
         raise CommandRefused("empty command")
     if len(command) > MAX_COMMAND_CHARS:
         raise CommandRefused(f"too long: at most {MAX_COMMAND_CHARS} characters")
-    # the user reads it on the screen before "confermo": it must look like what it does. PowerShell
+    # The user reads it on the screen before "confermo": it must look like what it does. PowerShell
     # also takes a lone \r for a new line, and the page does not.
     lines = command.rstrip().replace("\r\n", "\n")
     if hides_characters(lines, allowed="\n\t"):

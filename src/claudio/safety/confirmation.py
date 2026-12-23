@@ -34,13 +34,13 @@ ACTION_TTL_S = 60.0  # a question waits this long for its yes, Claude's and the 
 # Said when a command does not carry its own question (`confirm` in commands.toml).
 ASK_LEVEL_2 = "Confermi?"
 WINDOW_IN_FRONT = "la finestra in primo piano"  # `{window}` when no window was captured
-# The answer word comes first (the user, 16/11): its echo ends before the answer window opens.
-ASK_LEVEL_3 = "Dì confermo per procedere."  # short (the user, 23/10): the summary comes before
+# The answer word comes first (16/11): its echo ends before the answer window opens.
+ASK_LEVEL_3 = "Dì confermo per procedere."  # short (23/10): the summary comes before
 CANCELLED = "Va bene, non lo faccio."
 NOT_UNDERSTOOD = "Non ho capito: non lo faccio."
 # The one second chance of an answer not heard: `what` is the action, read out, with no
-# closing punctuation of its own. No "sì o no" (the user, 16/11): the answer word no longer ends
-# the question. The action alone (the user, 23/11): the words "Non ho capito" carried a no ("non", its
+# closing punctuation of its own. No "sì o no" (16/11): the answer word no longer ends
+# the question. The action alone (23/11): the words "Non ho capito" carried a no ("non", its
 # echo cancelled twice on 21/11) and a local command ("ripeti"). Known limit, accepted: it
 # ends with `what`, outside text (a window title); a last word that is a yes word ("Conferma",
 # "OK") whose echo outlasts the deaf tail counts as a yes, the same margin as "Confermi?"
@@ -51,9 +51,9 @@ ASK_AGAIN_EXPLICIT = "{what}. Dì confermo per procedere."
 # same question back, then "Non ho capito"). For its echo, as above.
 ASK_FOR_THE_WORD = "{what}. Serve la parola confermo, per procedere."
 NEEDS_THE_WORD = "Senza la parola confermo non lo faccio."  # nothing waits after it
-# "Confermo" to a command never seen, as over a game in full screen: it is read first (the user,
+# "Confermo" to a command never seen, as over a game in full screen: it is read first (chosen
 # 22/12). For their echo, as above: no word of a no in them, and a yes word is never the last.
-# What to say is a whole phrase (the user, 23/12): Whisper wrote "chat" alone wrong twice out of twice
+# What to say is a whole phrase (23/12): Whisper wrote "chat" alone wrong twice out of twice
 # ("Cappato", "Matta"), "apri la chat" right six times out of six. Heard back, it only shows it.
 SEE_FIRST = "Prima va letto: dì apri la chat."
 HERE_IT_IS = "Eccolo. Dì confermo dopo averlo letto."

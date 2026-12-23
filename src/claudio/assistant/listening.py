@@ -318,7 +318,7 @@ class Listening(Core):
             if rest is not None and ok:
                 await self._resume_reply(rest, request, inter, barge.rest_s)
             return
-        # A question to Claude in between leaves the rest to "continua" (the user, 13/11).
+        # A question to Claude in between leaves the rest to "continua" (13/11).
         if resume is None:
             return
         local = mine and route.get("route") in ("local", "memory")
@@ -500,7 +500,7 @@ class Listening(Core):
         named = heard.name_sure or heard.name_heard or heard.second_chance
         echo = self._window_echo(text, decision, heard, info)
         if echo and self._measured_pair(self._sound_output):
-            # On trial (the user, 22/12): it dropped his "chiudi la barra" after "Ecco la barra.".
+            # On trial (22/12): it dropped his "chiudi la barra" after "Ecco la barra.".
             # Where the echo was never measured it stays: "Apro la calcolatrice." opened it again
             # and again. If CLAUDIO ever answers himself (like_reply in metrics.jsonl), the
             # second opinion is to ask "Hai detto: ...?" instead.

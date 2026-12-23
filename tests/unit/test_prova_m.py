@@ -282,7 +282,7 @@ def test_a_silent_part_warns_and_a_heard_one_does_not(
         assert "quasi niente" in out
         assert "gate" in out and "vai avanti" in out
 
-    # the user speaks in the answers part: silence there is a deaf microphone, never a result.
+    # The user speaks in the answers part: silence there is a deaf microphone, never a result.
     prova_m.report_peak("risposte", silent.peak_dbfs)
     out = capsys.readouterr().out
     assert "quasi niente" in out
@@ -432,7 +432,7 @@ def test_load_question_from_the_cache_or_stop(tmp_path: Path) -> None:
         prova_m.load_question(settings, ASK_LEVEL_3)
 
 
-def test_the_answers_keep_user_order_and_their_question() -> None:
+def test_the_answers_keep_the_users_order_and_their_question() -> None:
     turns = prova_m.part_turns("risposte")
 
     assert [t.answer for t in turns] == [

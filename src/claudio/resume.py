@@ -1,5 +1,5 @@
 """Resuming a reply cut short by a new request: "raccontami una storia" ... "che ore sono?"
-... "Sono le 19 e 44." ... "Dicevo: ..." (the user, 25/10)."""
+... "Sono le 19 e 44." ... "Dicevo: ..." (25/10)."""
 
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ STORY_SENTENCES = 3
 
 
 def is_story(reply: str, min_chars: int) -> bool:
-    """A reply "continua" goes back to (the user, 13/11): worth resuming, and made of
+    """A reply "continua" goes back to (13/11): worth resuming, and made of
     STORY_SENTENCES sentences or more, counted the way the voice splits them."""
     if not worth_resuming(reply, min_chars):
         return False  # the cheap check first: a short reply never reaches the splitter

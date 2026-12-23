@@ -5,7 +5,7 @@ description = "CLAUDIO: local Italian voice assistant for Windows"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "Proprietary" }
-authors = [{ name = "the user" }]
+authors = [{ name = "JENJ0" }]
 dependencies = [
     "numpy>=1.26",
     "sounddevice==0.5.6",
@@ -18,7 +18,7 @@ dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.4",
     "rapidfuzz>=3.9",
-    "scipy>=1.11",  # Voice's loudness and filters (already required by openwakeword)
+    "scipy>=1.11",  # the local voice's loudness and filters (already required by openwakeword)
     "pycaw>=20240316; sys_platform == 'win32'",  # Windows' current default output (Core Audio)
     # Imported directly (devices.py, audio/effects_windows.py): pinned at the locked version,
     # no known advisories (OSV, 16/11/2026).

@@ -1,4 +1,4 @@
-"""Takes of Voice worth keeping (data/jack_takes.json).
+"""Takes of Qwen3-TTS worth keeping (data/jack_takes.json).
 
 With one fixed seed for every piece, a text that once came out badly came out badly forever
 (30/10: "Chiudo la chat." high every time, "accenditi" heard as "Accendete" four times out of
@@ -83,7 +83,7 @@ class TakeStore:
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, AttributeError) as exc:
-            log.warning("Tabella delle take di Voice illeggibile (%s): riparto da zero", exc)
+            log.warning("Tabella delle take di Qwen3-TTS illeggibile (%s): riparto da zero", exc)
             return {}
 
     def key(self, spoken: str, rvc: str) -> str:
@@ -143,7 +143,7 @@ class TakeStore:
                 pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
                 return pcm.astype(np.int16), wav.getframerate()
         except (OSError, EOFError, wave.Error) as exc:
-            log.warning("Take salvata di Voice illeggibile (%s): la genero", exc)
+            log.warning("Take salvata di Qwen3-TTS illeggibile (%s): la genero", exc)
             return None
 
     def save_audio(
@@ -180,4 +180,4 @@ class TakeStore:
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(tmp, self.path)
         except OSError as exc:
-            log.warning("Tabella delle take di Voice non salvata: %s", exc)
+            log.warning("Tabella delle take di Qwen3-TTS non salvata: %s", exc)

@@ -641,7 +641,7 @@ def test_bar_on_top_again_every_second() -> None:
 
 
 def test_the_wide_bar_comes_in_front_when_called_and_then_lets_others_over_it() -> None:
-    """the user, 22/12: the window clicked last is the one he is looking at."""
+    """22/12: the window clicked last is the one he is looking at."""
     stand = Stand("rest")
     stand.inbox.put(Size("big"))
     stand.play(3)
@@ -683,7 +683,7 @@ def test_a_click_in_the_window_already_in_front_covers_the_wide_bar() -> None:
 
 @pytest.mark.parametrize("covered", [True, False])
 def test_the_wide_bar_keeps_its_turn_when_the_window_in_front_goes(covered: bool) -> None:
-    """the user, 22/12: «dovrebbe mantenere l'ordine». Minimized or closed, the one over it leaves
+    """22/12: «dovrebbe mantenere l'ordine». Minimized or closed, the one over it leaves
     the place to the bar, not to the window that was behind it."""
     stand = Stand("rest")
     stand.desktop.view = COVERED
@@ -823,7 +823,7 @@ def covered(state: str = "rest") -> Stand:
 
 
 def test_covered_the_usual_bar_is_over_everything() -> None:
-    """the user, 22/12: at every moment he must see what Claudio is doing, and the time left."""
+    """22/12: at every moment he must see what Claudio is doing, and the time left."""
     stand = covered()
     (over,) = stand.overs
     assert over.visible and over.done[0] == "top"
@@ -842,7 +842,7 @@ def test_covered_the_usual_bar_is_over_everything() -> None:
 
 
 def test_a_panel_left_behind_is_called_again(caplog: pytest.LogCaptureFixture) -> None:
-    """the user, 23/12: he asked for the conversation and it never came in front, nor from the icon.
+    """23/12: he asked for the conversation and it never came in front, nor from the icon.
     Windows says «done» and has not done it."""
     stand = Stand("listen")
     stand.inbox.put(Size("big"))

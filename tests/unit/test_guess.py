@@ -107,7 +107,7 @@ DOUBT = Doubt("Spenditi.", "not_a_request", close=True)
         (Guess("alza", 0.6), DOUBT, "media_key", Verdict.ASK),
         (Guess("alza", 0.8), DOUBT, "media_key", Verdict.ACT),
         (Guess("alza", 0.95), Doubt("x", "unsure", close=False), "media_key", Verdict.DROP),
-        # the user 30/10: "basta" from 50 % stops at once, never "Hai detto: basta?"...
+        # 30/10: "basta" from 50 % stops at once, never "Hai detto: basta?"...
         (Guess("basta", 0.4), DOUBT, "stop", Verdict.DROP),
         (Guess("basta", 0.6), DOUBT, "stop", Verdict.ACT),
         (Guess("basta", 0.95), Doubt("x", "unsure", close=False), "stop", Verdict.DROP),
@@ -366,7 +366,7 @@ async def test_the_words_after_a_clipped_name_are_compared(matcher: CommandMatch
 async def test_a_guess_is_asked_about_as_the_chat(
     matcher: CommandMatcher, command: str, asked: str
 ) -> None:
-    """the user, 23/12: "barra" is never Claudio's word; a yes still runs that very command."""
+    """23/12: "barra" is never Claudio's word; a yes still runs that very command."""
     r, _, _ = responder(matcher, Guess("la cosa di sopra", 0.6, command))
     recovery = await r.guess(Doubt("Fila a barra.", "not_a_request", close=True))
     assert recovery is not None and recovery.question == f"Hai detto: {asked}?"
@@ -395,7 +395,7 @@ async def test_switching_off_or_closing_is_asked_however_sure(
 
 
 async def test_a_guessed_basta_stops_without_asking(matcher: CommandMatcher) -> None:
-    # the user 30/10: between ask_at and act_at a "basta" is done, never "Hai detto: basta?".
+    # 30/10: between ask_at and act_at a "basta" is done, never "Hai detto: basta?".
     r, _, _ = responder(matcher, Guess("basta", 0.6, "stop"))
     recovery = await r.guess(Doubt("Pasta.", "not_a_request", close=True))
     assert recovery is not None and recovery.verdict is Verdict.ACT

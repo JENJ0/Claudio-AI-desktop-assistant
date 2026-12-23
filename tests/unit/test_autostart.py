@@ -19,7 +19,7 @@ def spec(tmp_path: Path) -> TaskSpec:
     python.parent.mkdir(parents=True)
     python.write_bytes(b"")
     (tmp_path / "src" / "claudio").mkdir(parents=True)
-    return TaskSpec("PC\\the user & Co", python, tmp_path)
+    return TaskSpec("PC\\Utente & Co", python, tmp_path)
 
 
 def test_xml_runs_pythonw_at_login_for_the_user(spec: TaskSpec) -> None:
@@ -32,7 +32,7 @@ def test_xml_runs_pythonw_at_login_for_the_user(spec: TaskSpec) -> None:
     assert exec_.findtext("t:WorkingDirectory", namespaces=NS) == str(spec.project)
     trigger = root.find("t:Triggers/t:LogonTrigger", NS)
     assert trigger is not None
-    assert trigger.findtext("t:UserId", namespaces=NS) == "PC\\the user & Co"  # & escaped
+    assert trigger.findtext("t:UserId", namespaces=NS) == "PC\\Utente & Co"  # & escaped
     assert trigger.find("t:Delay", NS) is None  # CLAUDIO waits by himself, for what is missing
     principal = root.find("t:Principals/t:Principal", NS)
     assert principal is not None

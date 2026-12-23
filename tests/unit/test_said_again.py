@@ -1,4 +1,4 @@
-"""One question per action (the user, 22/12): "ho detto X" is the yes to the question about X, and a
+"""One question per action (22/12): "ho detto X" is the yes to the question about X, and a
 yes already given is not asked for again."""
 
 from __future__ import annotations
@@ -632,7 +632,7 @@ def test_i_said_it_begun_over_the_question_may_be_its_echo(
 async def test_a_yes_asks_once_more_when_the_conversation_read_text_from_outside(
     tools: PcTools, desk: FakeDesktop
 ) -> None:
-    """the user's card, 22/12: what a page said a minute ago may still choose the words."""
+    """The user's card, 22/12: what a page said a minute ago may still choose the words."""
     read = ([], "tool_use", [use("read_window", window="chrome")])
     b = acting_brain(load_pricing(PRICES), ScriptedClient(read, DONE, TYPE_IT), tools)
     async for _ in b.ask("cosa c'è su Chrome?"):

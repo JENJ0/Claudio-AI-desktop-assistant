@@ -91,7 +91,7 @@ def test_earcons_and_resample() -> None:
 
 
 class StreamingSynth:
-    """Like Voice: stream() yields the audio of a sentence in pieces."""
+    """Like Qwen3-TTS: stream() yields the audio of a sentence in pieces."""
 
     sample_rate = 24000
 
@@ -160,9 +160,9 @@ async def test_played_stops_where_the_reply_was_cut() -> None:
 async def test_the_fragment_of_a_reply_cut_at_the_token_limit_is_never_said(
     group_chars: int, expected: list[str]
 ) -> None:
-    """30/10: a story stopped at the token limit inside "Attraverso" and Voice said "Attra"."""
+    """30/10: a story stopped at the token limit inside "Attraverso" and Qwen3-TTS said "Attra"."""
     synth = FakeSynth()
-    speaker = StreamingSpeaker(  # the [tts] defaults: a first clause, or Voice's grouping
+    speaker = StreamingSpeaker(  # the [tts] defaults: a first clause, or Qwen3-TTS's grouping
         synth, FakePlayer(), first_clause_chars=25, group_chars=group_chars, group_first_chars=60
     )
     await speaker.speak(
@@ -236,7 +236,7 @@ async def test_basta_from_another_thread_also_wakes_it() -> None:
 
 
 class Voice(FakeSynth):
-    """Like Voice: told when a reply begins and when it is stopped."""
+    """Like Qwen3-TTS: told when a reply begins and when it is stopped."""
 
     def __init__(self) -> None:
         super().__init__()

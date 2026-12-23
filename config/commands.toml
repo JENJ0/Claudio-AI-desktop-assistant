@@ -145,7 +145,7 @@ reply = "Chiudo la chat."
 
 # The same, said to the bar: it widens, with the conversation under it. "chiudi" alone closes
 # that and nothing else; "chiudi Chrome" is not this command. "La chat" and "la barra" are the same
-# thing: he says either, Claudio always says "chat" (the user, 23/12). Claude, and Whisper when it
+# thing: the user says either, Claudio always says "chat" (23/12). Claude, and Whisper when it
 # listens again, know a command by its first phrase: "apri la barra" misheard ("crea barra", 22/12)
 # must find this one, not show_bar.
 [[command]]

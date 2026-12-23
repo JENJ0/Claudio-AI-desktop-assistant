@@ -180,7 +180,7 @@ BY_OUTPUT = {"odyssey g80sd": "c270", "Wireless Stereo Headset": "Wireless Stere
 def test_the_microphone_goes_with_the_output(
     output: str | None, connected: list[str], expected: str
 ) -> None:
-    """the user, 21/12: the webcam with the speakers, the headset's in the headset."""
+    """21/12: the webcam with the speakers, the headset's in the headset."""
     microphone = MicrophoneForOutput(
         BY_OUTPUT, lambda: output, lambda: connected, lambda: WINDOWS_MIC
     )

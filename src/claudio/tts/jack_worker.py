@@ -1,4 +1,4 @@
-"""Voice's voice, as a separate process: Qwen3-TTS (fine-tuned) -> RVC, in blocks of 250 ms
+"""The Qwen3-TTS voice, as a separate process: Qwen3-TTS (fine-tuned) -> RVC, in blocks of 250 ms
 or on the whole sentence.
 
 Run by claudio.tts.jack with the worker venv's interpreter (torch, faster-qwen3-tts and
@@ -103,7 +103,7 @@ def to_pcm(audio: Any) -> bytes:
 
 
 def speed_plan(speed: float, rate_ratio: float = RVC_RATE / QWEN_RATE) -> tuple[int, int, int]:
-    """How to change Voice's pace: Qwen3's 24 kHz goes to RVC at its rate / speed (up/down of
+    """How to change the voice's pace: Qwen3's 24 kHz goes to RVC at its rate / speed (up/down of
     resample_poly), so it plays slower (< 1) or faster, and its pitch moves by the inverse;
     RVC takes it back with f0_up_key semitones (an integer: 0.9 leaves +0.2 semitones).
     `rate_ratio` is RVC's input rate over Qwen3's: 2 for the realtime path (48 kHz), 2/3 for
@@ -609,7 +609,7 @@ def main() -> None:
     parser.add_argument(
         "--checkpoint", type=Path, required=True, help="fine-tuned Qwen3-TTS folder"
     )
-    parser.add_argument("--rvc-model", type=Path, required=True, help="Voice's RVC .pth")
+    parser.add_argument("--rvc-model", type=Path, required=True, help="the RVC .pth")
     parser.add_argument("--applio", type=Path, required=True, help="Applio folder (rvc package)")
     parser.add_argument("--speed", type=float, default=1.0, help="pace: < 1 slower")
     parser.add_argument(

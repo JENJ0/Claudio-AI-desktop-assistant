@@ -103,7 +103,7 @@ def test_microphone_names_refuse_a_blank_name(key: str) -> None:
         AudioSettings(microphone_names={key: "alle cuffie"})
 
 
-def test_the_microphone_of_each_output_is_users_choice_and_none_by_default() -> None:
+def test_the_microphone_of_each_output_is_the_users_choice_and_none_by_default() -> None:
     """21/12: the webcam with the speakers, the headset's in the headset. Another PC has other
     names: the code follows Windows' microphone."""
     assert AudioSettings().microphone_by_output == {}
@@ -366,7 +366,7 @@ def test_shipped_config_keeps_the_whisper_prompt() -> None:
 
 
 def test_shipped_config_keeps_the_old_whisper_prompt_for_the_answers() -> None:
-    """the user, 23/12: the new sentences for the requests, the measured ones for a yes or a no."""
+    """23/12: the new sentences for the requests, the measured ones for a yes or a no."""
     assert load_settings(DEFAULT_CONFIG).stt.answer_prompt == (
         "Ehi Claudio, che ore sono? Claudio, raccontami una storia breve. "
         "Apri Chrome e la cartella Download, poi alza il volume."

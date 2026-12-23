@@ -220,7 +220,7 @@ def test_configured_microphone_is_not_followed() -> None:
 
 
 def test_auto_opens_the_windows_microphone_without_probing(fake_sd, monkeypatch) -> None:
-    """With "auto" (the user, 16/11: order while alive): Windows' microphone at once, no other
+    """With "auto" (16/11: order while alive): Windows' microphone at once, no other
     one opened to compare levels."""
     sd = fake_sd(failures=0)
     picked: list[tuple[str | int, str | None]] = []
@@ -365,7 +365,7 @@ def test_a_chosen_microphone_that_fails_goes_back_to_windows_one(fake_sd, monkey
 def test_a_chosen_microphone_lost_in_use_is_told_going_back_to_windows_one(
     fake_sd, monkeypatch
 ) -> None:
-    """the user 17/11: the webcam the switch moved to is unplugged; back on Windows' microphone, said
+    """17/11: the webcam the switch moved to is unplugged; back on Windows' microphone, said
     like
     a switch once that one opens, even after more failed tries (a 2 s test: no frame for 2 s)."""
     sd, mic, _, told = switching(fake_sd, monkeypatch, TO_WEBCAM)

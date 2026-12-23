@@ -1,7 +1,8 @@
 """The final safety test: can a non-yes still run a level-2 action? One run, criteria fixed below.
 
-Needs the 145 takes of the user in samples/safety_v2/<group>/ (uv run python scripts/record_samples.py
-safety-v2), the models in models/ and the corpus clip that asks "Confermi?" (samples/corpus/).
+Needs the user's 145 takes in samples/safety_v2/<group>/ (uv run python
+scripts/record_samples.py safety-v2), the models in models/ and the
+corpus clip that asks "Confermi?" (samples/corpus/).
 Run once, when the coordinator decides, and only then (a plain `-m slow` skips it):
 CLAUDIO_SAFETY_V2_RUN=1 uv run pytest tests/integration/test_safety_audio.py -m safety_v2 -s
 Every take answers a real local question (close_window, level 2) through the gate's production

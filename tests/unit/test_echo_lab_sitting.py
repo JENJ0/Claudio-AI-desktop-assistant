@@ -181,7 +181,7 @@ def test_sitting_refuses_while_claudio_runs() -> None:
 
 
 def test_an_editor_tool_in_the_project_venv_is_not_claudio() -> None:
-    path = r"C:\Users\the user\Desktop\PROGETTI\CLAUDIO\Claudio-AI-desktop-assistant"
+    path = r"C:\Users\utente\Desktop\PROGETTI\CLAUDIO\Claudio-AI-desktop-assistant"
     editor = [
         (400, "python.exe", [f"{path}\\.venv\\Scripts\\python.exe", "-m", "mypy.dmypy", "run"]),
         (401, "python.exe", [f"{path}\\.venv\\Scripts\\python.exe", f"{path}\\tools\\x.py"]),

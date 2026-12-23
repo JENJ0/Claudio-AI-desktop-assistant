@@ -232,7 +232,7 @@ class Session(Core):
         if restart:
             self._start_session()
             self._held.clear()  # heard before the reply: too old to listen to later
-        # After a reply the bar says it, without a sound (the user 22/12). The answer already going
+        # After a reply the bar says it, without a sound (22/12). The answer already going
         # on gets no beep over it.
         if kind == FOLLOW_UP and not self._going:
             self._beep("wake")  # deaf until it and the question before it are out of the room

@@ -162,7 +162,7 @@ def test_a_missing_lexicon_turns_the_accents_off(tmp_path, caplog) -> None:
         lexicon = StressLexicon.load(tmp_path / "missing.tsv")
     assert lexicon.words == {} and lexicon.hosts == {}
     assert mark_stress("Amico, accenditi e dammelo.", lexicon) == "Amico, accenditi e dammelo."
-    assert "Accenti di Voice spenti" in caplog.text
+    assert "Accenti di Qwen3-TTS spenti" in caplog.text
 
 
 @pytest.fixture(scope="module")
@@ -197,7 +197,7 @@ def real() -> StressLexicon:
         ("Gli utensili e i micrometri.", "Gli utensili e i micrometri."),  # two stresses
         ("Gli obiettivi perseguiti.", "Gli obiettivi perseguiti."),
         ("Ecco i risultati. Risultati veri.", "Ecco i risultati. Risultati veri."),  # a noun
-        ("Rilassati! Si sono rilassati.", "Rilàssati! Si sono rilassati."),  # a Voice line
+        ("Rilassati! Si sono rilassati.", "Rilàssati! Si sono rilassati."),  # a Qwen3-TTS line
         ("Aggrappati! Sono aggrappati.", "Aggrappati! Sono aggrappati."),  # not in the list
         ("I dispositivi sono ora collegati.", "I dispositivi sono ora collegati."),
         ("Copiati, rinominati e ordinati.", "Copiati, rinominati e ordinati."),

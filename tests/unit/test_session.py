@@ -138,7 +138,7 @@ async def test_the_session_lasts_its_window_after_the_reply(
 async def test_only_a_question_to_confirm_beeps_to_listen_again(
     fake_vad, vad_settings, make_frames, matcher, said: str, beeps: list[str]
 ) -> None:
-    """the user 22/12: after a reply the bar says that CLAUDIO listens, a beep each time is noise."""
+    """22/12: after a reply the bar says that CLAUDIO listens, a beep each time is noise."""
     room, assistant, speaker, _ = setup(fake_vad, vad_settings, make_frames, matcher, [said])
     seen: list[tuple] = []
 

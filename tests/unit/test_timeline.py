@@ -798,7 +798,9 @@ async def test_17_13_story_then_new_request_does_not_resume(make_scene) -> None:
 
 
 @pytest.mark.parametrize("story", [HERO, MOON], ids=["word-share", "echo-of"])
-async def test_the_name_over_a_story_about_claudio_is_user(make_scene, story: list[str]) -> None:
+async def test_the_name_over_a_story_about_claudio_is_the_user(
+    make_scene, story: list[str]
+) -> None:
     """12/11: the name said over a reply that says it too was taken for the echo,
     so no request over a story about CLAUDIO ever stopped it."""
     scene = make_scene(text_reply(*story), sentence_frames=PLAY, window_s=4.0)
@@ -832,7 +834,7 @@ async def test_the_echo_of_a_sentence_with_the_name_is_still_echo(make_scene, ec
     assert scene.row(0)["outcome"] == "ok"
 
 
-async def test_a_short_command_over_a_sentence_with_the_name_is_user(make_scene) -> None:
+async def test_a_short_command_over_a_sentence_with_the_name_is_the_user(make_scene) -> None:
     """The last sentences say "Claudio lo salvò": the name's letters alone made a short command
     look like them (review of 13/11)."""
     scene = make_scene(text_reply(*HERO), sentence_frames=PLAY, window_s=4.0)
@@ -1014,7 +1016,7 @@ async def test_a_story_for_a_doubtful_request_waits_for_continua(make_scene) -> 
 
 
 async def test_riprendi_over_the_resumed_story_lets_it_go_on(make_scene) -> None:
-    """the user's rule (13/11): "Riprendi?" said over "Dicevo: ..." asks for what is
+    """The user's rule (13/11): "Riprendi?" said over "Dicevo: ..." asks for what is
     already playing. Nothing older waits, so CLAUDIO goes on: no cut, no Claude."""
     scene = make_scene(text_reply(*STORY), text_reply("Dimmi."), sentence_frames=PLAY)
     await scene.say("raccontami una storia")
@@ -1044,7 +1046,7 @@ async def test_a_resumed_story_cut_again_says_dicevo_once(make_scene) -> None:
 
 
 async def test_continua_over_another_answer_goes_back_to_the_story(make_scene) -> None:
-    """the user's rule of 13/11: the story waits for "continua" and Claude is answering something
+    """The user's rule of 13/11: the story waits for "continua" and Claude is answering something
     else: "continua" means the story, so the answer stops and the story goes on, for free."""
     scene = make_scene(
         text_reply(*STORY),
@@ -1082,7 +1084,7 @@ async def test_continua_over_an_answer_still_written_drops_it_at_once(make_scene
 
 
 async def test_continua_over_the_answer_that_cut_the_story_goes_back_to_it(make_scene) -> None:
-    """the user's example 2 (13/11): the question cut the story itself, no "basta". While its
+    """The user's example 2 (13/11): the question cut the story itself, no "basta". While its
     answer plays the story is not yet kept for "continua", but it waits all the same."""
     scene = make_scene(
         text_reply(*STORY),
@@ -1158,7 +1160,7 @@ async def test_continuo_over_the_resumed_story_is_read_in_the_closed_list(make_s
 
 
 async def test_the_time_cut_by_another_time_goes_back_to_the_story(make_scene) -> None:
-    """The time took 10 s (Voice failed), so the user asked again over it. The
+    """The time took 10 s (Qwen3-TTS failed), so the user asked again over it. The
     story the first local answer was going back to goes on after the second one."""
     scene = make_scene(
         text_reply(*STORY), text_reply("Dimmi."), sentence_frames=PLAY, start_frames=60

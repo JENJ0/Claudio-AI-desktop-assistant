@@ -354,7 +354,7 @@ def said(
     something (a terminal, a folder, Start, a window nobody knows) a move of the cursor is said
     before whatever follows it, which acts where the cursor is: not before a selection, nor at the
     end unless there is `more`. Elsewhere only when it undoes a selection, or something is deleted
-    or cut after it, by these keys or by those that follow them (`deleting`) (the user, 23/12)."""
+    or cut after it, by these keys or by those that follow them (`deleting`) (23/12)."""
     does: list[str] = []
     times: list[int] = []
     at: list[str | None] = []  # where each is done: "" in `place`, None nowhere to be said

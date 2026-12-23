@@ -103,7 +103,7 @@ class Proposal:
 @dataclass(frozen=True)
 class Asked:
     """The last question about an action. "Ho detto X" about the same one is its yes, also when
-    the yes itself was lost and the question is over (the user, 22/12)."""
+    the yes itself was lost and the question is over (22/12)."""
 
     match: Match | None  # the local command; None: an action of Claude's
     request: str  # what was asked for, as understood
@@ -184,7 +184,7 @@ class LocalResponder:
         self._name_needed = False  # silence followed the question: see name_needed
 
     def prepare(self) -> None:
-        """the user started speaking to Claudio: whatever the request needs can get ready now.
+        """The user started speaking to Claudio: whatever the request needs can get ready now.
         Never raises: a slow or failed preparation only loses the head start."""
         system = self.actions.system
         if self.on_prepare is None or system.off:
@@ -479,7 +479,7 @@ class LocalResponder:
         if match is not None and match.command.id == command.id:
             return said
         _, number = extract_number(normalize(said))
-        # Claudio asks about it aloud, and his word is "chat", not "barra" (the user, 23/12).
+        # Claudio asks about it aloud, and his word is "chat", not "barra" (23/12).
         phrase = next((p for p in command.phrases if "chat" in p), command.phrases[0])
         return f"{phrase} {number}" if number is not None else phrase
 
@@ -693,7 +693,7 @@ class LocalResponder:
         return match if match.command.params["do"] in ("show", "open", "bigger") else None
 
     def _bar_alone(self, text: str) -> bool:
-        """After a silence "barra" or "apri la chat" is enough, without the name (the user, 22 and
+        """After a silence "barra" or "apri la chat" is enough, without the name (22 and
         23/12): showing a command runs nothing, and only "confermo" can then. Not "chat" alone,
         which a video says, nor for what a mere "sì" would run, like a web address. Any "apri":
         `_asks_to_see` has already found the chat in it, and Whisper writes "aprila chat"."""
@@ -808,7 +808,7 @@ class LocalResponder:
     async def _answer_proposal(self, text: str) -> AsyncIterator[str]:
         """The answer to "Hai detto: ...?". A yes (also "sì, grazie") answers the guessed
         request; "no" alone drops it; a phrase that is neither ("no, abbassa il volume", "apri
-        Chrome", "sì, chiudi la porta") is what the user wants instead, answered as a new request."""
+        Chrome", "sì, chiudi la porta") is what the user wants instead: a new request."""
         proposal, self._proposal = self._proposal, None
         assert proposal is not None
         words = strip_wake_words(normalize(text, drop_fillers=False).split())

@@ -1,4 +1,4 @@
-"""Voice's voice checked: every piece he says (VoiceMonitor: its WAV, pitch and loudness in
+"""The Qwen3-TTS voice checked: every piece it says (VoiceMonitor: its WAV, pitch and loudness in
 the log, so the robotic or too high takes the user hears "a couple of times", 29/10, can be
 found) and, before a take is played, whether it is one to throw away (TakeJudge).
 
@@ -28,7 +28,7 @@ PITCH_FRAME = 640  # 40 ms
 PITCH_HOP = 160  # 10 ms
 PITCH_MIN_HZ, PITCH_MAX_HZ = 60.0, 400.0
 # 0.15 found a voice in 3 % of the frames of "Apro la chat." (30/10) and logged "f0 0 Hz" for
-# a take that sounds fine: Voice's rough voice needs a wider dip.
+# a take that sounds fine: the rough local voice needs a wider dip.
 YIN_THRESHOLD = 0.3
 QUIET_DBFS = -40.0  # frames under this are pauses
 MIN_VOICED = 20  # voiced frames (200 ms) under which the pitch is "n/d", not 0
@@ -163,8 +163,8 @@ def semitones(hz: float, usual: float) -> float:
     return 12 * math.log2(hz / usual) if hz > 0 and usual > 0 else 0.0
 
 
-# Voice's usual register: measured.
-# Fixed, not learnt as he speaks: it drifted down
+# The usual register: measured.
+# Fixed, not learnt as it speaks: it drifted down
 # and then flagged half of them.
 USUAL_HZ = 132.0
 HIGH_ST = 5.0  # a take whose median is this far over USUAL_HZ is too high
@@ -200,7 +200,7 @@ class TakeVerdict:
 
 
 class TakeJudge:
-    """Whether a take of Voice is one to throw away and generate again, decided in a few ms
+    """Whether a take of Qwen3-TTS is one to throw away and generate again, decided in a few ms
     before it is played: every Qwen3 generation is a new draw, and on 30/10 the same seed
     gave takes far apart in pitch.
 
@@ -257,7 +257,7 @@ class TakeJudge:
 
 
 class VoiceMonitor:
-    """Saves every piece Voice says as NNN.wav in `folder` and logs its pitch and loudness. A
+    """Saves every piece Qwen3-TTS says as NNN.wav in `folder` and logs its pitch and loudness. A
     piece the TakeJudge would reject, or with octave jumps, a flat melody (only past
     FLAT_SYLLABLES) or a level off the target after the level guard is logged as a warning
     with its file name. One thread checks the pieces in order: the reply never waits."""
@@ -280,7 +280,7 @@ class VoiceMonitor:
         spoken: str | None = None,
     ) -> None:
         """`raw`: the take's own numbers before the level guard (raw_lufs, raw_clipped...);
-        `spoken`: the text as Voice read it (digits as words), for its pace."""
+        `spoken`: the text as Qwen3-TTS read it (digits as words), for its pace."""
         if len(audio) < rate // 4:
             return
         with self._lock:
@@ -328,18 +328,18 @@ class VoiceMonitor:
             )
             if verdict:
                 log.warning(
-                    "Voce Voice %s: f0 %s, melodia %s, salti %d, tremolii %d, %.1f LUFS, "
+                    "Voce Qwen3-TTS %s: f0 %s, melodia %s, salti %d, tremolii %d, %.1f LUFS, "
                     "picco %.1f dBFS (take %.1f LUFS)%s - %s",
                     *args,
                 )
             else:
                 log.info(
-                    "Voce Voice %s: f0 %s, melodia %s, salti %d, tremolii %d, %.1f LUFS, "
+                    "Voce Qwen3-TTS %s: f0 %s, melodia %s, salti %d, tremolii %d, %.1f LUFS, "
                     "picco %.1f dBFS (take %.1f LUFS)%s - %s",
                     *args,
                 )
         except Exception as exc:  # a diagnostic must never break the voice
-            log.debug("Controllo voce Voice fallito: %s", exc)
+            log.debug("Controllo voce Qwen3-TTS fallito: %s", exc)
 
     def judge(self, stats: VoiceStats, text: str = "", spoken: str | None = None) -> str:
         """Why the piece sounds wrong, or "" if it does not."""

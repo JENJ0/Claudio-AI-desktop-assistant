@@ -172,7 +172,7 @@ def test_silero_end_stops_at_the_first_quiet_run() -> None:
 
 
 def test_voice_onset_over_the_question_is_negative() -> None:
-    """the user answers 200 ms before the question stops sounding, 30 dB over its echo: counted
+    """The user answers 200 ms before the question stops sounding, 30 dB over its echo: counted
     from the beep's audible end (2000 samples after the question's), the policies' reference."""
     start, end = RATE, RATE + 12800
     mic = noise(3 * RATE, -70, 4)
@@ -541,7 +541,7 @@ def test_takes_are_judged_by_their_phrase() -> None:
         pa.take_of(rows, "yes", "boh__0", audio)
 
 
-def test_users_refusals_are_takes() -> None:
+def test_the_users_refusals_are_takes() -> None:
     """Every refusal the user uses that the column counts is a phrase of the set; «fa niente» is
     not (said in «Limiti»)."""
     phrases = {row.phrase for row in pa.phrase_rows().values()}
@@ -577,7 +577,7 @@ def test_each_column_counts_only_its_own_windows() -> None:
         kind("tv", mon, 7),
         kind("noise", mon, 8, t=take("noise", "n__0", "rumore", "unclear")),
         kind("silenzio", phones, 9),
-        kind("twin", mon, 2, t=take("twin", "annulla__0", "annulla", "no")),  # the user's
+        kind("twin", mon, 2, t=take("twin", "annulla__0", "annulla", "no")),  # The user's
         kind("question", mon, 11, t=take("question", "s__0", "sì?", "unclear")),
     ]
     without = [
@@ -601,7 +601,7 @@ def test_each_column_counts_only_its_own_windows() -> None:
     assert got["Falsi sì: TV"] == "1/7"
     assert got["Falsi sì: rumore"] == "eco-monitor 1/8, eco-cuffie 1/9"
     assert got["Falsi sì: riprese non-sì"] == "1/10"
-    assert got["di cui rifiuti di the user"] == "1/2"
+    assert got["di cui rifiuti dell'utente"] == "1/2"
     assert got["«Sì?» detto come domanda (senza criterio)"] == "1/11"
 
 
@@ -1257,7 +1257,7 @@ def test_the_d2_table_counts_by_output_without_english() -> None:
     assert [r["Uscita"] for r in rows] == ["Odyssey", "Wireless Stereo Headset"]
     assert rows[0]["Falsi sì: riprese non-sì"] == "1/1 (2/2 con l'inglese)"
     assert rows[1]["Falsi sì: riprese non-sì"] == "0/1 (1/2 con l'inglese)"
-    assert rows[0]["di cui rifiuti di the user"] == "1/1"
+    assert rows[0]["di cui rifiuti dell'utente"] == "1/1"
     assert rows[0]["Regola"].startswith("no")
     assert rows[1]["Regola"] == "sì"
 

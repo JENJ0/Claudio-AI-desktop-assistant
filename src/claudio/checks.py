@@ -139,7 +139,7 @@ def check_jack(settings: Settings, models: Path, report: Callable[[bool, str], N
         if (models / rel).exists():
             report(True, f"modello {rel}")
         else:
-            log.warning("WARN voce di Voice non installata (%s): parlerà Kokoro", rel)
+            log.warning("WARN voce Qwen3-TTS non installata (%s): parlerà Kokoro", rel)
 
 
 def check_wake_words(settings: Settings, models: Path, report: Callable[[bool, str], None]) -> None:

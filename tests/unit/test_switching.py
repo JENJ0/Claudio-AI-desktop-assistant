@@ -1,5 +1,5 @@
 """MicrophoneChooser: with "auto", when the capture leaves the microphone in use and when it goes
-back to Windows' one (the user, 16/11: order while alive). Synthetic levels, a fake clock."""
+back to Windows' one (16/11: order while alive). Synthetic levels, a fake clock."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ NAMES = {
 OFF = -96.0  # the headset switched off (prova S, 21:25:29)
 SILENT = -98.0  # the headset on, between two phrases: digital silence, as low as switched off
 ROOM = -60.0  # the room alone on the webcam
-VOICE = -28.0  # the user speaking
+VOICE = -28.0  # The user speaking
 TV = -36.0  # the TV's loudest in prova M, on the headset's microphone
 
 
@@ -49,7 +49,7 @@ class Clock:
 
 
 def test_a_switched_off_headset_and_a_voice_on_the_webcam_switch_after_two_seconds() -> None:
-    """R1: the headset goes off at 96 while the user goes on speaking, and the webcam hears him."""
+    """R1: the headset goes off at 96 while the user goes on speaking, and the webcam hears it."""
     watch = heard(
         frames(90.0, 96.0, VOICE) + frames(96.0, 98.4, OFF),
         {WEBCAM: frames(90.0, 96.0, ROOM) + frames(96.0, 98.4, VOICE)},
@@ -128,7 +128,7 @@ def test_back_to_windows_microphone_once_it_hears_a_voice_again() -> None:
 
 def test_back_to_windows_microphone_waits_until_the_voice_is_over() -> None:
     """Going back in the middle of «Claudio, …» loses the phrase the webcam was hearing:
-    800 ms with no voice first (the user, after the T3 review)."""
+    800 ms with no voice first (after the T3 review)."""
     watch = heard(
         frames(90.0, 100.0, ROOM),
         {HEADSET: frames(90.0, 99.0, OFF) + frames(99.0, 100.0, VOICE)},
@@ -195,7 +195,7 @@ def test_a_microphone_reopened_less_than_two_seconds_ago_is_not_mute_yet() -> No
     assert MicrophoneChooser(watch, Clock(100.0)).choose(None, free=True) is None
 
 
-def test_users_softest_voice_on_the_webcam_is_a_voice() -> None:
+def test_the_users_softest_voice_on_the_webcam_is_a_voice() -> None:
     """S4: the user's voice on the C270 at -33, just over VOICE_DBFS (-34, its 5th percentile)."""
     watch = heard(frames(90.0, 100.0, OFF), {WEBCAM: frames(90.0, 100.0, -33.0)})
     switch = MicrophoneChooser(watch, Clock(100.0)).choose(None, free=True)

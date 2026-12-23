@@ -171,7 +171,7 @@ def test_cancel_reaches_a_running_worker(tmp_path, synths) -> None:
 
 def test_a_late_cancel_never_stops_a_newer_sentence(tmp_path, synths) -> None:
     """An abandoned stream closed after the next sentence was asked for cancels only its own
-    (the user 25/10: the answer after a takeover was silent)."""
+    (25/10: the answer after a takeover was silent)."""
     synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
     synths.append(synth)
     synth.start()
@@ -211,7 +211,7 @@ def test_build_synth_wraps_the_fallback_when_the_worker_starts(monkeypatch, tmp_
     settings = Settings(models_dir=tmp_path, tts={"engine": "jack"})
     synth, name = entry.build_synth(settings)
     assert isinstance(synth, jack.JackSynth) and synth.fallback is fallback
-    assert name == "Voice (fallback Fallback)"
+    assert name == "Qwen3-TTS (fallback Fallback)"
     assert synth.command[2:4] == [
         "--checkpoint",
         str(tmp_path / "voices/jack/ft/1.7B-calmo/checkpoint-epoch-7"),
@@ -278,7 +278,7 @@ def test_background_start_does_not_block_and_the_first_sentence_waits(tmp_path, 
     synths.append(synth)
     done = started_in_background(synth)
     assert synth.starting  # returned at once
-    assert len(synth.synthesize("Ciao.")) == 300  # waited for Voice instead of the fallback
+    assert len(synth.synthesize("Ciao.")) == 300  # waited for Qwen3-TTS instead of the fallback
     assert fallback.texts == [] and done == [None] and not synth.starting
 
 
@@ -385,7 +385,7 @@ def test_every_piece_said_goes_to_the_voice_monitor(tmp_path, synths) -> None:
     synths.append(synth)
     synth.start()
     synth.synthesize("Ciao capo, sono le 9.")
-    # the whole piece, once, with the words as Voice read them (its pace is judged on those)
+    # the whole piece, once, with the words as Qwen3-TTS read them (its pace is judged on those)
     assert monitor.checked == [("Ciao capo, sono le 9.", 300, 24000, "Ciao capo, sono le nove.")]
 
 
@@ -403,7 +403,7 @@ FAKE_APPLIO = textwrap.dedent(
             coarse, f0 = self.get_f0(audio, 4)
             self.pitch_seen.append((coarse.tolist(), f0.tolist()))
             self.calls.append((len(audio), pitch, f0_method))
-            return resample_poly(audio, 2, 1)  # 16 kHz in, 32 kHz out like Voice's model
+            return resample_poly(audio, 2, 1)  # 16 kHz in, 32 kHz out like the RVC model
 
     class VoiceConverter:
         def __init__(self):
@@ -536,7 +536,7 @@ def test_generate_take_passes_on_a_worker_error(tmp_path, synths) -> None:
     synth.start()
     with pytest.raises(WorkerError):
         synth.generate_take("Ciao.", 5)
-    assert fallback.texts == []  # a saved take is Voice's, or nothing
+    assert fallback.texts == []  # a saved take is Qwen3-TTS's, or nothing
 
 
 def test_whole_sentence_rvc_converts_once_at_the_end(tmp_path, monkeypatch) -> None:
@@ -623,7 +623,7 @@ def test_a_broken_install_on_demand_is_not_retried_every_sentence(tmp_path, synt
     time.sleep(0.3)
     assert fallback.texts == ["uno", "due"] and synth._proc is None
     assert synth._restart_at == float("inf") and not synth.starting  # no new attempt
-    assert "Worker Voice su richiesta non partito" in caplog.text  # and the reason is logged
+    assert "Worker Qwen3-TTS su richiesta non partito" in caplog.text  # and the reason is logged
 
 
 def test_rearm_lets_a_given_up_worker_load_again_at_the_next_need(tmp_path, synths, caplog) -> None:
@@ -642,7 +642,7 @@ def test_rearm_lets_a_given_up_worker_load_again_at_the_next_need(tmp_path, synt
     assert synth._restart_at == float("inf") and len(starts) == 1
     caplog.set_level("INFO")
     synth.rearm()
-    assert "ElevenLabs di nuovo a posto: al prossimo guasto riprovo a caricare Voice" in caplog.text
+    assert "ElevenLabs di nuovo a posto: al prossimo guasto riprovo a caricare" in caplog.text
     synth.begin_reply()
     synth.synthesize("due")
     assert len(starts) == 2  # a new load started
@@ -733,7 +733,7 @@ def test_close_if_idle_without_a_live_worker_does_nothing(tmp_path, synths, capl
     synth._active_at -= 10**6
     with caplog.at_level("INFO"):
         assert not synth.close_if_idle(60)  # never started: the normal case with ElevenLabs
-    assert "Worker Voice chiuso" not in caplog.text
+    assert "Worker Qwen3-TTS chiuso" not in caplog.text
 
 
 def test_after_an_idle_close_a_reply_begun_in_the_fallback_ends_in_it(tmp_path, synths) -> None:
@@ -745,7 +745,7 @@ def test_after_an_idle_close_a_reply_begun_in_the_fallback_ends_in_it(tmp_path, 
     synth.begin_reply()
     synth.synthesize("uno")
     assert wait_alive(synth)
-    synth.synthesize("due")  # Voice ready halfway: the reply keeps the fallback's voice
+    synth.synthesize("due")  # Qwen3-TTS ready halfway: the reply keeps the fallback's voice
     assert fallback.texts == ["uno", "due"]
 
 

@@ -1,6 +1,6 @@
 """Claude's memory tools, "remember" and "forget", offered with the PC tools.
 
-the user's own "ricordati che..." is understood locally (voice.py) for free; these tools catch
+The user's own "ricordati che..." is understood locally (voice.py) for free; these tools catch
 what the local patterns miss ("segnatelo", a misheard "ricordati") and let Claude forget a
 memory it sees in the prompt by its number.
 
@@ -83,8 +83,8 @@ class MemoryTools:
             {
                 "name": FORGET,
                 "description": (
-                    "Forget memories the user asks you to forget, by their numbers in your memory "
-                    "list. the user is asked to confirm first."
+                    "Forget memories the user asks you to forget, by their numbers in your "
+                    "memory list. The user is asked to confirm first."
                 ),
                 "input_schema": {
                     "type": "object",
@@ -144,8 +144,8 @@ class MemoryTools:
             if not new:
                 return f"Already in your memory as [{memory.id}]: say you knew it, in a few words."
             return (
-                f"Saved as [{memory.id}]. Answer the user's request and say in a few words what "
-                'you will remember ("Mi segno che sei vegetariano."), never its number.'
+                f"Saved as [{memory.id}]. Answer the user's request and say in a few words "
+                'what you will remember ("Mi segno che sei vegetariano."), never its number.'
             )
         if name == FORGET:
             gone = self.store.remove(_ids(args))

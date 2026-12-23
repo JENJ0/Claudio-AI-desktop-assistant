@@ -136,7 +136,7 @@ def test_vocabulary_reads_in_the_background_and_refreshes(tmp_path: Path) -> Non
     assert "Nuova" in vocabulary.text()
 
 
-def test_before_the_first_reading_only_users_words(tmp_path: Path) -> None:
+def test_before_the_first_reading_only_the_users_words(tmp_path: Path) -> None:
     vocabulary = Vocabulary(lambda: [tmp_path / "missing"], lambda: [], words=["Dainese"])
     vocabulary.refresh = lambda: None  # type: ignore[method-assign]
     assert vocabulary.text() == "Cartelle: Dainese."

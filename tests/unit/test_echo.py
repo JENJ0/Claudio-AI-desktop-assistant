@@ -87,7 +87,7 @@ NOW = " ".join(HERO[-2:])  # what plays now
         "Claudio, sei bellissimo",  # "bellissimo" is in the story, not next to the name
     ],
 )
-def test_user_says_other_words_around_the_name(heard: str) -> None:
+def test_the_user_says_other_words_around_the_name(heard: str) -> None:
     assert not echo_around_name(heard, SAID, NOW)
 
 

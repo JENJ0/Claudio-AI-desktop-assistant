@@ -1,7 +1,7 @@
-"""How loud Voice's voice is, by ITU-R BS.1770 (the LUFS of EBU R128), and the level guard
+"""How loud the Qwen3-TTS voice is, by ITU-R BS.1770 (the LUFS of EBU R128), and the level guard
 that keeps every piece near one loudness without clipping.
 
-Only numpy and scipy: the Voice worker, which runs in a venv of its own, imports it too."""
+Only numpy and scipy: the Qwen3-TTS worker, which runs in a venv of its own, imports it too."""
 
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ def clipped_samples(audio: np.ndarray) -> int:
 
 
 class LevelGuard:
-    """Brings each piece of Voice's voice to `target` LUFS as it is generated, chunk by chunk
+    """Brings each piece of the Qwen3-TTS voice to `target` LUFS as it is generated, chunk by chunk
     (no latency: a chunk is measured before it is played, so it is its own look-ahead).
 
     The gain follows the loudness of the last `window_s` of the piece (BS.1770 gating, so

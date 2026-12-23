@@ -1,4 +1,4 @@
-"""A command is read before "confermo" runs it (the user, 22/12), with the whole assistant: its
+"""A command is read before "confermo" runs it (22/12), with the whole assistant: its
 session, the silences, the router, Claude's brain and the wide bar. Graphics, panel, voice and PC
 are pretend ones."""
 
@@ -197,7 +197,7 @@ async def test_he_may_read_for_as_long_as_he_likes(talk: Talk) -> None:
 
 
 async def test_after_a_silence_the_bar_says_what_to_say(talk: Talk) -> None:
-    """In his test the user said "confermo" twice for nothing, under «Ti ascolto» (22/12, 21:39)."""
+    """In a test the user said "confermo" twice for nothing, under «Ti ascolto» (22/12, 21:39)."""
     screen, responder = FakePresence(), talk.scene.responder
     follow(
         screen,  # type: ignore[arg-type]
@@ -303,7 +303,7 @@ async def test_where_a_yes_is_enough_the_bar_asks_for_the_yes(talk: Talk) -> Non
     "phrase", ["barra", "apri la chat", "apri chat", "Aprila chat.", "puoi aprire la chat"]
 )
 async def test_after_a_silence_the_bar_needs_no_name(talk: Talk, phrase: str) -> None:
-    """the user, 22 and 23/12: showing it runs nothing. Then "confermo" alone is enough, as he is told,
+    """22 and 23/12: showing it runs nothing. Then "confermo" alone is enough, as the user is told,
     for as long as after any question."""
     await talk.says(ASK)
     await talk.silence()
@@ -320,7 +320,7 @@ async def test_after_a_silence_the_bar_needs_no_name(talk: Talk, phrase: str) ->
 async def test_the_bar_with_its_article_shows_the_command(
     talk: Talk, phrase: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """the user's own words (22/12, 18:31 and 18:32). Alone "la barra" is a "chiudi la barra" that
+    """The user's own words (22/12, 18:31 and 18:32). Alone "la barra" is a "chiudi la barra" that
     lost its verb and opens nothing; while a command waits it is asked for to read it. The second
     one cancelled the command."""
     await talk.says(ASK)

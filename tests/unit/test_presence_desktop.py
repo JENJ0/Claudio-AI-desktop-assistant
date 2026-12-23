@@ -446,7 +446,7 @@ def test_a_panel_left_behind_is_seen_with_what_is_in_between(
 def test_one_always_on_top_hides_the_command_only_if_it_covers_it_all(
     desktop: Desktop, win: FakeWindows, rects: list[tuple[int, int, int, int]], hidden: bool
 ) -> None:
-    """the user's choice (23/12)."""
+    """The user's choice (23/12)."""
     panel = 40
     for i, rect in enumerate(rects):
         win.wins[50 + i] = Win("Film", rect, ex=WS_EX_TOPMOST)
@@ -463,7 +463,7 @@ def test_one_always_on_top_hides_the_command_only_if_it_covers_it_all(
 
 
 def test_with_the_screen_off_the_command_is_hidden(win: FakeWindows) -> None:
-    """the user's choice (23/12): nobody can read it. For the windows nothing changes."""
+    """The user's choice (23/12): nobody can read it. For the windows nothing changes."""
     panel, lit = 40, [False]
     desktop = Desktop(win, win, lambda: lit[0])
     win.wins[BAR] = Win("ClaudioPresence", ex=WS_EX_LAYERED | WS_EX_TOPMOST)
@@ -600,7 +600,7 @@ def test_a_click_that_must_not_send_the_wide_bar_behind(
 
 def test_a_click_that_changes_window_is_left_to_windows(desktop: Desktop, win: FakeWindows) -> None:
     """It is «in front» some milliseconds before it is over the others: right behind it, then, was
-    the bottom of the pile (the user, 22/12: «la porta sempre per ultima»)."""
+    the bottom of the pile (22/12: «la porta sempre per ultima»)."""
     add(win, (0, 0, 3840, 2088))
     win.wins[TASKBAR] = Win("Shell_TrayWnd", (0, 2076, 3840, 2160), WS_POPUP, WS_EX_TOPMOST)
     win.front = OTHER

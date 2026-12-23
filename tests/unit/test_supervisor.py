@@ -302,7 +302,7 @@ def test_the_icon_clicked_while_he_is_there_only_calls_him(
 
 def test_a_click_on_his_icon_loads_nothing_that_it_does_not_need() -> None:
     """Every click starts a Python: with the settings loaded first, 0.14 s of the 0.58 between
-    the click and the conversation were spent on them (the user, 22/12: «non apre subito»)."""
+    the click and the conversation were spent on them (22/12: «non apre subito»)."""
     code = "import sys, claudio.supervisor; print(*sys.modules)"
     loaded = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60

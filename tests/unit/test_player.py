@@ -258,7 +258,7 @@ def test_beeps_are_never_lowered() -> None:
 def test_a_fade_goes_on_from_where_the_last_slice_left_it(
     monkeypatch, ramp_s: float, pieces: list[int]
 ) -> None:
-    """Voice hands a sentence over in pieces shorter than the fade; a fade longer than one
+    """Qwen3-TTS hands a sentence over in pieces shorter than the fade; a fade longer than one
     slice carries on in the next. Either way it never starts over nor jumps."""
     monkeypatch.setattr(player_module, "DUCK_RAMP_S", ramp_s)
     player, speakers = reply_player()

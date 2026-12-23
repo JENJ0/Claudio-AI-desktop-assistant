@@ -354,17 +354,17 @@ def test_jack_files_are_optional_and_a_missing_one_is_only_a_warning(
     install(tmp_path, *(f"kokoro/{name}" for name in KOKORO_FILES))
     settings = settings_for(tmp_path, engine="jack")
     tts = settings.tts
-    install(tmp_path, str(tts.jack_python))  # the only Voice file that is there
+    install(tmp_path, str(tts.jack_python))  # the only Qwen3-TTS file that is there
     ok, lines = run(settings, caplog)
     assert ok is True  # warnings never fail the check
     assert f"INFO OK   modello {tts.jack_python}" in lines
     for missing in (tts.jack_checkpoint, tts.jack_rvc_model, tts.jack_applio):
-        assert f"WARNING WARN voce di Voice non installata ({missing}): parlerà Kokoro" in lines
-    assert sum("Voice non installata" in line for line in lines) == 3
+        assert f"WARNING WARN voce Qwen3-TTS non installata ({missing}): parlerà Kokoro" in lines
+    assert sum("Qwen3-TTS non installata" in line for line in lines) == 3
     _, others = run(settings_for(tmp_path, engine="kokoro"), caplog)
-    assert not any("Voice" in line for line in others)
+    assert not any("Qwen3-TTS" in line for line in others)
     _, online = run(settings_for(tmp_path, engine="elevenlabs"), caplog)
-    assert sum("Voice non installata" in line for line in online) == 3  # Voice is in its chain
+    assert sum("Qwen3-TTS non installata" in line for line in online) == 3  # part of its chain
 
 
 def test_each_wake_word_is_reported_apart(

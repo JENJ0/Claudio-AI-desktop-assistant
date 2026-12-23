@@ -73,7 +73,7 @@ def test_the_clipboard_comes_back_after_an_error_in_the_middle_of_a_paste() -> N
         # Only the formats paste keeps can come back: say so loudly if even those did not.
         after = windows._save_clipboard()
         assert _same(after, real), (
-            "the user's own clipboard did NOT come back as it was: "
+            "The user's own clipboard did NOT come back as it was: "
             f"it held formats {sorted(real)}, it holds {sorted(after)} now. "
             "Copy it again, and do not trust paste with this content."
         )
