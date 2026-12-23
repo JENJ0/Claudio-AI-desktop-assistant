@@ -85,13 +85,14 @@ def test_a_full_sentence_before_the_comma_wins() -> None:
     assert s.feed("Certo. Allora, vediamo, ") == ["Certo."]  # only the first piece is cut
 
 
-def test_sentences_glued_without_a_space_are_split() -> None:
-    """Replies with tools join their turns as "Cerco il nome.Nessuna cartella": two sentences."""
+def test_the_name_of_some_code_is_not_the_end_of_a_sentence() -> None:
+    """23/12: "testo.Split" was said in two sentences, with a pause inside the name."""
     from claudio.tts.sentence_splitter import SentenceSplitter
 
     splitter = SentenceSplitter()
-    out = splitter.feed("Cerco il nome.Nessuna cartella, amico. ") + splitter.flush()
-    assert out == ["Cerco il nome.", "Nessuna cartella, amico."]
+    code = "Scrivi testo.Split(null, StringSplitOptions.RemoveEmptyEntries)."
+    out = splitter.feed(f"{code} Poi basta. ") + splitter.flush()
+    assert out == [code, "Poi basta."]
     splitter = SentenceSplitter()
     assert splitter.feed("Gli U.S.A. e 3.5 restano. ") + splitter.flush() == [
         "Gli U.S.A. e 3.5 restano."

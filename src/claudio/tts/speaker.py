@@ -97,6 +97,7 @@ class StreamingSpeaker:
         # The sentences of the current reply that started playing; the last one may have been
         # cut short. Where an interrupted reply resumes.
         self.played: list[str] = []
+        # As written: the voice gets `WordTimes.spoken`, everybody else the text of the chat.
         # Seconds from "first audio" to the first audible sample (queue, device, the piece's
         # silence): set just before on_first_audio fires.
         self.first_sound_delay_s = 0.0
@@ -241,7 +242,7 @@ class StreamingSpeaker:
                     before.after = times
                 first: WordTimes | None = times
                 hear = times.hear if self.on_word is not None else None
-                async for audio, rate in self.render_stream(sentence, hear):
+                async for audio, rate in self.render_stream(times.spoken, hear):
                     seconds += len(audio) / rate
                     await queue.put((audio, rate, first))
                     first = None

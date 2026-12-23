@@ -236,6 +236,11 @@ async def test_markdown_never_reaches_the_voice(pricing: Pricing) -> None:
     assert await ask(b, "dimmi una città") == "Roma è bella"
 
 
+async def test_the_name_of_a_language_keeps_its_sign(pricing: Pricing) -> None:
+    b = brain(pricing, FakeClient(["In `C", "#` si fa"]))
+    assert await ask(b, "come si fa?") == "In C# si fa"
+
+
 async def test_thinking_on_when_configured(pricing: Pricing) -> None:
     client = FakeClient()
     await ask(brain(pricing, client, thinking=True, effort="medium"), "ciao come va")
@@ -297,7 +302,7 @@ async def test_budget_warning_is_said_once_before_the_reply(pricing: Pricing) ->
 
 async def test_missing_key_says_where_it_goes(pricing: Pricing) -> None:
     b = brain(pricing, None)
-    assert "punto env" in await ask(b, "chi era Dante")
+    assert "file .env." in await ask(b, "chi era Dante")
     assert b.tracker.calls_today() == 0
 
 

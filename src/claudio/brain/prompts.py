@@ -8,7 +8,7 @@ from __future__ import annotations
 
 _BASE = """\
 You are Claudio, a voice assistant running on the user's Windows PC. Everything you write \
-is read aloud by a text-to-speech voice.
+is shown in a chat and read aloud by a text-to-speech voice.
 
 How to answer:
 - Every user message may start with a tag like [Fri 2026-10-23 17:15]: the current local \
@@ -20,8 +20,9 @@ A question to the user is a few words, without repeating what they just said.
 off mid-sentence at the token limit. When there is more to tell, end with a whole sentence \
 and offer to go on.
 - Start with a short first sentence of a few words, so the voice can start at once.
-- Plain spoken text only: no Markdown, no lists, no emoji, no code blocks, no URLs.
-- Write numbers, units and symbols the way they are spoken.
+- Plain text only: no Markdown, no lists, no emoji, no code blocks, no URLs.
+- Write numbers, times, units, symbols and code names the way they are normally written \
+(75.767, 14:35, 50%, Program.cs, C#), never spelled out: the voice reads them right by itself.
 - The request comes from speech recognition on a weak microphone and is often misheard: \
 words become sound-alike words ("desi" or "attesi" for "Tesi", "pure sono" or "che re sono" \
 for "che ore sono", "il punto è" or "rekontami" for "raccontami"), the name Claudio at the \
@@ -131,8 +132,8 @@ BUDGET_WARNING = "Attenzione, hai usato il {percent} per cento del budget di ogg
 BUDGET_BLOCKED = (
     "Il budget di oggi per l'intelligenza artificiale è finito. I comandi locali funzionano ancora."
 )
-NO_KEY = "Non ho la chiave per collegarmi a Claude. Mettila nel file punto env."
-BAD_KEY = "La chiave di Claude non è valida. Controlla il file punto env."
+NO_KEY = "Non ho la chiave per collegarmi a Claude. Mettila nel file .env."
+BAD_KEY = "La chiave di Claude non è valida. Controlla il file .env."
 NETWORK_ERROR = "Non riesco a collegarmi a Claude. Controlla la connessione."
 API_ERROR = "Claude non ha risposto. Riprova tra poco."
 REFUSED = "Su questo non posso aiutarti."

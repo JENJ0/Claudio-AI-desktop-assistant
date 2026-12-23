@@ -77,6 +77,26 @@ def test_a_length_that_makes_no_sense_changes_nothing() -> None:
     assert times.start_of(1) == before
 
 
+def test_a_word_said_in_many_is_lit_until_the_last_of_them() -> None:
+    """The voice says «Program punto cs al 50 per cento», the bar shows «Program.cs al 50%»."""
+    times = WordTimes("Program.cs al 50% ora")
+    assert times.words == ["Program.cs", "al", "50%", "ora"]
+    assert times.spoken == "Program punto cs al 50 per cento ora"
+    times.hear(*spoken(times.spoken))
+    assert [times.start_of(i) for i in range(4)] == [0.0, 1.7, 2.0, 3.3]
+
+
+def test_the_guess_counts_the_words_that_are_said() -> None:
+    long, short = WordTimes("75.767 ora"), WordTimes("75 ora")
+    assert long.start_of(1) > 3 * short.start_of(1)
+
+
+def test_a_word_said_in_many_and_heard_in_part_is_guessed_on() -> None:
+    times = WordTimes("Program.cs ora")
+    times.hear(*spoken("Program pu"))
+    assert times.start_of(1) > 0.8  # after «punto», known, and «cs», not yet
+
+
 def test_the_first_words_of_the_next_sentence_once_it_is_there() -> None:
     times = WordTimes("Un buco nero.")
     assert times.ahead == ""

@@ -14,6 +14,7 @@ from rapidfuzz import fuzz
 
 from claudio.router.normalizer import GREETINGS, heard_wake_word, is_wake_word, normalize
 from claudio.tts.number_words import digits_to_words_it
+from claudio.tts.written import spoken
 
 # Words heard while speaking that are mostly in the reply: CLAUDIO's own voice.
 WORD_SHARE = 0.6
@@ -30,10 +31,15 @@ RECENT_CHARS = 240  # the same bound when the sentences are not known
 NAME_ECHO = 70
 
 
+def _as_said(text: str) -> str:
+    """The chat's text as it comes out of the loudspeaker: "50%" -> "cinquanta per cento"."""
+    return digits_to_words_it(spoken(text))
+
+
 def _letters(text: str) -> str:
     """Lowercase letters and digits only, numbers as the voice says them ("19" ->
     "diciannove"): Whisper splits and joins the echo's words at random."""
-    return normalize(digits_to_words_it(text), drop_fillers=False).replace(" ", "")
+    return normalize(_as_said(text), drop_fillers=False).replace(" ", "")
 
 
 def recent_reply(played: Sequence[str], reply: str) -> str:
@@ -57,7 +63,7 @@ def word_share(heard: str, reply: str) -> float:
     words = normalize(heard, drop_fillers=False).split()
     if not words:
         return 0.0
-    said = set(normalize(digits_to_words_it(reply), drop_fillers=False).split())
+    said = set(normalize(_as_said(reply), drop_fillers=False).split())
     said |= set(normalize(reply, drop_fillers=False).split())
     return sum(w in said for w in words) / len(words)
 
@@ -73,7 +79,7 @@ def is_echo(heard: str, recent: str, reply: str, min_similarity: float) -> bool:
 
 
 def _words(text: str) -> list[str]:
-    return normalize(digits_to_words_it(text), drop_fillers=False).split()
+    return normalize(_as_said(text), drop_fillers=False).split()
 
 
 def _is_name(word: str) -> bool:

@@ -538,6 +538,15 @@ async def test_each_word_is_told_when_it_is_heard() -> None:
     assert [when for when, *_ in heard] == pytest.approx(due, abs=0.15)
 
 
+async def test_the_voice_gets_the_words_to_say_and_the_rest_the_written_ones() -> None:
+    synth = TimedSynth(pieces=1)
+    speaker = StreamingSpeaker(synth, RealTimePlayer())
+    heard = await words_of(speaker, "Al 50%.")
+    assert synth.streamed == ["Al 50 per cento."]
+    assert speaker.played == ["Al 50%."]
+    assert {text for _, text, *_ in heard} == {"Al 50%."}
+
+
 async def test_a_word_comes_with_the_first_ones_of_the_next_sentence() -> None:
     speaker = StreamingSpeaker(TimedSynth(), RealTimePlayer())
     heard = await words_of(speaker, "Un buco. È nero come la notte.")

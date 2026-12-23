@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from claudio.echo import echo_around_name, is_echo, recent_reply, similarity
+from claudio.echo import echo_around_name, is_echo, recent_reply, similarity, word_share
 
 REPLY = (
     "Sono le 19 e 42. Il tempo passa anche per la storia dell'universo, che è in linea. "
@@ -124,3 +124,9 @@ def test_one_word_around_the_name_is_compared_with_what_plays_now() -> None:
 def test_a_name_not_said_yet_is_no_echo() -> None:
     assert not echo_around_name("Claudio lo salvò naturalmente", HERO[1], HERO[1])
     assert not echo_around_name("lo salvò naturalmente", SAID, NOW)  # no name heard
+
+
+def test_the_echo_of_a_code_name_is_known_by_the_words_the_voice_said() -> None:
+    """The chat has «StringSplitOptions.RemoveEmptyEntries», the loudspeaker says its words."""
+    written = "Usa StringSplitOptions.RemoveEmptyEntries al 50% in C#."
+    assert word_share("split options punto remove empty per cento sharp", written) == 1.0

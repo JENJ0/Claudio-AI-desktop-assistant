@@ -87,7 +87,8 @@ log = logging.getLogger(__name__)
 
 CACHE_TTL: CacheTtl = "5m"  # the default TTL of `cache_control`: what a cache write costs
 CHARS_PER_TOKEN = 3  # estimate for a reply cut short before the API sent its output count
-_MARKDOWN = re.compile(r"[*#`]+")  # read aloud as "asterisco": never sent to the voice
+# Read aloud as "asterisco": never sent to the voice. Not "#": it is in "C#".
+_MARKDOWN = re.compile(r"[*`]+")
 LOCAL_NOTE = "[Claudio answered: its own command, not Claude]"  # after a local reply
 ACTIONS_NOTE = "[Claudio ran: "  # history note after a reply: "[Claudio ran: open_app ok]"
 # ... and for a call that never ran: "[Claudio did not run: type_text, cut at the token limit]"
