@@ -466,6 +466,13 @@ def test_close_without_target_reads_the_front_window(matcher, rec) -> None:
     assert rec.closed == []
 
 
+def test_claudios_chat_never_gets_a_wm_close(matcher, rec) -> None:
+    rec.front = Target(9, "Claudio", ours=True)
+    match = matcher.match("chiudi la finestra")
+    assert ActionRunner(rec.ctx()).execute(match) == NO_WINDOW
+    assert rec.closed == []
+
+
 def test_default_context_has_no_front_window() -> None:
     assert ActionContext().front_window() is None
 

@@ -1,9 +1,11 @@
-"""Does a reply promise a PC action in the first person? Used only to log it: plain patterns can
-be wrong, so the reply itself is never changed."""
+"""Does a reply promise a PC action in the first person? Plain patterns can be wrong: used to log
+it, and to leave out an announcement only where the question says the action itself."""
 
 from __future__ import annotations
 
 import re
+
+from claudio.safety.confirmation import Answer, parse_answer
 
 # shortcut: plain patterns; a first-person story ("Ho aperto la porta del castello") and
 # "salvo" (except) cannot be told apart. Upgrade only if the logged false positives hurt.
@@ -29,7 +31,7 @@ _INTENTION = rf"(?:dovrei|devo|vado\s+a|vado\s+ad|sto\s+per|vorrei)\s+{_INFINITI
 _NOW = re.compile(rf"\b(?:{_PRESENT}|{_PROGRESSIVE}|{_INTENTION})\b", re.IGNORECASE)
 _DONE = re.compile(rf"\b{_PAST}\b", re.IGNORECASE)
 _NOT = re.compile(r"\bnon\b", re.IGNORECASE)
-_SENTENCE = re.compile(r"[^.!?\n]+[.!?]*")
+_SENTENCE = re.compile(r"(?:[^.!?\n]|[.!?](?=\w))+[.!?]*")  # the dot of "chrome.py" ends nothing
 
 
 def promises_action(text: str, ran: bool = False) -> bool:
@@ -46,3 +48,22 @@ def promises_action(text: str, ran: bool = False) -> bool:
             if found and not _NOT.search(sentence[: found.start()]):
                 return True
     return False
+
+
+def without_promises(text: str) -> str:
+    """`text` without what announces an action, also as a question ("Lo chiudo?"). What comes
+    before it in the same sentence stays ("Perdi le modifiche: chiudo Word.")."""
+    sentences = [s.strip() for s in _SENTENCE.findall(text)]
+    kept = [_before_the_promise(s) for s in sentences]
+    if kept != sentences:  # "Sì. Chiudo Chrome.": no yes of Claudio's before his own question
+        kept = [s for s in kept if parse_answer(s) is not Answer.YES]
+    return " ".join(s for s in kept if s)
+
+
+def _before_the_promise(sentence: str) -> str:
+    while promises_action(sentence.replace("?", "."), ran=True):
+        cut = max(sentence.rfind(mark) for mark in ",;:")
+        if cut < 0:
+            return ""
+        sentence = sentence[:cut].rstrip() + "."
+    return sentence

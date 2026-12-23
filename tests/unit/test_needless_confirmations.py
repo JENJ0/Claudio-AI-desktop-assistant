@@ -303,7 +303,7 @@ async def test_chiudi_after_a_question_of_claudes_is_its_answer(matcher: Command
 async def test_chiudi_over_confermi_never_cancels_it(
     matcher: CommandMatcher, tools: PcTools
 ) -> None:
-    client = ScriptedClient(([], "tool_use", [use("close_window", window="Word")]))
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="YouTube")]))
     b = acting_brain(load_pricing(PRICES), client, tools)
     r = LocalResponder(
         matcher,
@@ -313,7 +313,7 @@ async def test_chiudi_over_confermi_never_cancels_it(
         fallback_cancel=b.cancel_pending,
     )
     r.actions.chat = screen = Conversation()
-    await say(r, "chiudi word")
+    await say(r, "chiudi youtube")
     assert b.awaiting
     said = await say(r, "chiudi")
     assert b.awaiting  # not a yes and not a no: he asks once more

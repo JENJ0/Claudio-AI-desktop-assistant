@@ -48,7 +48,7 @@ ENGINES = ("turbo", "large-v3", "lista", "frase", "nomi", "parakeet")
 # How the user talks to CLAUDIO, written as Whisper would: the prompt is read as the text said just
 # before, so whole sentences bias it less toward commands than a list of them.
 NATURAL_PROMPT = (  # config/claudio.toml [stt] initial_prompt, the one CLAUDIO uses
-    "Ehi Claudio, che ore sono? Claudio, raccontami una storia breve. "
+    "Ehi Claudio, che ore sono? Claudio, chiudi la finestra. Claudio, chiuditi. "
     "Apri Chrome e la cartella Download, poi alza il volume."
 )
 LEAD_IN_S = 1.5  # app.LEAD_IN_S: the audio before the detection that reaches Whisper

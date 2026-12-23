@@ -83,7 +83,50 @@
   work.
 - With an action waiting for the name, noise is no request: a "barra" out of a video showed the
   command, and "confermo" needed no name after it.
+- A name Whisper made up no longer stands for the one a waiting action needs: the next "sì" of the
+  same video ran it. A phrase with digits, or one where Whisper is sure of a voice, is measured too.
+  Nor does a name said far from the microphone.
+- "Chiudo la finestra X. Confermi?" closes X, also when another window is in front at the yes; asked
+  again it says the title of now, and two windows with one name are both named and both closed.
+  With no name it is the one in front at the question, and only as the first thing of the reply.
+  A title that is no longer there closes nothing: before, the window most like it (VS Code). It is
+  refused before the question, and so is a name no window has.
+- "Chiudo chrome.py. Confermi?": the question of a close or of a text always says the window the
+  code chose, by the first part of its title, in place of Claude's own words. That window comes in
+  front first; after a no, or 60 s with no answer, the one of before is back, unless the user went to
+  another or, at the 60 s, is using this one. A request written in the chat moves no window.
+  "Chiudi la finestra" said meanwhile is about the one in front, which then stays there.
+  With Claudio's chat in front it closes the chat, as "chiudi la chat" does, with no question. The
+  chat is no window for Claude: nothing is typed in it, and it is never closed by name.
+- Keys are asked about by what they do: "Do l'invio in WhatsApp. Confermi?", "Seleziono del testo e
+  lo cancello in Tesi", no longer "Premo enter in ...". Only a shortcut with no sentence of its own
+  is said by name. A change of tab before the Enter is in the question too: "Cambio scheda in
+  YouTube e do l'invio lì", and so is, in a terminal, a folder or the Start menu, an arrow or an Esc
+  before any key, also with another call in between: in a terminal it runs the command of before
+  again. The window he heard last in the same request is not said again: "Scrivo "ciao" in
+  WhatsApp", then "Do l'invio". The keys that need no yes and ran in a reply before are in the question too, where they
+  decide what runs. An Enter or a Space in Explorer, Run or the Start menu runs what is written
+  there, like a terminal: it wants "confermo" now, and the question says so. An
+  Enter or a paste after a change of window in the same reply is refused, unless a window is named
+  in between: it could be a terminal. A
+  move that cannot be done is refused before the question. A file moved: "Sposto fattura.pdf in
+  Documenti".
+- "Chiudi..." is understood more often: two of the sentences Whisper gets as an example now say it
+  (written wrong 18 times out of 136, before 64). While a question waits for a yes or a no they are
+  the ones of before (`[stt] answer_prompt`).
+- What Claudio closes or writes into is the window that has the name, in whole words: "X" is not
+  every ".exe", "Chrome" is Chrome and not a site of it in front. Writing into a title that is no
+  longer there went to the window most like it, after a yes already given with no question at all.
+- "Ho detto X" written in the chat is no yes to a question asked aloud, like a written "sì"; said
+  aloud it is no yes to a request that was only written.
+- Of two actions of the same kind in one reply, the one that failed is said though the other worked.
 - In the headset an answer begun over the question is heard after a louder voice of the user's too.
+- The result of a terminal command reaches Claude without PowerShell's progress bar: 640 characters
+  of XML, of the 2,000 he gets, in every command that loads a module.
+
+### Added: a report of a day of use
+- `scripts/usage_report.py` reads the logs of a day and prints what went wrong, with the time, and
+  latency and cost. It writes nothing and sends nothing.
 
 ### Added: silence for what is not for CLAUDIO
 - A phrase of the session without the name, or one at rest with the name in it, goes to Claude with

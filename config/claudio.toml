@@ -109,7 +109,12 @@ beam_size = 5              # on the user's recordings: 17/22 commands instead of
 # of its prompt ("Basta, grazie." was heard for 7 different requests, 29/10): such a text is
 # transcribed again without the prompt (~0.2 s, so a bare "alza il volume" pays it), never run
 # as if said.
-initial_prompt = "Ehi Claudio, che ore sono? Claudio, raccontami una storia breve. Apri Chrome e la cartella Download, poi alza il volume."
+# "chiudi" and "chiuditi" are there since 23/12: written wrong 18 times out of 136 instead of 64
+# ("chi è...").
+initial_prompt = "Ehi Claudio, che ore sono? Claudio, chiudi la finestra. Claudio, chiuditi. Apri Chrome e la cartella Download, poi alza il volume."
+# In its place while a question waits for a yes or a no: the sentences the confirmations were
+# measured with ("" = one text for everything).
+answer_prompt = "Ehi Claudio, che ore sono? Claudio, raccontami una storia breve. Apri Chrome e la cartella Download, poi alza il volume."
 # The names on the PC go in Whisper's prompt ("Cartelle: Tesi, PSS. Programmi: Rocket League."),
 # so short names are written right ("Tesi", not "desi"): the most recent folders of Desktop and
 # Documents (2 levels) and the shortcuts of the Desktop and Start menu, re-read every 10 minutes.
@@ -370,7 +375,7 @@ ask_gap = -6.0                 # from here up to act_gap: "Hai detto: ...?"; bel
 [pc]
 enabled = true                 # false: Claude answers but does not act on the PC
 max_rounds = 4                 # tool round trips per request
-confirm_brief = true           # level 2 asks only "Confermi?"; false: it reads the action out first
+confirm_brief = true           # level 2 asks only "Confermi?" (what goes to a window and a file moved always say on what); false: it reads the action out first
 roots = ["~"]                  # folders Claudio may search, open and move in ("~" = C:\Users\you)
 type_max_chars = 6000          # longest text type_text accepts; must fit tools_max_tokens (3 chars a token)
 tools_max_tokens = 2048        # max_tokens of a request with tools (before the thinking room): a long tool input must fit in one reply

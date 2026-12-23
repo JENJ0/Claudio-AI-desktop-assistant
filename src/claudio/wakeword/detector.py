@@ -9,6 +9,7 @@ import logging
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 import numpy as np
 
@@ -123,7 +124,8 @@ class OpenWakeWordDetector:
         return self.strict_thresholds if strict else self.thresholds
 
     def process(self, frame: np.ndarray) -> tuple[str, float] | None:
-        scores = self._model.predict(frame)
+        # a pair only with timing=True, never asked
+        scores = cast(dict[str, float], self._model.predict(frame))
         detection = best_detection(scores, self._active(self._strict))
         self._near_miss.update(scores, detection is not None)
         return detection

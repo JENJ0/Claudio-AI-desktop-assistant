@@ -73,7 +73,7 @@ def write_icon(file: Path) -> None:
 
 def places() -> list[Path]:
     """The desktop, wherever OneDrive has moved it, and the Start menu, of this user only."""
-    from win32com.shell import shell
+    from win32com.shell import shell  # pyright: ignore[reportMissingModuleSource]
 
     ids = (shell.FOLDERID_Desktop, shell.FOLDERID_Programs)
     return [Path(shell.SHGetKnownFolderPath(one)) for one in ids]
@@ -82,7 +82,7 @@ def places() -> list[Path]:
 def _link() -> tuple[Any, Any]:
     """An empty shortcut, and the side of it that reads and writes files."""
     import pythoncom
-    from win32com.shell import shell
+    from win32com.shell import shell  # pyright: ignore[reportMissingModuleSource]
 
     link = pythoncom.CoCreateInstance(
         shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IShellLink
@@ -106,7 +106,7 @@ def write_shortcut(file: Path, shortcut: Shortcut) -> None:
 
 
 def read_shortcut(file: Path) -> Shortcut:
-    from win32com.shell import shell
+    from win32com.shell import shell  # pyright: ignore[reportMissingModuleSource]
 
     link, on_disk = _link()
     on_disk.Load(str(file))

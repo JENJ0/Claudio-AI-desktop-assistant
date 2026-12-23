@@ -29,7 +29,7 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from claudio.brain.promises import promises_action
+from claudio.brain.promises import promises_action, without_promises
 from claudio.brain.prompts import (
     API_ERROR,
     BAD_KEY,
@@ -217,6 +217,7 @@ class ClaudeBrain:
         self.hides_command = hides_command or (lambda: False)
         # How sure Whisper was of the next request: set before every reply, read once.
         self._hearing = Hearing()
+        self._typed = False  # the request under way was written in the chat
         # What the user asked Claudio to remember: a block after the system prompt, cached, and
         # the facts that match a request (None: no long-term memory).
         self.memory = memory
@@ -237,7 +238,8 @@ class ClaudeBrain:
     @property
     def awaiting(self) -> bool:
         """An action asked "Confermi?": the next request is the answer."""
-        return self._action is not None and self.clock() - self._action.asked < ACTION_TTL_S
+        action = self._action  # once: Whisper's thread reads this too
+        return action is not None and self.clock() - action.asked < ACTION_TTL_S
 
     def command_shown(self) -> None:
         """the user asked to read the waiting command: a full ACTION_TTL_S from now. One that is
@@ -264,8 +266,24 @@ class ClaudeBrain:
         if self._action is not None:
             action, self._action = self._action, None
             names = ", ".join(c.name for c in action.calls)
-            log.info("Conferma scaduta: %s non eseguito", names, extra={"route": "tool"})
+            log.info("Azione in attesa annullata: %s non eseguito", names, extra={"route": "tool"})
             self._drop(action, NOT_CONFIRMED_WHY if action.heard else NOT_HEARD_WHY)
+            if self.tools is not None:
+                self.tools.question_over(agreed=False)
+
+    def _watch_expiry(self, action: _Action) -> None:
+        """Nobody answers: at the end of ACTION_TTL_S, which a second question moves, the window
+        the question brought in front goes back."""
+        left = ACTION_TTL_S - (self.clock() - action.asked)
+        asyncio.get_running_loop().call_later(max(left, 0.0), self._expired, action)
+
+    def _expired(self, action: _Action) -> None:
+        if self._action is not action or self.tools is None:
+            return
+        if self.awaiting:
+            self._watch_expiry(action)
+        else:
+            self.tools.question_over(agreed=False, expired=True)
 
     def note_local(self, question: str, answer: str) -> None:
         """A local command answered `question`: Claude's next request sees the turn, marked as
@@ -497,8 +515,12 @@ class ClaudeBrain:
                 confirm = [c for c in active if self.tools.level(c) > LEVEL_SAFE]
                 # Nothing said in this reply before the question: it reads the action out.
                 read_out = not leg.held.strip() and not "".join(turn.parts[this_reply:]).strip()
+                # Written in the chat it waits for no yes: no window takes the keyboard for it.
+                if confirm and not (turn.stopped or self.silenced() or self._typed):
+                    await self.tools.show_window(confirm)
                 ask = await self.tools.question(confirm, read_out=read_out) if confirm else ""
-                if turn.stopped:  # it came during those two waits
+                if turn.stopped:  # it came during those waits
+                    self.tools.question_over(agreed=False)
                     self._end_stopped(turn, leg)
                     return
                 if confirm:
@@ -522,6 +544,8 @@ class ClaudeBrain:
                 messages = [*messages, {"role": "user", "content": results}]
                 round_no += 1
         except (GeneratorExit, asyncio.CancelledError):
+            if self.tools is not None and self._action is None:
+                self.tools.question_over(agreed=False)  # cut while its window was coming up
             if streaming is not None:
                 if self._chose_silence(streaming):
                     raise
@@ -581,6 +605,7 @@ class ClaudeBrain:
         assert self.tools is not None
         if self.silenced():
             log.info("Domanda non posta: spento", extra={"route": "tool"})
+            self.tools.question_over(agreed=False)
             self._note_tools(confirm, "not_run_silenced")
             turn.not_run_why = SILENCED_WHY
             turn.note_not_run(c.name for c in leg.calls)
@@ -591,6 +616,7 @@ class ClaudeBrain:
         self._action = _Action(messages, leg.calls, turn, level, round_no)
         self._action.refused = refused
         self._action.asked = self.clock()
+        self._watch_expiry(self._action)
         self._show(confirm)
         self._note_tools(confirm, "ask")
         log.info(
@@ -600,7 +626,12 @@ class ClaudeBrain:
             extra={"route": "confirm", "level": level},
         )
         said = _space(turn)
-        if held := leg.held.strip():  # "Chiudo Chrome." was held: it is said with its question
+        held = leg.held.strip()
+        if any(self.tools.says_itself(c) for c in confirm):
+            # The question says what will be done. Claude's announcement may name another ("Chiudo
+            # Chrome.", and it was Visual Studio Code); the rest of its words is still said.
+            held = without_promises(held)
+        if held:
             said += held + " "
         said += ask
         turn.parts.append(said)
@@ -651,6 +682,8 @@ class ClaudeBrain:
             reply = CANCELLED if answer is Answer.NO else wrong
             log.info("Conferma %s: azione non eseguita", answer.value, extra={"route": "tool"})
             self._note_tools(action.calls, "refused")
+            if self.tools is not None:
+                self.tools.question_over(agreed=False)
             said = reply
             action.turn.parts.append(" " + said)
             action.turn.complete = True
@@ -663,6 +696,8 @@ class ClaudeBrain:
             yield self._wait_again(action, SEE_FIRST)
             return
         log.info("Conferma data (livello %d): eseguo", action.level)
+        if self.tools is not None:
+            self.tools.question_over(agreed=True)
         # The space that ends the question's sentence, or the next words stick to it in the
         # history ("confermo.Chrome", "Confermi?Scritto."). Not the bridge: Haiku would copy it.
         action.turn.parts.append(_space(action.turn))
@@ -712,7 +747,11 @@ class ClaudeBrain:
             for c in action.calls
             if c.id not in action.refused and self.tools.level(c) > LEVEL_SAFE
         ]
-        what = await self.tools.describe_calls(asked)
+        try:
+            what = await self.tools.describe_calls(asked)
+        except asyncio.CancelledError:  # nothing waits any more
+            self.tools.question_over(agreed=False)
+            raise
         plain = ASK_LEVEL_3 if action.level >= LEVEL_EXPLICIT else ASK_LEVEL_2
         if not what:
             said = plain
@@ -732,6 +771,7 @@ class ClaudeBrain:
         action.heard = True
         action.asked = self.clock()
         self._action = action
+        self._watch_expiry(action)
         turn = action.turn
         turn.reply_from = len(turn.parts)
         turn.parts.append(" " + said)
@@ -831,7 +871,11 @@ class ClaudeBrain:
 
     def _take_action(self) -> _Action | None:
         action, self._action = self._action, None
-        if action is None or self.clock() - action.asked > ACTION_TTL_S:
+        if action is None:
+            return None
+        if self.clock() - action.asked > ACTION_TTL_S:
+            if self.tools is not None:
+                self.tools.question_over(agreed=False)
             return None
         return action
 
@@ -891,6 +935,7 @@ class ClaudeBrain:
                 messages.append({"role": "user", "content": question})
                 messages.append({"role": "assistant", "content": answer})
         hearing, self._hearing = self._hearing, Hearing()
+        self._typed = hearing.typed
         tag = self._tag(hearing)
         if self.memory is not None:
             # One snapshot for every round of this request: a memory Claude saves with its
@@ -1415,17 +1460,24 @@ def _reaches_a_window(call: ToolCall) -> bool:
 
 
 def _failed(messages: list[dict[str, Any]], first: int) -> bool:
-    """From `messages[first]` on, the last try of some tool is an error: it failed, was refused or
-    never ran. A second try that worked makes up for the first."""
+    """From `messages[first]` on, the last round of some tool has an error: a call failed, was
+    refused or never ran. A later round that worked makes up for it, another call of the same
+    round does not: they are two things asked."""
     names: dict[str, str] = {}
-    failed: dict[str, bool] = {}
+    failed: set[str] = set()
     for i, message in enumerate(messages):
+        tried: set[str] = set()
+        broken: set[str] = set()
         for block in message["content"] if isinstance(message["content"], list) else ():
             if block["type"] == "tool_use":
                 names[block["id"]] = block["name"]
             elif block["type"] == "tool_result" and i >= first:
-                failed[names[block["tool_use_id"]]] = bool(block.get("is_error"))
-    return any(failed.values())
+                name = names[block["tool_use_id"]]
+                tried.add(name)
+                if block.get("is_error"):
+                    broken.add(name)
+        failed = (failed - tried) | broken
+    return bool(failed)
 
 
 def _failed_result(call: ToolCall, why: str) -> dict[str, Any]:

@@ -159,6 +159,8 @@ class WhisperTranscriber:
     # While it says so (CLAUDIO is off) what is dropped here is logged hidden. This is never the
     # turn-on: that one is what gets through. None: always logged.
     hides_text: Callable[[], bool] | None = None
+    # While it says so a question waits: the sentences are answer_prompt's. None: never.
+    awaits_answer: Callable[[], bool] | None = None
     # How many ms of voice an audio holds, for max_words_per_s; None: no text is too fast.
     voice_meter: Callable[[np.ndarray], int] | None = None
     loaded = True  # False from unload() until something is heard again
@@ -174,7 +176,9 @@ class WhisperTranscriber:
         self.last_segments: list[Segment] = []
         self.last_prompt = ""  # the request's real pass, for replaying its WAV
         self._reused = 0  # encoder passes saved, for the tests
-        self._model = self._load()
+        # None while load() makes it again, or after that failed. No pass meets it: they all run
+        # under the Assistant's `_stt_lock` and call load() first.
+        self._model: Any = self._load()
 
     @frees_on_error
     def load(self) -> None:
@@ -255,11 +259,18 @@ class WhisperTranscriber:
         off = self.hides_text is not None and self.hides_text()
         return HIDDEN if off or self._at_rest else text
 
+    def _sentences(self) -> str:
+        """The shipped sentences: a yes or a no is heard with its own."""
+        answer = self.settings.answer_prompt
+        if answer and self.awaits_answer is not None and self.awaits_answer():
+            return answer
+        return self.settings.initial_prompt
+
     def prompt(self) -> str:
         """The names on the PC, then the shipped sentences: Whisper keeps the end of a long
         prompt, and the sentences say how the user talks."""
         names = self.vocabulary() if self.vocabulary is not None else ""
-        return " ".join(p for p in (names, self.settings.initial_prompt) if p)
+        return " ".join(p for p in (names, self._sentences()) if p)
 
     def _encode(self, features: np.ndarray) -> Any:
         """Whisper's encoder, answering from what listen_again() already encoded."""
@@ -455,7 +466,7 @@ class WhisperTranscriber:
         window = self._window(audio)
         encoded = type(self._model).encode(self._model, window)
         quick = audio.size <= QUICK_S * 16000
-        text, _, _ = self._heard(audio, self.settings.initial_prompt, quick, (window, encoded))
+        text, _, _ = self._heard(audio, self._sentences(), quick, (window, encoded))
         return SecondHearing(text, functools.partial(self._fit, in_ram(encoded)))
 
     def _window(self, audio: np.ndarray) -> np.ndarray:

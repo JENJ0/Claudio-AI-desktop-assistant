@@ -9,7 +9,7 @@ import ctypes
 import struct
 import time
 from heapq import nlargest
-from typing import NamedTuple
+from typing import Any, NamedTuple, cast
 
 IOCTL_DISK_PERFORMANCE = 0x70020
 SYSTEM_PROCESS_INFORMATION = 5
@@ -61,7 +61,7 @@ def disk() -> tuple[int, int, int, int, int]:
     share = win32file.FILE_SHARE_READ | win32file.FILE_SHARE_WRITE
     handle = win32file.CreateFile(r"\\.\C:", 0, share, None, win32file.OPEN_EXISTING, 0, None)
     try:
-        counters = win32file.DeviceIoControl(handle, IOCTL_DISK_PERFORMANCE, None, 88)
+        counters = win32file.DeviceIoControl(cast(Any, handle), IOCTL_DISK_PERFORMANCE, None, 88)
     finally:
         handle.Close()
     read, written, reading, _, idle, reads = struct.unpack_from("<5qL", counters)

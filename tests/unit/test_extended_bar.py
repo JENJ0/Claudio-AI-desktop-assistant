@@ -754,7 +754,7 @@ async def test_the_amber_goes_when_claude_asks_about_something_else(asking: Any)
     the old command still in sight."""
     one = asking(
         ([], "tool_use", DATE),
-        ([], "tool_use", [use("close_window", window="Word")]),
+        ([], "tool_use", [use("close_window", window="YouTube")]),
     )
     await one.says("che ore sono sul pc?")
     assert one.amber == SHOWN

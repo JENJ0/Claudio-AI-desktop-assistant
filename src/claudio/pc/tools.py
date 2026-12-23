@@ -14,12 +14,15 @@ worker thread: pywinauto and COM want the same thread, and the event loop never 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import itertools
 import logging
 import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import SplitResult, quote_plus, urlsplit
@@ -32,6 +35,7 @@ from claudio.pc import files, keys, privacy, screen, terminal
 from claudio.pc.files import Found, PathPolicy, PathRefused
 from claudio.pc.terminal import CommandRefused, CommandResult
 from claudio.router import command_tool
+from claudio.router.actions import Target
 from claudio.router.normalizer import is_wake_word, normalize
 from claudio.safety.confirmation import (
     ASK_LEVEL_2,
@@ -47,6 +51,8 @@ SIMILAR = 5  # names that sound like a search that found nothing, sent back to C
 APP_CUTOFF = 70  # rapidfuzz WRatio: below this the app name is not a match
 WINDOW_CUTOFF = 60
 SPOKEN_TEXT_CHARS = 80  # the text to type, as read in the confirmation question
+AT_WORK_S = 5.0  # a key or the mouse this recently: the user is using the window in front
+SPOKEN_TITLE_CHARS = 60  # the window's title, as the question says it
 SPOKEN_PURPOSE_CHARS = 120  # the purpose of a command, as read before "confermo"
 WEB_QUERY_CHARS = 200
 URL_CHARS = 2000
@@ -67,6 +73,7 @@ FRONT_LATER_TOOLS = frozenset({"open_path", "open_website", "web_search", "press
 BLIND_FRONT_TOOLS = frozenset({"close_window", "open_website", "open_path", "web_search"})
 # Calls that may open the window a later call names.
 LAUNCH_TOOLS = frozenset({"open_app", "open_path", "open_website", "web_search"})
+FILES_CHANGE = frozenset({"move_file", "run_command"})  # a move after one may depend on it
 BLIND_FRONT_WHY = (
     "Not run: a call before it changes the front window in a way that cannot be known, so the "
     "keys would go to an unknown window. Name the window: type_text with its window, or "
@@ -113,9 +120,26 @@ NEW_LINE_RUNS = (
     "Nothing was typed: in a terminal a new line runs the command. Type one line without it, or "
     "use run_command."
 )
+RUNS_ELSEWHERE = (
+    "Nothing was pressed: after a key that changes window nobody knows where an Enter or a paste "
+    "goes. Bring the window in front with focus_window or open_app, then press it in a call of its "
+    "own."
+)
+CLOSE_NAME_WHY = (
+    "Not closed: name the window. With no name only the window in front at the question is closed, "
+    "and only when the close comes first in the reply."
+)
 KEYS_RUN = (
-    "Nothing was pressed: a terminal is in front, and there these keys run the command. Ask again "
-    "with press_keys on its own, or use run_command."
+    "Nothing was pressed: a terminal, a folder, Run or the Start menu is in front, and there these "
+    "keys run what is written. Ask again with press_keys on its own, or use open_path, open_app or "
+    "run_command."
+)
+# Explorer's address bar, Run and the Start menu: an Enter there runs what is written.
+START_MENU = frozenset(
+    {
+        *("searchhost.exe", "startmenuexperiencehost.exe", "shellhost.exe"),
+        *("searchapp.exe", "searchui.exe"),  # Windows 10
+    }
 )
 NEW_LINE_SENDS = (
     "Nothing was typed: the text has a new line or a tab and could not be pasted. Typed key by "
@@ -180,6 +204,10 @@ class Desktop(Protocol):
 
     def is_admin(self) -> bool:
         """Claudio itself runs elevated: commands are then never run."""
+        ...
+
+    def idle_s(self) -> float:
+        """Seconds since the last key or movement of the mouse."""
         ...
 
     def run_command(self, command: str, timeout_s: float, cwd: Path) -> CommandResult: ...
@@ -366,10 +394,15 @@ LEVELS = {
 NAMES = frozenset(LEVELS)
 
 _SAY = {
-    "type_into": 'scrivo "{text}" in "{window}"',
-    "press_keys_into": 'premo {keys} in "{window}"',
-    "close_window": 'chiudo la finestra "{window}"',
-    "move_file": 'sposto "{source}" in "{destination}"',
+    "type_into": 'scrivo "{text}" {place}',
+    "close_window": "chiudo {window}",
+    "move_file": "sposto {source} {folder}",
+    "renamed": ", con il nome {name}",
+    "in": "in {window}",
+    "changed": "{place}, che ora mostra altro",
+    "inside": ", dentro {name}",
+    "cursor": "sposto il cursore {place}",
+    "home": "nella tua cartella",
     "run_command": "{notice}. Per {purpose}: il comando è nella chat",
     "open_website": "apro {host}",
     "open_website_data": "apro {host}, con altri dati nell'indirizzo",
@@ -379,16 +412,118 @@ _SAY = {
 }
 
 
-def _holds_name(window: Window | None, name: str) -> bool:
-    """The title or the program of `window` contains `name`, whatever the case."""
-    if window is None:
-        return False
-    name = name.casefold().strip()
-    return name in window.title.casefold() or name in window.process.casefold()
+# What the user and Claude call a program whose windows write another name.
+ALSO_CALLED = {
+    "vs code": "visual studio code",
+    "vscode": "visual studio code",
+    "microsoft word": "word",
+    "microsoft excel": "excel",
+    "microsoft powerpoint": "powerpoint",
+    "microsoft outlook": "outlook",
+}
+PRIVATE_CALLED = "private window"  # as list_windows shows one to Claude, without the program
+PRIVATE_NAME_CHARS = 4  # "KeePass" is KeePassXC, whose title is never looked at
+
+
+def _words(text: str) -> str:
+    """Its words, one space around each, so that one text is in another only by whole words."""
+    return " " + " ".join(re.findall(r"[^\W_]+", files.fold(text))) + " "
+
+
+def _how_named(window: Window, name: str, private: bool = False) -> int | None:
+    """How well `name` names `window` (0 the best), None when it does not. Whole words only:
+    "x" is in every ".exe", "word" in "password". The program comes before a title that only
+    holds the name: "Spotify" is Spotify, not a page about it. `private`: never by its title."""
+    program = window.process.casefold().strip().removesuffix(".exe")
+    given = name.casefold().strip().removesuffix(".exe")
+    title = _words(window.title)
+    ranks: list[int] = []
+    for called in {given, ALSO_CALLED.get(given, given)}:
+        words = _words(called)
+        if not words.strip():
+            continue
+        if called in (program, PRIVATE_CALLED if private else program) or (
+            private
+            and len(called) >= PRIVATE_NAME_CHARS
+            and program.startswith(called.replace(" ", ""))
+        ):
+            ranks.append(2)
+        if private:
+            continue
+        if words == title:
+            ranks.append(0)
+        elif title.endswith(words):  # Windows titles end with the program: "Tesi - Word"
+            ranks.append(1)
+        elif words in title:
+            ranks.append(3)
+    return min(ranks, default=None)
+
+
+def _name_said(name: str) -> str:
+    """A name somebody else chose (a web page its title): no control characters, never ten
+    seconds of reading."""
+    name = " ".join("".join(c if c.isprintable() else " " for c in name).split())
+    if len(name) > SPOKEN_TITLE_CHARS:
+        name = name[:SPOKEN_TITLE_CHARS].rsplit(" ", 1)[0] + "..."
+    return name
+
+
+# How many messages wait, in front of the title of WhatsApp or Gmail: it goes when it is looked at.
+_COUNTER = re.compile(r"^\s*\(\d+\+?\)\s*(?=\S)")
+
+
+def _same_title(one: str, other: str) -> bool:
+    return _COUNTER.sub("", one) == _COUNTER.sub("", other)
+
+
+def _opens_first(close: ToolCall, earlier: Sequence[ToolCall]) -> bool:
+    """The window `close` names is that of an app opened by the calls before it."""
+    name = _words(str(close.args.get("window") or ""))
+    apps = (_words(str(c.args.get("name") or "")) for c in earlier if c.name == "open_app")
+    return any(app in name or name in app for app in apps if app.strip())
+
+
+def _short(title: str) -> str:
+    """The first part of a window's title, as the question says it (the user, 23/12: "chiudo
+    chrome.py", not the folder nor the program)."""
+    title = _COUNTER.sub("", title.strip().lstrip("*● "))
+    return _name_said(re.split(r"\s[-–—|]\s", title, maxsplit=1)[0].strip() or title)
+
+
+# As Windows shows them in Italian: the folders of the home whose name on the disk is English.
+_FOLDERS = {
+    "downloads": "Download",
+    "documents": "Documenti",
+    "pictures": "Immagini",
+    "music": "Musica",
+    "videos": "Video",
+}
+# Another folder with one of these names is not the one the user thinks of.
+_KNOWN_FOLDERS = {"desktop", *_FOLDERS, *(name.casefold() for name in _FOLDERS.values())}
+# Calls that bring a window in front, whatever keys are pressed before them.
+_MOVE_THE_FRONT = BLIND_FRONT_TOOLS | {"focus_window", "open_app"}
+
+
+def shows_its_window(call: ToolCall) -> bool:
+    """Its window comes in front before the question."""
+    return call.name in ("close_window", "type_text")
+
+
+def says_itself(call: ToolCall) -> bool:
+    """Its question always says what will be done and on what, from the call: Claude's words may
+    say another thing."""
+    return shows_its_window(call) or call.name in ("press_keys", "move_file")
 
 
 def _is_terminal(name: str) -> bool:
     return any(part in name.casefold() for part in TERMINALS)
+
+
+def _runs_what_is_written(program: str, call: ToolCall) -> bool:
+    """Keys that can run a command in a window of `program`: they want "confermo"."""
+    if program.casefold() == "explorer.exe" or program.casefold() in START_MENU:
+        return _presses(call, keys.opens_or_runs)
+    return _is_terminal(program) and _presses(call, keys.runs_a_line)
 
 
 def _has_new_line(text: str) -> bool:
@@ -396,12 +531,39 @@ def _has_new_line(text: str) -> bool:
 
 
 def _presses(call: ToolCall, wanted: Callable[[str], bool]) -> bool:
-    if call.name != "press_keys":
-        return False
+    return call.name == "press_keys" and any(wanted(c) for c in _combos(call))
+
+
+def _combos(call: ToolCall) -> list[str]:
+    """The canonical keys of a press_keys, [] when nothing will be pressed."""
     try:
-        return any(wanted(c) for c in keys.parse_combos(list(call.args.get("keys") or [])))
+        return keys.parse_combos(list(call.args.get("keys") or []))
     except (keys.BadKey, TypeError):
-        return False  # nothing will be pressed
+        return []
+
+
+def _keys_since_a_window(call: ToolCall, calls: Sequence[ToolCall]) -> list[str]:
+    """The keys of a reply up to those of `call`, from the last call that names its window."""
+    combos: list[str] = []
+    for each in calls:
+        if each.name == "press_keys":
+            combos += _combos(each)
+        elif each.name in ("focus_window", "type_text", "open_app"):
+            name = each.args.get("name" if each.name == "open_app" else "window")
+            if str(name or "").strip():
+                combos.clear()
+        if each is call:
+            break
+    return combos
+
+
+def _text_said(call: ToolCall) -> str:
+    text = str(call.args.get("text", ""))
+    return (
+        text
+        if len(text) <= SPOKEN_TEXT_CHARS
+        else text[:SPOKEN_TEXT_CHARS].rsplit(" ", 1)[0] + "..."
+    )
 
 
 def _sends(call: ToolCall) -> bool:
@@ -427,7 +589,9 @@ def _keys_ask_for_a_window(call: ToolCall) -> bool:
 
 def keys_for_the_front(call: ToolCall) -> bool:
     """Keys with no window of their own: they go to whatever is in front."""
-    return call.name in ("type_text", "press_keys") and not call.args.get("window")
+    if call.name == "press_keys":  # its schema has no window: one given all the same is not used
+        return True
+    return call.name == "type_text" and not call.args.get("window")
 
 
 @dataclass(frozen=True)
@@ -550,6 +714,22 @@ class PcTools:
         # The window each question named for keys with no window of their own (by call id): the
         # yes must find that same window in front, or nothing is typed.
         self._named: dict[str, _Expect] = {}
+        # The window in front before a question brought its own there, and that one.
+        self._raised: tuple[Window, Window] | None = None
+        self._refused: frozenset[str] = frozenset()  # calls of this reply refused by `prepare`
+        # The last window a question named, by its handle and name: heard with a yes, and in the
+        # question being asked.
+        self._told: tuple[int, str] | None = None
+        self._telling: tuple[int, str] | None = None
+        # The harmless keys that ran and no question said, by the window they went to (0: nobody
+        # knows which): they decide what the next one does.
+        self._unsaid: dict[int, list[str]] = {}
+        self._adrift = False  # a key of this reply changed window: Windows moves the front later
+        self._saying: set[int] = set()  # the windows whose keys are in the question being asked
+        self._in_question: set[str] = set()  # the calls of keys that a question said
+        self._showing = False  # a question may have brought its window in front
+        # The window each question about a close_window named (by call id): the yes closes that one.
+        self._closing: dict[str, Window] = {}
         # Windows that keys have run into in this reply: only there may a title have changed
         # because of our own typing ("*" in Notepad). Keys refused or sent elsewhere add nothing.
         self._ran_into: set[int] = set()
@@ -593,18 +773,30 @@ class PcTools:
         already said yes to them; after outside text it is asked once more all the same."""
         self._outside_text = outside_text
         self._said_yes = confirmed and not outside_text
-        asked = (e.window.handle for e in self._named.values() if e.window is not None)
+        typing = {c.id for c in self._reply if c.name == "type_text"}  # all that yes covers
+        asked = (
+            e.window.handle
+            for call_id, e in self._named.items()
+            if call_id in typing and e.window is not None
+        )
         self._yes_window = next(asked, None) if confirmed else None
         self._said = said
         self._launched = None  # the answer to "Confermi?" is not a new request: it keeps it
         self._launch_failed = False
         self._named.clear()
         self._ran_into.clear()
+        self._told = self._telling = None
+        self._unsaid.clear()
+        self._saying.clear()
+        self._in_question.clear()
 
     def refusal(self, call: ToolCall, calls: Sequence[ToolCall]) -> str | None:
         """Why `call` is refused before the user is even asked; None when it may go on. A command
         on the deny list is never offered for confirmation, and a reply gets one command and
         one forget (a single yes never wipes the memory call after call)."""
+        runs = _presses(call, lambda c: keys.runs_a_line(c) or keys.opens_or_runs(c))
+        if runs and keys.runs_a_line_elsewhere(_keys_since_a_window(call, calls)):
+            return RUNS_ELSEWHERE
         if _writes_and_sends(call, calls):
             return ONE_YES_EACH
         if call.name == memory_tools.FORGET:
@@ -662,11 +854,8 @@ class PcTools:
             return base
         if call.id in self._runs:
             return LEVEL_EXPLICIT
-        try:
-            combos = keys.parse_combos(list(call.args.get("keys") or []))
-        except (keys.BadKey, TypeError):
-            return LEVEL_SAFE  # nothing will be pressed: the run reports the error
-        return LEVEL_SAFE if all(c in self.safe_keys for c in combos) else LEVEL_CONFIRM
+        # No keys: nothing will be pressed, the run reports the error.
+        return LEVEL_SAFE if all(c in self.safe_keys for c in _combos(call)) else LEVEL_CONFIRM
 
     def _site_level(self, url: str) -> int:
         """After outside text an address that is not just a site the user named needs a yes; one
@@ -695,9 +884,29 @@ class PcTools:
         self._agreed.clear()
         self._runs.clear()
         self._reply = list(calls)
+        self._refused = frozenset()
+        self._closing.clear()
         self._ran_into.clear()
+        self._adrift = False
         refused: dict[str, str] = {}
         for i, call in enumerate(calls):
+            if call.name == "close_window" and i and not str(call.args.get("window") or "").strip():
+                refused[call.id] = CLOSE_NAME_WHY  # the calls before it may move the front
+            elif call.name == "close_window" and not _opens_first(call, calls[:i]):
+                try:  # nothing to agree to: at the yes another window could have that name
+                    await self._call(
+                        self._find_window, str(call.args.get("window") or ""), (), True
+                    )
+                except ToolFailed as exc:
+                    refused[call.id] = str(exc)
+                except Exception as exc:
+                    log.exception("Elenco finestre fallito prima della domanda")
+                    refused[call.id] = f"failed: {type(exc).__name__}"
+            elif call.name == "move_file" and not any(c.name in FILES_CHANGE for c in calls[:i]):
+                try:
+                    await self._call(self._describable_move, call)
+                except PathRefused as exc:
+                    refused[call.id] = str(exc)
             if call.name != "type_text":
                 continue
             where = await self._expected_target(str(call.args.get("window") or ""), calls[:i])
@@ -705,7 +914,12 @@ class PcTools:
                 refused[call.id] = NEW_LINE_RUNS
             elif self._names_free(where):
                 self._free.add(call.id)
-            elif self._said_yes and where and not _is_terminal(where):
+            elif (
+                self._said_yes
+                and where
+                and not _is_terminal(where)
+                and not await self._call(self._many_named, call, calls[:i])  # he must hear which
+            ):
                 self._agreed.add(call.id)
         asks = any(self.level(call) > LEVEL_SAFE for call in calls)
         for call in calls:
@@ -719,9 +933,15 @@ class PcTools:
                         refused[call.id] = str(exc)
                     continue
                 name = there.window.process if there.window is not None else there.title
-                if _is_terminal(name) and _presses(call, keys.runs_a_line):
+                if _runs_what_is_written(name, call):
                     self._runs.add(call.id)
+        self._refused = frozenset(refused)
         return refused
+
+    def _describable_move(self, call: ToolCall) -> None:
+        """Raises PathRefused for a move that would do nothing: it is not asked about."""
+        src = self.policy.check(str(call.args.get("source", "")))
+        files.move_target(src, str(call.args.get("destination", "")), self.policy)
 
     async def _expected_target(self, query: str, earlier: Sequence[ToolCall]) -> str:
         """The name a type_text is judged by. Empty, never free: an earlier call of this reply
@@ -739,10 +959,23 @@ class PcTools:
             if self._launched is not None:
                 return self._launched.name
         try:
-            window = await self._call(self._find_window, query)
+            window = await self._call(self._find_window, query, (), True)
         except Exception:
             return query  # no such window yet (opened in the same reply): the name Claude gave
         return window.process  # not the title: a tab "notepad online" is Chrome
+
+    def _many_named(self, call: ToolCall, earlier: Sequence[ToolCall]) -> bool:
+        """The name this text goes by, its own or the last focus_window's, fits two windows."""
+        given = (call, *(c for c in reversed(earlier) if c.name == "focus_window"))
+        name = next((n for c in given if (n := str(c.args.get("window") or "").strip())), "")
+        if not name:
+            return False
+        try:
+            first = self._find_window(name, exact=True)
+            self._find_window(name, (first.handle,), exact=True)
+        except ToolFailed:
+            return False
+        return True
 
     def _front_moves_later(self, call: ToolCall) -> bool:
         if call.name == "open_app":
@@ -761,14 +994,17 @@ class PcTools:
     async def question(self, calls: Sequence[ToolCall], read_out: bool = False) -> str:
         """What Claudio says before running `calls` (those of level 2-3): what will happen,
         then "Confermi?" (or, at level 3, how to confirm). Brief: level 2 asks only "Confermi?",
-        except for a memory or a website, which are always read out (the user must hear what is
-        kept or lost, or where the browser goes).
-        `read_out`: nothing was said before, so the action is read out for this call too. Keys
-        with no window of their own always are: the user must hear where they go."""
+        except for a memory, a website, a file and all that goes to a window, which are always
+        read out (the user must hear what is kept or lost, where the browser goes, which window).
+        `read_out`: nothing was said before, so the action is read out for this call too."""
+        self._telling = None
+        for call in calls:
+            if call.name == "close_window":
+                await self._bind_close(call)
         top = max((self.level(c) for c in calls), default=LEVEL_CONFIRM)
         memory = any(c.name in memory_tools.NAMES for c in calls)
         site = any(c.name == "open_website" for c in calls)  # the user must hear the address
-        read_out = read_out or any(keys_for_the_front(c) for c in calls)
+        read_out = read_out or any(says_itself(c) for c in calls)
         if (
             top <= LEVEL_CONFIRM
             and self.settings.confirm_brief
@@ -777,45 +1013,139 @@ class PcTools:
             and not read_out
         ):
             return ASK_LEVEL_2
-        what = await self.describe_calls(calls)
+        what = await self.describe_calls(calls, told=self._told)
         ask = ASK_LEVEL_3 if top > LEVEL_CONFIRM else ASK_LEVEL_2
         return f"{what}. {ask}" if what else ask  # a bad call describes as ""
 
-    async def describe_calls(self, calls: Sequence[ToolCall]) -> str:
-        """What `calls` will do, read out ("Chiudo la finestra ..., poi premo enter"); the
-        second question says it too. "" when no call has a description."""
+    async def describe_calls(
+        self, calls: Sequence[ToolCall], told: tuple[int, str] | None = None
+    ) -> str:
+        """What `calls` will do, read out ("Chiudo YouTube, poi do l'invio in Tesi"); the second
+        question says it too. "" when no call has a description. Keys that follow one another in
+        one window are one sentence, the harmless ones before them included: a change of tab
+        decides where the Enter goes, an arrow what it does. `told`: the window the user heard last
+        in this request; the same one, by its handle and name, is not said again."""
         ids = {c.id for c in self._reply}
         reply = self._reply if all(c.id in ids for c in calls) else list(calls)
-        parts = [await self._describe(call, reply) for call in calls]
+        asked = {c.id for c in calls}
+        typing = ("type_text", "press_keys")
+        last = max(
+            (i for i, c in enumerate(reply) if c.id in asked and c.name in typing), default=-1
+        )
+        parts: list[str] = []
+        pressed: list[ToolCall] = []  # keys for one window, not said yet
+        ran: list[str] = []  # keys that ran before this reply, for the same sentence
+        self._saying.clear()
+        place = after = ""  # `after`: what to call that window once the keys have left it
+        away = False  # another window is in front of it, not another tab
+        kind = keys.Place.OTHER  # of `place`
+        # The window of `place`, by its handle (0: not open yet) and name: two can have one name.
+        window: tuple[int, str] | None = None
+        changed: set[tuple[int, str] | None] = set()  # with the title of before our keys
+
+        def where_said() -> str:
+            """What to call the place of the next words, "" when the user knows."""
+            nonlocal told
+            known = not after and window is not None and window[0] != 0 and window == told
+            told = None if after else window
+            return "" if known else after or place
+
+        def say_pressed(more: bool = True) -> None:
+            nonlocal after, away, told
+            if not pressed and not ran:
+                return
+            combos = [*ran, *(c for call in pressed for c in _combos(call))]
+            now = keys.Place.UNKNOWN if away else kind
+            before = told
+            where = where_said()
+            what, left = keys.said(combos, where, now, more)
+            for combo in combos:
+                away = away or keys.leaves_window(combo)
+                if not away and keys.shows_another_page(combo, now):
+                    changed.add(window)
+            if not what and any(call.id in asked for call in pressed):
+                what = _SAY["cursor"].format(place=where).rstrip()
+            parts.append(what)
+            told = None if left else told if what else before
+            after = left or after
+            self._in_question.update(call.id for call in pressed)
+            pressed.clear()
+            ran.clear()
+
+        for i, call in enumerate(reply):
+            if call.id in self._refused or (call.id not in asked and i > last):
+                continue
+            if call.id not in asked and call.name != "press_keys":
+                if call.name in _MOVE_THE_FRONT:
+                    say_pressed()
+                if call.name in ("focus_window", "open_app"):
+                    window, after, away = None, "", False  # the next keys name it again
+                continue
+            if call.name == "press_keys" and not _combos(call):
+                continue  # a bad key: nothing will be pressed
+            if call.name not in typing:
+                say_pressed()
+                told = None  # it may be about another window
+                parts.append(await self._describe(call, reply))
+                continue
+            here = _SAY["in"].format(window=_short(await self._front_title(call, reply)))
+            named = self._named.get(call.id)
+            there = (named.window.handle if named and named.window else 0, here)
+            if there != window:
+                say_pressed()
+                window, place, away = there, here, False
+                after = _SAY["changed"].format(place=here) if there in changed else ""
+                kind = self._kind_of_place(call)
+                # An app not open yet may be a window that is: all of them.
+                near = {0, there[0]} if there[0] else set(self._unsaid)
+                mine = near & self._unsaid.keys() - self._saying
+                unsaid = [c for handle in sorted(mine) for c in self._unsaid[handle]]
+                # Those of nobody knows which window are said until the end of the request.
+                self._saying |= mine & {there[0]} - {0}
+                if kind is not keys.Place.OTHER:
+                    ran.extend(unsaid)
+                elif not all(map(keys.is_silent, unsaid)):
+                    told = None  # another tab, or field, since he heard it
+            if call.name == "press_keys":
+                pressed.append(call)
+            else:
+                say_pressed()
+                if away and call.args.get("window"):
+                    away = False  # it comes back in front for the text
+                    after = _SAY["changed"].format(place=place) if window in changed else ""
+                into = _SAY["type_into"].format(text=_text_said(call), place=where_said())
+                parts.append(into.rstrip())
+        say_pressed(more=False)
+        self._telling = told
         what = _SAY["then"].join(p for p in parts if p)
         return what[:1].upper() + what[1:]
 
+    def _kind_of_place(self, call: ToolCall) -> keys.Place:
+        named = self._named.get(call.id)
+        window = named.window if named else None
+        program = (window.process if window else named.title if named else "").casefold()
+        if _is_terminal(program):
+            return keys.Place.TERMINAL
+        if window is None:
+            return keys.Place.UNKNOWN  # not open yet
+        if program in START_MENU:
+            return keys.Place.START
+        return keys.Place.FOLDER if program == "explorer.exe" else keys.Place.OTHER
+
     async def _describe(self, call: ToolCall, reply: Sequence[ToolCall]) -> str:
+        """One call that is not of keys or text."""
         a = call.args
-        if call.name == "type_text":
-            text = str(a.get("text", ""))
-            if len(text) > SPOKEN_TEXT_CHARS:
-                text = text[:SPOKEN_TEXT_CHARS].rsplit(" ", 1)[0] + "..."
-            window = await self._front_title(call, reply)
-            return _SAY["type_into"].format(text=text, window=window)
-        if call.name == "press_keys":
-            try:
-                combos = keys.parse_combos(list(a.get("keys") or []))
-            except (keys.BadKey, TypeError):
-                return ""
-            spoken = ", ".join(keys.spoken(c) for c in combos)
-            window = await self._front_title(call, reply)
-            return _SAY["press_keys_into"].format(keys=spoken, window=window)
         if call.name == "close_window":
-            window = await self._window_title(str(a.get("window", "")))
-            return _SAY["close_window"].format(window=window)
-        if call.name == "move_file":
-            return _SAY["move_file"].format(
-                source=Path(str(a.get("source", ""))).name or a.get("source", ""),
-                destination=files.shorten(
-                    self.policy.expand(str(a.get("destination", ""))), self.policy.home
-                ),
+            await self._bind_close(call)  # the second question too says the title of now
+            bound = self._closing.get(call.id)
+            window = (
+                self._spoken(bound)
+                if bound is not None
+                else await self._window_title(str(a.get("window", "")))
             )
+            return _SAY["close_window"].format(window=_short(window))
+        if call.name == "move_file":
+            return self._describe_move(call, reply)
         if call.name == "run_command":
             purpose = " ".join(str(a.get("purpose", "")).split()).rstrip(".")
             if len(purpose) > SPOKEN_PURPOSE_CHARS:
@@ -836,6 +1166,41 @@ class PcTools:
         if call.name in memory_tools.NAMES and self.memory is not None:
             return self.memory.describe(call.name, a)
         return call.name
+
+    def _describe_move(self, call: ToolCall, reply: Sequence[ToolCall]) -> str:
+        """The file and the folder it really goes to, as `files.move` will do it."""
+        source, destination = (str(call.args.get(k, "")) for k in ("source", "destination"))
+        for earlier in itertools.takewhile(lambda c: c is not call, reply):
+            if earlier.name == "move_file":  # into the folder that this reply moves there
+                name = Path(str(earlier.args.get("source", ""))).name
+                there = self.policy.expand(str(earlier.args.get("destination", "")))
+                if there.is_dir():
+                    there = there / name
+                if there == self.policy.expand(destination):
+                    destination = str(there / Path(source).name)
+        try:
+            src = self.policy.check(source)
+            target = files.move_target(src, destination, self.policy)
+        except PathRefused:  # it waits for a call before it, or it will be refused
+            src, target = Path(source), self.policy.expand(destination)
+            if target.is_dir():
+                target = target / src.name
+        folder, inside = target.parent, ""
+        if folder == self.policy.home:
+            where = _SAY["home"]
+        else:
+            shown = folder.name or str(folder)
+            if folder.parent == self.policy.home:
+                shown = _FOLDERS.get(shown.casefold(), shown)
+            elif shown.casefold() in _KNOWN_FOLDERS:
+                inside = _SAY["inside"].format(
+                    name=_name_said(folder.parent.name)
+                )  # not the real one
+            where = _SAY["in"].format(window=_name_said(shown)) + inside
+        what = _SAY["move_file"].format(source=_name_said(src.name or source), folder=where)
+        if target.name == src.name:
+            return what
+        return what + _SAY["renamed"].format(name=_name_said(target.name))
 
     async def _front_title(self, call: ToolCall, reply: Sequence[ToolCall]) -> str:
         """Where the keys of `call` (no window named) go, as the user hears it. Without a known
@@ -865,7 +1230,7 @@ class PcTools:
         `_typing_target` will at the yes, without moving the focus. A call that names its target
         (a window, an app) sets it; one that moves the front blind unsets it; the front window
         now is where the walk starts (or the app started earlier in this request)."""
-        query = str(call.args.get("window") or "")
+        query = "" if keys_for_the_front(call) else str(call.args["window"])
         target: tuple[str, str] | None = None
         if not query:
             if self._launched is not None:
@@ -877,31 +1242,113 @@ class PcTools:
                 elif earlier.name == "open_app":
                     target, blind = ("app", str(earlier.args.get("name") or "")), False
                 elif earlier.name == "focus_window" or (
-                    earlier.name in ("type_text", "press_keys") and earlier.args.get("window")
+                    earlier.name == "type_text" and earlier.args.get("window")
                 ):
                     named = earlier.args.get("window") or ""
                     target, blind = ("window", str(named)), False
             if blind:
                 raise ToolFailed(BLIND_FRONT_WHY)
             if target is not None and target[0] == "app":
-                return _Expect(target[1], None)
+                return _Expect(target[1], None, target[1])
             query = target[1] if target is not None else ""
         try:
-            window = self._find_window(query)
+            window = self._find_window(query, exact=True)
         except ToolFailed:
             if not query:
                 raise ToolFailed(NO_WINDOW_WHY) from None
             if any(c.name in LAUNCH_TOOLS for c in before):
                 return _Expect(query, None, query)  # may be opened by this very reply
             raise ToolFailed(
-                f'Not run: no window like "{query}" is open. Open it first, or name another.'
+                f'Not run: no window named "{query}" is open: call list_windows, or open it first.'
             ) from None
         return _Expect(self._spoken(window), window)
+
+    async def _bind_close(self, call: ToolCall) -> None:
+        """The window this close is asked about, kept for the yes; asked again, the same one, with
+        the title it has then. A second close with the same name is for another window that has
+        it, if there is one. Not bound: one that is not open yet."""
+        query = str(call.args.get("window") or "")
+        with contextlib.suppress(Exception):  # as `_window_title`: it is asked all the same
+            if (bound := self._closing.get(call.id)) is not None:
+                self._closing[call.id] = await self._call(self._open_now, bound) or bound
+                return
+            taken = {w.handle for w in self._closing.values()}
+            window = await self._call(self._find_window, query, (), True)
+            self._closing[call.id] = window
+            if window.handle in taken:
+                self._closing[call.id] = await self._call(self._find_window, query, taken, True)
+
+    async def show_window(self, calls: Sequence[ToolCall]) -> None:
+        """The window the question about `calls` names comes in front, so the user sees it: the
+        first one, the others are only said. It stays the one of the yes by its handle, and when
+        Windows refuses the focus the question is asked all the same. Before the question is
+        written, which then says the title it has once it is shown."""
+        for call in calls:  # all, before the front moves: no name means the one there now
+            if call.name == "close_window":
+                await self._bind_close(call)
+        for call in calls:
+            named = self._named.get(call.id)
+            window = self._closing.get(call.id) or (named.window if named else None)
+            if shows_its_window(call) and window is not None:
+                self._showing = True
+                await self._call(self._raise, window)
+                return
+
+    def _raise(self, window: Window) -> None:
+        self._raised = None
+        try:
+            before, now = self._active_or_none(), self._open_now(window)
+            if now is None or now.active:
+                return
+            if before is not None:
+                self._raised = (before, now)
+            self._brought_to_front(now)
+        except Exception:
+            log.exception("Finestra della domanda non portata davanti")
+
+    def question_over(self, agreed: bool, expired: bool = False) -> None:
+        """The question got its answer, or never will. Without a yes the window of before comes
+        back in front; `expired`, by itself, only if the user is not at work in this one. On the
+        tools' thread, in order with the calls that follow."""
+        self._told, self._telling = self._telling if agreed else None, None
+        if agreed:
+            for handle in self._saying:
+                self._unsaid.pop(handle, None)
+        self._saying.clear()
+        if not self._showing:
+            return
+        self._showing = False
+        with contextlib.suppress(RuntimeError):  # closing down
+            self._pool.submit(self._lower, agreed, expired)
+
+    def _lower(self, agreed: bool, expired: bool) -> None:
+        raised = self._raised
+        try:
+            if raised is None or agreed or (expired and self.desktop.idle_s() < AT_WORK_S):
+                return
+            before, shown = raised
+            front, back = self._active_or_none(), self._open_now(before)
+            # the user went to another window meanwhile: his, not to be touched.
+            if back is not None and front is not None and front.handle == shown.handle:
+                self._brought_to_front(back)
+        except Exception:
+            log.exception("Finestra di prima non rimessa davanti")
+        finally:
+            self._raised = None
+
+    def front_for_router(self, real: Callable[[], Target | None]) -> Target | None:
+        """The window in front for "chiudi la finestra": always the one the user sees there (his
+        choice, 23/12). Brought there by a question, it stays: the one of before does not come
+        back when that question is over."""
+        front, raised = real(), self._raised
+        if front is not None and raised is not None and front.handle == raised[1].handle:
+            self._raised = None
+        return front
 
     async def _window_title(self, query: str) -> str:
         """The title of the window that would be used (so the user hears the real one)."""
         try:
-            window = await self._call(self._find_window, query)
+            window = await self._call(self._find_window, query, (), True)
         except Exception:
             return query or _SAY["active"]
         return self._spoken(window)
@@ -990,17 +1437,27 @@ class PcTools:
         if call.name == "read_window":
             return self._read(str(a.get("window") or ""))
         if call.name == "focus_window":
-            window = self._find_window(str(a.get("window", "")))
+            # Alone it only shows a window; before keys, which a yes already given lets go
+            # unasked in the next reply too, it decides where they go.
+            keys_follow = self._said_yes or any(
+                c.name in ("type_text", "press_keys") for c in self._reply
+            )
+            window = self._find_window(str(a.get("window", "")), exact=keys_follow)
+            if self._said_yes and self._many_named(call, ()):
+                self._said_yes = False  # the text that follows is asked about: which one is it?
             if not self._brought_to_front(window):
                 raise ToolFailed(f'"{self._shown(window)}" did not come to the front.')
             return f'"{self._shown(window)}" is now in front.'
         if call.name == "press_keys":
             combos = keys.parse_combos(list(a.get("keys") or []))
             front = self._agreed_in_front(call.id)
-            self._check_named(call.id, front)
-            in_terminal = front is not None and _is_terminal(front.process)
-            if in_terminal and call.id not in self._runs and _presses(call, keys.runs_a_line):
+            # A harmless key after our own keys goes on where they led: a window they opened.
+            if self.level(call) > LEVEL_SAFE or not self._ran_into:
+                self._check_named(call.id, front)
+            runs = front is not None and _runs_what_is_written(front.process, call)
+            if runs and call.id not in self._runs:
                 raise ToolFailed(KEYS_RUN)  # nobody said "confermo" for it
+            self._keep_unsaid(call, combos, front.handle if front is not None else 0)
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
             self._front_moved_at = self.clock()
             self._note_ran_into(self._active_or_none())
@@ -1010,10 +1467,16 @@ class PcTools:
                 str(a.get("text", "")), str(a.get("window") or ""), call.id in self._free, call.id
             )
         if call.name == "close_window":
-            window = self._find_window(str(a.get("window", "")))
-            self.desktop.close(window)
+            bound = self._closing.get(call.id)
+            name = str(a.get("window") or "")
+            if bound is None and not name.strip():
+                raise ToolFailed(CLOSE_NAME_WHY)
+            agreed = self._open_now(bound) if bound else self._find_window(name, exact=True)
+            if agreed is None:
+                raise ToolFailed("Not closed: the window the user agreed to is no longer open.")
+            self.desktop.close(agreed)
             self._front_moved_at = self.clock()  # its fade-out must not land in a shot
-            return f'Asked "{self._shown(window)}" to close.'
+            return f'Asked "{self._shown(agreed)}" to close.'
         if call.name == "move_file":
             src = self.policy.check(str(a.get("source", "")))
             target = files.move(src, str(a.get("destination", "")), self.policy)
@@ -1249,19 +1712,37 @@ class PcTools:
     def _spoken(self, window: Window) -> str:
         """The window as the user hears it (the online voice too): its title, or only the name of
         its program when it is private."""
-        if not self._private(window):
+        private = self._private(window)
+        if not private and _words(window.title).strip():
             return window.title
         app = window.process.strip().removesuffix(".exe").removesuffix(".EXE")
-        return PRIVATE_SPOKEN.format(app=app if app and app != "?" else "programma")
+        app = app if app and app != "?" else "programma"
+        return PRIVATE_SPOKEN.format(app=app) if private else app
 
-    def _find_window(self, query: str) -> Window:
-        windows = [w for w in self.desktop.windows() if w.title.strip()]
+    def _find_window(self, query: str, but: Collection[int] = (), exact: bool = False) -> Window:
+        """The open window `query` names (empty: the one in front), none of the handles in `but`.
+        `exact`: the one the name fits best (`_how_named`), never one that only looks like it;
+        its row of list_windows is a name too."""
+        windows = [w for w in self.desktop.windows() if w.title.strip() and w.handle not in but]
         if not query.strip():
             active = [w for w in windows if w.active]
             if not active:
                 raise ToolFailed("no active window")
             return active[0]
         q = query.casefold().strip()
+
+        if exact:
+            fits: list[tuple[int, bool, Window]] = []
+            for w in windows:
+                row = q == self._listed(w).casefold()
+                rank = 0 if row else _how_named(w, query, self._private(w))
+                if rank is not None:
+                    fits.append((rank, not w.active, w))
+            if not fits:
+                raise ToolFailed(f'no window named "{query}": call list_windows')
+            if _words(query).split() == PRIVATE_CALLED.split() and len(fits) > 1:
+                raise ToolFailed("more than one private window: name one as list_windows shows it")
+            return min(fits, key=lambda fit: fit[:2])[2]
 
         def named(w: Window) -> bool:
             if self._private(w):  # only by its program, never by its title
@@ -1289,11 +1770,12 @@ class PcTools:
         return window
 
     def _wait_window(self, query: str, launched: bool = False) -> Window:
-        """The window, waited for up to WINDOW_WAIT_S when an app was just started (its
-        window is not there yet); a window that only now appeared gets a moment to settle.
+        """The window the keys go to, never one that only looks like it. Waited for up to
+        WINDOW_WAIT_S when an app was just started (its window is not there yet); one that only
+        now appeared gets a moment to settle.
         `launched`: `query` is the name of the app just started (looked for as a substring of
         the title or of the program name, never fuzzily)."""
-        find = self._launched_window if launched else self._find_window
+        find = self._launched_window if launched else partial(self._find_window, exact=True)
         if self._launched is None:
             return find(query)
         deadline = self.clock() + WINDOW_WAIT_S
@@ -1467,7 +1949,7 @@ class PcTools:
         if named is None:
             return
         if named.window is None:
-            if named.contains and not _holds_name(window, named.contains):
+            if named.contains and (window is None or _how_named(window, named.contains) is None):
                 # never the fuzzy match the search found: only a window with that name in it
                 raise ToolFailed(
                     f'Nothing was typed: no window named "{named.contains}" was found.'
@@ -1486,15 +1968,31 @@ class PcTools:
                 f"Nothing was typed: {there}, not the window the user agreed to. "
                 "Ask again if it should go there."
             )
-        if window.title != was.title and window.handle not in self._ran_into:
+        if not _same_title(window.title, was.title) and window.handle not in self._ran_into:
             raise ToolFailed(
                 f'Nothing was typed: the window now reads "{self._shown(window)}", it read '
                 f'"{self._shown(was)}" when the user agreed. Ask again if it should go there.'
             )
 
+    def _keep_unsaid(self, call: ToolCall, combos: Sequence[str], handle: int) -> None:
+        """What the user has not heard of these keys: all of a call that no question said, else only
+        the moves at its end. A key said after them has used the ones before."""
+        said = call.id in self._in_question
+        handle = 0 if self._adrift else handle
+        for combo in combos:
+            if keys.leaves_window(combo):
+                handle, self._adrift = 0, True
+            elif said and not keys.is_silent(combo):
+                self._unsaid.pop(handle, None)
+            else:
+                self._unsaid.setdefault(handle, []).append(combo)
+
     def _note_ran_into(self, window: Window | None) -> None:
         if window is not None and self._named:  # only a reply with a question needs it
             self._ran_into.add(window.handle)
+
+    def says_itself(self, call: ToolCall) -> bool:
+        return says_itself(call)
 
     def keys_for_the_front(self, call: ToolCall) -> bool:
         return keys_for_the_front(call)
@@ -1503,8 +2001,16 @@ class PcTools:
         return next((w for w in self.desktop.windows() if w.active), None)
 
     def _open_now(self, window: Window) -> Window | None:
-        """The same window as it is now, None when it is closed."""
-        return next((w for w in self.desktop.windows() if w.handle == window.handle), None)
+        """The same window as it is now, None when it is closed: Windows gives its handle again to
+        another program's."""
+        return next(
+            (
+                w
+                for w in self.desktop.windows()
+                if (w.handle, w.process) == (window.handle, window.process)
+            ),
+            None,
+        )
 
     def _agreed_in_front(self, call_id: str) -> Window | None:
         """The window in front now. the user said yes while looking at another one: the window the
@@ -1517,7 +2023,11 @@ class PcTools:
         if front is not None and front.handle == named.window.handle:
             return front
         behind = self._open_now(named.window)
-        if behind is None or behind.title != named.window.title or self._private(behind):
+        if (
+            behind is None
+            or not _same_title(behind.title, named.window.title)
+            or self._private(behind)
+        ):
             return front  # not even brought up: what he is typing elsewhere would end up in it
         self._brought_to_front(behind)
         return self._active_or_none()  # `_check_named` judges it
@@ -1541,6 +2051,7 @@ class PcTools:
                 ) from exc
         else:
             return self._agreed_in_front(call_id)
+        self._check_named(call_id, window)  # before it comes in front for nothing
         if not self._brought_to_front(window):
             raise ToolFailed("Not typed: the window did not come to the front.")
         return window
@@ -1551,12 +2062,13 @@ class PcTools:
         try:
             self.desktop.focus(window)
         except Exception as exc:
-            log.warning("Focus su %r non riuscito (%s)", window.title, exc)
+            log.warning("Focus su %r non riuscito (%s)", self._shown(window), exc)
         self._front_moved_at = self.clock()
-        if self._in_front(window):
-            return True
-        self.sleep(WINDOW_POLL_S)
-        return self._in_front(window)
+        if not self._in_front(window):
+            self.sleep(WINDOW_POLL_S)
+        there = self._in_front(window)
+        self._adrift = self._adrift and not there
+        return there
 
     def _in_front(self, window: Window) -> bool:
         return any(w.handle == window.handle and w.active for w in self.desktop.windows())

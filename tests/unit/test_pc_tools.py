@@ -13,6 +13,7 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -32,19 +33,23 @@ from claudio.brain.claude import (
 from claudio.brain.prompts import NOT_RUN_CUT, SOMETHING_FAILED, SYSTEM_PROMPT_TOOLS
 from claudio.config import DEFAULT_CONFIG, ClaudeSettings, PcSettings, load_settings
 from claudio.cost.pricing import Pricing, load_pricing
+from claudio.intake import Hearing
 from claudio.pc.files import Found
-from claudio.pc.keys import parse_combos, to_send_keys
+from claudio.pc.keys import canonical, parse_combos, to_send_keys
 from claudio.pc.privacy import Layer
 from claudio.pc.terminal import CommandResult
 from claudio.pc.tools import DEFINITIONS, LEVELS, App, PcTools, ToolCall, Window
 from claudio.resume import DrainedStream
-from claudio.router.matcher import CommandMatcher
+from claudio.router.actions import ActionRunner, Target
+from claudio.router.matcher import CommandMatcher, load_commands
+from claudio.router.responder import LocalResponder
 from claudio.safety.confirmation import (
     ASK_AGAIN,
     ASK_AGAIN_EXPLICIT,
     ASK_FOR_THE_WORD,
     NEEDS_THE_WORD,
 )
+from tests.unit.test_actions import FakeChat, Recorder
 from tests.unit.test_claude_brain import (
     API_SAID,
     NETWORK_SAID,
@@ -93,6 +98,7 @@ class FakeDesktop:
         self.focus_works = True  # False: the window stays behind
         self.opens_windows = True  # False: a launched app never shows a window
         self.layer_script: list[list[Layer]] = []  # successive answers of layers(), first first
+        self.idle = 60.0  # seconds since the user last touched the keyboard or the mouse
         self.shot_none = False  # True: screenshot finds nothing to grab (a minimised window)
 
     def thread_init(self) -> None:
@@ -171,6 +177,9 @@ class FakeDesktop:
     def is_admin(self) -> bool:
         return self.admin
 
+    def idle_s(self) -> float:
+        return self.idle
+
     def run_command(self, command: str, timeout_s: float, cwd: Path) -> CommandResult:
         self.done.append(("command", command))
         return self.result
@@ -240,10 +249,31 @@ def test_prudent_setting_asks_for_every_key(desk: FakeDesktop, home: Path) -> No
 
 async def test_level_2_asks_only_confermi_by_default(tools: PcTools) -> None:
     """the user (23/10): "Confermi?" alone, without repeating the action."""
-    q = await tools.question(
-        [call("type_text", text="ciao", window="chrome"), call("close_window", window="chrome")],
-    )
-    assert q == "Confermi?"
+    assert await tools.question([call("other_tool")]) == "Confermi?"
+
+
+@pytest.mark.parametrize(
+    ("title", "said"),
+    [
+        ("chrome.py - ascolto - Visual Studio Code", "chrome.py"),
+        ("*appunti – Blocco note", "appunti"),
+        ("WhatsApp", "WhatsApp"),
+        ("Guida-rapida", "Guida-rapida"),
+        (" - Word", "- Word"),
+        ("(3) WhatsApp", "WhatsApp"),
+        ("●\u200b", "programma"),  # nothing to say in it: the program's name
+        ("Vinci\nsubito\u202e " + "parola " * 40, "Vinci subito " + "parola " * 5 + "parola..."),
+        ("x" * 200, "x" * 60 + "..."),
+    ],
+)
+async def test_a_close_and_a_text_always_say_the_window_in_short(
+    tools: PcTools, desk: FakeDesktop, title: str, said: str
+) -> None:
+    """the user, 23/12: "chiudo chrome.py", never the program; also after Claude's own words."""
+    desk.open_windows = [Window(1, title, "programma.exe", active=True)]
+    assert await tools.question([call("close_window", window="")]) == f"Chiudo {said}. Confermi?"
+    into = call("type_text", text="ciao")
+    assert await tools.question([into]) == f'Scrivo "ciao" in {said}. Confermi?'
 
 
 async def test_level_3_still_says_what_will_run(
@@ -252,21 +282,18 @@ async def test_level_3_still_says_what_will_run(
     """An explicit "confermo" must know to what: the brief question is for level 2 only."""
     monkeypatch.setattr(tools, "level", lambda c: 3)
     q = await tools.question([call("close_window", window="")])
-    assert q.startswith('Chiudo la finestra "Senza nome - Blocco note"') and "confermo" in q
+    assert q.startswith("Chiudo Senza nome.") and "confermo" in q
 
 
 async def test_the_question_says_what_will_run(verbose: PcTools) -> None:
     q = await verbose.question(
         [call("type_text", text="ciao", window="chrome"), call("press_keys", keys=["enter"])]
     )
-    assert q == (
-        'Scrivo "ciao" in "YouTube - Google Chrome", '
-        'poi premo enter in "YouTube - Google Chrome". Confermi?'
-    )
+    assert q == ('Scrivo "ciao" in YouTube, poi do l\'invio. Confermi?')
     q = await verbose.question([call("close_window", window="")])
-    assert q == 'Chiudo la finestra "Senza nome - Blocco note". Confermi?'
+    assert q == "Chiudo Senza nome. Confermi?"
     q = await verbose.question([call("move_file", source="~/Downloads/a.pdf", destination="~")])
-    assert q.startswith('Sposto "a.pdf" in "~')
+    assert q == "Sposto a.pdf nella tua cartella. Confermi?"
 
 
 async def test_long_text_is_shortened_in_the_question(verbose: PcTools) -> None:
@@ -598,7 +625,7 @@ async def test_level_2_asks_and_runs_after_a_yes(
     )
     b = acting_brain(pricing, client, tools)
     reply = await ask(b, "scrivi ciao su chrome")
-    assert reply == "Ok. Confermi?"
+    assert reply == 'Ok. Scrivo "ciao" in YouTube. Confermi?'
     assert b.awaiting and not [d for d in desk.done if d[0] == "keys"]  # nothing typed yet
     assert b.last_call["tools"] == ["type_text(text=ciao, window=chrome) ask"]
     assert await ask(b, "sì") == "Scritto."
@@ -608,7 +635,7 @@ async def test_level_2_asks_and_runs_after_a_yes(
     assert client.calls[1]["messages"][0]["content"].endswith("scrivi ciao su chrome")
 
 
-WINDOW_NAMED = 'Chiudo la finestra "YouTube - Google Chrome"'
+WINDOW_NAMED = "Chiudo YouTube"
 SECOND_QUESTION = ASK_AGAIN.format(what=WINDOW_NAMED)
 
 
@@ -988,7 +1015,7 @@ async def test_a_cut_at_the_word_before_the_tools_of_a_yes_runs_nothing(
     assert await anext(stream) == "Eseguo. "
     await stream.aclose()
     await settled()
-    assert not [d for d in desk.done if d[0] != "thread_init"]  # the question only read a title
+    assert not [d for d in desk.done if d[0] not in ("thread_init", "focus")]  # only shown
     assert len(client.calls) == 1 and not b.awaiting
 
 
@@ -1390,6 +1417,8 @@ def test_the_stop_and_the_cut_are_wired_where_built(tmp_path: Path, desk: FakeDe
         responder.claude_replied = True
         responder.reply_cut(["Ciao."])
         assert turn.heard == "Ciao."
+        front = responder.actions.ctx.front_window  # "chiudi la finestra"
+        assert front.func == brain.tools.front_for_router
     finally:
         brain.tools.close()
 
@@ -2987,14 +3016,81 @@ async def test_the_model_text_still_goes_back_to_the_api(pricing: Pricing, tools
     }
 
 
-async def test_the_sentences_before_a_question_are_said(pricing: Pricing, tools: PcTools) -> None:
-    client = ScriptedClient(
-        (["Chiudo Chrome."], "tool_use", [text("Chiudo Chrome."), CHROME_CLOSE]),
-    )
+@pytest.mark.parametrize(
+    ("words", "said"),
+    [
+        ("Chiudo Chrome.", ""),
+        ("Lo chiudo?", ""),
+        ("Fa 391. Chiudo Chrome.", "Fa 391. "),
+        ("Quella no. Non chiudo altro.", "Quella no. Non chiudo altro. "),
+    ],
+)
+async def test_only_the_announcement_gives_way_to_the_question(
+    pricing: Pricing, tools: PcTools, words: str, said: str
+) -> None:
+    """The question says the window itself; the answer to the rest of the request is still said."""
+    client = ScriptedClient(([words], "tool_use", [text(words), CHROME_CLOSE]))
     b = acting_brain(pricing, client, tools)
-    assert await ask(b, "chiudi chrome") == "Chiudo Chrome. Confermi?"
+    assert await ask(b, "chiudi chrome") == said + CLOSE_ASKED
     assert (await ask(b, "no")).startswith("Va bene")
-    assert b._history[-1][1].count("Chiudo Chrome.") == 1  # once, not twice
+    assert b._history[-1][1].count(CLOSE_ASKED) == 1  # once, not twice
+
+
+@pytest.mark.parametrize(
+    ("to", "asked"),
+    [
+        ("~/Documents", "Sposto fattura.pdf in Documenti. Confermi?"),
+        (
+            "~/Documents/luce.pdf",
+            "Sposto fattura.pdf in Documenti, con il nome luce.pdf. Confermi?",
+        ),
+        ("~", "Sposto fattura.pdf nella tua cartella. Confermi?"),
+        ("~/Downloads/..", "Sposto fattura.pdf nella tua cartella. Confermi?"),
+        ("~/Documents/Download", "Sposto fattura.pdf in Download, dentro Documents. Confermi?"),
+        ("~/Documents/desktop", "Sposto fattura.pdf in desktop, dentro Documents. Confermi?"),
+        ("~/Documents/download", "Sposto fattura.pdf in Download, dentro Documents. Confermi?"),
+    ],
+)
+async def test_a_move_says_the_file_and_the_folder_it_really_goes_to(
+    pricing: Pricing, tools: PcTools, to: str, asked: str
+) -> None:
+    for name in ("Download", "desktop"):
+        (tools.policy.home / "Documents" / name).mkdir()
+    move = use("move_file", source="~/Downloads/fattura.pdf", destination=to)
+    said = [text("La sposto sul desktop."), move]
+    client = ScriptedClient((["La sposto sul desktop."], "tool_use", said))
+    assert await ask(acting_brain(pricing, client, tools), "sposta la fattura") == asked
+
+
+async def test_a_move_that_waits_for_the_one_before_says_its_new_name(tools: PcTools) -> None:
+    moves = [
+        call("move_file", source="~/Downloads/fattura.pdf", destination="~/Documents/b.pdf"),
+        call("move_file", source="~/Documents/b.pdf", destination="~/Desktop/c.pdf"),
+    ]
+    assert (await tools.question(moves)).endswith(
+        "poi sposto b.pdf in Desktop, con il nome c.pdf. Confermi?"
+    )
+
+
+async def test_a_file_that_follows_a_folder_with_a_new_name_goes_inside_it(
+    tools: PcTools,
+) -> None:
+    (tools.policy.home / "Downloads" / "Lavoro").mkdir()
+    there = "~/Documents/Archivio"
+    moves = [
+        ToolCall("a", "move_file", {"source": "~/Downloads/Lavoro", "destination": there}),
+        call("move_file", source="~/Downloads/fattura.pdf", destination=there),
+    ]
+    assert (await tools.question(moves)).endswith("poi sposto fattura.pdf in Archivio. Confermi?")
+
+
+async def test_a_file_that_follows_its_folder_goes_inside_it(tools: PcTools) -> None:
+    (tools.policy.home / "Downloads" / "Lavoro").mkdir()
+    moves = [
+        ToolCall("a", "move_file", {"source": "~/Downloads/Lavoro", "destination": "~/Documents"}),
+        call("move_file", source="~/Downloads/fattura.pdf", destination="~/Documents/Lavoro"),
+    ]
+    assert (await tools.question(moves)).endswith("poi sposto fattura.pdf in Lavoro. Confermi?")
 
 
 async def test_a_free_action_drops_the_held_words_in_the_debug_log(
@@ -3165,7 +3261,7 @@ async def test_a_blank_held_text_is_not_a_word(pricing: Pricing, tools: PcTools)
 
 # --- Task 10, fix round 1 ---
 
-CLOSE_ASKED = 'Chiudo la finestra "YouTube - Google Chrome". Confermi?'
+CLOSE_ASKED = "Chiudo YouTube. Confermi?"
 TYPE_PLAN = use("type_text", text=PLAN, window="chrome")
 
 
@@ -3184,14 +3280,6 @@ async def test_a_silent_model_asking_a_question_reads_the_action_out(
 ) -> None:
     client = ScriptedClient(([], "tool_use", [CHROME_CLOSE]))
     assert await ask(acting_brain(pricing, client, tools), "chiudi chrome") == CLOSE_ASKED
-
-
-async def test_words_said_before_a_question_keep_it_brief(pricing: Pricing, tools: PcTools) -> None:
-    client = ScriptedClient(
-        (["Chiudo Chrome."], "tool_use", [text("Chiudo Chrome."), CHROME_CLOSE])
-    )
-    reply = await ask(acting_brain(pricing, client, tools), "chiudi chrome")
-    assert reply == "Chiudo Chrome. Confermi?"
 
 
 async def test_a_question_after_a_broken_stream_reads_the_action_out(
@@ -3297,7 +3385,7 @@ async def test_a_second_question_after_a_yes_names_its_window(
     b = acting_brain(pricing, client, tools)
     assert await ask(b, "chiudi chrome e il blocco note") == CLOSE_ASKED
     second = await ask(b, "sì")
-    assert second.strip() == 'Chiudo la finestra "Senza nome - Blocco note". Confermi?'
+    assert second.strip() == "Chiudo Senza nome. Confermi?"
     assert b.awaiting
 
 
@@ -3516,7 +3604,7 @@ async def test_hey_claudio_si_confirms(pricing: Pricing, tools: PcTools) -> None
 
 TYPE_CIAO = use("type_text", text="ciao")  # no window: the keys go where the front is
 TYPE_CIAO_CALL = ToolCall("tu_type_text", "type_text", {"text": "ciao"})
-CIAO_IN_CHROME = 'Scrivo "ciao" in "YouTube - Google Chrome". Confermi?'
+CIAO_IN_CHROME = 'Scrivo "ciao" in YouTube. Confermi?'
 FOCUS_NOWHERE = use("focus_window", window="finestra che non esiste")
 
 
@@ -3577,9 +3665,7 @@ async def test_a_typing_question_names_the_window_the_keys_go_to(
     in_front(desk, 2)
     assert await tools.question([TYPE_CIAO_CALL]) == CIAO_IN_CHROME
     keys_call = call("press_keys", keys=["ctrl+w"])
-    assert await tools.question([keys_call]) == (
-        'Premo control W in "YouTube - Google Chrome". Confermi?'
-    )
+    assert await tools.question([keys_call]) == ("Chiudo la scheda in YouTube. Confermi?")
 
 
 async def test_words_said_before_do_not_hide_the_window_the_keys_go_to(
@@ -3588,7 +3674,7 @@ async def test_words_said_before_do_not_hide_the_window_the_keys_go_to(
     in_front(desk, 2)
     client = ScriptedClient((["Scrivo ciao."], "tool_use", [text("Scrivo ciao."), TYPE_CIAO]))
     b = acting_brain(pricing, client, tools)
-    assert await ask(b, "scrivi ciao") == f"Scrivo ciao. {CIAO_IN_CHROME}"
+    assert await ask(b, "scrivi ciao") == CIAO_IN_CHROME
 
 
 async def test_the_tab_title_in_front_is_what_is_heard_before_a_retry(
@@ -3600,7 +3686,7 @@ async def test_the_tab_title_in_front_is_what_is_heard_before_a_retry(
     client = ScriptedClient(([], "tool_use", [TYPE_CIAO]))  # the retry, a request of its own
     b = acting_brain(pricing, client, tools)
     asked = await ask(b, "sì, scrivilo lì")
-    assert asked.endswith('Scrivo "ciao" in "Blocco note online - Chrome". Confermi?')
+    assert asked.endswith('Scrivo "ciao" in Blocco note online. Confermi?')
 
 
 PRESS_ENTER = use("press_keys", keys=["enter"])
@@ -3615,7 +3701,8 @@ async def test_a_yes_said_from_another_window_brings_the_named_one_back(
     was refused, and he had to say yes again (his choice, 23/12)."""
     in_front(desk, 2)
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", [keys]), WRITTEN), tools)
-    assert 'in "YouTube - Google Chrome". Confermi?' in await ask(b, "vai")
+    asked = await ask(b, "vai")
+    assert "YouTube" in asked and asked.endswith("Confermi?")
     in_front(desk, 1)
     assert await ask(b, "sì") == "Scritto."
     [focus, keys_sent] = [d for d in desk.done if d[0] in ("focus", "keys")]
@@ -3664,7 +3751,7 @@ async def test_the_second_question_is_about_the_same_window(
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", [PRESS_ENTER]), WRITTEN), tools)
     await ask(b, "invialo")
     in_front(desk, 1)
-    assert f'in "{window.title}"' in await ask(b, unclear)
+    assert f"in {window.title.split(' - ')[0]}" in await ask(b, unclear)
     assert await ask(b, yes) == "Scritto."
     assert [d[:2] for d in desk.done if d[0] in ("keys", "focus")] == [
         ("focus", window.title),
@@ -3679,7 +3766,7 @@ async def test_the_second_question_says_the_title_as_it_is_now(
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", [PRESS_ENTER]), WRITTEN), tools)
     await ask(b, "invialo")
     on_another_page(desk)
-    assert 'in "Posta - Google Chrome"' in await ask(b, "boh forse")
+    assert "in Posta" in await ask(b, "boh forse")
     assert await ask(b, "sì") == "Scritto." and len(typed(desk)) == 1
 
 
@@ -3792,6 +3879,399 @@ async def test_a_second_try_that_worked_is_not_said_failed(
     assert ("launch", "Spotify") in desk.done
 
 
+def _key(call_id: str, *combos: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        type="tool_use", id=call_id, name="press_keys", input={"keys": list(combos)}
+    )
+
+
+@pytest.mark.parametrize("names", [("xyzzy", "spotify"), ("spotify", "xyzzy")])
+async def test_one_of_two_that_failed_is_said_though_the_other_worked(
+    pricing: Pricing, tools: PcTools, names: tuple[str, str]
+) -> None:
+    """Two calls of one reply are two things asked, not a try and its second one."""
+    calls = [
+        SimpleNamespace(type="tool_use", id=f"tu_{i}", name="open_app", input={"name": name})
+        for i, name in enumerate(names)
+    ]
+    client = ScriptedClient(([], "tool_use", calls), SILENCE)
+    said = await ask(acting_brain(pricing, client, tools), "apri xyzzy e spotify")
+    assert said == SOMETHING_FAILED
+
+
+async def test_a_harmless_key_goes_on_in_the_window_the_agreed_key_opened(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ "Salva e vai avanti": Ctrl+S opens "Salva con nome", and Tab is for it."""
+    in_front(desk, 2)
+    calls = [_key("tu_1", "ctrl+s"), _key("tu_2", "tab")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    await ask(b, "salva e vai avanti")
+    press = desk.send_keys
+
+    def opens(sequence: str) -> None:
+        press(sequence)
+        if len(desk.open_windows) < 9:
+            desk.open_windows.append(Window(9, "Salva con nome", "chrome.exe"))
+            in_front(desk, 9)
+
+    monkeypatch.setattr(desk, "send_keys", opens)
+    assert await ask(b, "sì") == "Scritto."
+    assert len([d for d in desk.done if d[0] == "keys"]) == 2
+
+
+async def test_a_yes_given_again_is_for_the_window_of_the_typing_not_of_a_harmless_key(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The question was "Scrivo "ciao" in Word", with a Ctrl+C in Chrome before it."""
+    in_front(desk, 2)
+    desk.open_windows.append(Window(4, "Documento1 - Word", "winword.exe"))
+    copied = ToolCall("a1", "press_keys", {"keys": ["ctrl+c"]})
+    written = ToolCall("a2", "type_text", {"text": "ciao", "window": "Word"})
+    tools.begin_request(said="copia e scrivi ciao in word")
+    await tools.prepare([copied, written])
+    await tools.question([written], read_out=True)
+
+    tools.begin_request(said="ho detto copia e scrivi ciao in word", confirmed=True)
+    elsewhere = ToolCall("b1", "type_text", {"text": "ciao"})  # Claude forgot the window
+    await tools.prepare([elsewhere])
+    assert (await tools.run(elsewhere)).error and not typed(desk)
+    there = ToolCall("b2", "type_text", {"text": "ciao", "window": "Word"})
+    await tools.prepare([there])
+    assert not (await tools.run(there)).error and len(typed(desk)) == 1
+
+
+async def test_a_named_window_that_changed_title_does_not_come_in_front_for_nothing(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    write = use("type_text", text="ciao", window="chrome")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [write]), WRITTEN), tools)
+    await ask(b, "scrivi ciao su chrome")
+    in_front(desk, 1)
+    on_another_page(desk)
+    desk.done.clear()  # the question brought it in front
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] in ("keys", "paste", "focus")]
+
+
+@pytest.mark.parametrize("window", ["", "blocco note"])
+async def test_the_yes_closes_the_window_the_question_named(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, window: str
+) -> None:
+    """Two Notepads: the question named one, and he looks at the other when he says yes."""
+    desk.open_windows.append(Window(4, "appunti - Blocco note", "notepad.exe"))
+    client = ScriptedClient(([], "tool_use", [use("close_window", window=window)]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    assert "Chiudo Senza nome." in await ask(b, "chiudi il blocco note")
+    in_front(desk, 4)
+    assert "Chiudo Senza nome" in await ask(b, "boh forse")  # asked again: the same
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "Senza nome - Blocco note")]
+
+
+@pytest.mark.parametrize("asked_again", [False, True])
+async def test_a_yes_closes_nothing_when_the_named_window_is_gone(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, asked_again: bool
+) -> None:
+    desk.open_windows.append(Window(4, "appunti - Blocco note", "notepad.exe"))
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="blocco note")]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi il blocco note")
+    desk.open_windows = [w for w in desk.open_windows if w.handle != 1]
+    if asked_again:
+        await ask(b, "boh forse")
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        use("focus_window", window="chrome"),
+        use("open_app", name="spotify"),
+        use("press_keys", keys=["ctrl+s"]),
+        use("list_windows"),
+    ],
+    ids=lambda call: call.name,
+)
+async def test_a_close_with_no_name_after_another_call_is_refused_before_the_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, first: SimpleNamespace
+) -> None:
+    """The other call may move the front: Claude must name the window, and the user is not asked."""
+    client = ScriptedClient(([], "tool_use", [first, use("close_window", window="")]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    assert "Chiudo" not in await ask(b, "fallo e chiudi")
+    if b.awaiting:  # the keys alone
+        await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+async def test_the_one_in_front_is_not_the_app_opened_a_round_before(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """ "Apri Spotify e chiudi questa finestra": his window is not there yet, and at the yes the user
+    is in Chrome. Once Chrome was closed, once Spotify."""
+    client = ScriptedClient(
+        ([], "tool_use", [use("open_app", name="spotify")]),
+        ([], "tool_use", [use("close_window", window="")]),
+        WRITTEN,
+    )
+    b = acting_brain(pricing, client, tools)
+    assert "Chiudo Senza nome." in await ask(b, "apri spotify e chiudi questa finestra")
+    in_front(desk, 2)
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "Senza nome - Blocco note")]
+
+
+async def test_a_close_with_nothing_in_front_is_refused_unasked(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    in_front(desk, 99)
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="")]), NOTHING_DONE)
+    b = acting_brain(pricing, client, tools)
+    assert await ask(b, "chiudi") == "Non l'ho fatto."
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+@pytest.mark.parametrize("twice", ["Relazione - Word", "YouTube - Google Chrome"])
+async def test_the_same_close_twice_never_takes_a_window_that_only_looks_like_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, twice: str
+) -> None:
+    desk.open_windows += [
+        Window(4, "Relazione - Word", "winword.exe"),
+        Window(5, "Tesi - Word", "winword.exe"),
+        Window(6, "Posta - Google Chrome", "chrome.exe"),
+    ]
+    calls = [use("close_window", window=twice), use("close_window", window=twice)]
+    calls[1].id = "tu_2"
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    await ask(b, "chiudila")
+    await ask(b, "sì")
+    assert {d for d in desk.done if d[0] == "close"} == {("close", twice)}
+
+
+CODE = Window(4, "tools.py - ascolto - Visual Studio Code", "Code.exe")
+
+
+async def test_a_close_of_a_window_that_is_not_open_is_refused_unasked(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """ "Chiudo Spotify. Confermi?" with no Spotify: a tab about it, opened before the yes, was
+    closed."""
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="spotify")]), NOTHING_DONE)
+    b = acting_brain(pricing, client, tools)
+    assert await ask(b, "chiudi spotify") == "Non l'ho fatto."
+    assert 'no window named "spotify"' in last_results(client)[0]["content"]
+
+
+async def test_a_window_the_same_reply_opens_may_be_closed_by_its_name(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    calls = [use("open_app", name="spotify"), use("close_window", window="spotify")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert (await ask(b, "apri e chiudi spotify")).endswith("Confermi?")
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "Spotify (aperta)")]
+
+
+@pytest.mark.parametrize(
+    ("name", "front", "other"),
+    [
+        ("X", CODE, Window(5, "Home / X - Google Chrome", "chrome.exe")),
+        (
+            "Chrome",
+            Window(4, "WhatsApp", "chrome.exe"),
+            Window(5, "Posta - Google Chrome", "chrome.exe"),
+        ),
+        (
+            "Chrome",
+            replace(CODE, title="chrome.py - Visual Studio Code"),
+            Window(5, "Posta - Google Chrome", "chrome.exe"),
+        ),
+        (
+            "Window",
+            Window(4, "KeePassXC", "keepassxc.exe"),
+            Window(5, "Window 1 - Paint", "mspaint.exe"),
+        ),
+        (
+            "Word",
+            Window(4, "Password dimenticata - Google Chrome", "chrome.exe"),
+            Window(5, "Tesi - Word", "WINWORD.EXE"),
+        ),
+        (
+            "Spotify",
+            Window(4, "Spotify prezzi - Google Chrome", "chrome.exe"),
+            Window(5, "Mina - Se telefonando", "Spotify.exe"),
+        ),
+        ("VS Code", Window(4, "Posta - Google Chrome", "chrome.exe"), replace(CODE, handle=5)),
+        ("Microsoft Word", CODE, Window(5, "Tesi - Word", "WINWORD.EXE")),
+        ("Microsoft Edge", CODE, Window(5, "Bing - Microsoft\u200b Edge", "msedge.exe")),
+        ("Gestione Attivita", CODE, Window(5, "Gestione attività", "Taskmgr.exe")),
+        ("KeePass", CODE, Window(5, "KeePassXC", "keepassxc.exe")),
+        ("private window", CODE, Window(5, "KeePassXC", "keepassxc.exe")),
+    ],
+)
+async def test_a_name_means_the_window_it_names_not_the_one_in_front(
+    tools: PcTools, desk: FakeDesktop, name: str, front: Window, other: Window
+) -> None:
+    desk.open_windows = [replace(front, active=True), replace(other, active=False)]
+    close = call("close_window", window=name)
+    assert not await tools.prepare([close])
+    await tools.question([close])
+    await tools.run(close)
+    assert [d for d in desk.done if d[0] == "close"] == [("close", other.title)]
+
+
+@pytest.mark.parametrize("name", ["x", "e", "exe", "window", "private", "...", "hrom", "word"])
+async def test_a_piece_of_a_word_names_no_window(
+    tools: PcTools, desk: FakeDesktop, name: str
+) -> None:
+    desk.open_windows = [
+        replace(CODE, active=True),
+        Window(5, "Password - Google Chrome", "chrome.exe"),
+        Window(6, "KeePassXC", "keepassxc.exe"),
+    ]
+    close, write = call("close_window", window=name), call("type_text", text="a", window=name)
+    assert close.id in await tools.prepare([close])
+    assert write.id in await tools.prepare([write])
+
+
+async def test_a_window_given_to_press_keys_does_not_skip_the_check(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Not in its schema: "Premo invio in Chrome" sent the Enter to the window in front."""
+    enter = use("press_keys", keys=["enter"], window="chrome")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [enter]), NOTHING_DONE), tools)
+    assert "in Senza nome" in await ask(b, "premi invio")
+    desk.open_windows = [w for w in desk.open_windows if w.handle != 1]
+    in_front(desk, 2)
+    await ask(b, "sì")
+    assert not typed(desk)
+
+
+@pytest.mark.parametrize("gone", ["Posta - Google Chrome", "Tesi - Word", "Posta - Outlook"])
+async def test_a_title_that_is_no_longer_there_closes_nothing_like_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, gone: str
+) -> None:
+    """The tab changed: the window with the nearest title was closed, and after "Confermi?"
+    alone the user did not hear which."""
+    desk.open_windows.append(CODE)
+    said = [text(f"Chiudo {gone}. "), use("close_window", window=gone)]
+    b = acting_brain(
+        pricing, ScriptedClient(([f"Chiudo {gone}. "], "tool_use", said), NOTHING_DONE), tools
+    )
+    assert "Confermi?" not in await ask(b, "chiudila")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+@pytest.mark.parametrize("name", ["notepad", "appunti - Blocco note (notepad.exe)"])
+async def test_a_window_is_closed_by_its_program_or_by_its_row_in_the_list(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, name: str
+) -> None:
+    desk.open_windows[0] = Window(1, "appunti - Blocco note", "notepad.exe", active=True)
+    client = ScriptedClient(([], "tool_use", [use("close_window", window=name)]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi gli appunti")
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "appunti - Blocco note")]
+
+
+async def test_a_failed_look_at_the_second_question_does_not_lose_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="chrome")]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi chrome")
+
+    def broken(window: Window) -> Window | None:
+        raise OSError("RPC")
+
+    with monkeypatch.context() as m:
+        m.setattr(tools, "_open_now", broken)
+        assert "Chiudo YouTube" in await ask(b, "boh forse")
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "YouTube - Google Chrome")]
+
+
+async def test_a_close_after_another_call_is_for_the_window_of_the_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """ "Salva e chiudi" about Word, whose title changes: Ctrl+S is refused, he is in Chrome, and
+    Chrome was closed."""
+    desk.open_windows.append(Window(4, "Relazione - Word", "winword.exe"))
+    in_front(desk, 4)
+    calls = [_key("tu_1", "ctrl+s"), use("close_window", window="word")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    await ask(b, "salva e chiudi")
+    desk.open_windows[-1] = Window(4, "Relazione 2 - Word", "winword.exe")
+    in_front(desk, 2)
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "Relazione 2 - Word")]
+
+
+async def test_two_closes_with_one_name_are_for_two_windows(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows.append(Window(4, "Posta - Google Chrome", "chrome.exe"))
+    calls = [use("close_window", window="chrome"), use("close_window", window="chrome")]
+    calls[1].id = "tu_2"
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "chiudi le due finestre di chrome")
+    assert "YouTube" in asked and "Posta" in asked
+    await ask(b, "sì")
+    assert len({d for d in desk.done if d[0] == "close"}) == 2
+
+
+async def test_the_second_question_about_a_close_says_the_title_of_now(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    close = use("close_window", window="youtube")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [close]), WRITTEN), tools)
+    await ask(b, "chiudi youtube")
+    on_another_page(desk)
+    assert "Chiudo Posta" in await ask(b, "boh forse")
+
+
+async def test_a_handle_used_again_by_another_program_is_not_the_window(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    close = use("close_window", window="chrome")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [close]), WRITTEN), tools)
+    await ask(b, "chiudi chrome")
+    desk.open_windows[1] = Window(2, "Relazione - Word", "winword.exe")
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "close"]
+
+
+async def test_an_agreed_key_does_not_go_into_the_window_the_first_one_opened(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl+S opened "Salva con nome": Tab may go on there, the Enter agreed for Chrome not."""
+    in_front(desk, 2)
+    calls = [_key("tu_1", "ctrl+s"), _key("tu_2", "tab"), _key("tu_3", "enter")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    await ask(b, "salva, vai avanti e invia")
+    press = desk.send_keys
+
+    def opens(sequence: str) -> None:
+        press(sequence)
+        if not any(w.handle == 9 for w in desk.open_windows):
+            desk.open_windows.append(Window(9, "Salva con nome", "chrome.exe"))
+            in_front(desk, 9)
+
+    monkeypatch.setattr(desk, "send_keys", opens)
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "keys" and "ENTER" in d[1]]
+
+
+async def test_a_failure_is_said_though_another_tool_of_the_round_worked(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    calls = [use("open_app", name="xyzzy"), use("list_windows")]
+    client = ScriptedClient(([], "tool_use", calls), SILENCE)
+    assert await ask(acting_brain(pricing, client, tools), "apri xyzzy") == SOMETHING_FAILED
+
+
 async def test_a_lost_connection_after_a_failure_is_the_only_thing_said(
     pricing: Pricing, tools: PcTools
 ) -> None:
@@ -3882,7 +4362,7 @@ async def test_an_unheard_question_said_again_still_allows_one_real_second_quest
     b.reply_cut([])
     b.stop_acting()
     assert "Scrivo" in await ask(b, "sì")  # the unheard question again: not counted
-    second = ASK_AGAIN.format(what=f'Scrivo "{"p" * 80}..." in "YouTube - Google Chrome"')
+    second = ASK_AGAIN.format(what=f'Scrivo "{"p" * 80}..." in YouTube')
     assert await ask(b, "boh") == second  # the second question
     assert (await ask(b, "boh")) == "Non ho capito: non lo faccio."  # and no third
     assert not b.awaiting and not typed(desk)
@@ -3932,7 +4412,7 @@ async def test_keys_after_an_open_app_name_the_app_and_go_to_its_window(
         (["Scritto."], "end_turn", [text("Scritto.")]),
     )
     b = acting_brain(pricing, client, tools)
-    assert await ask(b, "apri word e scrivi ciao") == 'Scrivo "ciao" in "word". Confermi?'
+    assert await ask(b, "apri word e scrivi ciao") == 'Scrivo "ciao" in word. Confermi?'
     assert await ask(b, "sì") == "Scritto."
     assert len(typed(desk)) == 1 and ("launch", "Word") in desk.done
     assert [w.title for w in desk.open_windows if w.active] == ["Word (aperta)"]
@@ -3950,8 +4430,8 @@ async def test_enter_in_the_reply_that_types_is_asked_on_its_own(
     )
     b = acting_brain(pricing, client, tools)
     said = await ask(b, "scrivi ciao su chrome e premi invio")
-    assert said == 'Scrivo "ciao" in "YouTube - Google Chrome". Confermi?'
-    assert (await ask(b, "sì")).endswith('remo enter in "YouTube - Google Chrome". Confermi?')
+    assert said == 'Scrivo "ciao" in YouTube. Confermi?'
+    assert (await ask(b, "sì")).strip() == "Do l'invio. Confermi?"  # he has just heard where
     assert typed(desk) == [("keys", "ciao")]
     typing, enter = client.calls[1]["messages"][-1]["content"]
     assert "is_error" not in typing and enter["is_error"]
@@ -4060,7 +4540,7 @@ async def test_enter_in_a_terminal_wants_confermo(
     await ask(b, "scrivi del appunti nel terminale e premi invio")
 
     asked = await ask(b, "sì")
-    assert asked.endswith('remo enter in "Terminale". Dì confermo per procedere.')
+    assert asked.strip() == "Do l'invio. Dì confermo per procedere."
     await ask(b, "sì")
     assert typed(desk) == [("keys", "del appunti.txt")]  # a plain yes is not enough
     assert await ask(b, "confermo") == "Fatto."
@@ -4155,7 +4635,7 @@ async def test_a_focus_after_the_mover_makes_the_keys_known_again(
     mover = use("open_website", url="https://example.com")
     client = ScriptedClient(([], "tool_use", [mover, use("focus_window", window="chrome"), ENTER]))
     b = acting_brain(pricing, client, tools)
-    assert (await ask(b, "x")).endswith('remo enter in "YouTube - Google Chrome". Confermi?')
+    assert (await ask(b, "x")).endswith("o l'invio in YouTube. Confermi?")
 
 
 async def test_a_tab_switched_between_question_and_yes_gets_no_keys(
@@ -4263,6 +4743,64 @@ async def test_a_named_window_that_cannot_be_found_is_refused_unasked_and_the_ke
     assert await ask(b, "scrivi ciao nella finestra e salva") == "Non la trovo."
     assert not typed(desk)  # nothing reached the Notepad in front
     assert all(r["is_error"] for r in last_results(client))
+
+
+GONE = "Posta - Google Chrome"  # its tab changed: Visual Studio Code is the nearest title
+INTO_GONE = use("type_text", text="ciao", window=GONE)
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [INTO_GONE],
+        [use("focus_window", window=GONE), TYPE_CIAO],
+        [use("focus_window", window=GONE), PRESS_ENTER],
+    ],
+    ids=["named", "focus then text", "focus then enter"],
+)
+async def test_a_title_that_is_no_longer_there_gets_no_keys_in_one_like_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, calls: list[Any]
+) -> None:
+    """After "Scrivo nella posta. Confermi?" the user did not hear that it was Visual Studio Code."""
+    desk.open_windows = [Window(4, "tools.py - ascolto - Visual Studio Code", "Code.exe")]
+    said = [text("Scrivo nella posta. "), *calls]
+    client = ScriptedClient((["Scrivo nella posta. "], "tool_use", said), NOTHING_DONE)
+    b = acting_brain(pricing, client, tools)
+    assert "Confermi?" not in await ask(b, "scrivi ciao nella posta")
+    assert not typed(desk)
+    assert all(r["is_error"] for r in last_results(client))
+
+
+async def test_a_yes_already_given_does_not_cover_a_window_like_the_named_one(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """After a yes the text goes without a question: only into a window with that name."""
+    desk.open_windows = [Window(4, "tools.py - ascolto - Visual Studio Code", "Code.exe")]
+    tools.begin_request(said="sì", confirmed=True)
+    again = call("type_text", text="ciao", window=GONE)
+    await tools.prepare([again])
+    assert (await tools.run(again)).error
+    assert not typed(desk)
+
+
+async def test_a_window_is_still_shown_by_a_name_like_its_title(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    look = call("focus_window", window="youtube google crome")
+    await tools.prepare([look])
+    assert not (await tools.run(look)).error
+    assert ("focus", "YouTube - Google Chrome") in desk.done
+
+
+@pytest.mark.parametrize("name", ["chrome.exe", "YouTube - Google Chrome (chrome.exe)"])
+async def test_text_goes_to_a_window_named_by_its_program_or_by_its_row_in_the_list(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, name: str
+) -> None:
+    into = use("type_text", text="ciao", window=name)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [into]), WRITTEN), tools)
+    await ask(b, "scrivi ciao su chrome")
+    assert await ask(b, "sì") == "Scritto."
+    assert len(typed(desk)) == 1
 
 
 async def test_a_window_that_vanishes_before_the_yes_stops_the_keys_after_it(
@@ -4401,13 +4939,10 @@ async def test_a_name_that_matches_nothing_is_not_typed_into_a_fuzzy_match(
         (["No."], "end_turn", [text("No.")]),
     )
     b = acting_brain(pricing, client, tools)
-    assert await ask(b, "apri spotify e scrivi") == 'Scrivo "x" in "posta". Confermi?'
+    assert await ask(b, "apri spotify e scrivi") == 'Scrivo "x" in posta. Confermi?'
     await ask(b, "sì")
     assert not typed(desk)  # "posta" is close to "Spotify" for the fuzzy search, but not in it
-    assert (
-        "posta" in last_results(client)[1]["content"]
-        and "was found" in last_results(client)[1]["content"]
-    )
+    assert 'no window named "posta"' in last_results(client)[1]["content"]
 
 
 async def test_a_launched_window_that_contains_the_name_gets_the_keys(
@@ -4629,5 +5164,1155 @@ async def test_a_closing_thanks_does_not_run_a_level_2_action(
     client = ScriptedClient(([], "tool_use", [use("close_window", window="chrome")]))
     b = acting_brain(pricing, client, tools)
     await ask(b, "chiudi chrome")
-    assert (await ask(b, "ok, grazie")).startswith('Chiudo la finestra "YouTube - Google Chrome"')
+    assert (await ask(b, "ok, grazie")).startswith("Chiudo YouTube")
     assert not [d for d in desk.done if d[0] == "close"] and b.awaiting
+
+
+# --- the window of the question comes in front (the user, 23/12) ----------------------------------
+
+CLOSE_CHROME = use("close_window", window="chrome")
+
+
+def front(desk: FakeDesktop) -> int:
+    return next(w.handle for w in desk.open_windows if w.active)
+
+
+async def settled_pc(tools: PcTools) -> None:
+    """What was sent to the tools' thread is done."""
+    await tools._call(lambda: None)
+
+
+def closing_brain(pricing: Pricing, tools: PcTools, *calls: Any) -> ClaudeBrain:
+    replies = ([], "tool_use", list(calls) or [CLOSE_CHROME])
+    return acting_brain(pricing, ScriptedClient(replies, WRITTEN, WRITTEN), tools)
+
+
+@pytest.mark.parametrize(
+    ("said", "asked"),
+    [
+        (CLOSE_CHROME, "Chiudo YouTube. Confermi?"),
+        (use("type_text", text="ciao", window="chrome"), 'Scrivo "ciao" in YouTube. Confermi?'),
+    ],
+)
+async def test_the_window_of_the_question_comes_in_front(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, said: Any, asked: str
+) -> None:
+    b = closing_brain(pricing, tools, said)
+    assert await ask(b, "fallo") == asked
+    assert front(desk) == 2
+
+
+async def test_claudes_words_never_name_another_window(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [replace(CODE, title="chrome.py - ascolto - Visual Studio Code")]
+    said = [text("Chiudo Chrome."), use("close_window", window="chrome.py")]
+    client = ScriptedClient((["Chiudo Chrome."], "tool_use", said))
+    b = acting_brain(pricing, client, tools)
+    assert await ask(b, "chiudi chrome") == "Chiudo chrome.py. Confermi?"
+
+
+@pytest.mark.parametrize("answer", ["no", "sì"])
+async def test_only_a_no_gives_the_front_back(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, answer: str
+) -> None:
+    b = closing_brain(pricing, tools)
+    await ask(b, "chiudi chrome")
+    await ask(b, answer)
+    await settled_pc(tools)
+    assert front(desk) == (1 if answer == "no" else 2)
+    assert bool([d for d in desk.done if d[0] == "close"]) == (answer == "sì")
+
+
+async def test_an_answer_never_understood_or_a_cancel_gives_the_front_back(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    b = closing_brain(pricing, tools)
+    await ask(b, "chiudi chrome")
+    await ask(b, "boh forse")
+    await settled_pc(tools)
+    assert front(desk) == 2  # it is asked again
+    await ask(b, "boh forse")
+    await settled_pc(tools)
+    assert front(desk) == 1
+    b = closing_brain(pricing, tools)
+    await ask(b, "chiudi chrome")
+    b.cancel_pending()
+    await settled_pc(tools)
+    assert front(desk) == 1
+
+
+async def test_a_question_that_expires_gives_the_front_back_by_itself(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from claudio.brain import claude
+
+    b = closing_brain(pricing, tools)
+    now = [0.0]
+    b.clock = lambda: now[0]
+    monkeypatch.setattr(claude, "ACTION_TTL_S", 0.05)
+    await ask(b, "chiudi chrome")
+    await asyncio.sleep(0.1)  # not over yet by the brain's clock: it looks again later
+    await settled_pc(tools)
+    assert front(desk) == 2
+    now[0] = 1.0
+    await asyncio.sleep(0.15)
+    await settled_pc(tools)
+    assert front(desk) == 1
+
+
+async def test_a_question_that_expires_leaves_the_window_he_is_working_in(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """His keys would end in the other one halfway through a word."""
+    from claudio.brain import claude
+
+    b = closing_brain(pricing, tools)
+    now = [0.0]
+    b.clock = lambda: now[0]
+    monkeypatch.setattr(claude, "ACTION_TTL_S", 0.05)
+    await ask(b, "chiudi chrome")
+    now[0], desk.idle = 1.0, 0.5
+    await asyncio.sleep(0.15)
+    await settled_pc(tools)
+    assert front(desk) == 2
+
+
+async def test_a_request_written_in_the_chat_moves_no_window(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """It is confirmed only aloud, so never here: Chrome took the keyboard from the chat."""
+    b = acting_brain(
+        pricing,
+        ScriptedClient(([], "tool_use", [CLOSE_CHROME]), ([], "tool_use", [CLOSE_CHROME])),
+        tools,
+    )
+    b.heard(Hearing(typed=True))
+    await ask(b, "chiudi chrome")
+    b.cancel_pending()
+    await settled_pc(tools)
+    assert not [d for d in desk.done if d[0] == "focus"]
+    await ask(b, "chiudi chrome")  # said
+    assert front(desk) == 2
+
+
+async def test_a_cut_while_it_asks_again_gives_the_front_back(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = closing_brain(pricing, tools)
+    await ask(b, "chiudi chrome")
+
+    async def cut(calls: Any) -> str:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(tools, "describe_calls", cut)
+    with pytest.raises(asyncio.CancelledError):
+        await ask(b, "boh forse")
+    await settled_pc(tools)
+    assert front(desk) == 1
+
+
+async def test_a_counter_in_the_title_that_goes_when_it_is_shown_stops_nothing(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows.append(Window(4, "(2) WhatsApp", "WhatsApp.exe"))
+    write = use("type_text", text="ciao", window="whatsapp")
+    b = closing_brain(pricing, tools, write)
+    assert await ask(b, "scrivi ciao su whatsapp") == 'Scrivo "ciao" in WhatsApp. Confermi?'
+    retitle(desk, 4, "WhatsApp")
+    assert await ask(b, "sì") == "Scritto."
+    assert len(typed(desk)) == 1
+
+
+async def test_a_window_user_went_to_meanwhile_stays_in_front(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    b = closing_brain(pricing, tools)
+    await ask(b, "chiudi chrome")
+    in_front(desk, 3)
+    await ask(b, "no")
+    await settled_pc(tools)
+    assert front(desk) == 3
+
+
+@pytest.mark.parametrize("how", ["refused", "broken"])
+async def test_a_window_that_does_not_come_in_front_is_asked_about_all_the_same(
+    pricing: Pricing,
+    tools: PcTools,
+    desk: FakeDesktop,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    def focus(window: Window) -> None:
+        if how == "broken":
+            raise OSError("access denied")
+
+    monkeypatch.setattr(desk, "focus", focus)
+    b = closing_brain(pricing, tools)
+    assert await ask(b, "chiudi chrome") == "Chiudo YouTube. Confermi?"
+    await ask(b, "sì")
+    assert [d for d in desk.done if d[0] == "close"] == [("close", "YouTube - Google Chrome")]
+
+
+@pytest.mark.parametrize("why", ["off", "stopped"])
+@pytest.mark.parametrize("when", ["before", "while it comes up"])
+async def test_off_or_stopped_the_window_of_before_stays(
+    pricing: Pricing,
+    tools: PcTools,
+    desk: FakeDesktop,
+    monkeypatch: pytest.MonkeyPatch,
+    why: str,
+    when: str,
+) -> None:
+    b = closing_brain(pricing, tools)
+    off: list[bool] = []
+    b.silenced = lambda: bool(off)
+
+    def stop() -> None:
+        off.append(True) if why == "off" else b.stop_acting()
+
+    if when == "before":
+        prepare = tools.prepare
+
+        async def prepared(calls: Any) -> dict[str, str]:
+            stop()
+            return await prepare(calls)
+
+        monkeypatch.setattr(tools, "prepare", prepared)
+    else:
+        focus = desk.focus
+        monkeypatch.setattr(desk, "focus", lambda w: (focus(w), stop() if w.handle == 2 else None))
+    assert await ask(b, "chiudi chrome") == ""
+    await settled_pc(tools)
+    assert front(desk) == 1 and not b.awaiting
+    assert when != "before" or not [d for d in desk.done if d[0] == "focus"]
+
+
+async def test_keys_for_the_front_do_not_follow_the_window_brought_there(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The Enter was asked for the window in front at the question, not for the one shown."""
+    keys = _key("tu_1", "ctrl+s")
+    b = closing_brain(pricing, tools, keys, CLOSE_CHROME)
+    assert "Salvo in Senza nome, poi chiudo YouTube" in await ask(b, "salva e chiudi")
+    seen: list[int] = []
+    send = desk.send_keys
+    desk.send_keys = lambda s: (seen.append(front(desk)), send(s))
+    await ask(b, "sì")
+    assert seen == [1]
+
+
+def router_over(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, *calls: Any
+) -> tuple[LocalResponder, list[int]]:
+    """The router and Claude as `__main__` puts them together, and the windows the router closes."""
+    replies = [([], "tool_use", [c]) for c in calls]
+    b = acting_brain(pricing, ScriptedClient(*replies, WRITTEN, WRITTEN), tools)
+    closed: list[int] = []
+
+    def real() -> Target:
+        w = next(w for w in desk.open_windows if w.active)
+        return Target(w.handle, w.title)
+
+    ctx = replace(
+        Recorder().ctx(),
+        front_window=partial(tools.front_for_router, real),
+        close_window=lambda handle: closed.append(handle) or True,
+    )
+
+    def cancel(cut: bool) -> None:
+        b.cancel_pending(cut)
+        tools._pool.submit(lambda: None).result(5)  # the window of before is back, if it goes back
+
+    router = LocalResponder(
+        CommandMatcher(load_commands(Path("config/commands.toml"))),
+        ActionRunner(ctx),
+        fallback=b.ask,
+        fallback_cancel=cancel,
+        fallback_awaiting=lambda: b.awaiting,
+        fallback_repeats=b.repeats_waiting,
+    )
+    return router, closed
+
+
+async def heard(router: LocalResponder, words: str, addressed: bool = True) -> str:
+    router._addressed = addressed
+    return "".join([chunk async for chunk in router.respond(words)])
+
+
+@pytest.mark.parametrize("words", ["chiudi la finestra", "Claudio, chiudi la finestra"])
+@pytest.mark.parametrize("silence", [False, True], ids=["at once", "after a silence"])
+async def test_the_window_in_front_is_the_one_the_question_brought_there(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, words: str, silence: bool
+) -> None:
+    """ "Chiudi la finestra" is always about the one in front (the user, 23/12): it stays there, and
+    the window of before does not come back while the router asks."""
+    router, _ = router_over(pricing, tools, desk, CLOSE_CHROME, use("close_window", window=""))
+    assert "Chiudo YouTube. Confermi?" in await heard(router, "chiudi youtube su chrome")
+    if silence:
+        router.cancel_pending(silence=True)
+    asked = await heard(router, words, addressed=not silence)
+    await settled_pc(tools)
+    assert asked == "Chiudo Google Chrome. Confermi?"  # no "Va bene, non lo faccio" before it
+    assert front(desk) == 2
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        *("no", "no, non chiudere la finestra", "che ore sono", "apri chrome"),
+        "chiudi la finesta",  # Claude asks again: the no comes after
+    ],
+)
+async def test_other_words_over_the_question_bring_the_window_of_before_back(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, words: str
+) -> None:
+    router, _ = router_over(pricing, tools, desk, CLOSE_CHROME)
+    await heard(router, "chiudi youtube su chrome")
+    await heard(router, words)
+    await heard(router, "no")
+    await settled_pc(tools)
+    assert front(desk) == 1
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+async def test_chiudi_la_finestra_with_claudios_chat_in_front_closes_the_chat(
+    confirmed: bool,
+) -> None:
+    """As "chiudi la chat": no question, and no WM_CLOSE to the panel."""
+    rec, chat = Recorder(), FakeChat(open_now=True)
+    rec.front = Target(9, "Claudio", ours=True)
+    runner = ActionRunner(rec.ctx(), chat=chat)  # type: ignore[arg-type]
+    router = LocalResponder(CommandMatcher(load_commands(Path("config/commands.toml"))), runner)
+    words = [c async for c in router._respond("chiudi la finestra", confirmed=confirmed)]
+    assert (words, chat.calls, rec.closed) == (["Chiudo la chat."], ["close"], [])
+    assert router.last_route["command"] == "close_chat"
+    assert not router.answer_expected
+
+
+async def test_a_yes_to_the_window_in_front_closes_that_one(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    router, closed = router_over(pricing, tools, desk, CLOSE_CHROME)
+    await heard(router, "chiudi youtube su chrome")
+    await heard(router, "chiudi la finestra")
+    await settled_pc(tools)
+    await heard(router, "sì")
+    assert closed == [2]
+
+
+@pytest.mark.parametrize("focus_first", [False, True])
+async def test_a_yes_already_given_asks_when_two_windows_have_that_name(
+    tools: PcTools, desk: FakeDesktop, focus_first: bool
+) -> None:
+    """With no question the user would not hear which one."""
+    calls = [call("type_text", text="ciao", window="chrome")]
+    if focus_first:
+        calls = [call("focus_window", window="chrome"), call("type_text", text="ciao")]
+    tools.begin_request(said="ho detto scrivi", confirmed=True)
+    await tools.prepare(calls)
+    assert tools.level(calls[-1]) == 1
+    desk.open_windows.append(Window(4, "Posta - Google Chrome", "chrome.exe"))
+    await tools.prepare(calls)
+    assert tools.level(calls[-1]) == 2
+
+
+# --- keys, said as what they do (the user, 23/12) -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("pressed", "asked"),
+    [
+        (["enter"], "Do l'invio in YouTube"),
+        (["ctrl+s"], "Salvo in YouTube"),
+        (["ctrl+tab", "enter"], "Cambio scheda in YouTube e do l'invio lì"),
+        (
+            ["ctrl+s", "alt+tab", "enter"],
+            "Salvo in YouTube, passo a un'altra finestra e do l'invio lì",
+        ),
+        (["alt+tab", "enter"], "Passo a un'altra finestra e do l'invio lì"),
+        (
+            ["escape", "down", "home", "shift+end", "delete"],
+            "Seleziono del testo e lo cancello in YouTube",
+        ),
+        (["shift+home", "shift+down", "ctrl+x"], "Seleziono del testo e lo taglio in YouTube"),
+        (["ctrl+a", "ctrl+v"], "Seleziono tutto e incollo al suo posto in YouTube"),
+        (
+            ["shift+end", "down", "delete"],
+            "Seleziono del testo, sposto il cursore e cancello quello che è selezionato in YouTube",
+        ),
+        (["ctrl+z", "ctrl+z", "ctrl+z"], "Annullo l'ultima modifica 3 volte in YouTube"),
+        (["up", "enter"], "Do l'invio in YouTube"),  # only where they decide what runs
+        (["escape", "enter"], "Do l'invio in YouTube"),
+        (["down", "tab", "enter"], "Passo al campo dopo e do l'invio in YouTube"),
+        (["enter", "down"], "Do l'invio in YouTube"),
+        (
+            ["alt+f4", "alt+f4", "alt+f4"],
+            "Chiudo la finestra in YouTube, chiudo anche quella che resta "
+            "e chiudo anche quella dopo",
+        ),
+        (["ctrl+2", "enter"], "Uso la scorciatoia control 2 in YouTube e do l'invio lì"),
+        (["alt+left", "enter"], "Torno alla pagina prima in YouTube e do l'invio lì"),
+        (["win+r", "ctrl+v", "enter"], "Uso la scorciatoia Windows R, incollo e do l'invio lì"),
+        (
+            ["alt+f4", "enter"],
+            "Chiudo la finestra in YouTube e do l'invio nella finestra che resta",
+        ),
+        (["ctrl+w", "enter"], "Chiudo la scheda in YouTube e do l'invio nella scheda che resta"),
+        (["ctrl+2"], "Uso la scorciatoia control 2 in YouTube"),
+        (["win+down"], "Uso la scorciatoia Windows freccia giù"),
+        (["f11", "enter"], "Uso il tasto F11 in YouTube e do l'invio lì"),
+        (["shift+delete"], "Cancello per sempre quello che è selezionato in YouTube"),
+    ],
+)
+async def test_keys_are_asked_about_by_what_they_do(
+    tools: PcTools, desk: FakeDesktop, pressed: list[str], asked: str
+) -> None:
+    in_front(desk, 2)
+    assert await tools.question([call("press_keys", keys=pressed)]) == f"{asked}. Confermi?"
+
+
+@pytest.mark.parametrize(
+    ("window", "pressed", "asked"),
+    [
+        ("explorer.exe", ["shift+down", "delete"], "Seleziono dei file e li cancello in Lì"),
+        (
+            "explorer.exe",
+            ["down", "delete"],
+            "Sposto il cursore e cancello quello che è selezionato in Lì",
+        ),
+        *(
+            (program, [enter], "Apro quello che è selezionato o eseguo quello che è scritto in Lì")
+            for program in ("Explorer.EXE", "SearchHost.exe", "StartMenuExperienceHost.exe")
+            for enter in (
+                "enter",
+                "shift+enter",
+                "ctrl+shift+enter",
+                "ctrl+m",
+                "ctrl+j",
+                "shift+space",
+            )
+        ),
+        ("SearchHost.exe", ["backspace"], "Cancello all'indietro in Lì"),
+        ("SearchHost.exe", ["down", "ctrl+s"], "Sposto il cursore e salvo in Lì"),
+        (
+            "explorer.exe",
+            ["enter", "delete"],
+            "Apro quello che è selezionato o eseguo quello che è scritto in Lì e cancello "
+            "quello che è selezionato lì",
+        ),
+        (
+            "explorer.exe",
+            ["alt+tab", "backspace"],
+            "Passo a un'altra finestra e cancello all'indietro lì",
+        ),
+        (
+            "explorer.exe",
+            ["backspace", "delete"],
+            "Salgo di una cartella in Lì e cancello quello che è selezionato lì",
+        ),
+        ("powershell.exe", ["up", "enter"], "Richiamo un comando di prima e do l'invio in Lì"),
+        (
+            "powershell.exe",
+            ["ctrl+c", "enter"],
+            "Interrompo il comando in corso e do l'invio in Lì",
+        ),
+        ("powershell.exe", ["tab", "enter"], "Completo il comando e do l'invio in Lì"),
+        *(
+            (
+                "powershell.exe",
+                ["up", middle, "enter"],
+                f"Richiamo un comando di prima, {said} e do l'invio in Lì",
+            )
+            for middle, said in (
+                ("tab", "completo il comando"),
+                ("ctrl+v", "incollo"),
+                ("shift+home", "seleziono del testo"),
+            )
+        ),
+        *(
+            ("powershell.exe", [recall, enter], "Richiamo un comando di prima e do l'invio in Lì")
+            for recall in ("up", "ctrl+p")
+            for enter in ("shift+enter", "ctrl+m", "ctrl+j", "ctrl+o")
+        ),
+        (
+            "powershell.exe",
+            ["alt+tab", "up", "ctrl+c"],
+            "Passo a un'altra finestra, sposto il cursore e copio quello che è selezionato lì",
+        ),
+    ],
+)
+async def test_the_same_key_does_another_thing_in_a_folder_and_in_a_terminal(
+    tools: PcTools, desk: FakeDesktop, window: str, pressed: list[str], asked: str
+) -> None:
+    desk.open_windows = [Window(1, "Lì - Programma", window, active=True)]
+    assert (await tools.question([call("press_keys", keys=pressed)])).startswith(f"{asked}. ")
+
+
+async def test_a_harmless_arrow_of_another_call_is_said_before_the_enter(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """In a terminal it runs the command of before again."""
+    desk.open_windows = [Window(1, "Windows PowerShell", "powershell.exe", active=True)]
+    calls = [_key("tu_1", "up"), _key("tu_2", "enter")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert (await ask(b, "rifallo")).startswith("Richiamo un comando di prima e do l'invio in")
+
+
+@pytest.mark.parametrize(
+    ("window", "pressed", "said"),
+    [
+        (
+            Window(1, "Windows PowerShell", "powershell.exe", active=True),
+            ("up", "enter"),
+            ("Richiamo un comando di prima", "o l'invio"),
+        ),
+        (
+            Window(1, "Download", "explorer.exe", active=True),
+            ("down", "delete"),
+            ("Sposto il cursore", "cancello quello che è selezionato"),
+        ),
+    ],
+    ids=["terminal", "folder"],
+)
+@pytest.mark.parametrize("between", ["read_window", "list_windows", "focus_window", "close_window"])
+async def test_a_call_between_the_arrow_and_the_key_does_not_hide_the_arrow(
+    pricing: Pricing,
+    tools: PcTools,
+    desk: FakeDesktop,
+    window: Window,
+    pressed: tuple[str, str],
+    said: tuple[str, str],
+    between: str,
+) -> None:
+    desk.open_windows = [window, CODE]
+    middle = {
+        "read_window": [use("read_window", window="")],
+        "list_windows": [use("list_windows")],
+        "focus_window": [use("focus_window", window=window.title)],
+        "close_window": [
+            use("close_window", window=CODE.title),
+            use("focus_window", window=window.title),
+        ],
+    }[between]
+    calls = [_key("tu_1", pressed[0]), *middle, _key("tu_2", pressed[1])]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "x")
+    assert asked.startswith(said[0]) and said[1] in asked and window.title in asked
+
+
+@pytest.mark.parametrize(
+    "leaves",
+    [
+        *("alt+tab", "alt+shift+tab", "win", "win+r", "alt+f4", "alt+escape", "ctrl+escape"),
+    ],
+)
+@pytest.mark.parametrize("runs", [("up", "enter"), ("ctrl+v",)], ids="-".join)
+async def test_a_key_that_runs_a_line_never_follows_a_change_of_window_in_one_call(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, leaves: str, runs: tuple[str, ...]
+) -> None:
+    """It could be a terminal, and the yes would be the plain one."""
+    b = acting_brain(
+        pricing,
+        ScriptedClient(([], "tool_use", [_key("tu_1", leaves, *runs)]), NOTHING_DONE),
+        tools,
+    )
+    assert await ask(b, "x") == "Non l'ho fatto."
+    assert not desk.done
+    before = call("press_keys", keys=[*runs, leaves])
+    assert tools.refusal(before, [before]) is None
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [_key("tu_1", "ctrl+w", "up", "enter")],  # the only tab: the window goes with it
+        [_key("tu_1", "alt+space", "c", "enter")],
+        [_key("tu_1", "alt+tab"), _key("tu_2", "enter")],  # the front may move after the look
+        [_key("tu_1", "win+r"), use("read_window", window=""), _key("tu_2", "ctrl+v")],
+    ],
+    ids=["tab", "menu", "two calls", "a call between"],
+)
+async def test_nor_in_the_calls_after_it_until_one_names_its_window(
+    tools: PcTools, calls: list[Any]
+) -> None:
+    reply = [ToolCall(c.id, c.name, c.input) for c in calls]
+    assert "changes window" in str(tools.refusal(reply[-1], reply))
+    named = [*reply[:-1], call("focus_window", window="chrome"), call("press_keys", keys=["enter"])]
+    assert tools.refusal(named[-1], named) is None
+
+
+async def test_a_window_made_wide_is_still_the_same(tools: PcTools) -> None:
+    pressed = call("press_keys", keys=["win+up", "ctrl+v"])
+    assert tools.refusal(pressed, [pressed]) is None
+
+
+@pytest.mark.parametrize(
+    "leaves",
+    [
+        *("win+down", "win+left", "ctrl+win+right", "alt+win+d", "shift+win+m"),
+        *("ctrl+f4", "ctrl+shift+w", "ctrl+q"),
+    ],
+)
+@pytest.mark.parametrize("runs", ["enter", "ctrl+o", "space"])
+async def test_a_window_put_away_is_not_the_same(tools: PcTools, leaves: str, runs: str) -> None:
+    pressed = call("press_keys", keys=[canonical(leaves), runs])
+    assert tools.refusal(pressed, [pressed])
+    nameless = [pressed, call("focus_window", window=" "), call("press_keys", keys=["enter"])]
+    assert tools.refusal(nameless[-1], nameless)
+
+
+SHELL_FRONT = Window(1, "Windows PowerShell", "powershell.exe", active=True)
+DOWNLOAD = Window(1, "Download", "explorer.exe", active=True)
+
+
+async def rounds(
+    pricing: Pricing, tools: PcTools, *replies: list[Any], yes: str = "confermo"
+) -> list[str]:
+    """What Claudio asks at every reply of Claude's in one request, each answered `yes`."""
+    client = ScriptedClient(*(([], "tool_use", r) for r in replies), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    said = [await ask(b, "x")]
+    while b.awaiting:
+        said.append((await ask(b, yes)).strip())
+    return said
+
+
+@pytest.mark.parametrize(
+    "free", [["up"], ["up", "tab"], ["escape", "up", "ctrl+plus"]], ids="-".join
+)
+async def test_an_arrow_of_the_reply_before_is_said_before_the_enter(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, free: list[str]
+) -> None:
+    """The arrow needs no yes and was pressed already: the Enter runs the command of before."""
+    desk.open_windows = [SHELL_FRONT]
+    said = await rounds(pricing, tools, [_key("tu_1", *free)], [_key("tu_2", "enter")])
+    assert "ichiamo un comando di prima" in said[0] and "do l'invio" in said[0]
+
+
+async def test_an_arrow_after_the_text_is_in_the_next_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    write = use("type_text", text="dir", window="powershell")
+    said = await rounds(
+        pricing, tools, [write, _key("tu_1", "up"), _key("tu_2", "enter")], [_key("tu_3", "enter")]
+    )
+    assert said[0] == 'Scrivo "dir" in Windows PowerShell. Confermi?'
+    assert said[1] == "Richiamo un comando di prima e do l'invio. Dì confermo per procedere."
+
+
+async def test_keys_already_said_are_not_said_again(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "up")],
+        [_key("tu_2", "enter")],
+        [_key("tu_3", "enter")],
+        [_key("tu_4", "enter", "up")],
+        [_key("tu_5", "enter")],
+    )
+    assert "ichiamo" in said[0] and "ichiamo" not in said[1] + said[2]
+    assert "ichiamo" in said[3]  # the last arrow was in no question
+
+
+async def test_a_move_in_another_window_waits_for_its_own_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [DOWNLOAD, CHROME]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "down")],
+        [use("type_text", text="ciao", window="chrome")],
+        [use("focus_window", window="download"), _key("tu_2", "shift+delete")],
+    )
+    assert "cursore" not in said[0]
+    assert said[1] == (
+        "Sposto il cursore e cancello per sempre quello che è selezionato in Download. Confermi?"
+    )
+
+
+async def test_an_arrow_in_a_window_nobody_knows_waits_for_a_question_that_says_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT, CHROME]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "alt+tab", "up")],
+        [use("type_text", text="ciao", window="chrome")],
+        [use("focus_window", window="powershell"), _key("tu_2", "enter")],
+    )
+    assert said[1].startswith("Richiamo un comando di prima e do l'invio in Windows PowerShell")
+
+
+async def test_an_arrow_nobody_knows_where_is_said_until_its_window_is_known(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Said for the folder, it was in the terminal after all."""
+    desk.open_windows = [DOWNLOAD, replace(SHELL_FRONT, handle=2, active=False)]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "alt+tab", "up")],
+        [_key("tu_2", "enter")],
+        [use("focus_window", window="powershell"), _key("tu_3", "enter")],
+    )
+    assert "ichiamo un comando di prima" in said[1]
+
+
+async def test_an_arrow_right_after_a_change_of_window_is_of_nobody_knows_which(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Windows moves the front a moment later: the arrow was put down to the one of before."""
+    desk.open_windows = [CHROME, replace(SHELL_FRONT, active=False)]
+    in_front(desk, 2)
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "alt+tab"), _key("tu_2", "up")],
+        [use("focus_window", window="powershell"), _key("tu_3", "enter")],
+    )
+    assert "ichiamo un comando di prima" in said[0]
+
+
+async def test_an_arrow_in_a_terminal_opened_again_is_said(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "up")],
+        [use("open_app", name="Windows PowerShell"), _key("tu_2", "enter")],
+    )
+    assert "ichiamo un comando di prima" in said[0]
+
+
+async def test_a_question_asked_twice_says_the_arrow_twice(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    client = ScriptedClient(
+        *(([], "tool_use", [_key("tu_1", "up")]), ([], "tool_use", [_key("tu_2", "enter")])),
+        WRITTEN,
+    )
+    b = acting_brain(pricing, client, tools)
+    assert "ichiamo un comando di prima" in await ask(b, "x")
+    assert "ichiamo un comando di prima" in await ask(b, "boh forse")
+
+
+async def test_a_free_arrow_of_one_folder_is_not_said_in_another(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [DOWNLOAD, Window(2, "Musica", "explorer.exe")]
+    said = await rounds(
+        pricing,
+        tools,
+        [_key("tu_1", "down")],
+        [use("focus_window", window="musica"), _key("tu_2", "delete")],
+    )
+    assert said[0] == "Cancello quello che è selezionato in Musica. Confermi?"
+
+
+async def test_a_new_request_forgets_the_free_keys(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [SHELL_FRONT]
+    client = ScriptedClient(
+        *(([], "tool_use", [_key("tu_1", "up")]), WRITTEN),
+        *(([], "tool_use", [_key("tu_2", "enter")]), WRITTEN),
+    )
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "freccia su")
+    assert (await ask(b, "invio")).startswith("Do l'invio in Windows PowerShell")
+
+
+async def test_after_a_free_change_of_tab_the_window_is_said_again(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    said = await rounds(
+        pricing, tools, [WRITE], [_key("tu_1", "ctrl+tab")], [PRESS_ENTER], yes="sì"
+    )
+    assert said[1] == "Do l'invio in YouTube. Confermi?"
+
+
+async def test_two_windows_with_one_name_are_both_said(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [
+        Window(1, "Posta in arrivo - Google Chrome", "chrome.exe", active=True),
+        Window(2, "Posta in arrivo - Microsoft Edge", "msedge.exe"),
+    ]
+    calls = [_key("tu_1", "delete"), use("type_text", text="ciao", window="edge")]
+    said = await rounds(pricing, tools, calls, yes="sì")
+    assert said[0] == (
+        "Cancello quello che è selezionato in Posta in arrivo, "
+        'poi scrivo "ciao" in Posta in arrivo. Confermi?'
+    )
+
+
+async def test_the_moves_and_the_kind_of_window_are_said_over_two_calls(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [Window(1, "Download", "explorer.exe", active=True), CHROME]
+    calls = [
+        _key("tu_1", "down"),
+        use("type_text", text="ciao", window="download"),
+        _key("tu_2", "alt+tab"),
+        use("focus_window", window="download"),
+        _key("tu_3", "alt+tab"),
+        use("open_path", path="~/Downloads"),
+        use("type_text", text="ciao", window="download"),
+    ]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert await ask(b, "x") == (
+        'Sposto il cursore in Download, poi scrivo "ciao", poi passo a un\'altra '
+        'finestra, poi passo a un\'altra finestra, poi scrivo "ciao" in Download. Confermi?'
+    )
+
+
+async def test_a_key_after_another_window_came_in_front_is_not_said_as_in_the_folder(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [Window(1, "Download", "explorer.exe", active=True), CHROME]
+    move = use("move_file", source="~/Downloads/fattura.pdf", destination="~/Documents")
+    calls = [_key("tu_1", "alt+tab"), move, _key("tu_2", "backspace")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert (await ask(b, "x")).endswith("poi cancello all'indietro lì. Confermi?")
+
+
+@pytest.mark.parametrize(
+    "program",
+    ["Explorer.EXE", "SearchHost.exe", "StartMenuExperienceHost.exe", "SearchApp.exe"],
+)
+@pytest.mark.parametrize(
+    "pressed", [["enter"], ["ctrl+l", "ctrl+v", "shift+enter"], ["tab", "space"]], ids="-".join
+)
+async def test_an_enter_where_it_can_run_what_is_written_wants_confermo(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, program: str, pressed: list[str]
+) -> None:
+    """The address bar, Run and Start run a command like a terminal (the user, 23/12)."""
+    desk.open_windows = [Window(1, "Lì", program, active=True)]
+    b = acting_brain(
+        pricing, ScriptedClient(([], "tool_use", [_key("tu_1", *pressed)]), WRITTEN), tools
+    )
+    asked = await ask(b, "x")
+    assert "eseguo quello che è scritto" in asked and "confermo" in asked
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "keys"]
+    await ask(b, "confermo")
+    assert [d for d in desk.done if d[0] == "keys"]
+
+
+async def test_an_enter_that_ends_up_in_the_explorer_is_not_pressed(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    enter = call("press_keys", keys=["enter"])
+    await tools.prepare([enter])
+    tools._named.clear()
+    desk.open_windows = [Window(9, "Download", "explorer.exe", active=True)]
+    assert (await tools.run(enter)).error and not [d for d in desk.done if d[0] == "keys"]
+
+
+async def test_an_arrow_for_an_app_not_open_yet_is_said(tools: PcTools) -> None:
+    """It may be a terminal: nobody knows its program."""
+    for app in ("Windows PowerShell", "Spotify"):
+        calls = [call("open_app", name=app), call("press_keys", keys=["up", "delete"])]
+        await tools.prepare(calls)
+        asked = await tools.question(calls[1:])
+        assert asked.startswith(("Richiamo un comando di prima", "Sposto il cursore"))
+
+
+WRITE = use("type_text", text="ciao", window="chrome")
+
+
+async def two_questions(
+    pricing: Pricing, tools: PcTools, first: Any, then: Any, meanwhile: Any = None
+) -> tuple[ClaudeBrain, str]:
+    """The question about `then`, in the round after the yes to `first`."""
+    client = ScriptedClient(([], "tool_use", [first]), ([], "tool_use", [then]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi ciao su chrome e invia")
+    if meanwhile:
+        meanwhile()
+    return b, (await ask(b, "sì")).strip()
+
+
+async def test_a_window_already_said_in_this_request_is_not_said_again(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    b, asked = await two_questions(pricing, tools, WRITE, PRESS_ENTER)
+    assert asked == "Do l'invio. Confermi?"
+    assert "Do l'invio in YouTube" in await ask(b, "boh forse")  # not understood: all of it
+
+
+async def test_another_window_with_the_same_name_is_said(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    def another() -> None:
+        type_ = desk.paste
+        desk.paste = lambda t: (type_(t), swap())  # type: ignore[method-assign]
+        send = desk.send_keys
+        desk.send_keys = lambda t: (send(t), swap())  # type: ignore[method-assign]
+
+    def swap() -> None:
+        desk.open_windows = [Window(8, "YouTube - Google Chrome", "chrome.exe", active=True)]
+
+    _, asked = await two_questions(pricing, tools, WRITE, PRESS_ENTER, another)
+    assert asked == "Do l'invio in YouTube. Confermi?"
+
+
+async def test_the_same_window_with_another_title_is_said(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    send = desk.send_keys
+
+    def sent(text: str) -> None:
+        send(text)
+        desk.open_windows = [
+            replace(w, title="Gmail - Google Chrome") if w.handle == 2 else w
+            for w in desk.open_windows
+        ]
+
+    desk.send_keys = sent  # type: ignore[method-assign]
+    _, asked = await two_questions(pricing, tools, WRITE, PRESS_ENTER)
+    assert asked == "Do l'invio in Gmail. Confermi?"
+
+
+async def test_a_new_request_says_the_window_again(pricing: Pricing, tools: PcTools) -> None:
+    client = ScriptedClient(
+        ([], "tool_use", [WRITE]), WRITTEN, ([], "tool_use", [PRESS_ENTER]), WRITTEN
+    )
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi ciao su chrome")
+    await ask(b, "sì")
+    assert await ask(b, "invia") == "Do l'invio in YouTube. Confermi?"
+
+
+async def test_in_one_question_a_window_is_said_once_until_another_one_is(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    def write(text: str, window: str) -> Any:
+        block = use("type_text", text=text, window=window)
+        block.id = f"tu_{text}"
+        return block
+
+    calls = [
+        *(write("a", "chrome"), write("b", "chrome")),
+        *(write("c", "terminale"), write("d", "chrome")),
+    ]
+    desk.open_windows.append(TERMINAL)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert await ask(b, "x") == (
+        'Scrivo "a" in YouTube, poi scrivo "b", poi scrivo "c" in Terminale, '
+        'poi scrivo "d" in YouTube. Confermi?'
+    )
+
+
+async def test_the_zoom_is_not_said(tools: PcTools, desk: FakeDesktop) -> None:
+    in_front(desk, 2)
+    asked = await tools.question([call("press_keys", keys=["ctrl+plus", "enter"])])
+    assert asked == "Do l'invio in YouTube. Confermi?"
+
+
+async def test_two_private_windows_and_no_name_is_refused(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Claude calls it "private window", and the one in front could be the other (20/12)."""
+    close = call("close_window", window="private window")
+    assert close.id not in await tools.prepare([close])
+    desk.open_windows.append(Window(6, "altro.kdbx", "keepassxc.exe"))
+    assert "more than one" in (await tools.prepare([close]))[close.id]
+
+
+async def test_keys_after_an_app_that_did_not_come_in_front_are_not_pressed(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ "Chiudo la finestra in Spotify", and the one that was there got the Alt+F4."""
+    monkeypatch.setattr(desk, "launch", lambda app: None)
+    calls = [use("open_app", name="Spotify"), _key("tu_1", "alt+f4")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    assert await ask(b, "apri spotify e chiudilo") == "Chiudo la finestra in Spotify. Confermi?"
+    await ask(b, "sì")
+    assert not [d for d in desk.done if d[0] == "keys"]
+
+
+@pytest.mark.parametrize("back", ["alt+tab", "focus_window"])
+async def test_a_window_named_again_after_a_change_of_tab_is_not_said_by_the_old_one(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, back: str
+) -> None:
+    in_front(desk, 2)
+    middle = _key("tu_2", back) if back == "alt+tab" else use("focus_window", window="chrome")
+    calls = [_key("tu_1", "ctrl+tab"), middle, use("type_text", text="ciao", window="chrome")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "x")
+    assert asked.endswith('scrivo "ciao" in YouTube, che ora mostra altro. Confermi?')
+
+
+async def test_keys_that_only_move_the_cursor_are_still_a_question(
+    desk: FakeDesktop, home: Path
+) -> None:
+    t = PcTools(desk, PcSettings(safe_keys=[]), home=home)
+    assert await t.question([call("press_keys", keys=["down"])]) == (
+        "Sposto il cursore in Senza nome. Confermi?"
+    )
+    t.close()
+
+
+async def test_a_harmless_key_that_changes_tab_is_in_the_question_of_the_enter_after_it(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """ "Cambia scheda e invia": two calls, and the question named only the tab of before."""
+    in_front(desk, 2)
+    calls = [_key("tu_1", "ctrl+tab"), _key("tu_2", "enter")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    said = "Cambio scheda in YouTube e do l'invio lì"
+    assert await ask(b, "cambia scheda e invia") == f"{said}. Confermi?"
+    assert said in await ask(b, "boh forse")
+
+
+async def test_a_text_after_a_change_of_tab_goes_there(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    in_front(desk, 2)
+    calls = [_key("tu_1", "ctrl+t"), TYPE_CIAO]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "apri una scheda e scrivi ciao")
+    assert asked == 'Apro una scheda nuova in YouTube, poi scrivo "ciao" lì. Confermi?'
+
+
+async def test_a_yes_already_given_asks_also_when_the_window_was_chosen_a_round_before(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows.append(Window(4, "Posta - Google Chrome", "chrome.exe"))
+    tools.begin_request(said="ho detto scrivi", confirmed=True)
+    focus = call("focus_window", window="chrome")
+    await tools.prepare([focus])
+    assert not (await tools.run(focus)).error
+    write = call("type_text", text="ciao")
+    await tools.prepare([write])
+    assert tools.level(write) == 2
+
+
+async def test_a_window_list_that_fails_refuses_the_close_and_not_the_reply(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> list[Window]:
+        raise OSError("RPC")
+
+    monkeypatch.setattr(desk, "windows", broken)
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [CLOSE_CHROME]), NOTHING_DONE), tools)
+    assert await ask(b, "chiudi chrome") == "Non l'ho fatto."
+
+
+async def test_opening_something_else_does_not_let_a_missing_window_be_asked_about(
+    tools: PcTools,
+) -> None:
+    close = call("close_window", window="spotify")
+    opened = call("open_path", path="~/Downloads")
+    assert close.id in await tools.prepare([opened, close])
+    assert close.id in await tools.prepare([call("open_app", name="Chrome"), close])
+    assert close.id not in await tools.prepare([call("open_app", name="Spotify"), close])
+
+
+async def test_a_private_title_stays_out_of_the_log_when_the_focus_fails(
+    tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    def focus(window: Window) -> None:
+        raise OSError("access denied")
+
+    monkeypatch.setattr(desk, "focus", focus)
+    desk.open_windows.append(Window(4, "banca.kdbx - KeePassXC", "keepassxc.exe"))
+    close = call("close_window", window="keepassxc")
+    await tools.prepare([close])
+    await tools.show_window([close])
+    assert "access denied" in caplog.text and "banca" not in caplog.text
+
+
+async def test_a_move_that_cannot_be_done_is_refused_unasked(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    move = use("move_file", source="~/Downloads/non-c-e.pdf", destination="~/Documents")
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [move]), NOTHING_DONE), tools)
+    assert await ask(b, "sposta il pdf") == "Non l'ho fatto."
+
+
+async def test_a_text_for_the_named_window_whose_tab_was_changed_says_there(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    in_front(desk, 2)
+    calls = [_key("tu_1", "ctrl+tab"), use("type_text", text="ciao", window="chrome")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "cambia scheda e scrivi ciao")
+    assert asked == 'Cambio scheda in YouTube, poi scrivo "ciao" lì. Confermi?'
+
+
+async def test_a_text_for_a_named_window_goes_to_it_after_a_change_of_window(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    calls = [_key("tu_1", "alt+tab"), use("type_text", text="ciao", window="youtube")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "scrivi ciao su youtube")
+    assert asked == 'Passo a un\'altra finestra, poi scrivo "ciao" in YouTube. Confermi?'
+
+
+async def test_a_window_brought_up_between_the_keys_is_named_again(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    calls = [_key("tu_1", "alt+tab"), use("focus_window", window="youtube"), _key("tu_2", "enter")]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "vai su youtube e invia")
+    assert asked == "Passo a un'altra finestra, poi do l'invio in YouTube. Confermi?"
+
+
+async def test_a_refused_key_is_not_in_the_question(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """ "Poi salvo", and nothing was saved before the close."""
+    calls = [
+        CLOSE_CHROME,
+        _key("tu_1", "ctrl+s"),  # nobody knows what is in front by then
+        use("focus_window", window="blocco note"),
+        _key("tu_2", "enter"),
+    ]
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", calls), WRITTEN), tools)
+    asked = await ask(b, "chiudi, salva e invia")
+    assert asked == "Chiudo YouTube, poi do l'invio in Senza nome. Confermi?"
+
+
+async def test_a_private_window_is_never_found_by_its_title(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows.append(Window(4, "banca.kdbx - KeePassXC", "keepassxc.exe"))
+    close = call("close_window", window="banca.kdbx")
+    assert close.id in await tools.prepare([close])
+
+
+async def test_a_yes_already_given_never_goes_by_a_window_that_only_looks_like_it(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """focus_window alone in its reply, the text without a window in the next one."""
+    desk.open_windows = [Window(1, "Appunti", "x.exe", active=True), CODE]
+    tools.begin_request(said="ho detto scrivi", confirmed=True)
+    focus = call("focus_window", window=GONE)
+    await tools.prepare([focus])
+    assert (await tools.run(focus)).error
+
+
+async def test_after_a_yes_the_window_of_before_is_forgotten(
+    pricing: Pricing, tools: PcTools, desk: FakeDesktop
+) -> None:
+    """WhatsApp shown and written in, then the Enter refused: he stays in WhatsApp."""
+    write = use("type_text", text="ciao", window="chrome")
+    client = ScriptedClient(([], "tool_use", [write]), ([], "tool_use", [PRESS_ENTER]), WRITTEN)
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "scrivi ciao su chrome e invia")
+    assert "l'invio" in await ask(b, "sì")
+    await ask(b, "no")
+    await settled_pc(tools)
+    assert front(desk) == 2

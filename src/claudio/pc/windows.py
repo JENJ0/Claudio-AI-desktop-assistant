@@ -21,7 +21,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from claudio.pc import privacy, shell, terminal
 from claudio.pc.files import INDEX_KINDS, SHORTCUTS, Found, index_path, shortcuts
@@ -333,9 +333,16 @@ class WindowsDesktop:
         return "\n".join(lines)
 
     def focus(self, window: Window) -> None:
+        import win32api
         from pywinauto.controls.hwndwrapper import HwndWrapper
 
-        HwndWrapper(window.handle).set_focus()  # also restores a minimised window
+        if _hung(window.handle):  # ShowWindow would wait for it, and with it every other tool
+            raise OSError("the window is not responding")
+        mouse = win32api.GetCursorPos()
+        try:
+            HwndWrapper(window.handle).set_focus()  # also restores a minimised window
+        finally:  # pywinauto leaves the pointer at the left edge of the screen
+            win32api.SetCursorPos(mouse)
 
     def close(self, window: Window) -> None:
         import win32gui
@@ -374,6 +381,12 @@ class WindowsDesktop:
                     return None
                 image, corner = ImageGrab.grab(bbox=box, all_screens=True), box[:2]
         return privacy.black_out(image, ours, corner) if ours else image
+
+    def idle_s(self) -> float:
+        import win32api
+
+        # Both are 32-bit counters of milliseconds, which start again every 49 days.
+        return ((win32api.GetTickCount() - win32api.GetLastInputInfo()) & 0xFFFFFFFF) / 1000
 
     def is_admin(self) -> bool:
         try:
@@ -457,14 +470,15 @@ def _mark(hwnd: int) -> int:
 
 
 def _alt_tab_window(hwnd: int) -> bool:
-    """Visible, not owned, not a tool window and not cloaked (hidden Store apps)."""
+    """Visible, not owned, not a tool window, not cloaked (hidden Store apps) and not Claudio's
+    own: nothing is typed in his chat, and nobody closes it by name."""
     import win32gui
 
     if not win32gui.IsWindowVisible(hwnd) or win32gui.GetWindow(hwnd, GW_OWNER):
         return False
     if win32gui.GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW:
         return False
-    return not _cloaked(hwnd)
+    return not _ours(hwnd) and not _cloaked(hwnd)
 
 
 def _cloaked(hwnd: int) -> bool:
@@ -509,7 +523,7 @@ def _save_clipboard() -> dict[int, bytes]:
         for fmt in _kept_formats():
             if win32clipboard.IsClipboardFormatAvailable(fmt):
                 handle = win32clipboard.GetClipboardDataHandle(fmt)
-                saved[fmt] = bytes(win32clipboard.GetGlobalMemory(handle))
+                saved[fmt] = bytes(cast(bytes, win32clipboard.GetGlobalMemory(handle)))
     finally:
         win32clipboard.CloseClipboard()
     return saved

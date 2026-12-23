@@ -54,7 +54,7 @@ class Speaking(Core):
         cancelled = self._cancel_spoken_question()
         try:
             if self.on_heard is not None:
-                self.on_heard(Hearing())  # typed: nothing misheard
+                self.on_heard(Hearing(typed=True))  # nothing misheard
             stream = self._marked(self.responder.respond(text), inter)
             if speak:
                 await self._sound(
@@ -76,7 +76,7 @@ class Speaking(Core):
                 if rest is not None:
                     inter.info["reply"] = rest.rest
             if self.responder.needs_voice:  # level 2-3: confirmed by voice only, never armed here
-                self.responder.cancel_pending()
+                self.responder.cancel_pending(cut=True)  # nor by "ho detto X": it was never asked
                 note = TYPED_NEEDS_VOICE
                 inter.info["reply"] = note
                 outcome = "needs_voice"

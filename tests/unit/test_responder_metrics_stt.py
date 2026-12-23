@@ -362,6 +362,34 @@ def test_the_names_on_the_pc_come_before_the_sentences() -> None:
     assert stt.prompt() == "Ehi Claudio, che ore sono?"
 
 
+@pytest.mark.parametrize(
+    ("answers", "waits", "expected"),
+    [
+        ("Claudio, conferma.", True, "Claudio, conferma."),
+        ("Claudio, conferma.", False, "Claudio, chiuditi."),
+        ("", True, "Claudio, chiuditi."),  # no sentences of their own: one text for all
+    ],
+)
+def test_an_answer_is_heard_with_its_own_sentences(
+    answers: str, waits: bool, expected: str
+) -> None:
+    """Each pass that may hear a yes: the request's, the closed list's, the phrase said over the
+    question (quick)."""
+    import numpy as np
+
+    from claudio.config import SttSettings
+
+    stt = make_stt()
+    stt.settings = SttSettings(initial_prompt="Claudio, chiuditi.", answer_prompt=answers)
+    stt.awaits_answer = lambda: waits
+    speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
+    stt.transcribe(speech)
+    assert stt._model.kwargs["initial_prompt"] == stt.last_prompt == expected
+    stt.transcribe(speech, quick=True)
+    assert stt._model.kwargs["initial_prompt"] == expected
+    assert stt.prompt() == expected
+
+
 def test_from_log_groups_latency_by_path(tmp_path, capsys) -> None:
     import sys
 

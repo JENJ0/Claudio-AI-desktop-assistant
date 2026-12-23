@@ -149,6 +149,8 @@ def test_powershell_argv_carries_the_command_encoded() -> None:
     assert argv[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"]
     script = base64.b64decode(argv[4]).decode("utf-16-le")
     assert script.endswith("Get-Date; 'àè \"x\"'") and "UTF8" in script
+    # Its progress bar comes out as 640 characters of XML before the answer (22/12).
+    assert "$ProgressPreference = 'SilentlyContinue'\n" in script
     assert not any(a.lower() in ("-verb", "runas") for a in argv)
 
 
@@ -444,6 +446,8 @@ def test_real_powershell_runs_and_is_not_elevated(tmp_path: Path) -> None:
     from claudio.pc.windows import WindowsDesktop
 
     backend = WindowsDesktop()
-    res = backend.run_command("Write-Output 'città'; $PSVersionTable.PSVersion.Major", 20, tmp_path)
+    # No cmdlet: the first one makes PowerShell read every installed module, and on a new machine
+    # (GitHub's, each time) nothing of that is kept: over 20 s once, with an empty output.
+    res = backend.run_command("'città'; $PSVersionTable.PSVersion.Major", 20, tmp_path)
     assert res.code == 0 and "città" in res.output
     assert isinstance(backend.is_admin(), bool)

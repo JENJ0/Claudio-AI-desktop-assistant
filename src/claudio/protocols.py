@@ -41,6 +41,8 @@ class SpeechProbability(Protocol):
 class Transcriber(Protocol):
     # True while no transcribed word may be logged (CLAUDIO is off); the Assistant sets it.
     hides_text: Callable[[], bool] | None
+    # True while a question waits for its yes or no; the Assistant sets it.
+    awaits_answer: Callable[[], bool] | None
     device: str  # "cuda", or "cpu" when the graphics card is not there
 
     @property

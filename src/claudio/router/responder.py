@@ -355,7 +355,8 @@ class LocalResponder:
 
     def _pending_open(self) -> bool:
         """A local question was asked less than ACTION_TTL_S ago: it still waits for its yes."""
-        return self._pending is not None and self.clock() - self._pending.asked < ACTION_TTL_S
+        pending = self._pending  # once: Whisper's thread reads this too
+        return pending is not None and self.clock() - pending.asked < ACTION_TTL_S
 
     def _asked(self, pending: Pending) -> str:
         """The question `pending` was last asked with."""
@@ -390,6 +391,8 @@ class LocalResponder:
         """How sure Whisper was of the request about to be answered (Claude is told), and
         whether it was said to Claudio (the memory asks first when it was not)."""
         self._addressed = hearing.addressed
+        if hearing.typed:  # "ho detto X" is a yes only aloud
+            self._last_asked = None
         if self.fallback_heard is not None:
             self.fallback_heard(hearing)
 
@@ -665,6 +668,13 @@ class LocalResponder:
             return self._ask_fallback(text)
         return None
 
+    def _keep_in_front(self, text: str) -> None:
+        """ "Chiudi la finestra" over Claude's question is about the window in front now: read
+        before the cancel, which would bring the one of before back."""
+        match = self.matcher.match(after_wake_word(text) if heard_wake_word(text) else text)
+        if match is not None:
+            self.actions.target(match)
+
     def _asks_to_see(self, text: str) -> Match | None:
         """The bar is asked for while a command waits for "confermo": it is to read it, also a
         second time, not a new request that would cancel it."""
@@ -717,6 +727,8 @@ class LocalResponder:
             log.info("Senza il nome non confermo: l'azione resta in attesa")
             return _nothing()
         what = self._pending.match.command.id if self._pending is not None else "claude"
+        if not refusal:
+            self._keep_in_front(text)
         self.cancel_pending()
         self._name_needed = False
         if refusal:
@@ -748,7 +760,11 @@ class LocalResponder:
         return reply.text
 
     async def _run_command(self, match: Match, confirmed: bool) -> AsyncIterator[str]:
-        """The command `match`: run, or asked about first when its level needs a yes."""
+        """The command `match`: run, or asked about first when its level needs a yes. "Chiudi la
+        finestra" with Claudio's chat in front is "chiudi la chat"."""
+        target = self.actions.target(match)
+        if target is not None and target.ours:
+            match, target = self.matcher.match("chiudi la chat") or match, None
         self.last_route = {
             "route": "local",
             "command": match.command.id,
@@ -770,7 +786,6 @@ class LocalResponder:
         if match.command.level > LEVEL_SAFE and not (
             confirmed and match.command.level <= LEVEL_CONFIRM
         ):
-            target = self.actions.target(match)
             if target is None and match.command.action == "close_window":
                 log.info("Niente da chiudere: nessuna finestra in primo piano")
                 yield NO_WINDOW
@@ -987,6 +1002,7 @@ class LocalResponder:
             return
         log.info("Il nome sopra la domanda: %s annullato", what)
         if what == "claude" and self.fallback_cancel is not None:
+            self._keep_in_front(text)
             self.fallback_cancel(False)  # the brain notes the calls as not run
         self.last_route = {"route": "refused", "answer": "name"}
         if what != "claude":
@@ -995,9 +1011,12 @@ class LocalResponder:
         claude_next = self.fallback is not None and again is None
         if what != "claude" and rest and claude_next and self.fallback_note is not None:
             self.fallback_note(text, cancelled)  # Claude answers next: its history must say so
-        yield cancelled
+        # "Chiudi la finestra" over Claude's question: only the question about the one in front.
+        if what != "claude" or again is None or again.command.action != "close_window":
+            yield cancelled
+            if rest:
+                yield " "
         if rest:
-            yield " "
             async for chunk in self._respond(rest):
                 yield chunk
             self.last_route["cancelled_by_name"] = True  # the new request's route replaced it
