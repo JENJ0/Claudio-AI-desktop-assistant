@@ -5,6 +5,7 @@ are pretend ones."""
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -294,6 +295,20 @@ async def test_after_a_silence_the_bar_needs_no_name(talk: Talk) -> None:
     assert await talk.says("barra") == HERE_IT_IS
     await talk.says("confermo")
     assert talk.ran
+
+
+@pytest.mark.parametrize("phrase", ["La barra.", "Ok, la barra."])
+async def test_the_bar_with_its_article_shows_the_command(
+    talk: Talk, phrase: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """the user's own words (22/12, 18:31 and 18:32). Alone "la barra" is a "chiudi la barra" that
+    lost its verb and opens nothing; while a command waits it is asked for to read it. The second
+    one cancelled the command."""
+    await talk.says(ASK)
+    with caplog.at_level(logging.INFO, "claudio.router.responder"):
+        assert await talk.says(phrase) == HERE_IT_IS
+    assert "Mostro il comando che aspetta «confermo»" in caplog.text
+    assert talk.scene.brain.awaiting and not talk.ran
 
 
 @pytest.mark.parametrize("phrase", ["no, mostra la chat", "no"])

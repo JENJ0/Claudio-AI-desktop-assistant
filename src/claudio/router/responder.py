@@ -672,7 +672,11 @@ class LocalResponder:
             return None
         if parse_answer(text) is Answer.NO:  # "no, mostra la chat"
             return None
-        match = self.matcher.match(after_wake_word(text) if heard_wake_word(text) else text)
+        said = after_wake_word(text) if heard_wake_word(text) else text
+        match = self.matcher.match(said)
+        if match is None:  # "la barra", else a "chiudi la barra" that has lost its verb
+            words = normalize(said).split()
+            match = self.matcher.match("barra") if words in (["la", "barra"], ["barra"]) else None
         if match is None or match.command.action not in ("bar", "chat"):
             return None
         return match if match.command.params["do"] in ("show", "open", "bigger") else None
@@ -686,6 +690,7 @@ class LocalResponder:
 
     async def _show_command(self, match: Match) -> AsyncIterator[str]:
         assert self.actions.chat is not None
+        log.info("Mostro il comando che aspetta «confermo»: %s", match.command.id)
         self.last_route = {"route": "local", "command": match.command.id}
         self.actions.chat.open()
         if self.fallback_shown is not None:

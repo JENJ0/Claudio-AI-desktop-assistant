@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import sys
 import threading
 import time
@@ -204,6 +205,21 @@ def test_his_phrase_ends_the_answer_it_cuts() -> None:
 
 
 # ---------- open and close ----------
+
+
+def test_the_log_says_where_the_conversation_is(caplog: pytest.LogCaptureFixture) -> None:
+    """On 23/12 it never came in front, and nothing in the log said when it was asked for."""
+    caplog.set_level(logging.INFO, "claudio.presence.extended")
+    stand = Stand().opened()
+    stand.graphics.says(panel=PLACE, after=BAR)  # nothing has changed: nothing to say
+    stand.graphics.says(covered=True)
+    stand.graphics.says(covered=False)
+    stand.graphics.says(size="normal", panel=None)
+    said = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Conversazione")]
+    assert said == [
+        f"Conversazione: {where}"
+        for where in ("non in vista", "in vista", "non in vista", "in vista", "chiusa")
+    ]
 
 
 def test_open_and_close_like_the_old_window() -> None:

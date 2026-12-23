@@ -193,6 +193,7 @@ class ExtendedBar(Clickable):
         self._placed = False  # the panel is under the bar; not over a game, that hides both
         self._ready = False  # its page is there
         self._read = False  # the command that waits has been in sight
+        self._logged = "chiusa"  # where the log says the conversation is
         presence.subscribe(lambda answer: self._soon(self._graphics_said, answer))
 
     # ---------- like the chat window (any thread) ----------
@@ -300,6 +301,10 @@ class ExtendedBar(Clickable):
                 self._widened()
             else:
                 self._shrunk()
+        where = "in vista" if self.in_sight else "non in vista" if self.is_open else "chiusa"
+        if where != self._logged:
+            self._logged = where
+            log.info("Conversazione: %s", where)
 
     def _widened(self) -> None:
         self._covered = False  # a graphics that fell while it was never says so

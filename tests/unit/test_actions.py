@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from pathlib import Path
 
@@ -262,12 +263,14 @@ def test_chiudi_something_is_not_chiudi(matcher, phrase: str) -> None:
     assert match is None or match.command.id != "close_panel"
 
 
-def test_chiuditi_closes_the_panel_first_and_claudio_second(matcher, rec) -> None:
+def test_chiuditi_closes_the_panel_first_and_claudio_second(matcher, rec, caplog) -> None:
+    caplog.set_level(logging.INFO, "claudio.router.actions")
     chat, system = FakeChat(open_now=True), SystemControl()
     runner = ActionRunner(rec.ctx(), system=system, chat=chat)  # type: ignore[arg-type]
     match = matcher.match("chiuditi")
     assert runner.execute(match) == ""
     assert (chat.open_now, system.stopping) == (False, False)
+    assert "chiudo solo la conversazione" in caplog.text  # the log said "shutdown" alone
     assert runner.execute(match) == "A presto."
     assert system.stopping
 

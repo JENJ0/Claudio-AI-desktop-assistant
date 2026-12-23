@@ -305,6 +305,7 @@ class ActionRunner:
         says so when it was behind a window: nothing would be seen."""
         if match.command.params["do"] == SHUTDOWN and self.chat is not None and self.chat.is_open:
             seen = self.chat.in_sight
+            log.info("Conversazione aperta: chiudo solo la conversazione")
             self.chat.close()
             return "" if seen else "Ho chiuso la barra."
         changed = self.system.apply(match.command.params["do"])
