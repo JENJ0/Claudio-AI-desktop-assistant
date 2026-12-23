@@ -22,7 +22,7 @@ auto_gain = true           # Claudio adjusts the boost itself after every reques
 # microphone's Windows name (any case; the first one found, in this order) = the words after
 # "Passo"; any other microphone: "Passo al microfono <its name>.".
 microphone_names = { "C270" = "alla webcam", "Wireless Stereo Headset" = "alle cuffie" }
-# The microphone goes with the output Windows is using (the user, 21/12): the webcam with the speakers,
+# The microphone goes with the output Windows is using (21/12): the webcam with the speakers,
 # the headset's in the headset. The headset on but away heard him at -53 dBFS, the webcam at -23.
 # Part of the output's Windows name = part of the microphone's (any case; the first output found
 # wins). Any other output, or a microphone not connected: Windows' microphone.
@@ -35,7 +35,7 @@ microphone_by_output = { "Odyssey G80SD" = "C270", "Wireless Stereo Headset" = "
 [wakeword]
 name_fit_texts = ["Claudio.", "Ehi Claudio.", "Ehi, Claudio."]  # the forced score of the name (name_fit_min of each model): the best of these counts
 near_miss_floor = 0.15     # a score between this and the threshold is a missed wake word (logged)
-# 0.9 (the user, 30/11; 0.45 -> 0.7 on 23/11): hey_claudio wakes unchecked only from here. With name_fit_score_min 0.6 below
+# 0.9 (30/11; 0.45 -> 0.7 on 23/11): hey_claudio wakes unchecked only from here. With name_fit_score_min 0.6 below
 # it stops 16 of 32 live false wakes (5 of the 9 empty beeps of 29/11) and 10 of 14 offline; no request of 161 changes (gate 39/0/2);
 # it keeps 220 of 226 true wakes offline and 46 of 46 live. An "Ehi Claudio" between 0.7 and 0.9 goes through the check: ~410 ms more before the beep (live median, p95 645).
 # Tried and dropped: the check on every wake (breaks 4 requests and the gate); free_min_voice_ms 300 (below); name_fit_min -2.70 (loses "Claudio, vai in pausa.").
@@ -47,7 +47,7 @@ off_threshold = 0.6        # while off ("spegniti") every model must score at le
                            # 23/11-22/12: false calls 10 an hour at the old 0.35-0.40, 6 at 0.6, 3 at 0.8; the 5 turn-ons by voice peaked at 0.897 or more
 min_voice_ms = 96          # a second chance needs this much voice (Silero) before Whisper listens: clicks and the headset's gate are dropped for free
 # 26/11: this rule stopped the 2 empty beeps of hey_claudio (128 and 288 ms of voice; in the log history 19 false free wakes of 40, and 2 true ones of 11 sent to the check).
-# Off (the user, 30/11): at 300 it breaks 2 requests and the replay gate and loses 13 true wakes of 226. The replay gate's clip "chiuditi" said in one breath (20261106-125735-924_ok.wav) breaks when it goes through the check (heard as "Claudio, chi ho diti?", sent to Claude).
+# Off (30/11): at 300 it breaks 2 requests and the replay gate and loses 13 true wakes of 226. The replay gate's clip "chiuditi" said in one breath (20261106-125735-924_ok.wav) breaks when it goes through the check (heard as "Claudio, chi ho diti?", sent to Claude).
 free_min_voice_ms = 0      # a free hey_claudio wake (from confirm_below) with less voice than this goes through Whisper's check like a weak one. 0 = off (300 was the tried value)
 # The models above hear the name only at the start of a phrase (0 of 20 elsewhere, 21/12): at rest
 # Whisper writes every phrase in the room, with the prompt below without the sentences that say
@@ -62,7 +62,7 @@ name = "hey_claudio"
 threshold = 0.30           # benchmark on the user's 50 takes: 44 heard, 0 false wakes in the room noise
 name_fit_min = -2.2        # a name Whisper wrote as something else ("Grazie.") still wakes if its forced score (mean log-probability of the name texts) reaches this
 
-# "Claudio" alone (the user, 23/10): the model is weak (9 takes in 50 at 0.5, ~60 false wakes an
+# "Claudio" alone (23/10): the model is weak (9 takes in 50 at 0.5, ~60 false wakes an
 # hour), so every detection is checked by Whisper (~130 ms with turbo, more with large-v3): it
 # wakes only if the name is heard.
 # A low threshold catches more; the noise it lets through costs a Whisper pass, not a wake.
@@ -70,7 +70,7 @@ name_fit_min = -2.2        # a name Whisper wrote as something else ("Grazie.") 
 name = "claudio"
 threshold = 0.25
 confirm = true
-# 26/11 (the user): was -3.0; two empty forced wakes (-2.807, -2.800) now stay out, the best rejected
+# 26/11: was -3.0; two empty forced wakes (-2.807, -2.800) now stay out, the best rejected
 # was -3.274, the real names sit between -0.44 and -2.05; offline (samples/wake_check/checks3.csv,
 # "claudio" only) the bare name goes from 15 to 13 of 50, "Ehi Claudio" from 18 to 16.
 name_fit_min = -2.75       # the forced score of the name, as for hey_claudio ...
@@ -88,7 +88,7 @@ long_after_s = 1.5         # shorter phrases (commands) still end after end_sile
 continue_s = 2.0           # a phrase left halfway ("apri Chrome e cerca...") waits this long for the rest (0 = off)
 
 [stt]
-# large-v3 (the user 29/10): on the user's 40 test sentences 16.0% words wrong instead of 28.7% with the
+# large-v3 (29/10): on the user's 40 test sentences 16.0% words wrong instead of 28.7% with the
 # headset, 35.6% instead of 59.6% with the webcam, for ~0.1 s more per request on the GPU
 # (scripts/stt_bench.py, 30/10). "large-v3-turbo" is the faster one.
 model = "large-v3"
@@ -131,46 +131,46 @@ max_words_per_s = 10.0
 cpu_threads = 4
 
 [tts]
-engine = "elevenlabs"      # "elevenlabs" (online, falls back to Voice; the user 14/11 after the benchmark), "jack" (Claudio's voice, the user 23/10), "kokoro" (Nicola) or "piper"; the others are fallbacks
+engine = "elevenlabs"      # "elevenlabs" (online, falls back to Qwen3-TTS; 14/11 after the benchmark), "jack" (Qwen3-TTS, 23/10), "kokoro" (Nicola) or "piper"; the others are fallbacks
 kokoro_voice = "im_nicola" # Kokoro Italian voices: im_nicola, if_sara
 voice = "it_IT-paola-medium" # Piper voice
 length_scale = 0.77        # both engines: < 1 speaks faster (0.77 = about 30% faster)
 # noise_scale / noise_w_scale (Piper): voice variation (0 = identical every time); unset = default
 use_cuda = false           # Piper only
 
-# engine = "jack": the voice's voice (Qwen3-TTS + RVC) in a worker process with its own venv.
+# engine = "jack": a local voice (Qwen3-TTS + RVC) in a worker process with its own venv.
 # If the worker cannot start or answer, Kokoro/Piper speaks. Paths are relative to models/;
-# The model is not included. See README ("Voice's voice").
+# The model is not included. See README ("The local voice").
 # jack_python = "voices/jack/worker/env/Scripts/python.exe"
-# jack_checkpoint = "voices/jack/ft/1.7B-calmo/checkpoint-epoch-7"   # calm Voice only, the user 29/10 (was ft/1.7B/checkpoint-epoch-7)
+# jack_checkpoint = "voices/jack/ft/1.7B-calmo/checkpoint-epoch-7"   # your Qwen3-TTS checkpoint
 # jack_rvc_model = "voices/jack/rvc/Applio/logs/jack/jack_100e_2800s.pth"
 # jack_applio = "voices/jack/rvc/Applio"
 # jack_startup_timeout_s = 90
 # jack_sentence_timeout_s = 15
-# jack_first_wait_s = 30    # Claudio listens while Voice loads: replies wait for Voice until this long after his worker started (0 = fallback voice at once)
-jack_min_free_vram_mb = 6500  # the user, 03/12: Voice alone takes 6132 MiB measured, plus about 6% margin; with less free graphics memory he is not loaded on demand and replies at start do not wait for him (0 = no check)
-jack_on_demand = true      # the user 03/12: Voice's worker loads on first need, not at start (it holds 6132 MiB of VRAM, about 6 GB, measured)
-jack_idle_close_s = 600    # ...and closes at the first sentence ElevenLabs says whole after Voice has been silent this many seconds; no timer (0 = never)
-jack_speed = 1.0           # Voice's pace: < 1 slower; 1.0 = as generated (the user 28/10: no slowing)
+# jack_first_wait_s = 30    # Claudio listens while Qwen3-TTS loads: replies wait for Qwen3-TTS until this long after its worker started (0 = fallback voice at once)
+jack_min_free_vram_mb = 6500  # 03/12: Qwen3-TTS alone takes 6132 MiB measured, plus about 6% margin; with less free graphics memory it is not loaded on demand and replies at start do not wait for it (0 = no check)
+jack_on_demand = true      # 03/12: the Qwen3-TTS worker loads on first need, not at start (it holds 6132 MiB of VRAM, about 6 GB, measured)
+jack_idle_close_s = 600    # ...and closes at the first sentence ElevenLabs says whole after Qwen3-TTS has been silent this many seconds; no timer (0 = never)
+jack_speed = 1.0           # the local voice's pace: < 1 slower; 1.0 = as generated (28/10: no slowing)
 jack_group_chars = 170     # a reply's sentences said together (one voice), up to ~10 s; 0 = one by one
 jack_group_first_chars = 40  # the first piece starts as soon as Claude wrote this much; the rest of the reply follows in one piece
 jack_group_pause_ms = 200  # ...or, shorter, once Claude stops writing this long (a tool is running); 0 = always wait for the 40 chars
 jack_seed = 7              # the first seed tried for a new text; each text then keeps the seed of its good take (data/jack_takes.json; -1 = random)
-jack_lufs = -24            # level guard: every take at this loudness, peaks limited instead of clipped (the user 30/10: today's median; 0 = off)
+jack_lufs = -24            # level guard: every take at this loudness, peaks limited instead of clipped (30/10: today's median; 0 = off)
 jack_take_check = true     # a high, loud or babbling take is generated again with the next seed before it is played
 jack_take_retries = 2      # more takes of a piece at most, tried while the piece before it plays
 jack_first_retries = 1     # the first piece of a reply: ~0.8 s more only when its first chunk is bad (0 = never held back)
-jack_usual_hz = 132        # Voice's usual register, the reference of "too high" measured
+jack_usual_hz = 132        # the local voice's usual register, the reference of "too high" measured
 jack_top_p = 0.9           # Qwen3 sampling drops the rarest 10% of codes: fewer robotic / high-pitched takes (1.0 = off)
 jack_temperature = 0.7     # Qwen3 sampling: lower = steadier pronunciation (the user's pick C, 24/10)
-jack_rvc = "none"          # the user 28/10. Or "blocks" (fast, more
+jack_rvc = "none"          # 28/10. Or "blocks" (fast, more
                            # mangled words), "sentence" (clearer, waits for the
                            # sentence) or "auto" (blocks for a reply's first sentence, then whole);
                            # "none" = Qwen3 alone: right pronunciation, timbre from the checkpoint
 jack_pitch_fix = false     # true = RVC pitch cleaned (octave errors, jitter): against the robotic tone
 # Compare settings by ear: uv run python scripts/jack_variants.py (WAVs + WER in logs/jack-variants/)
 first_clause_chars = 25    # the first piece of a reply may end at a comma once this long (0 = off)
-# engine = "elevenlabs": the online voice; the key is ELEVENLABS_API_KEY in .env. Voice, then Kokoro/Piper, speak when it fails.
+# engine = "elevenlabs": the online voice; the key is ELEVENLABS_API_KEY in .env. Qwen3-TTS, then Kokoro/Piper, speak when it fails.
 eleven_voice_id = "YourVoiceIdHere"  # the voice, from the ElevenLabs library (letters and digits only)
 eleven_model = "eleven_v4_turbo"          # the ElevenLabs model
 # eleven_stability = 0.5                    # 0-1; unset = the voice's own saved settings
@@ -178,7 +178,7 @@ eleven_model = "eleven_v4_turbo"          # the ElevenLabs model
 # eleven_timeout_s = 3                      # connection and read timeout: past it the fallback voice speaks the reply
 # eleven_group_chars = 0                    # sentences said together up to this many characters (0 = one by one); the groups also follow jack_group_first_chars / jack_group_pause_ms
 
-# Words Voice says wrong, written the way he should say them (whole words, any case). English
+# Words Qwen3-TTS says wrong, written the way it should say them (whole words, any case). English
 # words get read in English: an accent on the stressed vowel keeps them Italian-sounding.
 # Hear candidates with: uv run python scripts/jack_variants.py --words
 [tts.jack_words]
@@ -213,7 +213,7 @@ cloud = "clàud"
 
 [startup]
 parallel = true            # load Whisper, wake word, voice and Claude together (false = one after the other, slower)
-announce_ready = true      # say "Sono pronto" once everything, Voice's voice included, has loaded
+announce_ready = true      # say "Sono pronto" once everything, the Qwen3-TTS voice included, has loaded
 tray = true                # icon next to the clock: state by color, menu to turn off/on, open the chat, close
 
 [presence]                 # the brain behind the desktop icons and the bar at the top, in a process of their own
@@ -261,16 +261,16 @@ answer_over_echo_pairs = [
     ["Wireless Stereo", "Wireless Stereo Headset"],
 ]
 barge_in_vad = 0.6         # speech probability needed while speaking (stricter than [vad] threshold)
-barge_in_min_speech_ms = 256  # voice this long before anything happens (8 windows of the VAD). 22/12 (the user): on the tapes of 21/12 he said a lone "stop" 11 times over a reply: 5 heard live at 300, about 9 at 256; other voices let in: 0.7 in 8.6 minutes of replies (224 ms: 1.9)
+barge_in_min_speech_ms = 256  # voice this long before anything happens (8 windows of the VAD). 22/12: on the tapes of 21/12 the user said a lone "stop" 11 times over a reply: 5 heard live at 300, about 9 at 256; other voices let in: 0.7 in 8.6 minutes of replies (224 ms: 1.9)
 resume_s = 60.0            # a reply cut by a question goes on after the answer ("Dicevo: ..."); 0 = never
 resume_min_chars = 200     # ...only a long one (a story): never a short answer, a question or one to a phrase Whisper doubted
 duck_volume = 0.3          # the reply's volume while Whisper checks what was said
-# 26/11 (the user): on the webcam with the monitor 0.15 (-16.5 dB instead of -10.5): the echo at
+# 26/11: on the webcam with the monitor 0.15 (-16.5 dB instead of -10.5): the echo at
 # full volume sits at -26 dBFS median (max -20 over 50 phrases) and the user's voice over the reply
 # between -11 and -21. Each [microphone part, output part, volume] as answer_over_echo_pairs;
 # duck_volume stays for every other pair.
 duck_volume_by_pair = [["C270", "Odyssey G80SD", 0.15]]
-# 30/11 (the user): on this pair the reply's echo is always one phrase for the VAD and the level
+# 30/11: on this pair the reply's echo is always one phrase for the VAD and the level
 # learnt per reply lowered the reply on its own echo (17 times out of 18); echo measured -36...-18.5
 # dBFS (median -24.3, n = 21), the user's voice -11...-21; measure again if the monitor's volume
 # changes. Each [microphone part, output part, dBFS before the gain] as answer_over_echo_pairs;
@@ -339,7 +339,7 @@ personality_max_chars = 3000   # it goes with every request (cached): keep it sh
 # A phrase Claudio was about to ignore (a false wake, not addressed to it, noise) that sounds
 # like a command ("Spenditi.", "Audio Bust."): Haiku guesses which command the user asked and
 # how likely it is. Sure enough: done at once; less sure: "Hai detto: ...?" first. Switching
-# Claudio off and closing it are always asked, "basta" never (the user 30/10). Only those
+# Claudio off and closing it are always asked, "basta" never (30/10). Only those
 # phrases cost a call (~0.0001 $).
 [guess]
 enabled = true                 # false: such phrases are dropped, as before (zero cost)
@@ -409,7 +409,7 @@ no_echo_outputs = ["Headset"]
 # begun while deaf (-24 to -29) all kept, nothing kept in the other 39 (-41 at most).
 measured_pairs = [["C270", "Odyssey G80SD"]]
 # [microphone, output, dBFS before the gain]: what AEC3 leaves of the reply's echo, in place of
-# [conversation] echo_level_by_pair while it is at work. 22/12 (the user), on the 21/12 tape: median
+# [conversation] echo_level_by_pair while it is at work. 22/12, on the 21/12 tape: median
 # -47, at most -30 over 63 replies; of his 30 voices over a reply 10 lower the volume at -24, 29
 # at -30.
 echo_level_by_pair = [["C270", "Odyssey G80SD", -30.0]]
@@ -445,8 +445,8 @@ learn = true                   # Claude saves lasting preferences you tell it, w
 [logging]
 level = "INFO"
 save_audio = true          # keep a WAV of what CLAUDIO heard after each wake word (logs/audio/)
-save_voice = true          # keep every piece Voice says (logs/sessions/<run>/jack/NNN.wav) and flag robotic / too high takes in the log
+save_voice = true          # keep every piece Qwen3-TTS says (logs/sessions/<run>/jack/NNN.wav) and flag robotic / too high takes in the log
 keep_audio = 8000          # how many to keep: about 890 MB at 111 KB each (mean of 410, 16/11)
 keep_rejected = 4000       # WAVs of what the second chance rejected and of what was heard over a reply (logs/audio/rejected/), about 310 MB at 78 KB each; 0 = none
-rest_days = 7              # logs/a-riposo.jsonl: the text of what was said at rest without the name, by anyone in the room (the user, 22/12); dropped at startup
+rest_days = 7              # logs/a-riposo.jsonl: the text of what was said at rest without the name, by anyone in the room (22/12); dropped at startup
 retention_days = 30        # the chat (data/claudio.db), logs/sessions/, logs/audio/ (rejected/ too), the JSON logs (claudio.log.jsonl, chat-window.log.jsonl, rotated too) and metrics.jsonl forget what is older (at startup)

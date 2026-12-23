@@ -237,7 +237,7 @@ class ClaudeBrain:
         return action is not None and self.clock() - action.asked < ACTION_TTL_S
 
     def command_shown(self) -> None:
-        """the user asked to read the waiting command: a full ACTION_TTL_S from now. One that is
+        """The user asked to read the waiting command: a full ACTION_TTL_S from now. One that is
         over stays over."""
         if self.awaiting:
             assert self._action is not None
@@ -341,7 +341,7 @@ class ClaudeBrain:
         return next((i for i, e in enumerate(self._history) if e is entry), None)
 
     def warm_up(self) -> None:
-        """the user is about to speak (wake word): open the HTTPS connection now, for free (a
+        """The user is about to speak (wake word): open the HTTPS connection now, for free (a
         models lookup, no tokens), so the request does not pay the TCP and TLS handshakes."""
         if self.client is None or self.clock() - self._last_contact < WARM_EVERY_S:
             return
@@ -927,7 +927,7 @@ class ClaudeBrain:
     def _messages(self, text: str) -> list[dict[str, Any]]:
         self._forget_if_idle()
         if self.memory is not None and self.memory.forgotten():
-            # the user had something forgotten: the conversation may still quote it. Its cache
+            # The user had something forgotten: the conversation may still quote it. Its cache
             # was to be written again anyway (the memory block changed).
             self._history.clear()
         messages: list[dict[str, Any]] = []

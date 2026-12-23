@@ -118,8 +118,8 @@ LONG_TEXT_SENT = (
     "after the result of the calls before it: Claudio asks the user."
 )
 LINE_TOO_LONG = (
-    "Nothing was typed: in a terminal, a folder, Run or the Start menu the user must hear the whole "
-    "line, and this one is too long. Use run_command, or a shorter one."
+    "Nothing was typed: in a terminal, a folder, Run or the Start menu the user must hear the "
+    "whole line, and this one is too long. Use run_command, or a shorter one."
 )
 # The result of a call after a refused or failed one of the same reply: it would go elsewhere.
 NO_FOCUS_RESULT = (
@@ -279,7 +279,7 @@ _WINDOW = {
     "description": "Part of the window title, as list_windows shows it. Empty: the active window.",
 }
 _PATHS = (
-    "Paths are absolute, or start with ~ for the user's user folder (e.g. ~\\Downloads\\file.pdf)."
+    "Paths are absolute, or start with ~ for the user's home folder (e.g. ~\\Downloads\\file.pdf)."
 )
 
 # Frozen text: the tool definitions are part of the cached prefix.
@@ -377,7 +377,7 @@ DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "run_command",
         "description": "Run one Windows PowerShell command (no admin rights, 30 second limit, "
-        "output truncated). Only when no other tool can do it. the user hears the purpose, sees "
+        "output truncated). Only when no other tool can do it. The user hears the purpose, sees "
         "the exact command and must say confermo: one command per reply, never chained "
         "requests. Prefer read-only commands. Some commands are blocked for safety.",
         "input_schema": _schema(
@@ -502,7 +502,7 @@ def _opens_first(close: ToolCall, earlier: Sequence[ToolCall]) -> bool:
 
 
 def _short(title: str) -> str:
-    """The first part of a window's title, as the question says it (the user, 23/12: "chiudo
+    """The first part of a window's title, as the question says it (23/12: "chiudo
     chrome.py", not the folder nor the program)."""
     title = _COUNTER.sub("", title.strip().lstrip("*● "))
     return _name_said(re.split(r"\s[-–—|]\s", title, maxsplit=1)[0].strip() or title)
@@ -612,7 +612,7 @@ def _writes(call: ToolCall) -> bool:
 
 
 def _sends_a_long_text(call: ToolCall, calls: Sequence[ToolCall]) -> bool:
-    """Writing and sending share a yes (the user, 23/12) when the question can say the whole text."""
+    """Writing and sending share a yes (23/12) when the question can say the whole text."""
     before = calls[: next((i for i, c in enumerate(calls) if c is call), 0)]
     texts = (str(c.args.get("text", "")) for c in before if c.name == "type_text")
     return _sends(call) and sum(map(len, texts)) > SENT_TEXT_CHARS
@@ -752,7 +752,7 @@ class PcTools:
         self._launched: App | None = None  # the last app started in this request
         self._launch_failed = False  # the last open_app of this request did not start
         self._free: set[str] = set()  # type_text calls `prepare` expects in a free_typing window
-        # the user said yes before Claude chose the calls ("ho detto scrivi..."): it covers the
+        # The user said yes before Claude chose the calls ("ho detto scrivi..."): it covers the
         # typing alone, until text of a window, the screen or a file is read. `_agreed`: its calls.
         self._said_yes = False
         self._agreed: set[str] = set()
@@ -905,7 +905,7 @@ class PcTools:
 
     def level(self, call: ToolCall) -> int:
         """Fixed per tool; press_keys is level 1 only when every combination is harmless, and
-        level 3 when `prepare` saw that it runs a line in a terminal (the user, 22/12)."""
+        level 3 when `prepare` saw that it runs a line in a terminal (22/12)."""
         if call.name == command_tool.NAME and self.commands is not None:
             return self.commands.level(call.args)
         if call.name in memory_tools.NAMES and self.memory is not None:
@@ -1416,7 +1416,7 @@ class PcTools:
                 return
             before, shown = raised
             front, back = self._active_or_none(), self._open_now(before)
-            # the user went to another window meanwhile: his, not to be touched.
+            # The user went to another window meanwhile: his, not to be touched.
             if back is not None and front is not None and front.handle == shown.handle:
                 self._brought_to_front(back)
         except Exception:
@@ -2033,7 +2033,8 @@ class PcTools:
             self._yes_window = window.handle
         if lost or (free and (window is None or not self._names_free(window.process))):
             raise ToolFailed(
-                "Not typed: that window needs the user's yes. Call type_text again naming the window."
+                "Not typed: that window needs the user's yes. "
+                "Call type_text again naming the window."
             )
         self._enter(text)
         self._note_ran_into(window)
@@ -2135,8 +2136,8 @@ class PcTools:
         )
 
     def _agreed_in_front(self, call_id: str) -> Window | None:
-        """The window in front now. the user said yes while looking at another one: the window the
-        question named is brought back first (the user, 23/12), unless it is private now or our own
+        """The window in front now. The user said yes while looking at another one: the window the
+        question named is brought back first (23/12), unless it is private now or our own
         keys already ran in this reply: they may have opened the one in front."""
         front = self._active_or_none()
         named = self._named.get(call_id)
