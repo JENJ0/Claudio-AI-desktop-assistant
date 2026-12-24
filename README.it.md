@@ -110,7 +110,10 @@ se il "sì" si era perso (stesso comando, numero e finestra; per una richiesta a
 parole). Mai dopo un "no", un'altra richiesta o "basta", mai al livello 3, e dopo un silenzio solo con
 il nome. Se Claude deve rifare X, quel sì copre quello che scrive, non una finestra chiusa, un file
 spostato o un tasto premuto; e non in un terminale, né dopo che ha letto una finestra, lo schermo o
-un file. Scrivere e inviare (Invio, da solo o con Ctrl o Alt) vogliono sempre un sì ciascuno. Un testo
+un file. Scrivere e inviare hanno una domanda sola, che legge tutto il testo: "Scrivo "ciao" in
+WhatsApp, poi do l'invio. Confermi?". Oltre i 300 caratteri l'invio si chiede a parte, quando il testo è
+sullo schermo; se la lettura della finestra mostra che il testo (da 12 caratteri in su) non c'è, non
+parte niente. Un testo
 con un a capo si incolla soltanto, non diventa mai un Invio e non va mai in un terminale, dove
 partirebbe come comando (nemmeno uno con una tabulazione). Lì Invio, o un incolla, è di livello 3. Limite noto: un terminale dentro un
 altro programma (VS Code) conta come quel programma.
@@ -416,7 +419,8 @@ CLAUDIO (`[presence]`; `enabled = false` li spegne tutti e due): si avvia, ascol
   silenzio) si legge lì in ambra, dall'inizio, solo finché quella parola farebbe partire proprio
   quello; se non ci sta tutto lo dice, e uno con caratteri che non si vedono viene rifiutato. "Chiudi"
   allora vale come un no, e manda via tutti e due.
-  È un processo in più, con circa 300 MB di memoria, tenuto pronto finché CLAUDIO è acceso.
+  È un processo in più, tenuto pronto e nascosto finché CLAUDIO è acceso: 140 MB di RAM (324 MB di
+  memoria impegnata), misurati il 24/12.
 - Davanti a un gioco o a un video a schermo intero la barra non c'è; "barra" la riporta sopra
   quella finestra soltanto. Lì un comando che aspetta "confermo" non parte finché "barra" non lo ha
   mostrato.

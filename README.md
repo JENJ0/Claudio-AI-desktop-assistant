@@ -580,8 +580,8 @@ moves its own place on the brain), and it is grey while CLAUDIO is off.
   and leaves CLAUDIO on. A command that waits for "confermo" ("Claudio, confermo" after a
   silence) is shown there in amber, from its beginning, only for as long as it would run that very
   command; if it does not all fit, it says so, and one with characters that cannot be seen is
-  refused. "Chiudi" is then a no, and sends both away. It is one more process, with about 300 MB of memory, kept ready
-  while CLAUDIO is on.
+  refused. "Chiudi" is then a no, and sends both away. It is one more process, kept ready and
+  hidden while CLAUDIO is on: 140 MB of RAM (324 MB of committed memory), measured on 24/12.
 - In front of a game or a video in full screen the bar is not there; "barra" calls it back over
   that window only. A command waiting for "confermo" does not run there until "barra" has shown it.
 - The bar and the conversation step out of the pictures of the screen Claude looks at; one that
