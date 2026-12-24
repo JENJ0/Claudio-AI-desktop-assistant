@@ -95,6 +95,7 @@ def test_words_stressed_before_the_second_to_last_syllable(word: str, stressed: 
         ("Fermati!", "Férmati!"),
         ("Amico, fermati.", "Amico, férmati."),  # a comma after a vocative
         ("Dai, fermati.", "Dai, férmati."),
+        *((f"{word}, fermati.", f"{word}, férmati.") for word in ("Socio", "Eroe", "Capo")),
         ("Ora fermati. E fermati!", "Ora férmati. E férmati!"),  # an opener that starts it
         ("Si sono fermati qui.", "Si sono fermati qui."),
         ("Sono ora fermati.", "Sono ora fermati."),  # "ora" inside the clause
