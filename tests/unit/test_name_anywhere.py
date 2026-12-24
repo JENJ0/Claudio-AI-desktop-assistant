@@ -29,10 +29,13 @@ from tests.unit.test_app import AudioClock, FakeSpeaker, FakeStt, FakeWake
 from tests.unit.test_conversation import brain
 from tests.unit.test_off_mode import (
     SAID_ON,
+    WORD,
     disk,  # noqa: F401  (a fixture)
     holding,
     on_disk,
     real_whisper,
+    rows,
+    seg,
     wavs,
 )
 from tests.unit.test_session import Room, outcomes
@@ -343,6 +346,59 @@ async def test_a_phrase_without_the_name_goes_only_to_its_log(
 
     assert holding(SAID_ON, disk) == {REST_LOG}
     assert len(wavs(disk)) == 1 and outcomes(assistant) == ["ok"]  # the request's alone
+
+
+@pytest.mark.parametrize(
+    ("checked", "prompt"),
+    [
+        pytest.param([f"Una ricetta col {WORD}."], "", id="other words"),
+        pytest.param([f"Grazie per la visione, {WORD}."], "", id="a hallucination"),
+        pytest.param([seg(f"{WORD} {WORD}", ratio=3.0)], "", id="a repetition"),
+        pytest.param([seg(WORD, 0.99, -2.0)], "", id="sounds like silence"),
+        pytest.param(
+            [f"Assaggia lo {WORD}.", f"Lo {WORD}."],
+            f"Apri Chrome, poi assaggia lo {WORD}.",
+            id="a piece of the prompt",
+        ),
+    ],
+)
+async def test_a_missed_wake_leaves_its_words_only_in_the_rest_log(
+    disk,  # noqa: F811
+    fake_vad,
+    vad_settings,
+    make_frames,
+    matcher,
+    checked,
+    prompt,
+) -> None:
+    """The wake word's check at rest hears no name: the logs (DEBUG too), the metrics and the
+    notes say which model, its score and why, never the words."""
+    said = f"Una ricetta col {WORD}."
+    assistant = on_disk(
+        disk,
+        fake_vad,
+        vad_settings,
+        matcher,
+        [said],
+        checked,
+        prompt,
+        wake=FakeWake(set(), miss_on={12}),
+        room=Endpointer(FakeVad(), vad_settings),
+        room_log=RestLog(disk / REST_LOG).add,
+    )
+    stt = assistant.transcriber
+    stt.device, assistant.hear_at_rest = "cuda", stt.hear_at_rest
+    room = Room(assistant, make_frames)
+
+    await room.run(pause(room), room.say(), pause(room, 1200))
+
+    written = {p.name for p in disk.rglob("*") if p.is_file() and WORD in p.read_text("latin-1")}
+    assert written == {REST_LOG}
+    (row,) = rows(disk)
+    assert (row["wake_word"], row["wake_score"]) == ("hey_claudio", 0.3)
+    assert (row["outcome"], row["rejected"]) == ("near_miss", "no_name")
+    console = (disk / "console.log").read_text(encoding="utf-8")
+    assert "hey_claudio 0.30 sotto soglia" in console and "niente da fare" in console
 
 
 async def test_the_last_unnamed_phrase_stays_in_memory_alone(resting) -> None:

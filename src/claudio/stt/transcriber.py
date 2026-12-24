@@ -165,7 +165,7 @@ class WhisperTranscriber:
     # How many ms of voice an audio holds, for max_words_per_s; None: no text is too fast.
     voice_meter: Callable[[np.ndarray], int] | None = None
     loaded = True  # False from unload() until something is heard again
-    _at_rest = False  # the pass under way is a phrase at rest: its words stay out of the logs
+    _at_rest = False  # the pass under way hears the room at rest: its words stay out of the logs
 
     def __init__(self, settings: SttSettings, download_root: Path) -> None:
         self.settings = settings
@@ -293,7 +293,7 @@ class WhisperTranscriber:
         "Claudio" with it (30/10: 11 of 11 against 6 of 11, no name in 90 phrases without
         one); the voice meter keeps silence and clicks from Whisper."""
         if quick:
-            return self.hear_name(audio).text
+            return self._quick_look(audio).text
         if not audible(audio):
             self.last_segments, self.last_prompt = [], ""
             return ""  # silence: Whisper would invent something ("Buon appetito!")
@@ -461,7 +461,14 @@ class WhisperTranscriber:
     def hear_name(self, audio: np.ndarray) -> SecondHearing:
         """The wake word's check: what transcribe(quick=True) says (the shipped prompt, a short
         look, the request's own segments untouched) and the scorer of any text on the same
-        encoder pass."""
+        encoder pass. What it discards is not logged: nobody may have called CLAUDIO."""
+        self._at_rest = True
+        try:
+            return self._quick_look(audio)
+        finally:
+            self._at_rest = False
+
+    def _quick_look(self, audio: np.ndarray) -> SecondHearing:
         if not audible(audio):
             return SecondHearing("", lambda texts: [NO_FIT] * len(texts))
         self.load()

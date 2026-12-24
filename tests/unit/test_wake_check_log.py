@@ -82,7 +82,8 @@ async def test_a_failed_check_logs_the_frames_it_dropped(
         await run_check(assistant, gate, make_frames)
     assert assistant.state is State.IDLE
     line = next(r.getMessage() for r in caplog.records if "niente da fare" in r.getMessage())
-    assert line.startswith("Conferma di Whisper: ha sentito 'Grazie.'")
+    assert line.startswith("Conferma di Whisper: ha sentito altro (claudio 0.28")
+    assert "Grazie" not in caplog.text
     assert "claudio 0.28 sopra soglia, picco 0.97" in line
     assert "2 blocchi sopra soglia durante il controllo" in line
     assert " ms)" in line

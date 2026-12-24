@@ -457,9 +457,10 @@ la soglia.
 
 Un tentativo mancato ha anche una seconda possibilità (`wakeword.second_chance`): Whisper ascolta
 l'ultimo secondo e mezzo, circa 130 ms sulla GPU con turbo (di più con large-v3) e solo in quei
-momenti, e se sente il nome CLAUDIO si attiva lo stesso. La riga dice cosa ha sentito
-(`second_chance`, `second_chance_ms`), così si vedono anche i tentativi mancati che non erano la
-wake word.
+momenti, e se sente il nome CLAUDIO si attiva lo stesso, e la riga dice cosa ha sentito
+(`second_chance`). Se non lo sente, il log e la riga tengono il modello, il punteggio e il motivo
+(`rejected`), mai le parole: quello che si dice a riposo senza il nome sta solo in
+`logs/a-riposo.jsonl`, per 7 giorni.
 
 ```powershell
 uv run python scripts/benchmark_latency.py --log                      # dal vivo

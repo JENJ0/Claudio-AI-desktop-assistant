@@ -670,7 +670,7 @@ async def test_second_chance_keeps_the_near_miss_when_it_hears_something_else(
     assert speaker.beeps == [] and assistant.state is State.IDLE
     row = json.loads((tmp_path / "metrics.jsonl").read_text(encoding="utf-8"))
     assert row["outcome"] == "near_miss" and row["audio_file"] == "near_miss.wav"
-    assert row["second_chance"] == "il gatto dorme sul divano" and row["second_chance_ms"] >= 0
+    assert "gatto" not in str(row) and row["second_chance_ms"] >= 0
 
 
 class NoCommands(FakeResponder):
@@ -959,7 +959,7 @@ async def test_a_failing_second_chance_is_a_plain_near_miss(
         await run_frames(assistant, make_frames("silence", 2400))
     assert speaker.beeps == [] and assistant.state is State.IDLE
     row = json.loads((tmp_path / "metrics.jsonl").read_text(encoding="utf-8"))
-    assert row["outcome"] == "near_miss" and row["second_chance"] == ""
+    assert row["outcome"] == "near_miss" and row["rejected"] == "no_name"
     assert "CUDA esplosa" in caplog.text
 
 
@@ -980,7 +980,7 @@ async def test_second_chance_never_wakes_a_busy_assistant(
     await assistant.wait_idle()
     assert speaker.beeps == ["wake"] and assistant.state is State.LISTENING
     row = json.loads((tmp_path / "metrics.jsonl").read_text(encoding="utf-8"))
-    assert row["outcome"] == "near_miss" and row["second_chance"] == "Hey Claudio"
+    assert row["outcome"] == "near_miss" and "second_chance" not in row
     # Not a rejection: no WAV kept apart as a negative to retrain the wake word on.
     assert row["superseded"] is True and "audio_file" not in row and "rejected" not in row
 

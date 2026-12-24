@@ -639,8 +639,9 @@ reached: `benchmark_latency.py --log` lists them, to see how far to lower the th
 
 A near miss also gets a second chance (`wakeword.second_chance`): Whisper listens to the last
 1.5 s, about 130 ms on the GPU with turbo (more with large-v3) and only at those moments, and if
-it hears the name CLAUDIO wakes anyway. The row says what it heard (`second_chance`,
-`second_chance_ms`), so the near misses that were not the wake word are visible too.
+it hears the name CLAUDIO wakes anyway, and the row says what it heard (`second_chance`). If it
+does not, the log and the row keep the model, its score and the reason (`rejected`), never the
+words: what is said at rest without the name is only in `logs/a-riposo.jsonl`, for 7 days.
 
 ```powershell
 uv run python scripts/benchmark_latency.py --log                      # live

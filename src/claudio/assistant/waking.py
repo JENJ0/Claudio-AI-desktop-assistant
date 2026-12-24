@@ -250,9 +250,7 @@ class Waking(Core):
             # The model itself woke CLAUDIO meanwhile, or the tray switched it: a row for the
             # record, no WAV (it was not rejected, and it is no negative to retrain the wake
             # word on).
-            self._log_near_miss(
-                name, score, heard, off=off, second_chance=text, superseded=True, **info
-            )
+            self._log_near_miss(name, score, heard, off=off, superseded=True, **info)
             return
         if voice is not None and voice < self.wake_min_voice_ms:
             log.debug("Seconda possibilità: nessuna voce (%d ms), niente da fare", voice)
@@ -280,9 +278,7 @@ class Waking(Core):
             return
         forced = await self._forced_score(name, score, hearing, info)
         if self.state is not State.IDLE or self.system.off is not off:  # changed while scoring
-            self._log_near_miss(
-                name, score, heard, off=off, second_chance=text, superseded=True, **info
-            )
+            self._log_near_miss(name, score, heard, off=off, superseded=True, **info)
             return
         if forced:
             # Whisper wrote something else, but the sound is the name: only the listening opens,
@@ -296,8 +292,10 @@ class Waking(Core):
             if self._wait_whole:
                 self._hear_all_since_the_call(heard, None)
             return
-        log.info("%s sentito %r (%s): niente da fare", *self._check_words(name, score, text, info))
-        self._log_near_miss(name, score, heard, second_chance=text, rejected="no_name", **info)
+        # Maybe other people's words: `room_log` alone keeps them, for less time (22/12).
+        head, _, detail = self._check_words(name, score, text, info)
+        log.info("%s sentito %s (%s): niente da fare", head, "altro" if text else "niente", detail)
+        self._log_near_miss(name, score, heard, rejected="no_name", **info)
 
     async def _forced_score(
         self, name: str, score: float, hearing: SecondHearing, info: dict[str, Any]
@@ -365,7 +363,7 @@ class Waking(Core):
         is a place for it (rejected_sink), and a metrics row. A noisy model (always_confirm)
         leaves only the audio (none for no_voice, so nothing at all: only hey_claudio's
         no_voice events are counted): a row for each misfire would fill the session log.
-        Heard while `off` (default: now): no audio, and none of its words in the row."""
+        The words are never in the row. Heard while `off` (default: now): no audio either."""
         off = self.system.off if off is None else off
         noisy = name in self.always_confirm
         sink, kind = self.audio_sink, "near_miss"
