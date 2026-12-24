@@ -1,7 +1,10 @@
+import tomllib
+
 import numpy as np
+import pytest
 
 from claudio.audio.vad import LEAD_IN_END_S, Endpointer, EndpointEvent, VoiceMeter
-from claudio.config import VadSettings
+from claudio.config import DEFAULT_CONFIG, VadSettings
 from tests.conftest import frames as make
 
 
@@ -26,6 +29,23 @@ def test_timeout_when_nothing_is_said(fake_vad, vad_settings, make_frames) -> No
     ep = Endpointer(fake_vad, vad_settings)
     assert feed(ep, make_frames("silence", 3500)) == [EndpointEvent.TIMEOUT]
     assert ep.process(make_frames("speech", 80)[0]) is EndpointEvent.NONE  # finished
+
+
+def test_a_restart_forgets_what_was_heard_and_keeps_the_deadline(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    """C1: a phrase begun before the restart is gone (its audio and what was listened to), and
+    the 3 s without a phrase still count from the reset, not from the restart."""
+    ep = Endpointer(fake_vad, vad_settings)
+    assert feed(ep, make_frames("silence", 800) + make_frames("speech", 400)) == [
+        EndpointEvent.START
+    ]
+
+    ep.restart()
+
+    assert not ep.started and not ep.listened().size and not ep.audio().size
+    assert feed(ep, make_frames("silence", 1760)) == []
+    assert feed(ep, make_frames("silence", 80)) == [EndpointEvent.TIMEOUT]
 
 
 def test_short_click_does_not_start(fake_vad, vad_settings, make_frames) -> None:
@@ -182,6 +202,24 @@ def test_level_counts_speech_only_and_spots_clipping(fake_vad, vad_settings, mak
     assert 0.05 < stats["clipped"] < 0.2  # one frame of five, mostly at full scale
 
 
+@pytest.mark.parametrize(("long_pause", "ends"), [(False, 2), (True, 1)])
+def test_a_short_phrase_may_have_the_longer_pause_from_the_start(
+    fake_vad, vad_settings, make_frames, long_pause: bool, ends: int
+) -> None:
+    """23/12 20:27:19: "Dimmi in breve." and, 0.7 s later, "Cosa devo fare per questo?"."""
+    ep = Endpointer(fake_vad, vad_settings)
+    ep.reset(long_pause=long_pause)
+    ep.restart()  # the same phrase still to come: the same pause
+    first = feed(ep, make_frames("speech", 800) + make_frames("silence", 640))
+    assert first.count(EndpointEvent.END) == ends - 1
+    if long_pause:
+        rest = make_frames("speech", 800) + make_frames("silence", 880)
+        assert feed(ep, rest) == [EndpointEvent.END]
+        ep.reset()  # the next phrase has the usual one
+        short = make_frames("speech", 800) + make_frames("silence", 480)
+        assert feed(ep, short) == [EndpointEvent.START, EndpointEvent.END]
+
+
 def test_extend_waits_for_the_rest_of_the_phrase(fake_vad, vad_settings, make_frames) -> None:
     ep = Endpointer(fake_vad, vad_settings)
     feed(ep, make_frames("speech", 800) + make_frames("silence", 480))
@@ -196,6 +234,88 @@ def test_extend_waits_for_the_rest_of_the_phrase(fake_vad, vad_settings, make_fr
     assert len(ep.audio()) / 16000 > len(first) / 16000 + 1.2 + 0.6
     ep.reset()
     assert not ep.extended and not ep.spoke_again
+
+
+def test_a_resumed_phrase_says_its_start_was_not_judged(
+    fake_vad, vad_settings, make_frames
+) -> None:
+    """The voice of the audio handed to resume() is not in stats(): the phrase says so."""
+    ep = Endpointer(fake_vad, vad_settings)
+    feed(ep, make_frames("speech", 800) + make_frames("silence", 480))
+    first = ep.audio()
+    assert not ep.resumed
+    ep.resume(first)
+    assert ep.resumed and ep.stats()["voice_ms"] == 0
+    ep.reset()
+    assert not ep.resumed
+    ep.extend(first, wait_s=1.0)  # a phrase left halfway goes on through resume()
+    assert ep.resumed
+
+
+def test_a_long_request_is_heard_whole_and_a_voice_that_never_stops_is_cut_at_30_s(
+    fake_vad, make_frames
+) -> None:
+    """23/12: eight requests of one day were cut at 15 s, in the middle."""
+    raw = tomllib.loads(DEFAULT_CONFIG.read_text(encoding="utf-8"))["vad"]
+    assert raw["max_utterance_s"] == VadSettings().max_utterance_s == 29.9
+    ep = Endpointer(fake_vad, VadSettings())
+    words = make_frames("speech", 4000) + make_frames("silence", 640)
+    assert feed(ep, words * 5) == [EndpointEvent.START]  # 23 s
+    assert feed(ep, make_frames("silence", 320)) == [EndpointEvent.END]
+    assert not ep.cut
+    ep.reset()
+    assert feed(ep, make_frames("speech", 29000)) == [EndpointEvent.START]
+    assert feed(ep, make_frames("speech", 1200)) == [EndpointEvent.END]
+    assert ep.cut
+    # Past 30 s Whisper opens a second window, nearly empty, and may invent a sentence there.
+    assert len(ep.audio()) <= 30 * 16000
+
+
+@pytest.fixture
+def cut_phrase(fake_vad, vad_settings, make_frames) -> tuple[Endpointer, int]:
+    """A phrase cut at the longest one, left halfway and going on: with its length."""
+    ep = Endpointer(fake_vad, vad_settings.model_copy(update={"max_utterance_s": 2.0}))
+    feed(ep, make_frames("speech", 3000))
+    assert ep.cut
+    audio = ep.audio()
+    ep.extend(audio, wait_s=1.0)
+    return ep, len(audio)
+
+
+def test_a_phrase_cut_at_the_longest_one_waits_for_the_rest(cut_phrase, make_frames) -> None:
+    ep, _ = cut_phrase
+    assert feed(ep, make_frames("silence", 900)) == []
+    assert feed(ep, make_frames("silence", 200)) == [EndpointEvent.END]
+    assert not ep.spoke_again and not ep.cut
+
+
+def test_no_sample_is_lost_where_a_cut_phrase_goes_on(fake_vad, vad_settings) -> None:
+    ep = Endpointer(fake_vad, vad_settings.model_copy(update={"max_utterance_s": 2.0}))
+    voice = (np.arange(16000 * 4) % 3000 + 8000).astype(np.int16)
+    blocks = iter(voice.reshape(-1, 1280))
+    while ep.process(next(blocks)) is not EndpointEvent.END:
+        pass
+    first = ep.audio()
+    ep.extend(first, wait_s=1.0)
+    ep.process(next(blocks))
+    joined = ep.audio()
+    start = round(float(first[0]) * 32768) - 8000
+    expected = (np.arange(len(joined)) + start) % 3000 + 8000
+    assert np.array_equal(np.round(joined * 32768), expected)
+
+
+def test_a_phrase_after_an_extended_one_has_the_usual_longest(cut_phrase, make_frames) -> None:
+    ep, _ = cut_phrase
+    ep.reset()
+    assert feed(ep, make_frames("speech", 2400)) == [EndpointEvent.START, EndpointEvent.END]
+
+
+def test_the_rest_of_a_cut_phrase_is_heard_and_has_an_end_too(cut_phrase, make_frames) -> None:
+    ep, first = cut_phrase
+    assert feed(ep, make_frames("silence", 500) + make_frames("speech", 1000)) == []
+    assert ep.spoke_again
+    assert feed(ep, make_frames("speech", 1000)) == [EndpointEvent.END]  # as long again, no more
+    assert ep.cut and first < len(ep.audio()) <= 2 * first + 1600
 
 
 def test_extend_ends_after_the_wait_when_nothing_more_is_said(

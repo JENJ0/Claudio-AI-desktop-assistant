@@ -22,7 +22,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from claudio.brain.prompts import GUESS_PROMPT
-from claudio.config import DEFAULT_LANGUAGE, ClaudeSettings, GuessSettings
+from claudio.config import ClaudeSettings, GuessSettings
 from claudio.cost.pricing import CacheTtl, Usage
 from claudio.cost.tracker import BudgetState, CostTracker
 from claudio.intake import BARGE_IN, CONVERSATION, Doubt, Guess
@@ -59,11 +59,14 @@ REASONS = {
 }
 
 
-def catalog(commands: Sequence[Command], language: str = DEFAULT_LANGUAGE) -> str:
-    """One line per command: "- volume_up: alza il volume / volume su / aumenta il volume"."""
+def catalog(commands: Sequence[Command]) -> str:
+    """One line per command: "- volume_up: alza il volume / volume su / aumenta il volume".
+    Not "segna errore", which only the router knows."""
     lines = []
     for cmd in commands:
-        phrases = cmd.phrases_in(language)[:PHRASES_SHOWN] or cmd.phrases[:PHRASES_SHOWN]
+        if cmd.id == "mark_error":
+            continue
+        phrases = cmd.phrases[:PHRASES_SHOWN]
         lines.append(f"- {cmd.id}: {' / '.join(phrases)}")
     return "\n".join(lines)
 
@@ -145,7 +148,7 @@ class Guesser:
     ) -> None:
         self.client = client
         self.tracker = tracker
-        self.model = claude.model
+        self.model = settings.model
         self.settings = settings
         self.clock = clock
         # Frozen for the run: the same text at every call.

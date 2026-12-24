@@ -12,18 +12,21 @@ import pytest
 
 from claudio.app import Assistant, BargeIn, State
 from claudio.audio.vad import Endpointer
-from claudio.config import VadSettings
-from claudio.router.actions import VK_F4, VK_MENU
+from claudio.config import ConversationSettings, VadSettings
 from claudio.router.matcher import CommandMatcher
 from tests.conftest import FakeVad
 from tests.unit.test_app import AudioClock, FakeWake
 from tests.unit.test_conversation import LongSpeaker, build
 from tests.unit.test_own_sound import (
     FRAME,
+    HEADSET_MIC,
+    MONITOR,
     SILENCE,
     VOICE,
     EchoStt,
+    asked,
     assistant_for,
+    named_gain,
     play,
     several,
     tone,
@@ -151,7 +154,7 @@ async def test_basta_in_a_slice_stops_the_reply_at_once(
 async def test_what_is_not_for_claudio_is_kept_apart(
     fake_vad, vad_settings, make_frames, matcher: CommandMatcher
 ) -> None:
-    """With its text in the log: what was said over the reply and left alone (the user 30/10:
+    """With its text in the log: what was said over the reply and left alone (30/10:
     keep it, with a cap, only on the PC)."""
     saved: list[tuple[str, float]] = []
     speaker = LongSpeaker()
@@ -235,17 +238,13 @@ class CueSpeaker(LongSpeaker):
         super().__init__()
         self.done = asyncio.Event()
 
-    async def speak(self, text_stream, on_first_audio=None, language="it") -> None:
-        text = "".join([c async for c in text_stream])
-        if on_first_audio:
-            on_first_audio()
-        if not self.spoken:
+    async def _during_sentence(self) -> None:
+        if len(self.played) == 1 and not self.spoken:
             stop = asyncio.ensure_future(self._stop.wait())
             cue = asyncio.ensure_future(self.done.wait())
             await asyncio.wait({stop, cue}, timeout=3.0, return_when=asyncio.FIRST_COMPLETED)
             stop.cancel()
             cue.cancel()
-        self.spoken.append(text)
 
 
 async def test_a_phrase_still_going_when_the_reply_ends_is_not_lost(
@@ -281,12 +280,23 @@ async def test_a_phrase_still_going_when_the_reply_ends_is_not_lost(
     assert speaker.beeps == ["wake"]  # no beep for the request that went on
 
 
+@pytest.mark.parametrize(
+    ("output", "window"),
+    [("", "barge_in"), (MONITOR, "follow_up")],
+    ids=["an output never measured", "the monitor (G5 D2, T7)"],
+)
 async def test_a_phrase_still_going_over_a_question_answers_it(
-    fake_vad, vad_settings, make_frames, matcher: CommandMatcher
+    fake_vad, vad_settings, make_frames, matcher: CommandMatcher, output: str, window: str
 ) -> None:
     """The reply ended on "Confermi?" with a phrase still being said over it: the phrase goes
-    on without the beep of a window for the answer, and the action stays armed for it."""
+    on without the beep of a window for the answer, and the action stays armed for it. On a
+    microphone and output pair whose echo prova M measured (the headset's microphone) it goes
+    before the answer window's deaf start (T7, Ruling 16), and that window opens without its
+    beep too (T7 fix round 1)."""
     speaker = CueSpeaker()
+    speaker.output_name = output
+    barge = slicing_barge(vad_settings, lambda audio: "Claudio, sì.")
+    barge.answer_over_echo_pairs = tuple(ConversationSettings().answer_over_echo_pairs)
     assistant, _, rec, _ = build(
         fake_vad,
         vad_settings,
@@ -294,8 +304,9 @@ async def test_a_phrase_still_going_over_a_question_answers_it(
         ["chiudi la finestra", "Claudio, sì."],
         window_s=0.0,
         speaker=speaker,
-        barge_in=slicing_barge(vad_settings, lambda audio: "Claudio, sì."),
+        barge_in=barge,
     )
+    assistant.level = named_gain(HEADSET_MIC, 0.0)
 
     def end_the_reply(n: int) -> None:
         if n == 13:
@@ -305,9 +316,10 @@ async def test_a_phrase_still_going_over_a_question_answers_it(
         assistant, make_frames, speaker, speech_ms=1600, on_frame=end_the_reply
     )
     assert speaker.spoken[0].endswith("Confermi?") and speaker.beeps == ["wake"]
-    assert assistant.history[0]["barge_in"] == "Claudio, sì."  # judged before its row is written
-    assert assistant.history[1]["wake_word"] == "barge_in"
-    assert assistant.history[1]["route"] == "confirmed" and rec.combos == [(VK_MENU, VK_F4)]
+    if window == "barge_in":
+        assert assistant.history[0]["barge_in"] == "Claudio, sì."  # judged before its row
+    assert assistant.history[1]["wake_word"] == window
+    assert assistant.history[1]["route"] == "confirmed" and rec.closed == [7]
 
 
 # --- 2.3: the barge-in threshold, before the gain -------------------------------------------
@@ -347,14 +359,10 @@ def window_assistant(fake_vad, vad_settings, matcher, stt: EchoStt, **kwargs):
     )
 
 
-def listening_again(assistant: Assistant, speaker) -> Callable[[], bool]:
-    return lambda: assistant.state is State.LISTENING and len(speaker.beeps) >= 2
-
-
 async def test_a_phrase_begun_while_the_window_was_deaf_keeps_its_start(
     fake_vad, vad_settings, matcher: CommandMatcher
 ) -> None:
-    """the user starts "apri Chrome" while the window's beep is still in the room: the frames the
+    """The user starts "apri Chrome" while the reply's end is still in the room: the frames the
     window did not listen to are the start of the phrase, not lost."""
     stt = EchoStt(["che ore sono", "apri chrome"], echo="")
     meter: list[int] = []
@@ -365,7 +373,7 @@ async def test_a_phrase_begun_while_the_window_was_deaf_keeps_its_start(
     async def steps() -> AsyncIterator[np.ndarray]:
         for f in several(SILENCE, 3) + several(VOICE, 10):
             yield f
-        async for f in until(assistant, listening_again(assistant, speaker)):
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
             yield f
         for f in several(VOICE, 12) + several(SILENCE, 30):  # 7 of them while still deaf
             yield f
@@ -389,7 +397,7 @@ async def test_the_echo_in_the_deaf_start_never_joins_the_phrase(
     async def steps() -> AsyncIterator[np.ndarray]:
         for f in several(SILENCE, 3) + several(VOICE, 10):
             yield f
-        async for f in until(assistant, listening_again(assistant, speaker)):
+        async for f in until(assistant, lambda: asked(assistant, speaker)):
             yield f
         for f in several(faint_echo, 7) + several(VOICE, 6) + several(SILENCE, 30):
             yield f

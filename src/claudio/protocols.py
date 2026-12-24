@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
-
-from claudio.config import DEFAULT_LANGUAGE
 
 
 class WakeWordDetector(Protocol):
@@ -41,19 +39,35 @@ class SpeechProbability(Protocol):
 
 
 class Transcriber(Protocol):
-    language: str  # of the last transcription
     # True while no transcribed word may be logged (CLAUDIO is off); the Assistant sets it.
     hides_text: Callable[[], bool] | None
+    # True while a question waits for its yes or no; the Assistant sets it.
+    awaits_answer: Callable[[], bool] | None
+    device: str  # "cuda", or "cpu" when the graphics card is not there
 
-    def transcribe(self, audio: np.ndarray, *, language: str | None = None) -> str:
-        """Transcribe 16 kHz float32 mono audio; returns "" when nothing was said.
-        `language`: skip the detection and use that one."""
+    @property
+    def loaded(self) -> bool:
+        """The model is in memory: False after unload(), until something is heard again."""
+        ...
+
+    def load(self) -> None:
+        """Bring the model back (on a worker thread, as unload())."""
+        ...
+
+    def unload(self) -> None:
+        """Free the graphics card."""
+        ...
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        """Transcribe 16 kHz float32 mono audio; returns "" when nothing was said."""
         ...
 
 
 class Responder(Protocol):
-    language: str  # of the reply being streamed, known by its first chunk
     last_route: dict[str, Any]  # how the last request was handled ("route", "command"...)
+    claude_replied: bool  # the reply being streamed (or the last one) came from Claude
+    can_resume: Callable[[], bool] | None  # set by the Assistant: "continua" has a rest to say
+    mark_error: Callable[[], bool] | None  # set by the Assistant: "segna errore"
 
     @property
     def awaiting(self) -> bool:
@@ -61,8 +75,27 @@ class Responder(Protocol):
         ...
 
     @property
+    def name_needed(self) -> bool:
+        """The waiting action is confirmed only by a phrase said with the name."""
+        ...
+
+    def name_said(self) -> None:
+        """The name alone, surely heard: the answer may follow without it."""
+        ...
+
+    def confirms(self, text: str) -> bool:
+        """`text` without the name could be taken for the waiting action's yes."""
+        ...
+
+    @property
     def needs_voice(self) -> bool:
         """An action waits for a spoken yes: a message typed in the chat never gives it."""
+        ...
+
+    @property
+    def question_waiting(self) -> tuple[str, int] | None:
+        """The confirmation question an action waits on, as it was said, and its level (the
+        router's or Claude's). None: no such question."""
         ...
 
     @property
@@ -80,8 +113,14 @@ class Responder(Protocol):
         connections now, while the user is still talking."""
         ...
 
-    def understands(self, text: str, language: str = DEFAULT_LANGUAGE, memory: bool = True) -> bool:
+    def understands(self, text: str, memory: bool = True) -> bool:
         """A local command matches `text` (memory=True: or a memory request)."""
+        ...
+
+    def keeps_verb(self, heard: str, candidate: str) -> bool:
+        """`candidate`, a closed list correction of `heard`, keeps the verb heard: it is not
+        a command, or its command's verb is in `heard`. While CLAUDIO is off always true: the
+        turn-on is the only candidate understood then."""
         ...
 
     def is_stop(self, text: str) -> bool:
@@ -89,18 +128,43 @@ class Responder(Protocol):
         CLAUDIO speaks, it interrupts."""
         ...
 
-    def cancel_pending(self, silence: bool = False, cut: bool = False) -> None:
-        """Drop an armed level 2-3 action (nothing was answered); `cut`: the reply was stopped."""
+    def closes_session(self, text: str) -> bool:
+        """`text` closes the listening session: "ok, grazie", "abbiamo finito", "fermati"."""
         ...
 
-    def propose(self, text: str, language: str) -> str:
+    def is_resume(self, text: str) -> bool:
+        """`text` is "continua" / "riprendi": said while CLAUDIO speaks, it asks to go on."""
+        ...
+
+    def cancel_pending(
+        self, silence: bool = False, cut: bool = False, takeover: bool = False
+    ) -> None:
+        """Drop an armed level 2-3 action (nothing was answered); `cut`: the reply was stopped.
+        `takeover`: a phrase was said over the reply and is the answer to Claude's question."""
+        ...
+
+    def stop_acting(self) -> None:
+        """A new request cut the reply: the rest of it may still be read, it starts nothing."""
+        ...
+
+    def reply_cut(self, played: Sequence[str], handle: object | None = None) -> object | None:
+        """The reply was cut after `played`, the pieces that started playing: the conversation
+        with Claude keeps that much of it. Returns a handle of the cut reply (None: not
+        Claude's), which a later call passes back to name that reply and no other."""
+        ...
+
+    def action_dropped(self, handle: object | None) -> bool:
+        """The cut reply `handle` names had an action that was stopped and never ran."""
+        ...
+
+    def propose(self, text: str) -> str:
         """A request worked out from a misheard phrase: the question to ask first ("Hai
         detto: ...?"); the next phrase is its answer (awaiting)."""
         ...
 
-    def respond(self, text: str, language: str = DEFAULT_LANGUAGE) -> AsyncIterator[str]:
-        """Stream the reply to `text`, heard in `language`. Phase 1: one chunk. Phase 2:
-        Haiku tokens."""
+    def respond(self, text: str, named: bool = False) -> AsyncIterator[str]:
+        """Stream the reply to `text`. Phase 1: one chunk. Phase 2:
+        Haiku tokens. `named`: the wake audio held the name, though `text` does not."""
         ...
 
 
@@ -129,12 +193,13 @@ CUT_SHORT = _Marker()
 class Speaker(Protocol):
     # The sentences of the last reply that started playing (the last one may be cut short).
     played: list[str]
+    # Seconds from the first audio being handed over to the first audible sample.
+    first_sound_delay_s: float
 
     async def speak(
         self,
         text_stream: AsyncIterator[str],
         on_first_audio: Callable[[], None] | None = None,
-        language: str | Callable[[], str] = DEFAULT_LANGUAGE,
     ) -> None: ...
 
     async def beep(self, kind: str = "wake") -> None: ...
@@ -142,6 +207,11 @@ class Speaker(Protocol):
     def queued_s(self) -> float:
         """Seconds until what speak() and beep() handed over has come out of the speakers
         (they return once the audio is queued)."""
+        ...
+
+    @property
+    def output_name(self) -> str:
+        """The output device the sound comes out of ("" when not known)."""
         ...
 
     def interrupt(self) -> None:

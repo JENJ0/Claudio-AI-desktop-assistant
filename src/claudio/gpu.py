@@ -1,5 +1,5 @@
 """How full the graphics card is, read with nvidia-smi (it comes with the NVIDIA driver: no
-package to install). Voice's worker needs a few GB of it: with a game holding the card it
+package to install). The Qwen3-TTS worker needs a few GB of it: with a game holding the card it
 loaded in 21 s, or never (30/10 morning: no answer in 90 s).
 
 Only the first card is read: CLAUDIO's PC has one. With several, the order of nvidia-smi
@@ -75,9 +75,12 @@ def has_room(need_mb: int, read: Callable[[], GpuMemory | None] = read_gpu) -> b
 
 class GpuSampler:
     """The last reading of the card for the metrics rows. read_gpu() starts a process (~0.1 s,
-    up to TIMEOUT_S when the driver hangs): it never runs on the reply path. latest() returns
+    up to TIMEOUT_S when the driver hangs). The metrics never wait for it: latest() returns
     what is there at once, and when that is older than `max_age_s` starts one refresh in a
-    daemon thread (closing the program does not wait for it). The first row may get None."""
+    daemon thread (closing the program does not wait for it). The first row may get None.
+    The sampler never runs on the reply path; JackSynth.can_start() does read the card there
+    before loading or restarting the Qwen3-TTS worker (after ElevenLabs or Qwen3-TTS failed), at
+    most once per 30 s pause while the card is full."""
 
     def __init__(
         self,

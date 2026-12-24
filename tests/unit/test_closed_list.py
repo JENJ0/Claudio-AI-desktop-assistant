@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 WORDS = ["apri", "la", "calcolatrice", "cue", "the", "calculator", "comandi", "grazie", "a",
          "tutti", "per", "la", "visione"]  # fmt: skip
@@ -57,9 +56,8 @@ def make_stt(hypotheses: list[str], prompt: str = "comandi"):
     from claudio.stt.transcriber import WhisperTranscriber
 
     stt = WhisperTranscriber.__new__(WhisperTranscriber)
-    stt.settings = SttSettings(languages=["it"], initial_prompt=prompt)
-    stt.language, stt.language_confidence, stt._encoded, stt._reused = "it", 1.0, None, 0
-    stt.last_language = "it"
+    stt.settings = SttSettings(initial_prompt=prompt)
+    stt._encoded, stt._reused = None, 0
     stt._model = FakeModel(hypotheses)
     return stt
 
@@ -74,7 +72,7 @@ def test_candidates_in_order_without_duplicates() -> None:
     assert kwargs["num_hypotheses"] == 3 and kwargs["beam_size"] >= 3
 
 
-def test_candidates_carry_the_prompt_and_language() -> None:
+def test_candidates_carry_the_prompt_and_italian() -> None:
     stt = make_stt(["apri la calcolatrice"])
     stt.candidates(SPEECH)
     hf = stt._model.hf_tokenizer
@@ -88,17 +86,3 @@ def test_candidates_drop_hallucinations_and_silence() -> None:
     stt = make_stt(["grazie per la visione", "apri la calcolatrice"])
     assert stt.candidates(SPEECH) == ["apri la calcolatrice"]
     assert stt.candidates(np.zeros(16000, np.float32)) == []
-
-
-@pytest.mark.parametrize(
-    ("candidates", "expected"),
-    [
-        (["cue the calculator", "apri la calcolatrice"], "apri la calcolatrice"),
-        (["cue the calculator", "grazie a tutti"], "cue the calculator"),  # none known: the best
-        ([], ""),
-    ],
-)
-def test_first_known(candidates: list[str], expected: str) -> None:
-    from claudio.stt.transcriber import first_known
-
-    assert first_known(candidates, lambda text: "apri" in text) == expected

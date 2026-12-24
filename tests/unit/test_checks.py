@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from claudio.checks import kokoro_voices, run_checks
+from claudio.checks import run_checks
 from claudio.config import load_settings
 
 
@@ -19,10 +19,6 @@ def test_missing_models_fail_the_check(tmp_path: Path, caplog: pytest.LogCapture
     text = caplog.text
     assert "commands.toml" in text or "comandi" in text.lower()  # the router was checked
     assert len(caplog.records) >= 5  # one line per check
-
-
-def test_kokoro_voices_without_the_folder(tmp_path: Path) -> None:
-    assert kokoro_voices(tmp_path / "missing") is None
 
 
 # --- IT-1: the Whisper model CLAUDIO will load must be downloaded --------------------------
@@ -160,6 +156,7 @@ class Machine:
         self.whisper_gpus: list[int] = []  # the `gpus` check_whisper was given
         self.audio_errors: dict[str, Exception] = {}  # by kind: "input" / "output"
         self.output_calls: list[tuple[object, object]] = []  # what pick_output was given
+        self.input_calls: list[tuple[object, object]] = []  # what pick_device was given
 
 
 @pytest.fixture
@@ -209,12 +206,19 @@ def machine(monkeypatch: pytest.MonkeyPatch) -> Machine:
     monkeypatch.setattr("claudio.audio.devices.pick_output", pick)
     monkeypatch.setattr("claudio.audio.devices.WindowsDefaultOutput", FakeWindowsDefault)
     monkeypatch.setattr(
+        "claudio.audio.devices.MicrophoneForOutput", lambda by_output: lambda: "Webcam"
+    )
+    monkeypatch.setattr(
+        "claudio.audio.devices.pick_device",
+        lambda spec, kind, name: m.input_calls.append((spec, name)) or resolve(spec, kind),
+    )
+    monkeypatch.setattr(
         "claudio.audio.devices.describe_device", lambda index, kind: f"{kind} device {index}"
     )
     return m
 
 
-def settings_for(models: Path, engine: str = "piper", languages: tuple[str, ...] = ("it",)):
+def settings_for(models: Path, engine: str = "piper"):
     from claudio.config import WakeWordModel
 
     base = load_settings()
@@ -222,7 +226,6 @@ def settings_for(models: Path, engine: str = "piper", languages: tuple[str, ...]
         update={
             "models_dir": models,
             "tts": base.tts.model_copy(update={"engine": engine}),
-            "stt": base.stt.model_copy(update={"languages": list(languages)}),
             "wakeword": base.wakeword.model_copy(
                 update={"models": [WakeWordModel(name="hey_jarvis")]}
             ),
@@ -334,7 +337,7 @@ def test_kokoro_files_are_checked_only_for_the_engines_that_speak_with_kokoro(
     _, piper = run(settings_for(tmp_path, engine="piper"), caplog)
     assert not any("kokoro" in line for line in piper)
     first_feature = f"INFO OK   modello wakeword{os.sep}melspectrogram.onnx"
-    for engine in ("kokoro", "jack"):
+    for engine in ("kokoro", "jack", "elevenlabs"):
         ok, lines = run(settings_for(tmp_path, engine=engine), caplog)
         assert ok is False  # nothing of Kokoro is installed
         errors = [line for line in lines if line.startswith("ERROR ERR  modello kokoro")]
@@ -351,64 +354,17 @@ def test_jack_files_are_optional_and_a_missing_one_is_only_a_warning(
     install(tmp_path, *(f"kokoro/{name}" for name in KOKORO_FILES))
     settings = settings_for(tmp_path, engine="jack")
     tts = settings.tts
-    install(tmp_path, str(tts.jack_python))  # the only Voice file that is there
+    install(tmp_path, str(tts.jack_python))  # the only Qwen3-TTS file that is there
     ok, lines = run(settings, caplog)
     assert ok is True  # warnings never fail the check
     assert f"INFO OK   modello {tts.jack_python}" in lines
     for missing in (tts.jack_checkpoint, tts.jack_rvc_model, tts.jack_applio):
-        assert f"WARNING WARN voce di Voice non installata ({missing}): parlerà Kokoro" in lines
-    assert sum("Voice non installata" in line for line in lines) == 3
+        assert f"WARNING WARN voce Qwen3-TTS non installata ({missing}): parlerà Kokoro" in lines
+    assert sum("Qwen3-TTS non installata" in line for line in lines) == 3
     _, others = run(settings_for(tmp_path, engine="kokoro"), caplog)
-    assert not any("Voice" in line for line in others)
-
-
-def test_an_unknown_kokoro_voice_for_a_language_is_a_warning(
-    tmp_path: Path,
-    machine: Machine,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    from claudio import checks
-    from claudio.config import VoiceSettings
-
-    install_everything(tmp_path)
-    base = settings_for(tmp_path, engine="kokoro", languages=("it", "en", "de"))
-    voices = {
-        "en": VoiceSettings(kokoro_voice="am_michael", voice="en_US-ryan-low"),  # in the file
-        "de": VoiceSettings(kokoro_voice="zz_nobody"),  # not in the file
-    }
-    settings = base.model_copy(update={"tts": base.tts.model_copy(update={"voices": voices})})
-    known = {"am_michael"}  # not even the main voice: it is never warned about
-    monkeypatch.setattr(checks, "kokoro_voices", lambda folder: known)
-    _, lines = run(settings, caplog)
-    voice_warnings = [line for line in lines if "voce Kokoro" in line]
-    assert voice_warnings == [
-        "WARNING WARN voce Kokoro zz_nobody (de) sconosciuta: risponderò con quella principale"
-    ]
-    assert not any("mancante" in line for line in lines)  # Piper's voices are not asked for
-    monkeypatch.setattr(checks, "kokoro_voices", lambda folder: None)  # the file cannot be read
-    _, lines = run(settings, caplog)
-    assert not any("voce Kokoro" in line for line in lines)
-
-
-def test_a_missing_piper_voice_for_a_language_is_a_warning(
-    tmp_path: Path, machine: Machine, caplog: pytest.LogCaptureFixture
-) -> None:
-    install_everything(tmp_path)
-    settings = settings_for(tmp_path, languages=("it", "en"))
-    english = settings.tts.piper_voice_for("en")
-    ok, lines = run(settings, caplog)
-    assert ok is True
-    assert (
-        lines.count(
-            f"WARNING WARN voce {english} (en) mancante: risponderò con quella principale. "
-            "Scaricala con: uv run python scripts/download_models.py --skip-whisper"
-        )
-        == 1
-    )
-    install(tmp_path, f"piper/{english}.onnx")
-    _, lines = run(settings, caplog)
-    assert not any("mancante" in line for line in lines)
+    assert not any("Qwen3-TTS" in line for line in others)
+    _, online = run(settings_for(tmp_path, engine="elevenlabs"), caplog)
+    assert sum("Qwen3-TTS non installata" in line for line in online) == 3  # part of its chain
 
 
 def test_each_wake_word_is_reported_apart(
@@ -493,3 +449,18 @@ def test_an_output_by_name_is_resolved_without_asking_windows(
     machine.output_calls.clear()
     _, lines = run(base, caplog)
     assert machine.output_calls == [("", "Speakers")]
+
+
+def test_the_microphone_reported_is_the_one_the_output_asks_for(
+    tmp_path: Path, machine: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The one Claudio opens, not Windows' default; a configured one is reported as it is."""
+    install_everything(tmp_path)
+    base = settings_for(tmp_path)
+    run(base, caplog)
+    assert machine.input_calls == [("", "Webcam")]
+
+    machine.input_calls.clear()
+    audio = base.audio.model_copy(update={"input_device": "C270"})
+    run(base.model_copy(update={"audio": audio}), caplog)
+    assert machine.input_calls == [("C270", None)]

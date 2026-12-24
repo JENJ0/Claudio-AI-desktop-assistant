@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from claudio.wakeword.detector import room_hiss
+
 sys.path.insert(0, str(Path(__file__).resolve().parent / "wakeword"))
 
 import phrases  # scripts/wakeword/phrases.py: which sentence each take is
@@ -78,13 +80,13 @@ def load_scorer(model_path: Path, features: Path) -> Scorer:
         melspec_model_path=str(features / "melspectrogram.onnx"),
         embedding_model_path=str(features / "embedding_model.onnx"),
     )
-    silence = np.zeros(FRAME, dtype=np.int16)
+    silence = room_hiss(FRAME, seed=1)
 
     def score(audio: np.ndarray) -> list[float]:
         detector.reset()
         for _ in range(25):  # forget the previous clip, as CLAUDIO does after a request
             detector.predict(silence)
-        padded = np.concatenate((np.zeros(16000, dtype=np.int16), audio, np.zeros(16000, np.int16)))
+        padded = np.concatenate((room_hiss(16000, seed=2), audio, room_hiss(16000, seed=3)))
         return [
             float(next(iter(detector.predict(padded[i : i + FRAME]).values())))
             for i in range(0, len(padded) - FRAME + 1, FRAME)

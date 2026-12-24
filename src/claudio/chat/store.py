@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS messages (
     cost REAL,
     input_tokens INTEGER,
     output_tokens INTEGER,
-    m2_ms REAL
+    m2_ms REAL,
+    source TEXT
 );
 CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts);
 CREATE INDEX IF NOT EXISTS messages_session ON messages (session, id);
@@ -43,7 +44,7 @@ CREATE INDEX IF NOT EXISTS inbox_state ON inbox (state, id);
 """
 
 MESSAGE_COLUMNS = (
-    "id, ts, session, role, text, route, model, cost, input_tokens, output_tokens, m2_ms"
+    "id, ts, session, role, text, route, model, cost, input_tokens, output_tokens, m2_ms, source"
 )
 MAX_LIMIT = 500
 MAX_TYPED_CHARS = 1000  # a written request: more is a paste, not a question for a voice
@@ -62,6 +63,8 @@ class ChatStore:
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            if "source" not in {r["name"] for r in db.execute("PRAGMA table_info(messages)")}:
+                db.execute("ALTER TABLE messages ADD COLUMN source TEXT")  # made before 22/12/2026
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -75,20 +78,24 @@ class ChatStore:
 
     def add(self, row: dict[str, Any]) -> None:
         """A finished request (a metrics row): what was heard and what Claudio answered.
-        Near misses and timeouts have neither and are skipped. Never raises: the chat must not
+        Near misses and timeouts have neither and are skipped, and so is a phrase dropped as no
+        request, or that Claude took as said to somebody else. Never raises: the chat must not
         break a conversation."""
+        if row.get("silent") or row.get("dropped"):
+            return
         text, reply = (row.get("text") or "").strip(), (row.get("reply") or "").strip()
         if reply and row.get("shown"):  # the exact command waiting for "confermo" (v0.3.2)
             reply = f"{reply}\n{row['shown']}"
         if not text and not reply:
             return
-        ts = float(row.get("ts") or time.time())
+        ts, typed = float(row.get("ts") or time.time()), row.get("wake_word") == "typed"
         try:
             with self._connect() as db:
                 if text:
                     db.execute(
-                        "INSERT INTO messages (ts, session, role, text) VALUES (?, ?, 'user', ?)",
-                        (ts, self.session, text),
+                        "INSERT INTO messages (ts, session, role, text, source)"
+                        " VALUES (?, ?, 'user', ?, ?)",
+                        (ts, self.session, text, "typed" if typed else "voice"),
                     )
                 if reply:
                     db.execute(
@@ -115,12 +122,17 @@ class ChatStore:
         session: str | None = None,
         query: str = "",
         after_id: int = 0,
+        before_id: int = 0,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
-        """Oldest first. With a `query` the text is searched in every session; `after_id`
-        returns only what is newer (the window polls with it)."""
+        """Oldest first, the newest `limit` of those asked for. With a `query` the text is
+        searched in every session; `after_id` returns only what is newer (the window polls
+        with it), `before_id` what is older (scrolling up; 0 = from the end)."""
         where: list[str] = ["id > ?"]
         args: list[Any] = [after_id]
+        if before_id:
+            where.append("id < ?")
+            args.append(before_id)
         if session:
             where.append("session = ?")
             args.append(session)
@@ -136,25 +148,6 @@ class ChatStore:
         with self._connect() as db:
             rows = db.execute(sql, (*args, limit)).fetchall()
         return [dict(r) for r in reversed(rows)]
-
-    def sessions(self, limit: int = 100) -> list[dict[str, Any]]:
-        """Newest first: when it started, how many messages, what it cost, how it begins."""
-        sql = """
-            SELECT m.session AS session, MIN(m.ts) AS started, MAX(m.ts) AS last,
-                   COUNT(*) AS messages, COALESCE(SUM(m.cost), 0) AS cost,
-                   (SELECT text FROM messages u WHERE u.session = m.session AND u.role = 'user'
-                    ORDER BY u.id LIMIT 1) AS preview
-            FROM messages m GROUP BY m.session ORDER BY MAX(m.id) DESC LIMIT ?
-        """
-        with self._connect() as db:
-            return [dict(r) for r in db.execute(sql, (max(1, min(limit, MAX_LIMIT)),))]
-
-    def cost_since(self, since_ts: float) -> float:
-        with self._connect() as db:
-            (total,) = db.execute(
-                "SELECT COALESCE(SUM(cost), 0) FROM messages WHERE ts >= ?", (since_ts,)
-            ).fetchone()
-        return float(total)
 
     def purge_older_than(self, days: int, now: float | None = None) -> int:
         """Privacy: everything the microphone picked up goes after `days` days."""

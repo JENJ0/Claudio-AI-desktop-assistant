@@ -1,4 +1,4 @@
-"""Voice's fixed replies chosen in advance: each one is generated with several seeds, every
+"""Fixed replies of the local voice, chosen in advance: each is generated with several seeds, every
 take is judged (register, level, pace and what Whisper hears) and the best one is kept as a
 WAV in data/jack_cache/, its seed in data/jack_takes.json. Claudio then plays it with no TTS
 at all (0 ms) and always the same good take (30/10: "Mi spengo... accenditi" came out as
@@ -30,19 +30,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from claudio.config import load_settings  # noqa: E402
-from claudio.router.matcher import load_commands  # noqa: E402
-from claudio.safety.confirmation import (  # noqa: E402
-    ASK_LEVEL_2,
-    ASK_LEVEL_3,
-    CANCELLED,
-    NOT_UNDERSTOOD,
-)
+from claudio.tts import fixed  # noqa: E402
 from claudio.tts.jack import JackSynth, worker_command  # noqa: E402
 from claudio.tts.takes import TakeStore, voice_profile  # noqa: E402
 from claudio.tts.voice_check import TakeJudge, semitones  # noqa: E402
 from jack_variants import Silent, wer  # noqa: E402
-
-STARTUP = "Sono pronto."  # said once everything has loaded (__main__.announce_ready)
 
 
 @dataclass
@@ -57,13 +49,10 @@ class Candidate:
 
 
 def fixed_replies(settings: Any, from_logs: int) -> list[str]:
-    """What Voice says word for word again and again: the Italian replies and questions of
+    """What Qwen3-TTS says word for word again and again: the Italian replies and questions of
     commands.toml, the confirmation lines, "Sono pronto." and, with `from_logs`, the replies
     said at least that many times in logs/sessions/ (one piece each: short enough)."""
-    commands = load_commands(settings.resolve(settings.router.commands_file))
-    lines = [STARTUP, ASK_LEVEL_2["it"], ASK_LEVEL_3["it"], CANCELLED["it"], NOT_UNDERSTOOD["it"]]
-    for command in commands:
-        lines += [command.reply, command.confirm]
+    lines = fixed.fixed_replies(settings)
     if from_logs:
         said: Counter[str] = Counter()
         for log in (ROOT / "logs" / "sessions").glob("*/conversazione.md"):
@@ -90,7 +79,7 @@ def transcribe(settings: Any, candidates: dict[str, list[Candidate]]) -> None:
 
 
 def best(takes: list[Candidate], usual_hz: float, target: float) -> Candidate:
-    """Heard right first, then no reason to throw it away, then closest to Voice's usual
+    """Heard right first, then no reason to throw it away, then closest to the voice's usual
     register, then to the level target."""
     return min(
         takes,
@@ -145,7 +134,7 @@ def main() -> None:
     print("Whisper ascolta le take...")
     transcribe(settings, candidates)
     rvc = "blocks" if tts.jack_rvc == "auto" else tts.jack_rvc
-    lines = ["# Risposte fisse di Voice", "", "| # | Risposta | Seme | WER | f0 | Scartate |"]
+    lines = ["# Risposte fisse di Qwen3-TTS", "", "| # | Risposta | Seme | WER | f0 | Scartate |"]
     lines.append("|---|---|---|---|---|---|")
     registers = []
     for n, (text, found) in enumerate(candidates.items(), 1):

@@ -1,4 +1,4 @@
-"""Voice's voice: a worker process (Qwen3-TTS + RVC, see jack_worker.py) behind the same
+"""The Qwen3-TTS voice: a worker process (Qwen3-TTS + RVC, see jack_worker.py) behind the same
 synthesize()/sample_rate interface as Kokoro and Piper.
 
 The worker has its own venv (torch, Applio), so Claudio never imports them. If it cannot
@@ -31,7 +31,6 @@ from typing import Any
 
 import numpy as np
 
-from claudio.i18n import tr
 from claudio.tts.spoken_text import to_spoken_it
 from claudio.tts.takes import TakeStore
 from claudio.tts.voice_check import TakeJudge, TakeVerdict
@@ -157,7 +156,7 @@ class JackSynth:
         self._horizon = 0.0
         self.words = dict(words or {})  # respellings: "file" -> "fàil" (see spoken_text)
         self.command = command
-        # Told to Qwen3. Always Italian (the user, 24/10): "Auto" guessed the language per
+        # Told to Qwen3. Always Italian (24/10): "Auto" guessed the language per
         # sentence and drifted to Spanish/English accents and stresses.
         self.language = language
         self.rvc = rvc  # "blocks", "sentence" or "auto" (see REPLY_GAP_S)
@@ -165,7 +164,7 @@ class JackSynth:
         self.fallback = fallback
         self.startup_timeout_s = startup_timeout_s
         # A sentence spoken while the worker is still loading waits this long for it, so
-        # that Claudio speaks with Voice's voice from the first reply (0 = fallback at once).
+        # that Claudio speaks with the Qwen3-TTS voice from the first reply (0 = fallback at once).
         self.first_wait_s = first_wait_s
         self.sentence_timeout_s = sentence_timeout_s
         # Read by StreamingSpeaker right after synthesize(): the rate of the voice that spoke.
@@ -187,15 +186,20 @@ class JackSynth:
         # The graphics card has room for the worker (set by the app from nvidia-smi): a
         # worker that timed out on a full card is tried again only then. None: no check.
         self.can_start: Callable[[], bool] | None = None
-        # This reply began in the fallback voice while Voice was loading: it ends in it.
+        # This reply began in the fallback voice while Qwen3-TTS was loading: it ends in it.
         self._loading_reply = False
         self._abort_wait = threading.Event()  # "basta" while waiting for the first start
+        # False until the first start() and again after close_if_idle(): a sentence that needs
+        # Qwen3-TTS then loads it on demand, instead of treating the missing worker as a failure.
+        self._wanted = False
+        self._active_at = time.monotonic()  # ready or last audio handed out (monotonic)
         atexit.register(self.close)
 
     # -- process ----------------------------------------------------------------------------
 
     def start(self) -> None:
         """Start the worker and wait until its models are loaded. Raises WorkerError."""
+        self._wanted = True
         self._ready = False
         self._events = queue.Queue()
         flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -208,7 +212,7 @@ class JackSynth:
                 creationflags=flags,
             )
         except OSError as exc:
-            raise WorkerError(tr("worker Voice non avviabile: {error}", error=exc)) from exc
+            raise WorkerError(f"worker Qwen3-TTS non avviabile: {exc}") from exc
         self._proc = proc
         threading.Thread(target=self._read_stdout, args=(proc, self._events), daemon=True).start()
         threading.Thread(target=self._read_stderr, args=(proc,), daemon=True).start()
@@ -219,12 +223,13 @@ class JackSynth:
             raise
         if event.get("event") != "ready":
             self.close()
-            raise WorkerError(tr("worker Voice: {error}", error=event.get("message", event)))
+            raise WorkerError(f"worker Qwen3-TTS: {event.get('message', event)}")
         self.sample_rate = int(event.get("sample_rate", SAMPLE_RATE))
         self.load_s = float(event.get("load_s", 0.0))
         self.vram_mb = int(event.get("vram_mb", 0))
         self._ready = True
-        log.info("Worker Voice pronto in %.1f s (VRAM GPU %d MB)", self.load_s, self.vram_mb)
+        self._active_at = time.monotonic()
+        log.info("Worker Qwen3-TTS pronto in %.1f s (VRAM GPU %d MB)", self.load_s, self.vram_mb)
 
     def start_in_background(
         self,
@@ -237,7 +242,7 @@ class JackSynth:
         it timed out and `can_start` is set: then it is tried again once the card has room.
         Replies wait for it up to `wait_s` (default first_wait_s) from now, all together:
         later pieces of a reply do not wait again, and 0 lets the fallback speak at once
-        (the graphics card is full: Voice may load late, or never)."""
+        (the graphics card is full: Qwen3-TTS may load late, or never)."""
         self._wait_until = time.monotonic() + (self.first_wait_s if wait_s is None else wait_s)
         self._restarting = True  # a sentence meanwhile must not start a second worker
         self._started.clear()
@@ -267,7 +272,14 @@ class JackSynth:
         return self._started.wait(timeout)
 
     def close(self) -> None:
+        self._stop(self._detach())
+
+    def _detach(self) -> subprocess.Popen[bytes] | None:
+        """Take the worker away at once: a new one may start while the old one is stopped."""
         proc, self._proc, self._ready = self._proc, None, False
+        return proc
+
+    def _stop(self, proc: subprocess.Popen[bytes] | None) -> None:
         if proc is None:
             return
         with contextlib.suppress(Exception):
@@ -294,7 +306,7 @@ class JackSynth:
                     payload = proc.stdout.read(int(header["bytes"]))
                 events.put((header, payload))
         except (OSError, ValueError) as exc:
-            log.warning("Worker Voice: protocollo rotto (%s)", exc)
+            log.warning("Worker Qwen3-TTS: protocollo rotto (%s)", exc)
         finally:
             events.put(None)
 
@@ -306,21 +318,19 @@ class JackSynth:
     def _send(self, message: dict[str, Any], proc: subprocess.Popen[bytes] | None = None) -> None:
         proc = proc or self._proc
         if proc is None or proc.stdin is None:
-            raise WorkerError("worker Voice non attivo")
+            raise WorkerError("worker Qwen3-TTS non attivo")
         try:
             with self._send_lock:
                 proc.stdin.write(json.dumps(message).encode() + b"\n")
                 proc.stdin.flush()
         except OSError as exc:
-            raise WorkerError(f"worker Voice: {exc}") from exc
+            raise WorkerError(f"worker Qwen3-TTS: {exc}") from exc
 
     def _next_event(self, timeout: float) -> dict[str, Any]:
         """Next event as a dict (audio events carry their bytes under "pcm")."""
         event = self._poll(timeout)
         if event is None:
-            raise WorkerTimeout(
-                tr("worker Voice: nessuna risposta in {seconds} s", seconds=round(timeout))
-            )
+            raise WorkerTimeout(f"worker Qwen3-TTS: nessuna risposta in {round(timeout)} s")
         return event
 
     def _poll(self, timeout: float) -> dict[str, Any] | None:
@@ -330,7 +340,7 @@ class JackSynth:
         except queue.Empty:
             return None
         if item is None:
-            raise WorkerError(tr("worker Voice terminato"))
+            raise WorkerError("worker Qwen3-TTS terminato")
         header, payload = item
         return {**header, "pcm": payload} if payload else header
 
@@ -361,7 +371,7 @@ class JackSynth:
             return
         if self.starting and not self._wait_for_start():
             return  # "basta" while waiting: nothing to say
-        if self.starting:  # still loading: this reply is the fallback's to the end, or Voice
+        if self.starting:  # still loading: this reply is the fallback's to the end, or Qwen3-TTS
             self._loading_reply = True  # ready halfway would change the voice mid-reply
         if self.alive() and not self._loading_reply:
             try:
@@ -371,10 +381,13 @@ class JackSynth:
                     yield chunk
                 return
             except WorkerError as exc:
-                log.warning("Voice non ha risposto (%s): uso la voce di ripiego", exc)
+                log.warning("Qwen3-TTS non ha risposto (%s): uso la voce di ripiego", exc)
                 self.close()
         if not self.alive():
-            self._schedule_restart()
+            if self._wanted:
+                self._schedule_restart()
+            else:
+                self._start_on_demand()
         if spoken:  # cut in the middle: a second voice would repeat what was already said
             return
         audio = self.fallback.synthesize(text)
@@ -382,7 +395,7 @@ class JackSynth:
         yield audio
 
     def begin_reply(self) -> None:
-        """A new reply (the speaker calls this): Voice speaks it if he is ready."""
+        """A new reply (the speaker calls this): Qwen3-TTS speaks it if it is ready."""
         self._loading_reply = False
 
     def _wait_for_start(self) -> bool:
@@ -394,7 +407,7 @@ class JackSynth:
             if self._abort_wait.is_set():
                 return False
             if time.monotonic() >= self._wait_until:
-                log.info("Voice si sta ancora caricando: questa frase la dice la voce di riserva")
+                log.info("Qwen3-TTS si sta caricando: questa frase la dice la voce di riserva")
                 break
         return True
 
@@ -423,6 +436,7 @@ class JackSynth:
     def _handed_out(self, chunk: np.ndarray) -> np.ndarray:
         """Every chunk given to the speaker: it plays after what came before it."""
         now = time.monotonic()
+        self._active_at = now
         self._horizon = max(self._horizon, now) + len(chunk) / self.sample_rate
         return chunk
 
@@ -467,14 +481,14 @@ class JackSynth:
             if not take.rejected:
                 break
             reasons = ", ".join(take.verdict.reasons) if take.verdict else ""
-            log.info("Take di Voice scartata (seme %s): %s - %s", seed, reasons, text[:50])
+            log.info("Take di Qwen3-TTS scartata (seme %s): %s - %s", seed, reasons, text[:50])
             self._note(key, seed, text, good=False)
         if take.cancelled or not take.played:
             return
         verdict = take.verdict
         if verdict is not None and not verdict.ok:
             reasons = ", ".join(verdict.reasons)
-            log.info("Take di Voice suonata anche se non buona (%s) - %s", reasons, text[:50])
+            log.info("Take di Qwen3-TTS suonata anche se non buona (%s) - %s", reasons, text[:50])
         if verdict is not None:
             self._note(key, take.seed, text, good=verdict.ok)
         if self.monitor is not None:
@@ -523,7 +537,7 @@ class JackSynth:
             if not take.finished:
                 # Abandoned half way (barge-in, error, a bad take): stop generating. Only this
                 # sentence: an abandoned stream may be closed late, after the next reply has
-                # started (the user 25/10: "che ore sono?" after a takeover was never heard).
+                # started (25/10: "che ore sono?" after a takeover was never heard).
                 self.cancel(upto=rid)
 
     def _send_speak(self, spoken: str, rvc: str, seed: int | None) -> int:
@@ -548,7 +562,7 @@ class JackSynth:
         if event is None:
             if time.monotonic() >= deadline:
                 limit = round(self.sentence_timeout_s)
-                raise WorkerError(tr("worker Voice: nessuna risposta in {seconds} s", seconds=limit))
+                raise WorkerError(f"worker Qwen3-TTS: nessuna risposta in {limit} s")
             return None
         if event.get("id") != rid:
             return None  # leftovers of an interrupted sentence
@@ -640,6 +654,70 @@ class JackSynth:
             return self.rvc
         return "blocks" if time.monotonic() - self._last_done > REPLY_GAP_S else "sentence"
 
+    def close_if_idle(self, idle_s: float) -> bool:
+        """Close a ready worker that has handed out no audio for `idle_s` seconds, so its
+        graphics memory is free again. Never one that is loading; idle_s <= 0 never closes.
+        True if it was closed (the next need loads it on demand)."""
+        try:
+            if idle_s <= 0 or self.starting or not self.alive():
+                return False
+            idle = time.monotonic() - self._active_at
+            if idle < idle_s:
+                return False
+            self._wanted = False
+            proc = self._detach()
+            threading.Thread(target=self._stop, args=(proc,), daemon=True).start()
+            log.info(
+                "Worker Qwen3-TTS chiuso: fermo da %d min, la memoria della scheda torna libera",
+                int(idle // 60),
+            )
+            return True
+        except Exception as exc:  # never let the idle check break its caller
+            log.warning("Chiusura del worker Qwen3-TTS per inattività fallita: %s", exc)
+            return False
+
+    def rearm(self) -> None:
+        """The voice above Qwen3-TTS works again: a worker given up after a failed load is tried
+        again at the next need. Does nothing for a live or loading worker, or one waiting out
+        its normal pause. Never raises."""
+        try:
+            if self.alive() or self.starting or self._restarting:
+                return
+            if self._restart_at != float("inf"):
+                return
+            # _wanted first: while _restart_at is infinite no load can start and set it again
+            self._wanted = False  # the next need goes through _start_on_demand
+            self._restart_at = 0.0
+            log.info("ElevenLabs di nuovo a posto: al prossimo guasto riprovo a caricare Qwen3-TTS")
+        except Exception as exc:  # never let the re-arm break its caller
+            log.warning("Riarmo del worker Qwen3-TTS fallito: %s", exc)
+
+    def _start_on_demand(self) -> None:
+        """First need of a worker that was never started (or was closed when idle): load it in
+        the background and let the fallback speak meanwhile, never making the sentence wait."""
+        if self._restarting or time.monotonic() < self._restart_at:
+            return
+        if self.can_start is not None and not self.can_start():
+            self._restart_at = time.monotonic() + RESTART_COOLDOWN_S
+            log.info(
+                "Scheda video piena: Qwen3-TTS non si carica ora, riprovo tra %d s; "
+                "parla la voce di riserva",
+                round(RESTART_COOLDOWN_S),
+            )
+            return
+        # This reply ends in the fallback voice even if the worker is ready within 50 ms.
+        self._loading_reply = True
+        log.info("Worker Qwen3-TTS su richiesta: lo carico, intanto parla la voce di riserva")
+
+        def report(error: WorkerError | None) -> None:
+            if error is not None:
+                log.warning(
+                    "Worker Qwen3-TTS su richiesta non partito (%s): parla la voce di riserva",
+                    error,
+                )
+
+        self.start_in_background(report, wait_s=0)
+
     def _schedule_restart(self) -> None:
         """After a failure, try the worker again in the background, at most every 30 s, and
         not while the graphics card is full (it would only time out again)."""
@@ -654,7 +732,7 @@ class JackSynth:
             try:
                 self.start()
             except WorkerError as exc:
-                log.warning("Riavvio del worker Voice fallito: %s", exc)
+                log.warning("Riavvio del worker Qwen3-TTS fallito: %s", exc)
             finally:
                 self._restart_at = time.monotonic() + RESTART_COOLDOWN_S
                 self._restarting = False

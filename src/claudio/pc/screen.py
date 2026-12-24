@@ -11,6 +11,7 @@ import io
 from typing import Any
 
 MEDIA_TYPE = "image/jpeg"
+ONE_COLOUR = 0.98  # the share of the picture with the same shade
 
 
 def to_jpeg(image: Any, max_side: int, quality: int) -> bytes:
@@ -23,6 +24,12 @@ def to_jpeg(image: Any, max_side: int, quality: int) -> bytes:
     out = io.BytesIO()
     img.save(out, format="JPEG", quality=quality, optimize=True)
     return out.getvalue()
+
+
+def one_colour(image: Any) -> bool:
+    """Nearly nothing is drawn in it: a window just opened, still empty or with only its logo."""
+    small = image.convert("L").resize((128, 128))
+    return bool(max(small.histogram()) >= ONE_COLOUR * 128 * 128)
 
 
 def image_block(jpeg: bytes) -> dict[str, Any]:

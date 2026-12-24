@@ -25,10 +25,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-LABELS = {
-    "it": ("Cartelle", "Programmi", "Finestre aperte"),
-    "en": ("Folders", "Programs", "Open windows"),
-}
+LABELS = ("Cartelle", "Programmi", "Finestre aperte")
 SHORTCUTS = (".lnk", ".url")
 # Shortcuts that are not programs anyone asks for by name.
 JUNK_WORDS = frozenset(
@@ -170,7 +167,6 @@ def pick(names: Sequence[Name], limit: int, seen: set[str]) -> list[str]:
 
 
 def prompt_text(
-    language: str,
     words: Sequence[str],
     folders: Sequence[str],
     programs: Sequence[str],
@@ -178,9 +174,8 @@ def prompt_text(
 ) -> str:
     """ "Cartelle: Tesi, PSS. Programmi: Rocket League. Finestre aperte: Blocco note."
     (the user's own words go first)."""
-    labels = LABELS.get(language, LABELS["en"])
     groups = ([*words, *folders], programs, windows)
-    named = [(label, names) for label, names in zip(labels, groups, strict=True) if names]
+    named = [(label, names) for label, names in zip(LABELS, groups, strict=True) if names]
     return " ".join(f"{label}: {', '.join(names)}." for label, names in named)
 
 
@@ -264,15 +259,24 @@ class Vocabulary:
             with self._lock:
                 self._reading = False
 
-    def text(self, language: str) -> str:
+    def text(self) -> str:
         """The names for Whisper's prompt; the user's words only until the first reading ends.
         An old list is still used while a new one is read."""
+        folders, programs, windows = self._groups()
+        return prompt_text(self.words, folders, programs, windows)
+
+    def names(self) -> list[str]:
+        """The same names as `text()`, in the same order, as a plain list."""
+        folders, programs, windows = self._groups()
+        return [*self.words, *folders, *programs, *windows]
+
+    def _groups(self) -> tuple[list[str], list[str], list[str]]:
         if self.clock() - self._read_at > self.refresh_s:
             self.refresh()
         folders, programs = self._names or ([], [])
         seen = {n.casefold() for n in (*self.words, *folders, *programs)}
         windows = [w for w in self.open_windows() if w.casefold() not in seen]
-        return prompt_text(language, self.words, folders, programs, windows)
+        return folders, programs, windows
 
     def open_windows(self) -> list[str]:
         """The open windows' names, read again after `windows_s` (one request asks twice:

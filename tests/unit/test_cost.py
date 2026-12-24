@@ -32,8 +32,11 @@ def tracker(pricing: Pricing, budget: float = 1.0, clock: Clock | None = None) -
     return CostTracker(pricing, SpendLedger(":memory:"), budget, now=clock or Clock())
 
 
-def test_shipped_prices_cover_the_three_models(pricing: Pricing) -> None:
-    assert set(pricing.models) >= {"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"}
+def test_shipped_prices_cover_the_models_in_use_and_those_already_spent_on(
+    pricing: Pricing,
+) -> None:
+    now = {"claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"}
+    assert set(pricing.models) >= now | {"claude-sonnet-5-5", "claude-opus-5-5"}
 
 
 def test_plain_cost(pricing: Pricing) -> None:
@@ -50,9 +53,9 @@ def test_cache_write_multipliers_and_read(pricing: Pricing) -> None:
     )
     # Haiku: input 0.10 -> write 5m x1.25, write 1h x2, read x0.1 (no explicit cache_read)
     assert pricing.cost("claude-haiku-5-5", usage) == pytest.approx(0.125 + 0.20 + 0.01)
-    # Sonnet has an explicit cache_read price of 0.20
-    assert pricing.cost("claude-sonnet-5-5", Usage(cache_read_input_tokens=1_000_000)) == (
-        pytest.approx(0.20)
+    # Sonnet has an explicit cache_read price of 0.10
+    assert pricing.cost("claude-sonnet-5-6", Usage(cache_read_input_tokens=1_000_000)) == (
+        pytest.approx(0.10)
     )
 
 

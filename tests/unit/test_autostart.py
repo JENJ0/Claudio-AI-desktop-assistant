@@ -19,7 +19,7 @@ def spec(tmp_path: Path) -> TaskSpec:
     python.parent.mkdir(parents=True)
     python.write_bytes(b"")
     (tmp_path / "src" / "claudio").mkdir(parents=True)
-    return TaskSpec("PC\\the user & Co", python, tmp_path)
+    return TaskSpec("PC\\Utente & Co", python, tmp_path)
 
 
 def test_xml_runs_pythonw_at_login_for_the_user(spec: TaskSpec) -> None:
@@ -32,8 +32,8 @@ def test_xml_runs_pythonw_at_login_for_the_user(spec: TaskSpec) -> None:
     assert exec_.findtext("t:WorkingDirectory", namespaces=NS) == str(spec.project)
     trigger = root.find("t:Triggers/t:LogonTrigger", NS)
     assert trigger is not None
-    assert trigger.findtext("t:UserId", namespaces=NS) == "PC\\the user & Co"  # & escaped
-    assert trigger.findtext("t:Delay", namespaces=NS) == "PT30S"
+    assert trigger.findtext("t:UserId", namespaces=NS) == "PC\\Utente & Co"  # & escaped
+    assert trigger.find("t:Delay", NS) is None  # CLAUDIO waits by himself, for what is missing
     principal = root.find("t:Principals/t:Principal", NS)
     assert principal is not None
     assert principal.findtext("t:RunLevel", namespaces=NS) == "LeastPrivilege"  # no admin
@@ -41,6 +41,8 @@ def test_xml_runs_pythonw_at_login_for_the_user(spec: TaskSpec) -> None:
     assert settings is not None
     assert settings.findtext("t:MultipleInstancesPolicy", namespaces=NS) == "IgnoreNew"
     assert settings.findtext("t:ExecutionTimeLimit", namespaces=NS) == "PT0S"  # runs for weeks
+    # Without it Windows takes 7, a task for the background: disk and memory come last.
+    assert settings.findtext("t:Priority", namespaces=NS) == "4"
 
 
 def test_install_replaces_and_uninstall_is_forced() -> None:
@@ -123,3 +125,9 @@ def test_logging_without_a_console(tmp_path: Path, monkeypatch) -> None:
             handler.close()
         for handler in saved:
             root.addHandler(handler)
+
+
+def test_the_login_task_never_records() -> None:
+    from claudio.autostart import default_spec
+
+    assert "--nastro" not in task_xml(default_spec())

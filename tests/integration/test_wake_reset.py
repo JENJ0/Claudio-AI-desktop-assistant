@@ -20,9 +20,14 @@ pytestmark = pytest.mark.slow
 SETTINGS = load_settings()
 WAKEWORD_DIR = SETTINGS.resolve(SETTINGS.models_dir) / "wakeword"
 BLOCK = 1280
-# After the old reset these signals scored up to 0.19 ("hey_jarvis") and 0.59 ("claudio");
-# after the fixed one 0.04 and 0.0.
-QUIET_PEAK = 0.1
+# Measured 24/11 on these signals (-90 and -60 dBFS, 6 seeds), three runs each. The 30/10 bug
+# (the model's own reset(), no flush) peaks at 0.16-0.26 ("claudio"), 0.13-0.16 ("hey_jarvis"),
+# 0.06-0.11 ("hey_claudio"): it varies between runs, because openWakeWord fills the reset with
+# np.random noise. The fixed reset() (hiss flush, fixed seed) peaks at 0.04 at most, always the
+# same. QUIET_PEAK sits between them. -40 dBFS is left out: the start of a noise just under the
+# voice, which the model scores up to 0.87 even with no reset() (0.34 after the hiss flush).
+QUIET_PEAK = 0.05
+SEEDS = range(6)
 MODELS = [m for m in ("hey_jarvis", "claudio", "hey_claudio") if any(WAKEWORD_DIR.glob(f"{m}*"))]
 
 if not (WAKEWORD_DIR / "melspectrogram.onnx").is_file():
@@ -35,7 +40,7 @@ def quiet_signals(seed: int) -> dict[str, np.ndarray]:
     rng = np.random.default_rng(seed)
     n = 13 * BLOCK
     signals = {"zeros": np.zeros(n)}
-    for dbfs in (-90, -60, -40):
+    for dbfs in (-90, -60):
         rms = 32768 * 10 ** (dbfs / 20)
         signals[f"white {dbfs}"] = rng.standard_normal(n) * rms
         dark = np.cumsum(rng.standard_normal(n))
@@ -50,7 +55,7 @@ def test_quiet_audio_after_a_reset_stays_far_below_the_threshold(model: str) -> 
         WakeWordSettings(models=[WakeWordModel(name=model, threshold=0.5)]), WAKEWORD_DIR, BLOCK
     )
     peaks = {}
-    for seed in range(3):
+    for seed in SEEDS:
         for name, audio in quiet_signals(seed).items():
             detector.reset()
             scores = [

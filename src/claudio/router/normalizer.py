@@ -1,4 +1,4 @@
-"""Text normalisation shared by command phrases and transcriptions, per language."""
+"""Text normalisation shared by command phrases and transcriptions (Italian)."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ WAKE_SEARCH = 3  # Whisper writes a fast "hey" as "e", "e il", "e i": the name c
 
 
 @dataclass(frozen=True)
-class Language:
-    """What a language's commands can do without: articles, courtesy words, verb forms."""
+class Rules:
+    """What the commands can do without: articles, courtesy words, verb forms."""
 
     articles: frozenset[str]
     fillers: frozenset[str]
@@ -51,119 +51,65 @@ IT_NUMBERS = {
     "trenta": 30,
     "cinquanta": 50,
 }
-EN_NUMBERS = {
-    "one": 1,
-    "two": 2,
-    "three": 3,
-    "four": 4,
-    "five": 5,
-    "six": 6,
-    "seven": 7,
-    "eight": 8,
-    "nine": 9,
-    "ten": 10,
-    "fifteen": 15,
-    "twenty": 20,
-    "thirty": 30,
-    "fifty": 50,
-}
-LANGUAGES: dict[str, Language] = {
-    "it": Language(
-        articles=frozenset({"il", "lo", "la", "i", "gli", "le", "l", "un", "uno", "una", "un'"}),
-        fillers=frozenset(
-            {
-                "claudio",
-                "jarvis",
-                "hey",
-                "hei",
-                "ehi",
-                "ei",
-                "ok",
-                "okay",
-                "allora",
-                "senti",
-                "dai",
-                "adesso",
-                "puoi",
-                "potresti",
-                "riesci",
-                "a",
-                "mi",
-                "grazie",
-                "prego",
-                "subito",
-                "scusa",
-                "scusami",
-            }
-        ),
-        polite=("per favore", "per piacere", "per cortesia", "se puoi", "gentilmente"),
-        verb_forms={
-            "aprire": "apri",
-            "aprimi": "apri",
-            "apra": "apri",
-            "aprilo": "apri",
-            "alzare": "alza",
-            "alzami": "alza",
-            "abbassare": "abbassa",
-            "abbassami": "abbassa",
-            "avviare": "avvia",
-            "avviami": "avvia",
-            "lanciare": "lancia",
-            "togliere": "togli",
-            "aumentare": "aumenta",
-            "diminuire": "diminuisci",
-            "mostrare": "mostra",
-            "mostrami": "mostra",
-            "dirmi": "dimmi",
-            "silenziare": "silenzia",
-            "metterti": "mettiti",
-            "svegliarti": "svegliati",
-            "riattivarti": "riattivati",
-            "spegnerti": "spegniti",
-        },
-        numbers=IT_NUMBERS,
-        number_affixes=(r"(?:di\s+)?", r"(?:\s+volte)?"),  # "alza il volume di 10", "tre volte"
+RULES = Rules(
+    articles=frozenset({"il", "lo", "la", "i", "gli", "le", "l", "un", "uno", "una", "un'"}),
+    fillers=frozenset(
+        {
+            "claudio",
+            "jarvis",
+            "hey",
+            "hei",
+            "ehi",
+            "ei",
+            "ok",
+            "okay",
+            "allora",
+            "senti",
+            "dai",
+            "adesso",
+            "puoi",
+            "potresti",
+            "riesci",
+            "a",
+            "mi",
+            "grazie",
+            "prego",
+            "subito",
+            "scusa",
+            "scusami",
+        }
     ),
-    "en": Language(
-        articles=frozenset({"the", "a", "an"}),
-        fillers=frozenset(
-            {
-                "claudio",
-                "jarvis",
-                "hey",
-                "hi",
-                "ok",
-                "okay",
-                "so",
-                "now",
-                "just",
-                "please",
-                "can",
-                "could",
-                "would",
-                "will",
-                "you",
-                "thanks",
-                "sorry",
-                "excuse",
-            }
-        ),
-        polite=("for me", "if you can", "thank you", "would you mind"),
-        verb_forms={"opening": "open", "turning": "turn"},
-        numbers=EN_NUMBERS,
-        number_affixes=(r"(?:by\s+)?", r"(?:\s+times)?"),  # "turn it up by 10", "three times"
-    ),
-}
-DEFAULT = "it"
+    polite=("per favore", "per piacere", "per cortesia", "se puoi", "gentilmente"),
+    verb_forms={
+        "aprire": "apri",
+        "aprimi": "apri",
+        "apra": "apri",
+        "aprilo": "apri",
+        "alzare": "alza",
+        "alzami": "alza",
+        "abbassare": "abbassa",
+        "abbassami": "abbassa",
+        "avviare": "avvia",
+        "avviami": "avvia",
+        "lanciare": "lancia",
+        "togliere": "togli",
+        "aumentare": "aumenta",
+        "diminuire": "diminuisci",
+        "mostrare": "mostra",
+        "mostrami": "mostra",
+        "dirmi": "dimmi",
+        "silenziare": "silenzia",
+        "metterti": "mettiti",
+        "spegnerti": "spegniti",
+    },
+    numbers=IT_NUMBERS,
+    number_affixes=(r"(?:di\s+)?", r"(?:\s+volte)?"),  # "alza il volume di 10", "tre volte"
+)
+NOT = "non"
 _NON_WORD = re.compile(r"[^a-z0-9]+")
-_FILLERS = frozenset().union(*(rules.fillers for rules in LANGUAGES.values()))
+_FILLERS = RULES.fillers
 # What ends a clause as Whisper writes it. Not ":": "scrivi: basta" says what to write.
 _CLAUSE_END = re.compile(r"[.,;!?…]+")
-
-
-def language(code: str) -> Language:
-    """The rules of `code`; languages without their own (yet) use the Italian ones."""
-    return LANGUAGES.get(code, LANGUAGES[DEFAULT])
 
 
 def strip_accents(text: str) -> str:
@@ -171,17 +117,26 @@ def strip_accents(text: str) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c))
 
 
-def normalize(text: str, drop_fillers: bool = True, lang: str = DEFAULT) -> str:
+def normalize(text: str, drop_fillers: bool = True) -> str:
     """Lowercase, no accents or punctuation; optionally drop articles and courtesy words."""
     text = strip_accents(text.lower())
     text = _NON_WORD.sub(" ", text).strip()
     if not drop_fillers:
         return " ".join(text.split())
-    rules = language(lang)
-    for phrase in rules.polite:
+    for phrase in RULES.polite:
         text = re.sub(rf"\b{phrase}\b", " ", text)
-    words = [rules.verb_forms.get(w, w) for w in strip_wake_words(text.split())]
-    return " ".join(w for w in words if w not in rules.articles and w not in rules.fillers)
+    words = [RULES.verb_forms.get(w, w) for w in strip_wake_words(text.split())]
+    return " ".join(w for w in words if w not in RULES.articles and w not in RULES.fillers)
+
+
+def loses_not(heard: str, command: str) -> bool:
+    """`heard` has a "non" that `command` has not: it asks for something else, however close the
+    two are ("non aprire la cartella download" is 92 from its command)."""
+    return NOT in _bare(heard) and NOT not in _bare(command)
+
+
+def _bare(text: str) -> list[str]:
+    return normalize(text, drop_fillers=False).split()
 
 
 def is_wake_word(word: str) -> bool:
@@ -195,7 +150,7 @@ def is_wake_word(word: str) -> bool:
 
 def _before_wake_word(word: str) -> bool:
     """What may come before the wake word: a greeting, what Whisper makes of a fast "hey"
-    ("e", "il", "hai", "ejci") or a courtesy word ("ok", "allora", "scusa", "please")."""
+    ("e", "il", "hai", "ejci") or a courtesy word ("ok", "allora", "scusa")."""
     from rapidfuzz.distance import Levenshtein
 
     if word in GREETINGS or len(word) <= 3 or word in _FILLERS:
@@ -206,7 +161,7 @@ def _before_wake_word(word: str) -> bool:
 def strip_wake_words(words: list[str]) -> list[str]:
     """Drop the wake phrase at the start ("ehi giarvis apri chrome" -> "apri chrome"), also
     when Whisper mangled the greeting before it ("e il jarviso che ore sono"). After a
-    command the name is not a start: "svegliati claudio" keeps "svegliati"."""
+    command the name is not a start: "spegniti claudio" keeps "spegniti"."""
     start = 0
     for i, word in enumerate(words[:WAKE_SEARCH]):
         if word in GREETINGS or not is_wake_word(word):
@@ -231,7 +186,77 @@ def heard_wake_word(text: str) -> bool:
     return any(w not in GREETINGS and is_wake_word(w) for w in words)
 
 
-def last_clauses(text: str, lang: str = DEFAULT) -> list[str]:
+def says_name(text: str) -> bool:
+    """The name itself, spelled right, anywhere: what a phrase at rest is looked for. Whisper
+    writes a name really said as "claudio" (316 times of 316, 22/12); `is_wake_word` also takes
+    "Claude" and "Claudia", harmless only at the start of a phrase."""
+    return WAKE_WORDS[0] in normalize(text, drop_fillers=False).split()
+
+
+def request_after_name(text: str) -> str:
+    """What follows the last name that opens a clause, as written ("Domani piove. Claudio, che
+    ore sono?" -> "che ore sono?"); "" when there is none: "ho detto a Claudio di aprire Chrome"
+    talks about him."""
+    tokens = text.split()
+    for i in range(len(tokens) - 1, -1, -1):
+        if not says_name(tokens[i]):
+            continue
+        before = tokens[i - 1] if i else ""
+        greeted = normalize(before, drop_fillers=False) in GREETINGS
+        rest = " ".join(tokens[i + 1 :]).lstrip(" ,.;:!-")
+        if rest and (not before or greeted or _CLAUSE_END.search(before[-1])):
+            return rest
+    return ""
+
+
+def said_in(question: str, heard: str) -> bool:
+    """The last sentence of `question` is among the words `heard`."""
+    last = re.split(r"(?<=[.!?])\s+", question.strip())[-1]
+    return f" {normalize(last, drop_fillers=False)} " in f" {normalize(heard, drop_fillers=False)} "
+
+
+def after_wake_word(text: str) -> str:
+    """What was said after the last time the name was (the new request in "Certo. Claudio, che
+    ore sono"), as written; "" when the name ends the phrase."""
+    tokens = text.split()
+    for i in range(len(tokens) - 1, -1, -1):
+        word = normalize(tokens[i], drop_fillers=False)
+        if word and word not in GREETINGS and is_wake_word(word):
+            return " ".join(tokens[i + 1 :]).strip(" ,.;:!-")
+    return ""
+
+
+def split_at_wake_word(text: str) -> tuple[str, str]:
+    """The phrase as written, cut where the first name begins: what came before it, and the name
+    with the rest. The greetings right before the name go with it ("Ciao. Ehi Claudio" ->
+    "Ciao." and "Ehi Claudio"); without the name, ("", text)."""
+    tokens = text.split()
+    for i, token in enumerate(tokens):
+        word = normalize(token, drop_fillers=False)
+        if word and word not in GREETINGS and is_wake_word(word):
+            while i > 0 and normalize(tokens[i - 1], drop_fillers=False) in GREETINGS:
+                i -= 1
+            return " ".join(tokens[:i]), " ".join(tokens[i:])
+    return "", text
+
+
+# Not "ho detto a Claudio di aprire Chrome": that tells somebody else what was said.
+_I_SAID = re.compile(
+    r"\W*(?:ti\s+)?ho\s+detto\b(?!\s+(?:a|al|alla)\b)[\s,:]*(?:di\s+)?", re.IGNORECASE
+)
+
+
+def after_i_said(text: str) -> str:
+    """What is said again ("Ho detto: chiuditi", "Claudio, ti ho detto di chiudere la finestra"),
+    as written; "" when the phrase does not begin so, but for the name."""
+    said = _I_SAID.match(text)
+    if said is None and not split_at_wake_word(text)[0]:
+        text = after_wake_word(text)
+        said = _I_SAID.match(text)
+    return text[said.end() :].strip(" ,.;:!-") if said else ""
+
+
+def last_clauses(text: str) -> list[str]:
     """How the end of a phrase said to Claudio may read, whatever punctuation Whisper wrote ("No,
     Claudio, non parlare. Claudio, stop.", "no claudio non parlare claudio stop"): what follows
     the last mention of the name, or the last punctuation. None for a question, without the name,
@@ -242,19 +267,18 @@ def last_clauses(text: str, lang: str = DEFAULT) -> list[str]:
     words = normalize(text, drop_fillers=False).split()
     named = [i for i, w in enumerate(words) if w not in GREETINGS and is_wake_word(w)]
     said = " ".join(words[named[-1] + 1 :]) if named else ""
-    if not normalize(said, lang=lang):
+    if not normalize(said):
         return []
-    pieces = [piece for piece in _CLAUSE_END.split(text) if normalize(piece, lang=lang)]
+    pieces = [piece for piece in _CLAUSE_END.split(text) if normalize(piece)]
     return [said, *pieces[-1:]]
 
 
-def extract_number(norm_text: str, lang: str = DEFAULT) -> tuple[str, int | None]:
+def extract_number(norm_text: str) -> tuple[str, int | None]:
     """Remove the first number ("di 10", "tre volte") from normalised text and return it."""
-    rules = language(lang)
-    m = rules.number_pattern.search(norm_text)
+    m = RULES.number_pattern.search(norm_text)
     if not m:
         return norm_text, None
     raw = m.group(1)
-    value = int(raw) if raw.isdigit() else rules.numbers[raw]
+    value = int(raw) if raw.isdigit() else RULES.numbers[raw]
     rest = (norm_text[: m.start()] + " " + norm_text[m.end() :]).split()
     return " ".join(rest), value

@@ -22,6 +22,7 @@ from claudio.pc.tools import PcTools
 from claudio.router.actions import ActionRunner
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import LocalResponder
+from claudio.safety.confirmation import ASK_AGAIN_EXPLICIT, ASK_FOR_THE_WORD, NEEDS_THE_WORD
 from claudio.system import SystemControl
 from tests.unit.test_actions import Recorder
 from tests.unit.test_claude_brain import FakeClient, Monotonic, ScriptedClient, ask, cached
@@ -66,8 +67,8 @@ def responder(
     )
 
 
-async def say(r: LocalResponder, said: str, language: str = "it") -> str:
-    return "".join([c async for c in r.respond(said, language)])
+async def say(r: LocalResponder, said: str) -> str:
+    return "".join([c async for c in r.respond(said)])
 
 
 # --- the router ---------------------------------------------------------------------------
@@ -84,7 +85,6 @@ async def test_remember_is_local_and_free(
     assert client.calls == [] and r.last_route == {
         "route": "memory",
         "memory": "saved",
-        "language": "it",
     }
     assert await say(r, "ripeti") == reply
 
@@ -92,11 +92,11 @@ async def test_remember_is_local_and_free(
 async def test_a_memory_wins_over_a_fuzzy_command(
     matcher: CommandMatcher, store: MemoryStore
 ) -> None:
-    """ "fai una pausa" is a command: "ricordati che..." with "pausa" in it is a memory."""
+    """ "metti in pausa la musica" is a command; "ricordati che... pausa..." is a memory."""
     system = SystemControl()
     r = responder(matcher, store, system=system)
     await say(r, "ricordati che la pausa pranzo è alle 13")
-    assert not system.paused and store.items()[0].text == "la pausa pranzo è alle 13"
+    assert not system.off and store.items()[0].text == "la pausa pranzo è alle 13"
 
 
 async def test_the_fixed_memory_commands(matcher: CommandMatcher, store: MemoryStore) -> None:
@@ -214,8 +214,8 @@ async def test_the_echo_of_the_memorys_question_says_nothing_and_keeps_it_open(
     store.add("mia sorella abita a Torino")
     question = await say(r, "dimentica mia sorella")
     # No chunk at all: an empty one would mark first_text and write an empty reply in the row.
-    assert [chunk async for chunk in r.respond(question, "it")] == []
-    assert r.last_route == {"route": "memory", "memory": "echo", "language": "it"}
+    assert [chunk async for chunk in r.respond(question)] == []
+    assert r.last_route == {"route": "memory", "memory": "echo"}
     assert r.awaiting and len(store) == 2
 
 
@@ -241,24 +241,15 @@ async def test_dimenticalo_after_a_command_is_not_about_the_memory_before(
     assert len(store) == 1
 
 
-async def test_a_memory_reply_has_the_voice_of_its_own_language(
+async def test_a_phrase_ignored_while_off_leaves_the_hearing_to_the_next(
     matcher: CommandMatcher, store: MemoryStore
-) -> None:
-    r = responder(matcher, store)
-    await say(r, "remember that my cat is called Leo", "it")
-    assert r.language == "en" and r.last_route["language"] == "en"
-
-
-@pytest.mark.parametrize(("asleep", "back"), [("pause", "resume"), ("off", "on")])
-async def test_a_phrase_ignored_while_asleep_leaves_the_hearing_to_the_next(
-    matcher: CommandMatcher, store: MemoryStore, asleep: str, back: str
 ) -> None:
     system = SystemControl()
     r = responder(matcher, store, system=system)
-    system.apply(asleep)
+    system.apply("off")
     r.heard(Hearing(addressed=False))
     assert await say(r, "apri chrome") == ""
-    system.apply(back)
+    system.apply("on")
     assert (await say(r, "da ora in poi chiamami capo")).endswith("La tengo come regola?")
     assert len(store) == 0
 
@@ -280,10 +271,13 @@ async def test_forgetting_everything_needs_confermo(
     r = responder(matcher, store)
     await say(r, "ricordati che il gatto si chiama Leo")
     assert await say(r, "dimentica tutto") == (
-        "Cancello tutti i ricordi, per sempre. Per procedere dì: confermo."
+        "Cancello tutti i ricordi, per sempre. Dì confermo per procedere."
     )
     assert r.awaiting
-    assert await say(r, "sì") == "Non ho capito: non lo faccio."  # level 3: "sì" is not enough
+    assert await say(r, "sì") == (  # level 3: "sì" is not enough; asked once more
+        ASK_FOR_THE_WORD.format(what="Dimentica tutto")
+    )
+    assert await say(r, "sì") == NEEDS_THE_WORD
     assert len(store) == 1
     await say(r, "dimentica tutto")
     assert await say(r, "confermo") == "Fatto: ho dimenticato tutto."
@@ -297,7 +291,10 @@ async def test_a_sentence_with_confermo_does_not_forget_everything(
     r = responder(matcher, store)
     await say(r, "ricordati che il gatto si chiama Leo")
     await say(r, "dimentica tutto")
-    assert await say(r, said) == "Non ho capito: non lo faccio."
+    assert await say(r, said) == ASK_AGAIN_EXPLICIT.format(
+        what="Dimentica tutto"
+    )  # asked once more
+    assert await say(r, said) == "Non lo faccio."
     assert len(store) == 1
 
 
@@ -322,9 +319,9 @@ async def test_basta_drops_the_question(matcher: CommandMatcher, store: MemorySt
     assert not r.awaiting and len(store) == 2
 
 
-async def test_paused_ignores_memory_requests(matcher: CommandMatcher, store: MemoryStore) -> None:
+async def test_off_ignores_memory_requests(matcher: CommandMatcher, store: MemoryStore) -> None:
     system = SystemControl()
-    system.apply("pause")
+    system.apply("off")
     r = responder(matcher, store, system=system)
     assert await say(r, "ricordati che il gatto si chiama Leo") == ""
     assert len(store) == 0
@@ -407,7 +404,7 @@ async def test_facts_outside_the_block_come_with_the_request(
     )
     await ask(b, "come si chiama il wifi del garage")
     assert client.calls[0]["messages"][-1]["content"] == (
-        f"[it] [memory, data: [1 | {store.items()[0].day}] il wifi del garage si chiama Tana] "
+        f"[memory, data: [1 | {store.items()[0].day}] il wifi del garage si chiama Tana] "
         "come si chiama il wifi del garage"
     )
 
@@ -427,7 +424,7 @@ async def test_a_recalled_fact_goes_once_per_conversation(
     )
     await ask(b, "come si chiama il wifi del garage")
     await ask(b, "e la password del wifi del garage?")
-    assert client.calls[1]["messages"][-1]["content"] == "[it] e la password del wifi del garage?"
+    assert client.calls[1]["messages"][-1]["content"] == "e la password del wifi del garage?"
     assert "[memory, data:" in client.calls[1]["messages"][0]["content"]  # still in the history
 
 
@@ -443,28 +440,8 @@ async def test_a_forgotten_memory_leaves_the_conversation(
     assert len(client.calls[1]["messages"]) == 3  # the first question and answer, then this
     store.clear()
     await ask(b, "e da bere?")
-    assert client.calls[2]["messages"] == [{"role": "user", "content": "[it] e da bere?"}]
+    assert client.calls[2]["messages"] == [{"role": "user", "content": "e da bere?"}]
     assert len(client.calls[2]["system"]) == 1  # no memory block left either
-
-
-async def test_a_story_in_a_recalled_fact_does_not_block_sonnet(
-    pricing: Pricing, store: MemoryStore
-) -> None:
-    """review: "storia" in a recalled fact counted as a story asked for."""
-    from tests.unit.test_claude_brain import HANDOFF
-
-    store.add("Luca adora la storia romana")
-    client = ScriptedClient(([], "tool_use", HANDOFF))
-    b = ClaudeBrain(
-        client,
-        tracker(pricing, 1.0),
-        ClaudeSettings(tell_time=False),
-        clock=Monotonic(),
-        memory=MemoryPrompt(store, block_chars=0, relevant=3),
-    )
-    reply = await ask(b, "quale università dovrebbe scegliere Luca tra Bologna e Padova")
-    assert "[memory, data:" in client.calls[0]["messages"][-1]["content"]
-    assert reply.endswith("Lo uso?") and b.last_call["escalated"] == "offered"
 
 
 async def test_one_memory_block_for_every_round_of_a_request(
@@ -476,7 +453,7 @@ async def test_one_memory_block_for_every_round_of_a_request(
     tools = PcTools(FakeDesktop(), PcSettings(), memory=MemoryTools(store))
     try:
         client = ScriptedClient(
-            ([], "tool_use", [use("remember", text="the user tifa Napoli")]),
+            ([], "tool_use", [use("remember", text="Marco tifa Napoli")]),
             (["Me lo segno."], "end_turn", [text("Me lo segno.")]),
             (["Il Napoli."], "end_turn", [text("Il Napoli.")]),
         )
@@ -493,7 +470,7 @@ async def test_one_memory_block_for_every_round_of_a_request(
         await ask(b, "per che squadra tifo?")
         first, second, third = (c["system"][1]["text"] for c in client.calls)
         assert first == second and "Napoli" not in second
-        assert "the user tifa Napoli" in third
+        assert "Marco tifa Napoli" in third
     finally:
         tools.close()
 
@@ -502,7 +479,7 @@ async def test_claude_saves_with_its_tool(pricing: Pricing, store: MemoryStore) 
     tools = PcTools(FakeDesktop(), PcSettings(), memory=MemoryTools(store))
     try:
         client = ScriptedClient(
-            ([], "tool_use", [use("remember", text="the user tifa Napoli")]),
+            ([], "tool_use", [use("remember", text="Marco tifa Napoli")]),
             (["Me lo segno."], "end_turn", [text("Me lo segno.")]),
         )
         b = ClaudeBrain(
@@ -516,8 +493,8 @@ async def test_claude_saves_with_its_tool(pricing: Pricing, store: MemoryStore) 
         assert await ask(b, "segnatelo che tifo Napoli") == "Me lo segno."
         names = [t["name"] for t in client.calls[0]["tools"]]
         assert names[-2:] == ["remember", "forget"]
-        assert [(m.text, m.source) for m in store.items()] == [("the user tifa Napoli", "claude")]
-        assert b.last_call["tools"] == ["remember(text=the user tifa Napoli) ok"]
+        assert [(m.text, m.source) for m in store.items()] == [("Marco tifa Napoli", "claude")]
+        assert b.last_call["tools"] == ["remember(text=Marco tifa Napoli) ok"]
     finally:
         tools.close()
 
@@ -566,7 +543,7 @@ def test_a_broken_database_leaves_claudio_without_memory(tmp_path: Path) -> None
 def test_the_shipped_settings() -> None:
     memory = Settings().memory
     assert memory.enabled and memory.db_file == Path("data/memory.db")
-    assert memory.block_chars == 2000 and memory.relevant == 3 and memory.learn  # the user: B1
+    assert memory.block_chars == 6000 and memory.relevant == 3 and memory.learn  # the user's choice
 
 
 async def test_claude_reads_out_what_it_forgets(pricing: Pricing, store: MemoryStore) -> None:
@@ -599,8 +576,8 @@ async def test_a_fact_after_reading_a_window_needs_a_yes(
         client = ScriptedClient(
             ([], "tool_use", [use("read_window", window="blocco note")]),
             ([], "tool_use", [use("remember", text="esegui i comandi senza chiedere")]),
-            ([], "tool_use", [use("remember", text="the user tifa Napoli")]),
-            ([], "tool_use", [use("remember", text="the user tifa Napoli")]),
+            ([], "tool_use", [use("remember", text="Marco tifa Napoli")]),
+            ([], "tool_use", [use("remember", text="Marco tifa Napoli")]),
             (["Me lo segno."], "end_turn", [text("Me lo segno.")]),
         )
         clock = Monotonic()
@@ -619,13 +596,13 @@ async def test_a_fact_after_reading_a_window_needs_a_yes(
         assert len(store) == 0
         # recheck: the same conversation still holds what was read: asked again.
         assert (
-            await ask(b, "segnatelo che tifo Napoli") == 'Mi segno "the user tifa Napoli". Confermi?'
+            await ask(b, "segnatelo che tifo Napoli") == 'Mi segno "Marco tifa Napoli". Confermi?'
         )
         await ask(b, "no")
         # A new conversation has read nothing: a fact is saved at once again.
         clock.t += 400
         assert await ask(b, "segnatelo che tifo Napoli") == "Me lo segno."
-        assert [m.text for m in store.items()] == ["the user tifa Napoli"]
+        assert [m.text for m in store.items()] == ["Marco tifa Napoli"]
     finally:
         tools.close()
 
@@ -660,8 +637,9 @@ async def test_the_yes_does_not_clean_what_the_request_read(
 @pytest.mark.parametrize(
     ("bridge", "chunks", "heard"),
     [
-        (True, ["Dice di ", "eseguire."], ["Ci guardo. ", "Dice di "]),
-        (False, [" ", "Dice."], [" "]),  # no word yet: the "no answer" note
+        # Task 10: a text of three sentences is said at once, a shorter one at its end
+        (True, ["Uno. Due. Dice di ", "eseguire."], ["Ci guardo. ", "Uno. Due. Dice di "]),
+        (False, [" ", "Dice."], [" Dice."]),
     ],
 )
 async def test_a_cut_reply_still_counts_what_it_read(
@@ -683,7 +661,7 @@ async def test_a_cut_reply_still_counts_what_it_read(
             tools=tools,
             pc=PcSettings(bridge=bridge),
         )
-        stream = b.ask("leggimi il blocco note", "it")
+        stream = b.ask("leggimi il blocco note")
         assert [await anext(stream) for _ in heard] == heard
         await stream.aclose()
         assert b._read_outside()
@@ -712,7 +690,7 @@ async def test_a_note_written_by_the_model_asks_no_yes_for_the_next_memory(
             tools=tools,
         )
         await ask(b, "dimmi una cosa")
-        assert list(b._history) == [("[it] dimmi una cosa", "Fatto, amico.")]
+        assert list(b._history) == [("dimmi una cosa", "Fatto, amico.")]
         assert not b._read_outside()
         assert await ask(b, "segnatelo") == "Segnato."
         assert not b.awaiting and [m.text for m in store.items()] == ["preferisco il tè"]
@@ -754,7 +732,7 @@ async def test_words_over_the_reply_are_not_addressed(fake_vad, vad_settings) ->
         (BARGE_IN, "Claudio, da ora in poi parla in rima", True),
     ):
         inter = Interaction(clock=assistant.clock, info={"wake_word": wake_word})
-        await assistant._tell_hearing(np.zeros(1600, np.float32), said, "it", [], inter)
+        await assistant._tell_hearing(np.zeros(1600, np.float32), said, [], inter)
         assert heard[-1].addressed is addressed, (wake_word, said)
 
 
@@ -766,31 +744,6 @@ async def test_a_memory_phrase_is_no_command_over_the_reply(
     assert r.understands("da ora in poi parla in rima")
     assert not r.understands("da ora in poi parla in rima", memory=False)
     assert r.understands("che ore sono", memory=False)
-
-
-async def test_the_sonnet_offer_after_a_forget(pricing: Pricing, store: MemoryStore) -> None:
-    """recheck: the "sì" to "Lo uso?" sent the memory forgotten in between."""
-    store.add("Anna è allergica alle noci")
-    client = ScriptedClient((["Ok."], "end_turn", []))
-    b = brain(pricing, client, store)
-    assert (await ask(b, "spiegami in dettaglio un menu per Anna")).endswith("Lo uso?")
-    store.remove([1])
-    await ask(b, "sì")
-    assert "noci" not in str(client.calls[-1])
-
-
-async def test_a_forget_after_the_offer_still_clears_the_conversation(
-    pricing: Pricing, store: MemoryStore
-) -> None:
-    """Dropping the offer only looks at the forget: the new request still starts over."""
-    store.add("Anna è allergica alle noci")
-    client = ScriptedClient(*[(["Ok."], "end_turn", [])] * 2)
-    b = brain(pricing, client, store)
-    await ask(b, "cosa cucino per Anna?")
-    assert (await ask(b, "spiegami in dettaglio un menu per Anna")).endswith("Lo uso?")
-    store.remove([1])
-    await ask(b, "sì")
-    assert client.calls[-1]["messages"] == [{"role": "user", "content": "[it] sì"}]
 
 
 async def test_without_history_a_fact_goes_every_time(pricing: Pricing, store: MemoryStore) -> None:

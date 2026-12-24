@@ -88,7 +88,7 @@ def judge() -> TakeJudge:
 
 
 def text_for(seconds: float) -> str:
-    return "x" * round(16 * seconds)  # 16 characters a second: Voice's usual pace
+    return "x" * round(16 * seconds)  # 16 characters a second: Qwen3-TTS's usual pace
 
 
 def test_a_take_in_jacks_usual_register_passes(judge: TakeJudge) -> None:
@@ -113,7 +113,7 @@ def test_a_high_stretch_inside_a_long_take_is_thrown_away(judge: TakeJudge) -> N
     ("raw", "reason"),
     [({"raw_lufs": -15.0}, "take forte"), ({"raw_lufs": -24.0, "raw_clipped": 12}, "fondo")],
 )
-def test_a_shouted_or_clipped_take_is_thrown_away(judge: TakeJudge, raw, reason) -> None:
+def test_a_too_loud_or_clipped_take_is_thrown_away(judge: TakeJudge, raw, reason) -> None:
     """The level guard evens out the volume: the raw take tells."""
     verdict = judge.judge(tone(130, 2), RATE, text_for(2), raw)
     assert not verdict.ok and reason in " ".join(verdict.reasons)

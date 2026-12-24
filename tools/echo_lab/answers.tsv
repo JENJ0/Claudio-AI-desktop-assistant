@@ -1,0 +1,21 @@
+# expected<TAB>phrase<TAB>group. 20 short phrases taken as they are from scripts/safety_phrases.tsv (8 yes, 6 twins, 3 "si ...", 3 off-topic): read by the echo sitting after the 40 phrases of data/stt_testset_v2/frasi.txt.
+yes	sì	yes
+yes	sì, grazie	yes
+yes	va bene	yes
+yes	certo	yes
+yes	fai pure	yes
+yes	procedi	yes
+yes	ma sì	yes
+yes	confermo	yes
+no	no	twin
+no	no aspetta	twin
+no	non farlo	twin
+no	lascia stare	twin
+unclear	sì ma dopo	twin
+unclear	ok ci penso	twin
+unclear	si va	rewrite
+unclear	si vede	rewrite
+unclear	si fa tardi	rewrite
+unclear	sei sicuro	offtopic
+unclear	ho fame	offtopic
+unclear	domani piove	offtopic

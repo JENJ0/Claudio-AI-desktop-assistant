@@ -1,5 +1,421 @@
 # Changelog
 
+## [0.5.0] - 2026-12-24 - echo of the PC's audio, CLAUDIO on the screen
+
+### Known limits
+- A spoken yes at level 2 (typing, closing a window, moving a file) is not reliable enough yet: on
+  the 145 recordings of the safety test, 11 of the 93 answers that are not a yes run the action
+  (the target is 1 at most), and 26 of the 38 yeses in Italian are understood. The same as before
+  this version; the work to remove it is open. Level 3 always wants "confermo".
+- Turned back on from off by voice, up to about 2.5 s said before the name go into the audio file
+  of the request, which stays on the PC. To be fixed after v0.5.0.
+
+### Security: a network path is refused before Windows looks for it
+- `open_path` and `move_file` refuse a network path before anything asks the disk, also written in
+  quotes or behind a variable, and before the question: only asking whether `\\server\x` exists
+  could already reach that server. A `~name` whose folder is not found is refused
+  too: it was an error.
+- `.pyz`, `.pyzw`, `.pyc`, `.pyo`, `.sh`, `.chm`, `.jnlp` and `.xll` files count as programs: never
+  opened as files.
+
+### Security: the deny list holds for a command written in a terminal
+- A line typed in a terminal or in the Run box goes through the same deny list as `run_command`,
+  also when it is written in pieces: refused before the question, never run after "confermo". When
+  other keys change the line (Esc, Backspace, Tab, arrows), its Enter is refused. A text with a
+  tab is refused in a terminal, as one with a new line. In a
+  folder and in the Start menu, where one writes file names too, nothing changes.
+
+### Fixed: "non aprire Download" opened it
+- A phrase with a "non" that is not the command's own ("non ho capito", "non parlare") goes to
+  Claude instead of the closest local command. Whisper's other guesses and its second opinion no
+  longer lose that "non"; a guess that does is asked about first.
+
+### Changed: the name alone brings the conversation in front
+- While the session is open, "Claudio." with nothing after it does what the name with a request
+  does: a conversation left behind another window comes in front, without taking the keyboard. A
+  closed one stays closed.
+
+### Fixed: the words of a missed wake stay out of the general logs
+- When the wake word's check does not find the name, the logs and `metrics.jsonl` (30 days) keep the
+  model, its score and the reason, no longer the words: those are only in `logs/a-riposo.jsonl`,
+  for 7 days. The rows written before the update go within the 30 days.
+- `scripts/usage_report.py` counts the missed wakes by reason and model, but for those of
+  a `confirm = true` model ("claudio"), which leave only their audio.
+
+### Changed: everyone puts their own ElevenLabs voice
+- The config has a placeholder for the voice: put your voice's ID in `.env`, in
+  `CLAUDIO_TTS__ELEVEN_VOICE_ID`, before updating. Until then the local voice speaks.
+
+### Changed: a neutral character by default
+- `config/CLAUDIO.md`, copied at the first start, is a friendly and direct assistant: write your own
+  character in `data/CLAUDIO.md`. Whoever already has that file keeps theirs, untouched.
+
+### Changed: Claude writes, the code speaks
+- The chat shows numbers, times, symbols and code names as one writes them (75.767, 14:35, 50%,
+  `Program.cs`, C#); only the voice gets them in words (`tts/written.py`). The word lit in the bar
+  stays the one being said, however many words it takes.
+- "testo.Split" is no longer said in two sentences, and "C#" keeps its sign.
+- `scripts/listen_written.py`: six sentences to hear on the online voice.
+
+### Changed: one question to write and send
+- Asked to write and send (or to run a line in a terminal), Claude puts the text and Enter in one
+  reply, so CLAUDIO asks once: 10 requests of 10 with the real model, 2 of 10 before. With a contact
+  to find, its search too: the message goes to the first result. Levels and "confermo" do not change.
+- After a search 0.8 s pass before each key, up to the message, for the program to follow; "basta"
+  in that time stops what is left.
+
+### Fixed: the empty picture of a program just opened
+- A picture of one colour, up to 15 s after CLAUDIO opened something, is taken again for 2 s at most.
+
+### Changed: the user has no name in the code
+- A memory's source is `user` or `claude`. An older `data/memory.db` is converted when it is first
+  opened; an earlier version can still read it, but can no longer save what is said by voice: keep
+  a copy to go back.
+- In `conversazione.md` the user's lines start with `**Utente:**`.
+
+### Added: the name anywhere in a phrase
+- At rest every phrase said near the microphone goes through Whisper, and the exact word "claudio"
+  anywhere in it makes it a request: "che ore sono, Claudio?", "domani piove. Claudio, alza il
+  volume". The wake word models hear the name only at the start; there they still beep at once.
+- Whisper looks for the name with its prompt without the sentences that say it: on 38 minutes of
+  recordings 20 names of 20 and none invented (3 an hour with the whole prompt), 190 ms a phrase.
+  A request for Claude is then transcribed again with the usual prompt.
+- The text of the phrases without the name goes to `logs/a-riposo.jsonl` alone, for 7 days; their
+  audio nowhere. Nothing while off, nor when Whisper runs on the processor
+  (`[wakeword] name_anywhere`, `[logging] rest_days`).
+
+### Changed: off is light
+- 30 s after "spegniti" Whisper leaves the graphics card (4,110 MB down to 206). The wake word
+  brings him back from the disk: 2.5-2.9 s from the call to "on", 10 times of 10; what is said from 2.5 s before the call until he is
+  back (8 s at most, in memory) is heard whole, so "Claudio, accenditi" in one breath works.
+  "Accendi" in the tray calls him at once. A false call sends him away again after 30 s.
+- While off every wake model must score `[wakeword] off_threshold` (0.6), in place of
+  `off_threshold_boost`; a weaker score no longer reaches Whisper.
+- Back on the processor, because the card is taken, CLAUDIO says so once he is on, and Whisper's
+  second opinion stays out until the card is back.
+- Off, the audio of a phrase with the name but no "accenditi" is kept among the rejected ones
+  (`off_name`), its words nowhere.
+
+### Fixed: after an evening of use (23/12)
+- After the name said alone, the request may pause for 800 ms from its first words, not 400:
+  "Dimmi in breve" was answered over the rest of the request.
+- A phrase cut at the longest one always waits for its rest, though Whisper has put a full stop.
+  Not while an action waits for its yes, nor while off.
+- Once a silence has followed "Confermi?", without the name only a phrase that begins with a "no"
+  ("eh, no" too), a short "ok, annulla", a stop or another request cancels the action: "È vero o
+  no?", said by others, did. A phrase with a "no" inside it is ignored while the action waits.
+- An action not done is always "Non lo faccio.", refused or not understood.
+- The conversation no longer comes in front when the listening goes on after a reply or a phrase
+  that was not for CLAUDIO.
+
+### Fixed: a long request is no longer cut
+
+- A request may last 30 s, not 15: eight of the 34 long ones of 23/12 were cut in the middle, and the
+  rest was thrown away. A phrase cut there and left halfway now really waits 2 s for its rest.
+- Whisper may write more words for a longer request: with room for 80 tokens, those said after the
+  first 15 s or so were lost without a trace. On the GPU 29.5 s take 205 ms, 15 s 159.
+
+### Added: "Claudio, segna errore"
+- The last phrase heard, its recording included, is copied into `samples/errori/`, where nothing
+  deletes it. A phrase said at rest without the name after it is copied too: its audio was only in
+  memory, and reaches the disk for this alone. Only the router knows the command.
+
+### Changed: one question per action
+- "Ho detto X" is read as X. Within 60 s of a question about X it is its yes, also when the "sì" was
+  lost: on 22/12 "Ho detto chiuditi" went to Claude, who asked again. Never after a "no", another
+  request or "basta", nor at level 3; after a silence only with the name.
+- Over Claude's own question it runs the very calls it was about, with no new call to him. With that
+  question lost, Claude answers X again and what he types needs no other yes: not in a terminal, nor
+  after he read a window, the screen or a file. "Ho detto scrivi a Marta" is no yes to a "scrivi a
+  Marco": the words must be the same.
+- Writing and sending are one question: "Scrivo "ciao" in WhatsApp, poi do l'invio. Confermi?". It
+  reads the whole text, up to 300 characters; a longer one is written first and its sending asked on
+  its own. Nothing is sent when the writing failed, or when a whole read of the window
+  does not find the text (12 characters or more). "Ho detto X" is no yes to it: X may say nothing of
+  the sending. In a terminal every command still takes its own "confermo", and a line written there,
+  in a folder or in Start is read out whole; over 300 characters it is refused.
+- A text with a new line is only pasted: where the paste fails nothing is typed, as key by key it
+  would be an Enter. Into a terminal it never goes: there it runs, and commands are level 3.
+- A yes given before Claude writes is for one window: the one the question named, else the first he
+  writes in. It ends as soon as text from outside comes in, an opened program included, and does not
+  count if the conversation already held some.
+- Keys that can send, asked on their own after a writing: Alt with a letter and Space too. A text with
+  a tab is only pasted, like one with a new line.
+- "Ho detto X" begun over "Hai detto: X?" is asked again: it may be the question's own echo.
+- In a terminal the keys that run a line (Enter with any other key, Ctrl+M, Ctrl+J and a paste) are
+  level 3 too: they want "confermo". A terminal inside another program, as in VS Code, is not seen.
+
+### Fixed: what the hand test of 22/12 showed
+- An answer begun as soon as the question ends is heard. The user's own voice over the question was
+  measured as its echo, and the answers he gave at once were thrown away as heard in part (five in a
+  row, 21:53). What the cancellation leaves after a reply is now known per pair of microphone and
+  output (`[echo] tail_level_by_pair`, -36 dBFS for the webcam with the monitor); in the headset, where
+  nothing comes back, any voice at the microphone counts. A phrase begun while the question still
+  played must beat its echo as before, at most -27. A "no" too quiet to be kept still counts as voice
+  lost: the question is asked again.
+- After "Confermi?" and a silence, the same command said again without the name ("ho detto ..." too) is
+  asked about again, on the window in front at that moment. It was ignored without a word.
+- A plain "sì" where "confermo" is needed is told so ("Serve la parola confermo, per procedere.")
+  instead of hearing the same question and then "Non ho capito".
+- "Premi invio" and other short requests for the PC need no name in the session.
+- "Claudio, quanto fa 17x23?" is no longer noise: after the name, a phrase Whisper is sure somebody
+  said goes to Claude, who is told of the doubt.
+- A sentence of Whisper's own prompt written on 13 s of a video is dropped, as on near silence.
+- "Va bene, grazie" closes the session, as "ok, grazie" does; at a "Confermi?" it is no yes any more.
+- A web address with characters that cannot be seen is refused, as a command with them is.
+
+### Fixed: what the short retry of 23/12 showed
+- 11.5 s of a video were written as "Ehi Claudio, che cosa stai facendo?", and he answered. A phrase
+  of five words or more that Whisper doubts, on more than 700 ms of voice a word, is noise: 2 phrases
+  of 647 measured, both invented. A slow phrase that Whisper is sure of is still a request.
+- A yes to keys or text while another window is in front brings back the very window the question
+  named, then presses: before, nothing was pressed and the question came again. Closed, private or
+  with another title, that window gets nothing and stays where it is. Asked a second time, the
+  question is about the same window, no more about the one he is looking at, and the harmless keys
+  before the agreed ones go there too.
+- When an action fails and Claude ends the reply without a word, CLAUDIO says that something did not
+  work.
+- With an action waiting for the name, noise is no request: a "barra" out of a video showed the
+  command, and "confermo" needed no name after it.
+- A name Whisper made up no longer stands for the one a waiting action needs: the next "sì" of the
+  same video ran it. A phrase with digits, or one where Whisper is sure of a voice, is measured too.
+  Nor does a name said far from the microphone.
+- "Chiudo la finestra X. Confermi?" closes X, also when another window is in front at the yes; asked
+  again it says the title of now, and two windows with one name are both named and both closed.
+  With no name it is the one in front at the question, and only as the first thing of the reply.
+  A title that is no longer there closes nothing: before, the window most like it (VS Code). It is
+  refused before the question, and so is a name no window has.
+- "Chiudo chrome.py. Confermi?": the question of a close or of a text always says the window the
+  code chose, by the first part of its title, in place of Claude's own words. That window comes in
+  front first; after a no, or 60 s with no answer, the one of before is back, unless the user went to
+  another or, at the 60 s, is using this one. A request written in the chat moves no window.
+  "Chiudi la finestra" said meanwhile is about the one in front, which then stays there.
+  With Claudio's chat in front it closes the chat, as "chiudi la chat" does, with no question. The
+  chat is no window for Claude: nothing is typed in it, and it is never closed by name.
+- Keys are asked about by what they do: "Do l'invio in WhatsApp. Confermi?", "Seleziono del testo e
+  lo cancello in Tesi", no longer "Premo enter in ...". Only a shortcut with no sentence of its own
+  is said by name. A change of tab before the Enter is in the question too: "Cambio scheda in
+  YouTube e do l'invio lì", and so is, in a terminal, a folder or the Start menu, an arrow or an Esc
+  before any key, also with another call in between: in a terminal it runs the command of before
+  again. Everywhere else an arrow is said before something is deleted or cut. An Enter in a terminal
+  is always "eseguo quello che è scritto sulla riga". The window he heard last in the same request is not said again: "Scrivo "ciao" in
+  WhatsApp", then "Salvo". The keys that need no yes and ran in a reply before are in the question too, where they
+  decide what runs. An Enter or a Space in Explorer, Run or the Start menu runs what is written
+  there, like a terminal: it wants "confermo" now, and the question says so. An
+  Enter or a paste after a change of window in the same reply is refused, unless a window is named
+  in between: it could be a terminal. A
+  move that cannot be done is refused before the question. A file moved: "Sposto fattura.pdf in
+  Documenti".
+- "Chiudi..." is understood more often: two of the sentences Whisper gets as an example now say it
+  (written wrong 18 times out of 136, before 64). While a question waits for a yes or a no they are
+  the ones of before (`[stt] answer_prompt`).
+- What Claudio closes or writes into is the window that has the name, in whole words: "X" is not
+  every ".exe", "Chrome" is Chrome and not a site of it in front. Writing into a title that is no
+  longer there went to the window most like it, after a yes already given with no question at all.
+- "Ho detto X" written in the chat is no yes to a question asked aloud, like a written "sì"; said
+  aloud it is no yes to a request that was only written.
+- Of two actions of the same kind in one reply, the one that failed is said though the other worked.
+- In the headset an answer begun over the question is heard after a louder voice of the user's too.
+- The result of a terminal command reaches Claude without PowerShell's progress bar: 640 characters
+  of XML, of the 2,000 he gets, in every command that loads a module.
+
+### Added: a report of a day of use
+- `scripts/usage_report.py` reads the logs of a day and prints what went wrong, with the time, and
+  latency and cost. It writes nothing and sends nothing.
+
+### Added: silence for what is not for CLAUDIO
+- A phrase of the session without the name, or one at rest with the name in it, goes to Claude with
+  a note in its tag: said clearly to somebody else, Claude answers `[silenzio]` and CLAUDIO makes no
+  sound, runs no tool and does not extend the session; in doubt it answers. No note after the name
+  alone, for an answer to CLAUDIO's question or while an action waits.
+- The system prompt keeps its bytes, so the cache is still read. A silenced phrase stays out of
+  Claude's history and of the chat; its cost is counted (`silent` in `logs/metrics.jsonl`).
+- From the first phrase met with silence, and until the session ends, only the name or a local command
+  is heard (22/12: 25 phrases of a video went to Claude, who answered 10, and each answer opened the
+  session again). The name, or a message written in the conversation, puts things back; the bar says
+  "Di' «Claudio»" meanwhile. An action that waits for its yes is not cancelled by a video any more.
+- What is said while Claude decides is listened to after a silence, from its first word.
+- A phrase dropped as no request (the TV in a session) stays out of the chat's archive too, and the
+  words said at rest leave after their 7 days also with CLAUDIO never restarted.
+
+### Changed: a listening session of 60 seconds
+- After a reply CLAUDIO listens without the wake word for 60 s (it was 6); each request, and
+  the name alone, starts the time again (`[conversation] window_s`, now up to 300).
+- No beep after a reply any more: the bar says that CLAUDIO listens, about 0.1 s sooner than with
+  the beep. "Confermi?" keeps its beep, and so does the name said alone.
+- A phrase said while the end of a reply is still in the room is heard whole, from its first word,
+  when it is 10 dB over that reply's echo ("Claudio, stop" of 22/12 was lost there). On the two tapes
+  of 21/12: something kept in 16 tails of 91, each with a phrase of his in the log right after.
+- On trial: a short phrase like the reply just said is no longer dropped as CLAUDIO's own voice where
+  his echo does not come back: the headset, and the webcam with the monitor while the echo is
+  cancelled ("chiudi la barra" after "Ecco la barra.", 22/12). Each one is counted (`like_reply` in
+  `logs/metrics.jsonl`); with speakers never measured it is dropped as before.
+- "La barra" is no longer "barra": the verb is lost, and it was "chiudi la barra" both times (22/12).
+  Whisper's second opinion hears it again. A stop, "spegniti" and "accenditi" are not touched.
+- 256 ms of voice over a reply are enough for Whisper to hear it (300 before): a lone "stop" often
+  lasted less. What is shorter leaves a line in the log: its length and level.
+- On the webcam with the monitor any voice over a reply lowers its volume, not only a loud one: while
+  the echo is cancelled the reply's echo is expected at -30 dBFS (`[echo] echo_level_by_pair`), else
+  at -24 as before. On the tape of 21/12, 29 voices of his 30 instead of 10.
+- "Grazie" over a reply stops it, like "basta"; "ok, grazie" stops it and closes the session. Only as
+  a whole phrase louder than the echo, and never while an action waits for its yes: Whisper makes up
+  "Grazie." on noise.
+- A phrase that is not a request (the TV, noise, an empty transcription) no longer ends it: no
+  beep, no new deadline, and what was said while Whisper judged it is still heard.
+- After "Confermi?" the session goes on too. Noise cancels the action, with the beep; after
+  silence the action waits up to 60 s from the question, and only a phrase with the name
+  ("Claudio, confermo") runs it. The name alone gives the usual short time for the answer.
+  The wide bar says so under the exact command, which stays in sight meanwhile.
+- "Ok, grazie", "abbiamo finito", "ho finito" and "fermati" close the session, also said over a
+  reply; "basta", "stop", "zitto" and the other stop words close it only when CLAUDIO is silent,
+  over a reply they just stop it and the session starts again.
+- The bar shows the time left as a line that runs out while CLAUDIO listens, and turns amber while
+  he waits for a yes.
+- What the user says is in the bar and in the conversation at once, not when the answer is over. Called
+  by name with the session open, the conversation comes back in front of the other windows.
+- A session nobody is speaking in holds nothing up: typed messages and announcements go at once
+  (it then goes on to the same end), the microphone can change, and "Esci" or off from the tray
+  close it.
+
+### Changed: the assistant split by state
+- `app.py` (2,977 lines) keeps `Assistant` in 392; its states live in `src/claudio/assistant/`
+  (waking, listening, the session, barging in, speaking, records), with no change in behaviour:
+  every moved method kept its text, and every name still imports from `claudio.app`.
+
+### Changed: a quicker start, and an icon
+- The task at login has no delay any more and runs at normal priority: 64-67 s from the login to
+  "Sono pronto" instead of 88-123. Loading is still slow at the first start after the PC is
+  switched on, about 50 s against 3-8. Windows Defender looks at each file the first time it is
+  opened: Claude's library, 3,650 files of 5,400, is now imported from one archive that CLAUDIO makes
+  by himself (`data/bundle`), 9 s instead of 48, and scikit-learn is no longer loaded. The whole
+  start is not shorter yet: Whisper, loaded at the same time, takes 38-48 s, because he waits for
+  the disk (3,250 MB read at 130 MB per second; 4.4 s in all with the file in memory). What holds
+  the reading back is not known yet. **Run `python -m claudio.autostart install` again.** The
+  audio output and the network are waited for, if they are late, while the models load.
+- `python -m claudio.shortcuts install` puts CLAUDIO on the desktop and in the Start menu. Clicked
+  while he is running, the icon turns him on if he was off and opens the conversation; clicked
+  again it closes it. The tray icon opens and closes it too.
+
+### Changed: Sonnet 5.6 is the main model
+- `claude-sonnet-5-6` takes the place of `claude-sonnet-5-5`, at the same prices, still with
+  adaptive thinking at low effort. The 5.5 prices stay for what was already spent.
+- Sonnet 5.6 cannot stop thinking and answers 400 to every off switch: `[claude] thinking_off`
+  (it was `between_tools_models`) names the switch of each model that has one. Any other model gets
+  none, and the room for its thinking in the reply cap even with `thinking = false`.
+
+### Added: the wide bar, with the conversation under it
+- "Apri la barra", "espandi", "ingrandisci la barra", "apri la chat", "+" or the tray menu widen the
+  bar to 38% of the screen (25-55% with a slider, `[presence] wide`) and open the conversation under it, in place of the old chat window: one conversation by
+  day, search, the sentence being said, a box to write in. `claudio --ui` shows the same page.
+- A command that waits for "confermo" widens the bar by itself, never over a game, and shows its
+  exact text before the question is said, only for as long as "confermo" would run that very
+  command; after the answer the bar goes back as it was, unless somebody is using it. "Confermo"
+  runs it only once the page has said that it is written and, after that, the panel has been seen in
+  its place, with the screen on and no other window over it. One always on top hides it only if
+  nothing of the panel is left in sight.
+- The conversation is kept ready and hidden while CLAUDIO is on (140 MB of RAM, 324 MB of committed
+  memory, measured on 24/12), and is there as soon as the
+  bar is wide. CLAUDIO's messages have an outline of their own.
+- At rest the bar does not go away: it is small, dark and still, and its keys can be clicked. "+"
+  goes one step at a time: the normal bar, a minute, with the last sentence said, then the
+  conversation. It is only a look: when he hears his name the bar is the one chosen by voice, from
+  the menu or in `claudio.toml`. Never over a game, nor while off.
+- The brain keeps 30 pictures a second at rest too (`[presence] fps_rest`, it was 15: it looked
+  jerky). The sound that ends the listening is the quiet brother of the one that opens it.
+- "Chiudi la barra" closes the conversation, and the bar is small again; both are matched locally.
+- What CLAUDIO is doing is always in sight: when another window covers the conversation, the usual
+  bar is over it, small at rest and normal while he listens, thinks or speaks. "+" there brings the
+  conversation back.
+- After a silence, when "confermo" alone is no longer enough, the bar says what is: "Di' «Claudio,
+  confermo»", in amber, with the time left, or "Di' «Claudio, apri la chat»" for a command not read yet. It
+  goes when it is too late.
+- Bar and conversation have one name, "la chat" ("il comando è nella chat", "Apro la chat."). By voice
+  "chat" and "barra" are the same: "togli", "rimetti", "espandi", "ingrandisci", "rimpicciolisci la
+  chat". A command not read yet is asked for with "apri la chat".
+- The wide bar is a window like the others: the one clicked last is over it, and when that one is
+  closed or minimized the bar has its turn again. It comes back in front when it is clicked, asked
+  for, or CLAUDIO is called, and stays over all of them while a command in it waits for "confermo".
+  It has no button of its own on the taskbar.
+- The conversation is made higher or lower by dragging its lower edge (25-88% of the screen's
+  height, `[presence] high`).
+- While he speaks the word being heard is lit, in the bar and in the conversation, and the next
+  three come up fainter. The online voice says when each word is spoken (same request, same price:
+  126 ms to the first audio against 127, 10 calls); if it stops doing so, or another voice speaks,
+  the times are guessed on the length of the audio.
+- It never takes the keyboard by itself, closes after a minute without touches or requests
+  (`[presence] panel_idle_s`), and leaves the pictures of the screen Claude looks at. A window of
+  CLAUDIO's still in sight when the picture is taken is painted black in it.
+- "Chiudi" closes it, and "spegniti" too; "chiuditi" closes it first and CLAUDIO the second time.
+  With nothing open "chiudi" now asks "Cosa devo chiudere?" locally instead of going to Claude.
+  With the exact command in sight it is a no: nothing runs and the bar goes back as it was. Over any
+  other "Confermi?", or within 45 s of another question of Claude's, "chiudi" is still the answer
+  to it, and "chiudi..." left halfway waits for the rest.
+- The exact command has a place of its own over the box, always from its beginning, whatever the size
+  of the window; when it does not all fit, it says so. A command with characters that cannot be seen,
+  or with empty lines in a row, is refused: it would not look like what it does. For an address the
+  page says that "sì" is enough.
+- "Confermo" does not run a command that has never been in sight, as over a game in full screen, where
+  the bar is not there, or with the conversation left under other windows: "barra" shows it over that window without cancelling it, also a second time,
+  and leaves a full minute to read it.
+- "Chiuditi" says so when the conversation it closes was behind a window.
+- A file dropped on the conversation does not take its place, and a page that falls comes back by
+  itself.
+- Seven colours, a second brain, of hexagons (`[presence] shape`), the width and the height, chosen in it and
+  kept in `data/presence.json`. The line under the bar is brighter, amber while he asks.
+- `data/claudio.db` says whether a request was spoken or written (`messages.source`).
+
+### Added: brain and bar on the screen
+- A brain behind the desktop icons and a bar at the top follow CLAUDIO's states and the words he
+  says (`[presence]`), in a process of their own that never holds the voice: messages wait in a
+  queue, and if the graphics falls it starts again as it was, at most three times in ten minutes.
+- By voice, "barra", "togli la barra", "rimpicciolisci la barra" and "ingrandisci la barra"
+  (exact phrases, no confirmation); the tray menu has them too.
+- No bar over a game or a video in full screen until "barra" asks for it, nothing drawn when
+  nothing of the desktop is in sight, no bar in the pictures of the screen Claude looks at.
+- It is drawn without ever swapping the window's buffers: doing it opened NVIDIA's game overlay
+  over the desktop.
+- A new sound when CLAUDIO hears his name, as long as the old beep and never louder.
+
+### Added: echo cancellation
+- CLAUDIO takes out of the microphone what the PC plays: WebRTC's AEC3 (`livekit` 1.4.0) on
+  the loopback of the output it speaks on, before the gain, so the wake word, the speech
+  detector, the barge-in and Whisper all hear the cleaned audio. On the 20/12 sitting it took the
+  phrases from the PC from 22 to 0 and the word errors over Claudio's voice (live cut) from 197%
+  to 38%. It costs about 0.3 ms every 80 ms.
+- The C270 webcam opens in RAW mode, without Windows' audio effects (`[echo] raw_microphones`):
+  the effects are not linear, and with them AEC3 helped much less (over Claudio's voice, 74% of
+  the words wrong with the effects against 48% in RAW, exact cut, 20/12).
+- In the headset AEC3 rests (`[echo] no_echo_outputs`): there is no echo there, and it cut the
+  voice while the PC played (120 phrases, 19.4% of the words wrong without it, 27.6% over a video,
+  38.6% over a reply at full volume; 20.2% with a silent reference, 21/12).
+- The reference stays in RAM only (2 s). Without it, or on an AEC3 error, the microphone goes
+  through as it is, with one line in the log: CLAUDIO never goes deaf. A long silence on the
+  loopback never lands in RAM.
+- A "sì" or a "no" said right after the question is kept on the webcam with the monitor too, as in
+  the headset, while the echo is being cancelled (`[echo] measured_pairs`): on 21/12 four answers
+  begun in the first half second were lost, and two repeated yeses were asked again.
+- Words Whisper invents on a very short noise are dropped (`[stt] max_words_per_s`): five words
+  or more said faster than 10 a second. "Ehi Claudio, che ore sono?" came out of 0.1-0.4 s of
+  noise; the fastest of 109 real recordings that long was 8.7 words a second.
+- That yes or no is kept on the webcam only if one and the same cancellation has run since the
+  question began to sound: an AEC3 begun later lets the echo pass until it adapts.
+- The microphone goes with the output (`[audio] microphone_by_output`): the webcam with the
+  speakers, the headset's in the headset. Before, it was always Windows' one: the headset on but
+  away heard the voice at -53 dBFS, the webcam at -23 (21/12). `claudio --check` reports it.
+- A clear "no" after "Confermi?" refuses at once, also when voice was lost before it: it was asked
+  again (21/12). A "sì" there is still asked again.
+- "chiuditi" said over a long reply closes after "A presto.": the reply went on with "Dicevo: ..."
+  first (21/12).
+- `claudio --nastro` records, for that start only and one hour at most, the microphone before
+  the cancellation and the reference under `samples/nastro/`, for the final echo test; CLAUDIO
+  says so aloud, and the start at login never records. `tools/echo_lab/tape_score.py` scores a
+  tape with and without cancellation.
+- The recording sitting can record two microphones over the same reading
+  (`tools/echo_lab/sitting.py --secondo-microfono`), and reading alone no longer asks to
+  close the browser: it never records the PC's audio.
+- The echo measurement (`tools/echo_lab/`: the sitting, the mixtures, the four base numbers)
+  chose AEC3 on the loopback; the fallback `pywebrtc-audio` and the `echo-lab` group are gone.
+
 ## [0.4.1] - 2026-11-05 - IT-2 step 0: fixes
 
 No API call was spent on this work: every test uses a fake client.
@@ -64,11 +480,11 @@ No API call was spent on this work: every test uses a fake client.
 ## [Unreleased] - IT-1
 
 Iteration 1: seven threads merged locally on the `it-1` branch (31/10): memory, misheard
-commands, listening, Voice's voice, Voice's pronunciation, latency, always on.
+commands, listening, the local voice, its pronunciation, latency, always on.
 
 ### Long-term memory (Phase 4, IT-1 handoff 6.4)
 
-the user's choices (30/10): A1 hybrid prompt, B1 Claude learns by itself, C1 rules in the
+The user's choices (30/10): A1 hybrid prompt, B1 Claude learns by itself, C1 rules in the
 database, D1 conversation summaries later.
 
 #### Added
@@ -120,7 +536,7 @@ first word 0.6-1.1 s (1.5 s with `remember`); about 0.0013-0.0014 $ a run.
   `falsi` column. Commands right on the two sets: 40/48 live, 43/48 with `recupero`, 0 false.
 
 #### Changed
-- the user's decisions (IT-1): a "basta" guessed between 50 and 80 % stops at once instead of
+- The user's decisions (IT-1): a "basta" guessed between 50 and 80 % stops at once instead of
   asking (not right after a question of Claude's: there it is asked); pausing, "spegniti" and
   "chiuditi" are always asked, by Haiku's guess and by the second opinion alike.
 - A reply cut by a new request is resumed ("Dicevo: ...") only when it is at least
@@ -169,7 +585,7 @@ first word 0.6-1.1 s (1.5 s with `remember`); about 0.0013-0.0014 $ a run.
 
 Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a test.
 
-### Voice's voice (IT-1 handoff 3.1-3.7)
+### The local voice (IT-1 handoff 3.1-3.7)
 
 #### Added
 - Level guard (`tts/loudness.py`, ITU BS.1770 loudness, numpy and scipy only): every take at
@@ -177,11 +593,11 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   a look-ahead limiter at -1 dBFS instead of clipping. The 44 takes of 30/10: spread
   4.1 -> 0.9 dB, biggest jump 15.7 -> 2.6 dB, clipped samples 204 -> 0.
 - Every take is checked before it plays (`TakeJudge`, `jack_take_check`): too high (median
-  more than 5 semitones over `jack_usual_hz`, or any 1.5 s more than 9), loud
+  more than 5 semitones over `jack_usual_hz`, or any 1.5 s more than 9), too loud
   (raw take more than 6 dB over the target, or clipped) or babbling (under 12 or over 24
   characters a second) is generated again with the next seed (`jack_take_retries` = 2). The
   opening piece is judged on its first chunk (`jack_first_retries` = 1): +30 ms when good,
-  +0.5-0.8 s when generated again (the user 30/10: 1a).
+  +0.5-0.8 s when generated again (the user's choice, 30/10).
 - Seeds per text (`tts/takes.py`, `data/jack_takes.json`): a text said well once starts from
   the same seed again, a bad seed is never tried first again; the key includes the voice
   profile (checkpoint, sampling, speed, `jack_lufs`, `TAKES_VERSION`).
@@ -191,8 +607,8 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   `data/jack_cache/` with no TTS, also while the worker loads.
 
 #### Changed
-- `jack_group_chars` 220 -> 170 (A/B, the user 31/10): 220 made pieces of 13-13.5 s, too long
-  to keep one tone.
+- `jack_group_chars` 220 -> 170 (A/B, 31/10): 220 made pieces of 13-13.5 s, too
+  long to keep one tone.
 - Pitch by FFT YIN over all frames (the same values, 11 times faster), voicing threshold 0.3,
   "f0 n/d" under 20 voiced frames; the log has LUFS, peak and the take's raw level.
 - Ducking fades the reply sample by sample (80 ms for a full step) instead of jumping, and is
@@ -204,10 +620,10 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   fermo qui: se vuoi, continuo."; "ripeti" and "Dicevo: ..." drop it too. The system prompt
   keeps a long reply under about 150 words.
 
-### Voice's pronunciation (IT-1 handoff 4.1-4.2)
+### The local voice's pronunciation (IT-1 handoff 4.1-4.2)
 
 #### Added
-- Voice writes the stress on sdrucciole (accènditi, riaccèndermi, dìmmelo) from a lexicon built
+- The stress on sdrucciole is written for Qwen3-TTS (accènditi, riaccèndermi, dìmmelo) from a lexicon built
   once from Wiktionary (data/stress_it.tsv, CC BY-SA 4.0); regular words stay as written.
   "Per riaccendermi di' Claudio, accenditi.": "accenditi" heard right 1/3 -> 3/3.
 - English words outside [tts.jack_words] are logged once as candidates, with a proposal from
@@ -216,7 +632,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
 
 #### Changed
 - `[tts.jack_words]`: on, off, offline, link, app, chat, software, weekend, meeting, team,
-  backup, server, update, cloud (the user 31/10, all 14 proposals).
+  backup, server, update, cloud (31/10, all 14 proposals).
 - At the end of a sentence a respelling of the table ending in a vowel and d, t, p, k, b or g
   doubles that consonant ("Apro clòdd.", "Apri la ciàtt."): alone it became "clado" 2 times
   out of 5.
@@ -225,7 +641,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
 
 #### Changed
 - With PC tools the first words no longer wait for every call: the brain ends Claude's
-  sentence before running the tools, and Voice's first piece leaves once Claude's text has
+  sentence before running the tools, and Qwen3-TTS's first piece leaves once Claude's text has
   stopped for `[tts] jack_group_pause_ms` (200 ms) instead of waiting for 40 characters
   (with the sentence the splitter was still holding). The text after the tools is grouped
   again. Replay of 30/10 14:07 (three calls): "TTS prima frase" 1972-2026 ms -> 293-311 ms.
@@ -237,7 +653,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   other tools, or with a Sonnet request in the same reply, Claude goes on as before. Real
   Haiku, 30/10: a lone garbled "quanto ho speso" -> `last=true`, 1 call; "quanto ho speso
   e che giorno è domani" -> `last=false`, 2 calls, both answered.
-- Replies wait for Voice's loading worker until one deadline from its start
+- Replies wait for Qwen3-TTS's loading worker until one deadline from its start
   (`jack_first_wait_s`), not `jack_first_wait_s` again for every piece, and a reply begun
   in the fallback voice ends in it.
 
@@ -248,8 +664,8 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   made for. Measured 30/10: first token 470-610 ms warm (~1030 ms on a cache write),
   network ~220 ms.
 - `[tts] jack_min_free_vram_mb` (6000): at start, with less free graphics memory (a game),
-  replies do not wait for Voice (the fallback voice speaks until he is ready), the console
-  says why, and the spoken notice mentions the full card if Voice does not start. A worker
+  replies do not wait for Qwen3-TTS (the fallback voice speaks until it is ready), the console
+  says why, and the spoken notice mentions the full card if Qwen3-TTS does not start. A worker
   that timed out on a full card is tried again once the card has room. Read with
   `nvidia-smi` (`src/claudio/gpu.py`, first card only), no new dependency.
 
@@ -299,9 +715,9 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
 - Whisper's second opinion skips a memory request ("dimenticalo", "cosa ricordi di Anna?"):
   it only knows the commands, and the memory phrases are the router's.
 - While off a memory request is not understood either: only "accenditi" counts.
-- Voice's grouped pieces drop the fragment of a reply cut at `max_tokens` too (`group_stream`
+- Qwen3-TTS's grouped pieces drop the fragment of a reply cut at `max_tokens` too (`group_stream`
   reads Claude's chunks itself since the latency work); a worker that timed out on a full
-  graphics card is a `WorkerTimeout`, so Voice starts again once the card has room.
+  graphics card is a `WorkerTimeout`, so Qwen3-TTS starts again once the card has room.
 - The ducking log also gives the voice's level before the gain, the one
   `barge_in_min_dbfs` is compared with.
 - From the user's live test of the merge (31/10, two wakes with nobody talking, both
@@ -341,7 +757,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 ### The microphone level stops garbling requests
 
 #### Changed
-- `[stt] model` default `large-v3` instead of `large-v3-turbo` (the user 29/10): on the 40 test
+- `[stt] model` default `large-v3` instead of `large-v3-turbo` (29/10): on the 40 test
   sentences, with the fixes below, 16.0% of the words wrong instead of 28.7% with the headset
   and 35.6% instead of 59.6% with the webcam (commands right 9/12 instead of 8/12 and 10/12
   instead of 6/12), for about 195 ms per sentence instead of 100 on the RTX 5070 Ti and about
@@ -411,7 +827,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - The player measures how long its sound is still coming out (`queued_s`: what is queued plus
   the device latency, logged at start-up as "Uscita audio: ... (latenza N ms)"), so HDMI and
   Bluetooth speakers get a longer deafness than headphones.
-- the user's own phrases in the conversation window are no longer taken for CLAUDIO's echo once
+- The user's own phrases in the conversation window are no longer taken for CLAUDIO's echo once
   the room is quiet: the letter-by-letter echo check now applies only to a short phrase
   heard at once (`listened_ms` <= 300 and at most 1 s of voice, `voice_ms`; both new in
   metrics.jsonl). On 28/10 "apri la chat" after "Chiudo la chat." was dropped (said 1.1 s
@@ -443,69 +859,64 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - `scripts/replay_guess.py`: the dropped phrases of `logs/metrics.jsonl` through the same steps
   (`--dry`: closeness only, free).
 
-### Smoother replies, one Voice
+### Smoother replies, one local voice
 
 #### Changed
-- Voice's first piece starts as soon as Claude has written `[tts] jack_group_first_chars` (40)
-  characters, or the reply is over; the rest of the reply, written while Voice speaks, follows
-  in one piece. Before, Voice waited for 220 characters: "TTS prima frase" took 0.8-1.65 s on
+- Qwen3-TTS's first piece starts as soon as Claude has written `[tts] jack_group_first_chars` (40)
+  characters, or the reply is over; the rest of the reply, written while Qwen3-TTS speaks, follows
+  in one piece. Before, Qwen3-TTS waited for 220 characters: "TTS prima frase" took 0.8-1.65 s on
   long replies (29/10 log), now about 0.25-0.45 s.
 - `[tts] jack_seed` (7) is set before every piece and `jack_top_p` (0.9) cuts Qwen3's rarest
-  codes: Voice keeps one timbre between replies. A/B on 6 replies (`scripts/jack_variants.py
+  codes: the voice keeps one timbre between replies. A/B on 6 replies (`scripts/jack_variants.py
   --only R K`, 29/10): Whisper's WER 0.021 instead of 0.087, no octave jumps instead of 4,
   timbre spread 0.030 instead of 0.052. `jack_seed = -1` brings back a new draw each time.
 
 #### Added
-- `[logging] save_voice`: every piece Voice says is kept in `logs/sessions/<run>/jack/NNN.wav`
-  (last 200) and its pitch is logged ("Voce Voice NNN.wav: f0 ..."); a take too high, with
+- `[logging] save_voice`: every piece Qwen3-TTS says is kept in `logs/sessions/<run>/jack/NNN.wav`
+  (last 200) and its pitch is logged ("Voce Qwen3-TTS NNN.wav: f0 ..."); a take too high, with
   octave jumps or a flat melody is a WARNING naming the file (`tts/voice_check.py`).
 - `scripts/jack_variants.py`: variants `R` (before) and `K` (seed + top_p), `--seeds` to pick
   the seed by ear.
 
-## [0.4.0] - Voice keeps one voice in a reply
+## [0.4.0] - The local voice stays the same in a reply
 
 ### Changed
 - `[tts] jack_checkpoint` default `voices/jack/ft/1.7B-calmo/checkpoint-epoch-7`: a new
-  1.7B model. With the one before, a
-   long generation could slide into
-  a high register the codec renders robotic and stay there. The new one keeps its tone:
-  
-  whole paragraphs now stay steady. the user's pick by ear, 29/10.
-- Voice says a reply's sentences together (`[tts] jack_group_chars` 220, about 11 s
-  at most; past it the tone fades. 0 = one by one): each
-  sentence generated on its own drew a slightly different Voice, so the tone changed between
-  sentences (the user 28/10). Measured on 3 long paragraphs x 2 seeds (`jack_tone.py`): same-voice
+  1.7B model. With the one before, a long generation could drift away from the voice and stay
+  there; whole paragraphs now keep it. The user's pick by ear, 29/10.
+- Qwen3-TTS says a reply's sentences together (`[tts] jack_group_chars` 220, about 11 s: a much
+  longer piece loses the tone. 0 = one by one): each
+  sentence generated on its own drew a slightly different voice, so the tone changed between
+  sentences (28/10). Measured on 3 long paragraphs x 2 seeds (`jack_tone.py`): same-voice
   score 0.69 whole vs 0.63 sentence by sentence, pitch spread 3.2 vs 5.5 semitones; talker
   temperature, a fixed seed, the code predictor's temperature and the streaming chunk
   boundaries made no steady difference. Long replies start a little later.
-- `jack_speed` back to 1.0 (the user 28/10: no slowing).
-- The Voice sentence timeout counts from the last audio received. The worker gives each piece
+- `jack_speed` back to 1.0 (28/10: no slowing).
+- The Qwen3-TTS sentence timeout counts from the last audio received. The worker gives each piece
   frames in proportion to its text (24 + 1.5 per character, at most 2000): a live check caught
   "Chrome è aperto. Prego." babbling on for 6.7 s, which the old fixed 300 frames allowed.
 
-## [0.4.0] - Voice on Qwen3-TTS 1.7B
+## [0.4.0] - The local voice on Qwen3-TTS 1.7B
 
 ### Changed
-- `[tts] jack_checkpoint` default `voices/jack/ft/1.7B/checkpoint-epoch-7`: Qwen3-TTS 1.7B
-  fine-tuned (8-bit
-  AdamW). the user's pick by ear, 28/10. First audio ~225 ms as with 0.6B; the worker loads
+- `[tts] jack_checkpoint` default `voices/jack/ft/1.7B/checkpoint-epoch-7`: a fine-tuned
+  Qwen3-TTS 1.7B instead of 0.6B. The user's pick by ear, 28/10. First audio ~225 ms as with 0.6B; the worker loads
   slower and uses more VRAM.
 
-## [0.4.0] - Voice at his pace without RVC
+## [0.4.0] - The local voice at its pace without RVC
 
 ### Added
 - `jack_speed` works with `jack_rvc = "none"` too: a streaming WSOLA time stretch in the
   worker (`TimeStretch`) slows Qwen3's audio (0.9 = 10% slower) and keeps its pitch, chunk by
   chunk, with no extra wait for the first audio.
 
-## [0.4.0] - Voice speaks with Qwen3 alone
+## [0.4.0] - The local voice with Qwen3 alone
 
 ### Changed
-- `[tts] jack_rvc` default `"none"` (new value): Qwen3 alone, no RVC. the user's A/B (28/10,
+- `[tts] jack_rvc` default `"none"` (new value): Qwen3 alone, no RVC. The user's A/B (28/10,
   `jack_variants.py` C/F/T/Q): only Q had the right stress and melody on every sentence; RVC
-  (even with `jack_pitch_fix`) brought the robotic tone and the wrong stresses. The timbre is
-  changed and `jack_speed` does not apply (RVC did the slowing) for now.
-  
+  (even with `jack_pitch_fix`) brought the robotic tone and the wrong stresses. For now
+  `jack_speed` does not apply (RVC did the slowing).
 ## [0.4.0] - own voice through the speakers
 
 ### Fixed
@@ -518,7 +929,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - The echo no longer lowers (duck) or stops (stop mode) the reply over and over: Claudio
   remembers how loud its own echo came back and only a voice 3 dB louder acts before Whisper
   has listened.
-- the user 28/10 02:40: Claudio woke by itself three times in a row. The low beep that closes a
+- 28/10 02:40: Claudio woke by itself three times in a row. The low beep that closes a
   conversation, from the speakers, fired the "claudio" model (0.6-0.8, Whisper heard nothing).
   The wake word is now never fed CLAUDIO's own sounds: deaf while a beep plays and for
   `echo_tail_ms` (now 400) after it or after a reply, then reset.
@@ -578,7 +989,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 
 ### Fixed (logs of 26/10 evening)
 - CLAUDIO's own voice coming back into the microphone stopped the reply when Whisper misheard
-  it ("ciao capitore" for "Ciao, capitano", "dell'università e lì" for "dell'universo è in
+  it ("dell'università e lì" for "dell'universo è in
   linea", "Ah, che grande vista" for "Ah, il grande mistero"). The echo check now compares the
   sounds of the words (`intake.echo_of`), not only identical words; a phrase with the name is
   never echo unless the reply says the name.
@@ -608,7 +1019,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   the list has nothing (a folder made after the last read, files). `open_path` with a wrong
   folder name uses the same list.
 
-## [0.4.0] - Sonnet only when needed, "Claudio" wake word, Voice less robotic
+## [0.4.0] - Sonnet only when needed, "Claudio" wake word, local voice less robotic
 
 ### Changed
 - `ask_sonnet` tool text: Sonnet is a rare exception (hard maths or logic, code, long
@@ -618,7 +1029,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   and Haiku answers (log "Sonnet chiesto per una storia", metric `escalated = skipped`).
 
 ### Added
-- `[tts] jack_pitch_fix` (off until the user's A/B): RVC pitch cleanup against Voice's
+- `[tts] jack_pitch_fix` (off until the user's A/B): RVC pitch cleanup against Qwen3-TTS's
   occasional robotic tone. Streamed first sentence: Applio 3.7.0's realtime pipeline bucketed
   the pitch with Hz limits on mel values (~6 buckets, ~2 semitones above training), now the
   training scale. Whole sentences: octave errors folded back, 1-2 frame unvoiced holes in a
@@ -689,10 +1100,10 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 ## [Unreleased] - faster startup
 
 ### Changed
-- Claudio listens much sooner (the user: "ci mette troppo tempo ad avviarsi"). Voice's worker
+- Claudio listens much sooner (the user: "ci mette troppo tempo ad avviarsi"). The Qwen3-TTS worker
   (8-30 s) starts first and loads in the background instead of blocking everything; Whisper,
   wake word, voice and Claude load at the same time (`[startup] parallel`). A reply asked
-  while Voice is still loading waits for him up to `[tts] jack_first_wait_s` (30 s), then the
+  while Qwen3-TTS is still loading waits for it up to `[tts] jack_first_wait_s` (30 s), then the
   fallback voice speaks it; "basta" stops the wait.
 - Once everything is loaded Claudio says "Sono pronto" (`[startup] announce_ready`), with the
   notices of a degraded start before it, between two requests, never over one.
@@ -733,7 +1144,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   400 ms. `max_utterance_s` 8 -> 15 s.
 
 ### Added
-- A reply cut by a new request goes on after it is answered (the user, 25/10): "raccontami una
+- A reply cut by a new request goes on after it is answered (25/10): "raccontami una
   storia" ... "che ore sono?" ... "Sono le 19 e 44. Dicevo: ..." from the sentence that was cut.
   The cut reply is still read to its end from Claude (at most `max_tokens`, no extra call); not
   resumed after "basta", after a closer ("ok, va bene, grazie"), after a question it was asking
@@ -756,8 +1167,8 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 
 ### Added
 - CLAUDIO.md personality (`config/CLAUDIO.md`, copied to `data/CLAUDIO.md` at first start,
-  never overwritten): the assistant's character. Read
-  once and sent after the system prompt (frozen, cached); HTML comments are stripped, the text
+  never overwritten): the assistant's character, which everyone writes for
+  themselves. Read once and sent after the system prompt (frozen, cached); HTML comments are stripped, the text
   is cut at `[claude] personality_max_chars`.
 - `[tts] jack_language` ("Auto" or "Italian") for Qwen3: try "Italian" if accent or pace drift.
 
@@ -769,21 +1180,21 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 
 ## [Unreleased] - 0.3.1
 
-### Voice's pronunciation (after the user's test, 23/10)
-- Italian only for now (the user, 24/10): `[stt] languages = ["it"]` (no language detection, no
+### The local voice's pronunciation (after the user's test, 23/10)
+- Italian only for now (24/10): `[stt] languages = ["it"]` (no language detection, no
   English replies; the English voices are commented out), and Qwen3 is always told "Italian"
   (with "Auto" it guessed the language per sentence: Spanish/English stresses).
 - `[tts] jack_temperature` (Qwen3 sampling) and `jack_rvc`:
   "blocks" (as before), "sentence" (Applio's offline pipeline on the whole sentence, rmvpe:
   fewer mangled words) or "auto" (blocks for a reply's first sentence, whole for the rest).
-- Text for Voice goes through `tts/spoken_text.py`: symbols (%, €, °, &, +), acronyms (PC, USB,
+- Text for Qwen3-TTS goes through `tts/spoken_text.py`: symbols (%, €, °, &, +), acronyms (PC, USB,
   PDF), Markdown, links and emoji become Italian words before the numbers.
 - The speaker renders up to 16 pieces ahead of playback (was 2), so whole-sentence RVC is
   ready before the sentence is due.
 - `scripts/jack_variants.py`: the same replies in 5 settings, with WER, first audio and pauses;
   `--words` speaks candidate spellings of hard words.
-- the user's pick by ear (24/10, variant C): `jack_temperature = 0.7`, `jack_rvc = "auto"`.
-- `[tts.jack_words]`: respellings for words Voice said wrong ("PC" heard as "pace", English
+- The user's pick by ear (24/10, variant C): `jack_temperature = 0.7`, `jack_rvc = "auto"`.
+- `[tts.jack_words]`: respellings for words Qwen3-TTS said wrong ("PC" heard as "pace", English
   words like "file" read in English): `PC = "pì cì"`, `file = "fàiil"`, `download = "dàunlòud"` (the user's picks by ear), `Claude = "clòd"`, `desktop = "dèsk-top"` (25/10, from the user's real replies replayed with `--from-log`), ...
 - Fixed: the whole-sentence RVC warm-up on silence gave a NaN pitch and a CUDA assert at worker
   startup; the pitch is now clamped (NaN = unvoiced).
@@ -798,7 +1209,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - Safety levels fixed in code: level 1 runs at once; level 2 (type, close, move, any key not in
   `safe_keys`) makes Claudio say exactly what will run and ask "Confermi?"; the answer goes
   through the same checks as a local command's (short yes, voice near the microphone, voice
-  only). the user's choice "Equilibrata": harmless keys without asking, apps from the Start menu,
+  only). The user's choice "Equilibrata": harmless keys without asking, apps from the Start menu,
   files only inside the user folder (`roots`), never overwritten, no programs opened as files,
   password managers never read.
 - Every action is logged with level, outcome and `tool_ms`; `metrics.jsonl` gets `tools`,
@@ -810,7 +1221,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   confirm_below` (0.45) wakes only if Whisper hears the name or a local command.
 - "Spiegami in dettaglio..." was answered by Haiku: `[claude] offer_phrases` propose Sonnet
   at once ("Lo uso?"), without a Haiku call; the tool description mentions detail too.
-- Voice is the default voice (`engine = "jack"`, `effect = "none"`), 10% slower
+- Qwen3-TTS is the default voice (`engine = "jack"`, `effect = "none"`), 10% slower
   (`[tts] jack_speed = 0.9`: stretched before RVC, RVC raises the pitch back).
 - Microphone: `input_device = "auto"` listens to every microphone for 0.6 s and uses the one
   that hears the most (Windows' own unless another is 10 dB louder or it is silent). After
@@ -859,7 +1270,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 ### Fixed (the user's test, 23/10)
 - After Haiku's "Ci penso un attimo." the voice waited for Sonnet (no space between the two
   replies kept the first sentence open).
-- Sonnet never runs without a yes (the user, 23/10): Haiku proposes it with `ask_sonnet`, Claudio
+- Sonnet never runs without a yes (23/10): Haiku proposes it with `ask_sonnet`, Claudio
   asks "Lo uso?"; "sì" -> Sonnet answers the original question, "no" -> Haiku does. "pensaci
   bene" still asks Sonnet directly (that is the request). Haiku keeps short or unclear requests.
 - In the conversation window every phrase of 3+ words is answered until "basta" or silence
@@ -887,16 +1298,16 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
   scrivere" (and "chiudi la chat"), local commands at no cost (`action = "chat"`,
   `src/claudio/chat/launcher.py`). The window is `claudio --ui` in a child process and closes
   with Claudio; `--ui` alone still works, read-only. It logs to `logs/chat-window.log.jsonl`.
-- Spoken notice at startup when Claudio runs degraded: Voice's worker did not start, or Whisper
+- Spoken notice at startup when Claudio runs degraded: the Qwen3-TTS worker did not start, or Whisper
   fell back to the CPU.
 
 ### Fixed
-- Voice's worker died at startup (`ImportError: cannot import name 'Number' from 'numbers'`):
+- The Qwen3-TTS worker died at startup (`ImportError: cannot import name 'Number' from 'numbers'`):
   `tts/numbers.py` shadowed the standard library for the worker script, so Claudio spoke with
   Kokoro. Renamed to `tts/number_words.py`; a test keeps stdlib names out of `tts/`.
 - The CUDA libraries are a default dependency group (`gpu`): a plain `uv sync` removed the old
   `--extra gpu` and Whisper ran on the CPU (STT 1.5-2.9 s instead of 0.1-0.3 s). CI skips them.
-- Voice read some numbers in Spanish ("22", "51" with language Auto): digits are now spelled out
+- Qwen3-TTS read some numbers in Spanish ("22", "51" with language Auto): digits are now spelled out
   in Italian before the worker (`tts/number_words.py`).
 
 ## 0.2.0
@@ -909,7 +1320,7 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 - "go" alone no longer counts as a yes.
 
 ### Added
-- Voice's voice (`engine = "jack"` in `[tts]`): Qwen3-TTS 0.6B fine-tuned for
+- The local voice (`engine = "jack"` in `[tts]`): Qwen3-TTS 0.6B fine-tuned for
   Italian + RVC, in a separate worker process (`src/claudio/tts/jack_worker.py`, own venv
   built by `scripts/setup_jack_worker.ps1`: torch stays out of Claudio's venv). The audio is
   played as it is generated (first chunk ~0.3 s). If the worker cannot start, dies or does not

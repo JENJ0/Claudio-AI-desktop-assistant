@@ -4,20 +4,29 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
 import sys
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 import anthropic
 import httpx2
 import pytest
 
-from claudio.app import Assistant, addressed_to_claudio
-from claudio.brain.claude import CUT_NOTE, ClaudeBrain
-from claudio.brain.prompts import ASK_SONNET_TOOL, OFFER, SYSTEM_PROMPT
+from claudio.app import addressed_to_claudio
+from claudio.brain.claude import (
+    CUT_BEFORE_NOTE,
+    CUT_NOTE,
+    LOCAL_NOTE,
+    ClaudeBrain,
+    StreamEnd,
+    stream_end,
+)
+from claudio.brain.prompts import SYSTEM_PROMPT
 from claudio.config import ClaudeSettings
 from claudio.cost.pricing import Pricing, Usage, load_pricing
+from claudio.intake import Hearing
 from claudio.protocols import CUT_SHORT
 from claudio.router.actions import ActionRunner
 from claudio.router.matcher import CommandMatcher
@@ -27,8 +36,8 @@ from tests.unit.test_actions import Recorder
 from tests.unit.test_app import FakeSpeaker, run_frames
 from tests.unit.test_app_verify_closed_list import request
 from tests.unit.test_app_verify_closed_list import setup as setup_closed_list
-from tests.unit.test_conversation import LongSpeaker, barge, speak_over, talk
 from tests.unit.test_conversation import build as build_conversation
+from tests.unit.test_conversation import talk
 from tests.unit.test_cost import PRICES, tracker
 
 
@@ -112,8 +121,8 @@ def brain(pricing: Pricing, client: Any, budget: float = 1.0, **settings: Any) -
     )
 
 
-async def ask(b: ClaudeBrain, text: str, language: str = "it") -> str:
-    return "".join([c async for c in b.ask(text, language)])
+async def ask(b: ClaudeBrain, text: str) -> str:
+    return "".join([c async for c in b.ask(text)])
 
 
 def cached(system: str) -> list[dict[str, Any]]:
@@ -125,15 +134,16 @@ async def test_streams_the_reply_and_records_the_cost(pricing: Pricing) -> None:
     b = brain(pricing, client)
     assert await ask(b, "qual è la capitale d'Italia") == "Roma è la capitale d'Italia."
     params = client.calls[0]
-    assert params["model"] == "claude-haiku-5-5" and params["max_tokens"] == 300
+    # Sonnet 5.6 with adaptive thinking: the room is thinking_max_tokens, and no `thinking` key
+    assert params["model"] == "claude-sonnet-5-6" and params["max_tokens"] == 850
     assert params["system"] == cached(SYSTEM_PROMPT)  # tools + system: always read back
-    assert params["thinking"] == {"type": "disabled"}
+    assert "thinking" not in params
     assert params["output_config"] == {"effort": "low"}
-    assert params["messages"] == [{"role": "user", "content": "[it] qual è la capitale d'Italia"}]
+    assert params["messages"] == [{"role": "user", "content": "qual è la capitale d'Italia"}]
     assert b.tracker.calls_today() == 1
-    # 400 x 0.10 + 30 x 0.50 per million
-    assert b.tracker.spent_today() == pytest.approx(0.000055)
-    assert b.last_call["model"] == "claude-haiku-5-5" and b.last_call["output_tokens"] == 30
+    # 400 x 2.00 + 30 x 10.00 per million
+    assert b.tracker.spent_today() == pytest.approx(0.0011)
+    assert b.last_call["model"] == "claude-sonnet-5-6" and b.last_call["output_tokens"] == 30
 
 
 class TimedStream(FakeStream):
@@ -162,7 +172,7 @@ class TimedStream(FakeStream):
 async def test_each_call_logs_headers_first_word_and_end(
     pricing: Pricing, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """IT-1 5.2: first token, first word and end of every call, and the network alone (the
+    """First token, first word and end of every call, and the network alone (the
     warm-up's round trip, no model) for the request after it."""
     client = ScriptedClient()
     b = brain(pricing, client)
@@ -180,7 +190,7 @@ async def test_each_call_logs_headers_first_word_and_end(
     with caplog.at_level("INFO", logger="claudio.brain.claude"):
         assert await ask(b, "capitale d'Italia") == "Roma. Capitale."
     assert b.last_call["claude_calls"] == [
-        {"model": "claude-haiku-5-5", "ttft_ms": 500, "word_ms": 570, "total_ms": 770}
+        {"model": "claude-sonnet-5-6", "ttft_ms": 500, "word_ms": 570, "total_ms": 770}
     ]
     assert b.last_call["api_rtt_ms"] == 220 and b.last_call["claude_first_ms"] == 570
     assert b.last_call["api_rtt_new_connection"]  # the first one opens the connection
@@ -226,6 +236,11 @@ async def test_markdown_never_reaches_the_voice(pricing: Pricing) -> None:
     assert await ask(b, "dimmi una città") == "Roma è bella"
 
 
+async def test_the_name_of_a_language_keeps_its_sign(pricing: Pricing) -> None:
+    b = brain(pricing, FakeClient(["In `C", "#` si fa"]))
+    assert await ask(b, "come si fa?") == "In C# si fa"
+
+
 async def test_thinking_on_when_configured(pricing: Pricing) -> None:
     client = FakeClient()
     await ask(brain(pricing, client, thinking=True, effort="medium"), "ciao come va")
@@ -239,9 +254,9 @@ async def test_history_is_sent_back_and_trimmed(pricing: Pricing) -> None:
     for q in ("uno", "due", "tre"):
         await ask(b, q)
     sent = [m["content"] for m in client.calls[-1]["messages"]]
-    assert sent == ["[it] uno", "Risposta.", "[it] due", "Risposta.", "[it] tre"]
+    assert sent == ["uno", "Risposta.", "due", "Risposta.", "tre"]
     await ask(b, "quattro")
-    assert client.calls[-1]["messages"][0]["content"] == "[it] due"
+    assert client.calls[-1]["messages"][0]["content"] == "due"
 
 
 async def test_history_starts_over_after_a_long_silence(pricing: Pricing) -> None:
@@ -250,7 +265,7 @@ async def test_history_starts_over_after_a_long_silence(pricing: Pricing) -> Non
     await ask(b, "prima domanda")
     b.clock.t += 301  # type: ignore[attr-defined]
     await ask(b, "seconda domanda")
-    assert client.calls[-1]["messages"] == [{"role": "user", "content": "[it] seconda domanda"}]
+    assert client.calls[-1]["messages"] == [{"role": "user", "content": "seconda domanda"}]
 
 
 async def test_no_history_when_turned_off(pricing: Pricing) -> None:
@@ -261,16 +276,16 @@ async def test_no_history_when_turned_off(pricing: Pricing) -> None:
     assert len(client.calls[-1]["messages"]) == 1
 
 
-async def test_reply_language_is_tagged(pricing: Pricing) -> None:
-    client = FakeClient(["Rome."])
-    await ask(brain(pricing, client), "what is the capital of Italy", "en")
-    assert client.calls[0]["messages"][-1]["content"].startswith("[en] ")
+async def test_without_clock_or_doubt_the_message_has_no_tag(pricing: Pricing) -> None:
+    client = FakeClient(["Roma."])
+    await ask(brain(pricing, client), "qual è la capitale d'Italia")
+    assert client.calls[0]["messages"][-1]["content"] == "qual è la capitale d'Italia"
 
 
 async def test_budget_blocked_sends_nothing(pricing: Pricing) -> None:
     client = FakeClient()
     b = brain(pricing, client, budget=0.0001)
-    b.tracker.record("claude-haiku-5-5", Usage(1000, 0))
+    b.tracker.record("claude-sonnet-5-6", Usage(1000, 0))
     assert "budget di oggi" in await ask(b, "chi era Dante")
     assert client.calls == []
     assert b.last_call == {"claude_error": "budget"}
@@ -278,8 +293,8 @@ async def test_budget_blocked_sends_nothing(pricing: Pricing) -> None:
 
 async def test_budget_warning_is_said_once_before_the_reply(pricing: Pricing) -> None:
     client = FakeClient(["Ok."])
-    b = brain(pricing, client, budget=0.001)
-    b.tracker.record("claude-haiku-5-5", Usage(8500, 0))  # 85 % of the budget
+    b = brain(pricing, client, budget=0.1)
+    b.tracker.record("claude-sonnet-5-6", Usage(42500, 0))  # 85 % of the budget (2.00 per million)
     first = await ask(b, "domanda uno")
     assert first.startswith("Attenzione, hai usato il 85 per cento") and first.endswith("Ok.")
     assert await ask(b, "domanda due") == "Ok."
@@ -287,7 +302,7 @@ async def test_budget_warning_is_said_once_before_the_reply(pricing: Pricing) ->
 
 async def test_missing_key_says_where_it_goes(pricing: Pricing) -> None:
     b = brain(pricing, None)
-    assert "punto env" in await ask(b, "chi era Dante")
+    assert "file .env." in await ask(b, "chi era Dante")
     assert b.tracker.calls_today() == 0
 
 
@@ -334,31 +349,23 @@ CLOSING = " Mi fermo qui: se vuoi, continuo."
 async def test_a_reply_cut_at_the_token_limit_ends_with_a_closing_sentence(
     pricing: Pricing,
 ) -> None:
-    """30/10: Haiku stopped at the token limit inside "Attraverso" and Voice said "Attra". The
+    """30/10: Haiku stopped at the token limit inside "Attraverso" and Qwen3-TTS said "Attra". The
     marker tells the voice to drop the fragment; the closing sentence after it stays in the
     history, so "continua" makes sense to Claude."""
     b = brain(pricing, FakeClient(CUT_STORY, stop="max_tokens"))
-    chunks = [c async for c in b.ask("raccontami una storia", "it")]
+    chunks = [c async for c in b.ask("raccontami una storia")]
     assert chunks[: len(CUT_STORY)] == CUT_STORY
     marker, closing = chunks[len(CUT_STORY) :]
     assert marker is CUT_SHORT and marker == ""  # found by identity, nothing when joined
     assert closing == CLOSING
     assert b.last_call["cut"] == "max_tokens"  # in metrics.jsonl
     assert b.tracker.calls_today() == 1
-    assert b._history[-1] == ("[it] raccontami una storia", "".join(CUT_STORY) + CLOSING)
-
-
-async def test_the_closing_sentence_follows_the_reply_language(pricing: Pricing) -> None:
-    b = brain(pricing, FakeClient(["Once upon a time, a ki"], stop="max_tokens"))
-    assert (
-        await ask(b, "tell me a story", "en")
-        == "Once upon a time, a ki I'll stop here: ask and I'll go on."
-    )
+    assert b._history[-1] == ("raccontami una storia", "".join(CUT_STORY) + CLOSING)
 
 
 async def test_a_finished_reply_has_no_marker(pricing: Pricing) -> None:
     b = brain(pricing, FakeClient(["Fine."]))
-    assert [c async for c in b.ask("dimmi una cosa", "it")] == ["Fine."]
+    assert [c async for c in b.ask("dimmi una cosa")] == ["Fine."]
     assert "cut" not in b.last_call
 
 
@@ -366,7 +373,7 @@ async def test_cut_short_still_counts_the_tokens(pricing: Pricing) -> None:
     """ "basta" while Claude speaks: the speaker closes the stream after the first sentence."""
     client = FakeClient(["Prima frase lunga. ", "Seconda frase. ", "Terza frase."])
     b = brain(pricing, client)
-    stream = b.ask("raccontami una storia", "it")
+    stream = b.ask("raccontami una storia")
     first = await anext(stream)
     await stream.aclose()
     assert first == "Prima frase lunga. "
@@ -375,7 +382,7 @@ async def test_cut_short_still_counts_the_tokens(pricing: Pricing) -> None:
     assert b.last_call["output_tokens"] == len(first) // 3  # estimate from the text
     # A reply cut short stays as context, marked: "continua la storia" must know the story.
     assert list(b._history) == [
-        ("[it] raccontami una storia", f"Prima frase lunga. {CUT_NOTE}"),
+        ("raccontami una storia", f"Prima frase lunga. {CUT_NOTE}"),
     ]
 
 
@@ -391,8 +398,8 @@ def hybrid(matcher: CommandMatcher, b: ClaudeBrain) -> LocalResponder:
     )
 
 
-async def say(r: LocalResponder, text: str, language: str = "it") -> str:
-    return "".join([c async for c in r.respond(text, language)])
+async def say(r: LocalResponder, text: str) -> str:
+    return "".join([c async for c in r.respond(text)])
 
 
 async def test_local_commands_never_call_claude(matcher: CommandMatcher, pricing: Pricing) -> None:
@@ -409,27 +416,16 @@ async def test_unknown_goes_to_claude_and_can_be_repeated(
     r = hybrid(matcher, brain(pricing, client))
     assert await say(r, "chi ha scritto la Divina Commedia") == "Dante Alighieri."
     route = r.last_route
-    assert route["route"] == "claude" and route["model"] == "claude-haiku-5-5"
+    assert route["route"] == "claude" and route["model"] == "claude-sonnet-5-6"
     assert route["cost"] > 0
     assert await say(r, "ripeti") == "Dante Alighieri."
     assert len(client.calls) == 1
 
 
-async def test_claude_reply_language_follows_the_voices(
-    matcher: CommandMatcher, pricing: Pricing
-) -> None:
-    client = FakeClient(["Ciao."])
-    r = hybrid(matcher, brain(pricing, client))
-    r.voiced = {"it"}  # no English voice: the reply must be Italian
-    await say(r, "who wrote the Divine Comedy", "en")
-    assert r.language == "it"
-    assert client.calls[0]["messages"][-1]["content"].startswith("[it] ")
-
-
-async def test_paused_never_calls_claude(matcher: CommandMatcher, pricing: Pricing) -> None:
+async def test_off_never_calls_claude(matcher: CommandMatcher, pricing: Pricing) -> None:
     client = FakeClient()
     r = hybrid(matcher, brain(pricing, client))
-    r.actions.system.paused = True
+    r.actions.system.off = True
     assert await say(r, "chi era Dante") == ""
     assert client.calls == []
 
@@ -455,7 +451,7 @@ def test_addressed_to_claudio(text: str, addressed: bool) -> None:
 def with_claude(assistant: Any, r: LocalResponder, b: ClaudeBrain) -> None:
     r.fallback = b.ask
     r.fallback_info = lambda: b.last_call
-    assistant.claude_min_words = 3
+    assistant.intake.claude_min_words = 3
 
 
 async def test_conversation_follow_up_goes_to_claude(
@@ -474,20 +470,14 @@ async def test_conversation_follow_up_goes_to_claude(
 
 
 class SentenceSpeaker(FakeSpeaker):
-    """Splits the reply as StreamingSpeaker does: the sentences the voice would say."""
+    """Keeps, over all replies, the sentences the voice started to say."""
 
     def __init__(self) -> None:
         super().__init__()
         self.sentences: list[str] = []
 
-    async def speak(
-        self, text_stream: AsyncIterator[str], on_first_audio: Any = None, language: Any = "it"
-    ) -> None:
-        said = [s async for s in split_stream(text_stream)]
-        if on_first_audio:
-            on_first_audio()
-        self.sentences += said
-        self.spoken.append(" ".join(said))
+    async def _during_sentence(self) -> None:
+        self.sentences.append(self.played[-1])
 
 
 async def test_the_fragment_of_a_cut_reply_never_reaches_the_voice(
@@ -507,7 +497,9 @@ async def test_the_fragment_of_a_cut_reply_never_reaches_the_voice(
         CLOSING.strip(),
     ]
     row = assistant.history[0]
-    assert row["cut"] == "max_tokens" and row["reply"] == ("".join(CUT_STORY) + CLOSING).strip()
+    # The row has what the voice said: the unfinished "Attra" is not in it.
+    said = "".join(CUT_STORY).removesuffix("Attra") + CLOSING.strip()
+    assert row["cut"] == "max_tokens" and row["reply"] == said
 
 
 async def test_tv_in_the_window_costs_nothing(
@@ -526,13 +518,13 @@ async def test_tv_in_the_window_costs_nothing(
 async def test_window_answers_everything_when_asked_to(
     fake_vad, vad_settings, make_frames, matcher, pricing
 ) -> None:
-    """the user's choice (23/10): "La chat non funziona." is answered too, until "basta"."""
+    """The user's choice (23/10): "La chat non funziona." is answered too, until "basta"."""
     client = FakeClient(["Vediamo."])
     assistant, speaker, _, r = build_conversation(
         fake_vad, vad_settings, matcher, ["che ore sono", "la chat non funziona", "boh"]
     )
     with_claude(assistant, r, brain(pricing, client))
-    assistant.only_addressed = False
+    assistant.intake.only_addressed = False
     await talk(assistant, make_frames, speaker, requests=3)
     assert len(client.calls) == 1  # "boh" is still too short
     assert [row["outcome"] for row in assistant.history] == ["ok", "ok", "conversation_end"]
@@ -541,14 +533,14 @@ async def test_window_answers_everything_when_asked_to(
 async def test_long_questions_skip_the_closed_list(fake_vad, vad_settings, make_frames) -> None:
     long = "Claudio quanto è distante la Luna dalla Terra"
     assistant, _, _, calls = setup_closed_list(fake_vad, vad_settings, long, ["apri chrome"])
-    assistant.closed_list_max_words = 5
+    assistant.intake.closed_list_max_words = 5
     await run_frames(assistant, request(make_frames))
     assert calls == []
     short = "Claudio a prick roam"
     assistant, speaker, _, calls = setup_closed_list(fake_vad, vad_settings, short, ["apri chrome"])
-    assistant.closed_list_max_words = 5
+    assistant.intake.closed_list_max_words = 5
     await run_frames(assistant, request(make_frames))
-    assert calls == ["it"] and speaker.spoken == ["Apro Chrome."]
+    assert calls == ["run"] and speaker.spoken == ["Apro Chrome."]
 
 
 async def test_answer_to_claudes_question_needs_no_wake_word(
@@ -562,7 +554,7 @@ async def test_answer_to_claudes_question_needs_no_wake_word(
     with_claude(assistant, r, brain(pricing, client))
     await talk(assistant, make_frames, speaker, requests=2)
     assert len(client.calls) == 2
-    assert client.calls[1]["messages"][-1]["content"] == "[it] Milano."
+    assert client.calls[1]["messages"][-1]["content"] == "Milano."
     assert assistant.history[0]["reply"] == "Da dove parti?"
 
 
@@ -576,9 +568,6 @@ class ScriptedStream(FakeStream):
 
     async def get_final_message(self) -> Any:
         return SimpleNamespace(usage=self.usage, stop_reason=self.stop, content=self.content)
-
-
-HANDOFF = [SimpleNamespace(type="tool_use", name="ask_sonnet", input={})]
 
 
 class ScriptedClient:
@@ -601,11 +590,13 @@ class ScriptedClient:
         return ScriptedStream(chunks, stop, content, dict(USAGE))
 
 
-async def test_haiku_gets_the_tool_and_the_cache_marker(pricing: Pricing) -> None:
+async def test_the_request_has_the_cache_marker_and_no_tools_without_the_pc(
+    pricing: Pricing,
+) -> None:
     client = ScriptedClient((["Ciao."], "end_turn", []))
     await ask(brain(pricing, client), "ciao come va")
     params = client.calls[0]
-    assert params["tools"][0]["name"] == "ask_sonnet"
+    assert "tools" not in params
     assert params["cache_control"] == {"type": "ephemeral"}
 
 
@@ -623,132 +614,25 @@ async def test_tools_and_system_stay_cached_when_the_history_slides(pricing: Pri
     assert client.calls[3]["messages"][0]["content"] != client.calls[2]["messages"][0]["content"]
 
 
-async def test_no_tool_without_sonnet(pricing: Pricing) -> None:
+async def test_no_marker_without_caching(pricing: Pricing) -> None:
     client = ScriptedClient((["Ciao."], "end_turn", []))
-    await ask(brain(pricing, client, smart_model="", cache=False), "ciao come va")
+    await ask(brain(pricing, client, cache=False), "ciao come va")
     assert "tools" not in client.calls[0] and "cache_control" not in client.calls[0]
     assert client.calls[0]["system"] == SYSTEM_PROMPT  # no marker without caching
-
-
-async def test_sonnet_only_after_a_yes(pricing: Pricing) -> None:
-    """the user, 23/10: never Sonnet without asking. Haiku proposes, Claudio asks, "sì" runs it."""
-    client = ScriptedClient(
-        ([], "tool_use", HANDOFF),
-        (["Conviene il treno: ", "costa meno."], "end_turn", []),
-    )
-    b = brain(pricing, client)
-    question = await ask(b, "meglio il treno o l'auto per Roma, considerando i costi")
-    assert question.endswith("Lo uso?") and len(client.calls) == 1
-    assert b.last_call["escalated"] == "offered"
-    assert await ask(b, "sì") == "Conviene il treno: costa meno."
-    haiku, sonnet = client.calls
-    assert sonnet["model"] == "claude-sonnet-5-5" and sonnet["max_tokens"] == 1024
-    assert "thinking" not in sonnet and "tools" not in sonnet  # Sonnet 5.5 refuses "disabled"
-    assert sonnet["output_config"] == {"effort": "low"}
-    assert sonnet["messages"] == haiku["messages"]  # the question, not "sì"
-    assert b.last_call["escalated"] == "approved" and b.last_call["model"] == "claude-sonnet-5-5"
-    assert b.tracker.calls_today() == 2
-    assert b._history[-1] == (haiku["messages"][-1]["content"], "Conviene il treno: costa meno.")
-
-
-async def test_no_means_haiku_answers(pricing: Pricing) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Il treno."], "end_turn", []))
-    b = brain(pricing, client)
-    await ask(b, "fammi un confronto tra treno e auto")
-    assert await ask(b, "no grazie") == "Il treno."
-    first, second = client.calls
-    assert second["model"] == "claude-haiku-5-5" and "tools" not in second
-    assert second["messages"] == first["messages"]
-
-
-@pytest.mark.parametrize("said", ["sì ma dopo", "ok ci penso", "certo che ci penso"])
-async def test_a_phrase_that_is_not_only_a_yes_is_no_answer_to_the_offer(
-    pricing: Pricing, said: str
-) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Ok."], "end_turn", []))
-    b = brain(pricing, client)
-    await ask(b, "fammi un piano di viaggio")
-    assert await ask(b, said) == "Ok."
-    assert client.calls[1]["model"] == "claude-haiku-5-5"
-    assert client.calls[1]["messages"][-1]["content"].endswith(said)
-    assert b._offer is None
-
-
-async def test_a_new_question_drops_the_offer(pricing: Pricing) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Roma."], "end_turn", []))
-    b = brain(pricing, client)
-    await ask(b, "fammi un piano di viaggio")
-    assert await ask(b, "qual è la capitale d'Italia") == "Roma."
-    assert client.calls[1]["messages"][-1]["content"].endswith("capitale d'Italia")
-    assert b._offer is None
-
-
-async def test_the_offer_expires(pricing: Pricing) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Ok."], "end_turn", []))
-    b = brain(pricing, client)
-    await ask(b, "fammi un piano di viaggio")
-    b.clock.t += 61  # type: ignore[attr-defined]
-    await ask(b, "sì")
-    assert client.calls[1]["model"] == "claude-haiku-5-5"  # "sì" is a new request now
-
-
-async def test_haiku_words_before_the_offer_get_a_space(pricing: Pricing) -> None:
-    client = ScriptedClient((["Domanda complessa."], "tool_use", HANDOFF))
-    reply = await ask(brain(pricing, client), "spiegami il mutuo variabile")
-    assert reply.startswith("Domanda complessa. Per questa serve Sonnet")
-
-
-async def test_no_offer_for_a_story(pricing: Pricing) -> None:
-    """the user, 25/10: Sonnet is the exception, never for stories. Haiku tells it, no question."""
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["C'era una volta."], "end_turn", []))
-    b = brain(pricing, client)
-    assert await ask(b, "raccontami una storia lunga sui pirati") == "C'era una volta."
-    first, second = client.calls
-    assert [c["model"] for c in client.calls] == ["claude-haiku-5-5"] * 2
-    assert "tools" not in second and second["messages"] == first["messages"]
-    assert b._offer is None and b.last_call["escalated"] == "skipped"
-
-
-async def test_detail_words_do_not_offer_sonnet_for_a_joke(pricing: Pricing) -> None:
-    client = ScriptedClient((["Allora."], "end_turn", []))
-    b = brain(pricing, client)
-    assert not b.wants_offer("dimmi una barzelletta nel dettaglio", "it")
-    assert b.wants_offer("spiegami nel dettaglio il mutuo variabile", "it")
-    assert await ask(b, "tell me a joke in detail", "en") == "Allora."
-    assert b._offer is None
-
-
-def test_ask_sonnet_is_a_rare_exception() -> None:
-    """The tool text keeps stories and chat out, and stays short (it is in the cached prefix)."""
-    text = ASK_SONNET_TOOL["description"]
-    for word in ("stories", "jokes", "chat", "code", "maths", "rare"):
-        assert word in text
-    assert len(text) < 500
-
-
-async def test_asking_to_think_goes_straight_to_sonnet(pricing: Pricing) -> None:
-    client = ScriptedClient((["Allora."], "end_turn", []))
-    b = brain(pricing, client)
-    assert await ask(b, "Pensaci bene: quanto fa 17 per 23?") == "Allora."
-    assert [c["model"] for c in client.calls] == ["claude-sonnet-5-5"]
-    assert b.last_call["escalated"] == "asked" and "smart_first_ms" in b.last_call
 
 
 @pytest.mark.parametrize(
     ("replies", "text"),
     [
         ([(["Fa 391. Il cal"], "max_tokens", [])], "Pensaci bene: quanto fa 17 per 23?"),
-        (  # the story Haiku tells itself after asking for Sonnet: _haiku()
-            [([], "tool_use", HANDOFF), (["C'era una volta. Un pir"], "max_tokens", [])],
-            "raccontami una storia lunga sui pirati",
-        ),
+        ([(["C'era una volta. Un pir"], "max_tokens", [])], "raccontami una storia lunga"),
     ],
 )
-async def test_sonnet_and_the_second_haiku_pass_the_cut_marker_on(
+async def test_a_reply_cut_at_max_tokens_passes_the_cut_marker_on(
     pricing: Pricing, replies: list[tuple[list[str], str, list[Any]]], text: str
 ) -> None:
     b = brain(pricing, ScriptedClient(*replies))
-    chunks = [c async for c in b.ask(text, "it")]
+    chunks = [c async for c in b.ask(text)]
     assert chunks[-2] is CUT_SHORT and chunks[-1] == CLOSING
     assert b.last_call["cut"] == "max_tokens"
     assert b._history[-1][1].endswith(CLOSING)
@@ -766,13 +650,7 @@ TWO_SENTENCES = (["Prima frase. ", "Seconda frase."], "end_turn", [])
 @pytest.mark.parametrize(
     ("replies", "before", "text", "question"),
     [
-        ([TWO_SENTENCES], [], "Pensaci bene: 17 per 23?", "[it] Pensaci bene: 17 per 23?"),
-        (  # the "no" to the offer: Haiku answers without its tools
-            [([], "tool_use", HANDOFF), TWO_SENTENCES],
-            ["fammi un confronto tra treno e auto"],
-            "no",
-            "[it] fammi un confronto tra treno e auto",
-        ),
+        ([TWO_SENTENCES], [], "Pensaci bene: 17 per 23?", "Pensaci bene: 17 per 23?"),
     ],
 )
 async def test_a_cut_through_the_model_that_answers_is_recorded_at_once(
@@ -786,68 +664,12 @@ async def test_a_cut_through_the_model_that_answers_is_recorded_at_once(
     b = brain(pricing, ScriptedClient(*replies))
     for said in before:
         await ask(b, said)
-    stream = b.ask(text, "it")
+    stream = b.ask(text)
     assert await anext(stream) == "Prima frase. "
     await stream.aclose()
     assert list(b._history) == [(question, f"Prima frase. {CUT_NOTE}")]
     assert b.last_call["input_tokens"] == 400
     assert b.last_call["output_tokens"] == 4  # the 13 characters said, at 3 per token
-
-
-async def test_a_cut_in_the_story_haiku_tells_itself_keeps_its_words_and_tokens(
-    pricing: Pricing,
-) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), TWO_SENTENCES)
-    b = brain(pricing, client)
-    stream = b.ask("raccontami una storia lunga sui pirati", "it")
-    assert await anext(stream) == "Prima frase. "
-    await stream.aclose()
-    await settled()
-    # What "continua la storia" reads. The "no answer" entry before it is the doubled cut
-    # bookkeeping: a known bug, not pinned here.
-    assert b._history[-1] == (
-        "[it] raccontami una storia lunga sui pirati",
-        f"Prima frase. {CUT_NOTE}",
-    )
-    assert b.tracker.calls_today() == 2
-
-
-async def test_a_cut_at_the_offer_keeps_the_words(pricing: Pricing) -> None:
-    b = brain(pricing, ScriptedClient((["Domanda complessa."], "tool_use", HANDOFF)))
-    stream = b.ask("spiegami il mutuo variabile", "it")
-    assert await anext(stream) == "Domanda complessa."
-    assert (await anext(stream)).endswith("Lo uso?")
-    # Ready by the time the voice says it; the cut itself reaches the brain through
-    # cancel_pending(cut=True), not through closing the stream.
-    assert b._offer is not None
-    await stream.aclose()
-    assert b._offer is not None
-    assert list(b._history) == [
-        ("[it] spiegami il mutuo variabile", f"Domanda complessa. {CUT_NOTE}")
-    ]
-
-
-async def test_a_handoff_with_no_sonnet_to_offer_ends_the_reply_as_it_is(pricing: Pricing) -> None:
-    client = ScriptedClient((["Il mutuo."], "tool_use", HANDOFF))
-    b = brain(pricing, client, smart_model="")
-    assert await ask(b, "spiegami il mutuo variabile") == "Il mutuo."
-    assert b._offer is None and len(client.calls) == 1
-    assert list(b._history) == [("[it] spiegami il mutuo variabile", "Il mutuo.")]
-
-
-@pytest.mark.parametrize("answer", ["sì", "no"])
-async def test_the_answer_to_the_offer_keeps_the_language_of_the_question(
-    pricing: Pricing, answer: str
-) -> None:
-    """A short answer may be heard as another language: the reply still follows the question."""
-    client = ScriptedClient(
-        ([], "tool_use", HANDOFF),
-        (["It depends. A b"], "max_tokens", []),
-    )
-    b = brain(pricing, client)
-    await ask(b, "compare trains and cars for me", "en")
-    reply = await ask(b, answer, "it")
-    assert reply == "It depends. A b I'll stop here: ask and I'll go on."
 
 
 NETWORK_SAID = "Non riesco a collegarmi a Claude. Controlla la connessione."
@@ -877,10 +699,44 @@ class BreakingClient(ScriptedClient):
     def __init__(self, error: BaseException, *replies: tuple[list[str], str, list[Any]]):
         super().__init__(*replies)
         self.error = error
+        self.last: list[str] | None = None
 
     def stream(self, **params: Any) -> ScriptedStream:
+        if not self.replies and self.last is not None:  # the retry breaks at once, no words
+            self.calls.append(params)
+            return BreakingStream([], self.error)
         stream = super().stream(**params)
-        return stream if self.replies else BreakingStream(stream.chunks, self.error)
+        if self.replies:
+            return stream
+        self.last = stream.chunks
+        return BreakingStream(stream.chunks, self.error)
+
+
+class Break(NamedTuple):
+    """A scripted reply of `FlakyClient` that dies after `chunks`; `request_time` dies on entry."""
+
+    chunks: list[str]
+    error: BaseException
+    request_time: bool = False
+
+
+class FlakyClient(ScriptedClient):
+    """Scripted replies, any of them a `Break`."""
+
+    def __init__(self, *replies: Any) -> None:
+        super().__init__(*replies)
+        self.partial: list[Any] = []  # the tool_use blocks a broken round had already read
+
+    def stream(self, **params: Any) -> Any:
+        if not isinstance(self.replies[0], Break):
+            return super().stream(**params)
+        self.calls.append(params)
+        broken: Break = self.replies.pop(0)
+        if broken.request_time:
+            return FakeStream([], dict(USAGE), "end_turn", broken.error)
+        stream = BreakingStream(broken.chunks, broken.error)
+        stream.content, stream.stop = self.partial, "tool_use"
+        return stream
 
 
 class RefusingClient(ScriptedClient):
@@ -904,6 +760,7 @@ class RefusingClient(ScriptedClient):
         httpx2.ReadError("reset"),
         httpx2.ReadTimeout("stalled"),
         httpx2.DecodingError("bad gzip"),
+        ssl.SSLError("bad record"),  # not wrapped by httpx: 5 of 240 calls in the A/B of 07/11
     ],
     ids=lambda e: type(e).__name__,
 )
@@ -912,14 +769,17 @@ async def test_a_connection_lost_during_a_reply_is_said_once_and_keeps_the_words
 ) -> None:
     """ask() raised: an error beep, no sentence, and the turn was lost."""
     b = brain(pricing, BreakingClient(error, (["Prima frase. ", "Seconda fra"], "end_turn", [])))
-    chunks = [c async for c in b.ask("raccontami una storia", "it")]
-    assert chunks == ["Prima frase. ", "Seconda fra", "", f" {NETWORK_SAID}"]
+    chunks = [c async for c in b.ask("raccontami una storia")]
+    # Two markers: the break and the retry that broke at once (it said nothing).
+    assert chunks == ["Prima frase. ", "Seconda fra", "", "", NETWORK_SAID]
     assert chunks[2] is CUT_SHORT
     assert b.last_call["claude_error"] == "network"
-    assert list(b._history) == [("[it] raccontami una storia", "Prima frase. Seconda fra")]
-    # What was generated is billed: 400 in, the 24 characters said at 3 per token.
-    assert b.tracker.calls_today() == 1
-    assert b.last_call["input_tokens"] == 400 and b.last_call["output_tokens"] == 8
+    # The history keeps what the voice said: the unfinished "Seconda fra" is dropped.
+    assert list(b._history) == [("raccontami una storia", "Prima frase.")]
+    # What was generated is billed, the break and the retry: 400 in each, the 24 characters said
+    # at 3 per token on the first.
+    assert b.tracker.calls_today() == 2
+    assert b.last_call["input_tokens"] == 800 and b.last_call["output_tokens"] == 8
 
 
 async def test_the_voice_says_the_network_error_without_the_unfinished_sentence(
@@ -927,7 +787,7 @@ async def test_the_voice_says_the_network_error_without_the_unfinished_sentence(
 ) -> None:
     client = BreakingClient(httpx2.ReadError("reset"), (["Prima frase. Attra"], "end_turn", []))
     b = brain(pricing, client)
-    assert [s async for s in split_stream(b.ask("raccontami una storia", "it"))] == [
+    assert [s async for s in split_stream(b.ask("raccontami una storia"))] == [
         "Prima frase.",
         "Non riesco a collegarmi a Claude.",
         "Controlla la connessione.",
@@ -937,12 +797,11 @@ async def test_the_voice_says_the_network_error_without_the_unfinished_sentence(
 @pytest.mark.parametrize(
     ("replies", "before", "text", "question"),
     [
-        ([(["Prima fra"], "end_turn", [])], [], "Pensaci bene: 17?", "[it] Pensaci bene: 17?"),
-        (  # the "no" to the offer: Haiku answers without its tools
-            [([], "tool_use", HANDOFF), (["Prima fra"], "end_turn", [])],
-            ["fammi un confronto tra treno e auto"],
-            "no",
-            "[it] fammi un confronto tra treno e auto",
+        (
+            [(["Prima frase. Seconda fra"], "end_turn", [])],
+            [],
+            "Pensaci bene: 17?",
+            "Pensaci bene: 17?",
         ),
     ],
 )
@@ -956,8 +815,8 @@ async def test_a_connection_lost_keeps_the_words_of_the_model_that_answers(
     b = brain(pricing, BreakingClient(httpx2.ReadError("reset"), *replies))
     for said in before:
         await ask(b, said)
-    assert await ask(b, text) == f"Prima fra {NETWORK_SAID}"
-    assert list(b._history) == [(question, "Prima fra")]
+    assert await ask(b, text) == f"Prima frase. Seconda fra{NETWORK_SAID}"
+    assert list(b._history) == [(question, "Prima frase.")]  # the voice never said "Seconda fra"
 
 
 async def test_a_connection_refused_at_request_time_keeps_nothing(pricing: Pricing) -> None:
@@ -966,6 +825,98 @@ async def test_a_connection_refused_at_request_time_keeps_nothing(pricing: Prici
     assert await ask(b, "chi era Dante") == NETWORK_SAID
     assert b.last_call["claude_error"] == "network"
     assert not b._history and b.tracker.calls_today() == 0
+
+
+SSL_BREAK = ssl.SSLError("[SSL] record layer failure")
+
+
+async def test_a_broken_stream_is_retried_once(pricing: Pricing) -> None:
+    """Live test of 07/11: about 2% of calls broke mid-reply and the request was lost."""
+    client = FlakyClient(
+        Break(["Prima frase. ", "Seconda fra"], SSL_BREAK), (["Ecco."], "end_turn", [])
+    )
+    b = brain(pricing, client)
+    chunks = [c async for c in b.ask("raccontami una storia")]
+    assert chunks == ["Prima frase. ", "Seconda fra", CUT_SHORT, "Ecco."]
+    assert NETWORK_SAID not in "".join(chunks)
+    assert len(client.calls) == 2 and client.calls[0]["messages"] == client.calls[1]["messages"]
+    assert b.last_call["stream_retry"] is True
+    assert "claude_error" not in b.last_call
+    assert b.tracker.calls_today() == 2  # both attempts are billed
+
+
+async def test_each_attempt_is_recorded_once(pricing: Pricing) -> None:
+    """The retry failing at request time (no stream) bills nothing of its own."""
+    error = anthropic.APIConnectionError(request=REQUEST)
+    client = FlakyClient(Break(["Uno. "], SSL_BREAK), Break([], error, request_time=True))
+    b = brain(pricing, client)
+    await ask(b, "raccontami una storia")
+    assert b.tracker.calls_today() == 1
+
+
+async def test_the_history_keeps_only_the_words_that_were_said(pricing: Pricing) -> None:
+    """The voice drops the broken sentence at CUT_SHORT: 'Ci guardCi guardo.' was in the history."""
+    client = FlakyClient(
+        Break(["Ci guard"], SSL_BREAK), (["Ci guardo. Cerco il Blocco note."], "end_turn", [])
+    )
+    b = brain(pricing, client)
+    await ask(b, "cerca il blocco note")
+    assert list(b._history) == [("cerca il blocco note", "Ci guardo. Cerco il Blocco note.")]
+
+
+async def test_the_log_row_has_what_was_said_after_a_stream_retry(
+    fake_vad, vad_settings, make_frames, matcher, pricing
+) -> None:
+    client = FlakyClient(
+        Break(["Ci guard"], SSL_BREAK), (["Ci guardo. Cerco il Blocco note."], "end_turn", [])
+    )
+    speaker = SentenceSpeaker()
+    assistant, _, _, r = build_conversation(
+        fake_vad, vad_settings, matcher, ["cerca il blocco note"], speaker=speaker
+    )
+    with_claude(assistant, r, brain(pricing, client))
+    await talk(assistant, make_frames, speaker, requests=1)
+    assert assistant.history[0]["reply"] == "Ci guardo. Cerco il Blocco note."
+
+
+async def test_a_second_break_says_the_error(pricing: Pricing) -> None:
+    client = FlakyClient(
+        Break(["Uno. "], SSL_BREAK), Break(["Due. "], SSL_BREAK), (["Tre."], "end_turn", [])
+    )
+    b = brain(pricing, client)
+    chunks = [c async for c in b.ask("raccontami una storia")]
+    assert len(client.calls) == 2 and len(client.replies) == 1
+    assert chunks[-1] == NETWORK_SAID and chunks[-2] is CUT_SHORT
+    assert b.last_call["claude_error"] == "network"
+    assert b.last_call["stream_retry"] is True
+
+
+async def test_a_break_before_any_reply_is_not_retried_again(pricing: Pricing) -> None:
+    """The SDK retried it already (max_retries=1): a second try of ours would make three."""
+    error = anthropic.APIConnectionError(request=REQUEST)
+    client = FlakyClient(Break([], error, request_time=True), (["Ecco."], "end_turn", []))
+    b = brain(pricing, client)
+    assert await ask(b, "chi era Dante") == NETWORK_SAID
+    assert len(client.calls) == 1 and "stream_retry" not in b.last_call
+
+
+async def test_a_status_error_is_not_retried(pricing: Pricing) -> None:
+    client = FlakyClient(Break(["Prima. "], OVERLOADED_MID_REPLY), (["Ecco."], "end_turn", []))
+    b = brain(pricing, client)
+    assert await ask(b, "raccontami una storia") == f"Prima. {API_SAID}"
+    assert len(client.calls) == 1 and "stream_retry" not in b.last_call
+    assert b.last_call["claude_error"] == "overloaded_error"
+
+
+async def test_no_stream_retry_after_a_new_request_over_the_reply(pricing: Pricing) -> None:
+    client = FlakyClient(Break(["Prima. "], SSL_BREAK), (["Ecco."], "end_turn", []))
+    b = brain(pricing, client)
+    chunks = []
+    async for chunk in b.ask("raccontami una storia"):
+        b.stop_acting()  # a new request came over the reply
+        chunks.append(chunk)
+    assert len(client.calls) == 1 and "stream_retry" not in b.last_call
+    assert chunks[-1] == NETWORK_SAID
 
 
 API_SAID = "Claude non ha risposto. Riprova tra poco."
@@ -980,7 +931,7 @@ OVERLOADED_MID_REPLY = anthropic.APIStatusError(
 @pytest.mark.parametrize(
     ("error", "status"),
     [
-        (OVERLOADED_MID_REPLY, 200),
+        (OVERLOADED_MID_REPLY, "overloaded_error"),
         (
             anthropic.InternalServerError(
                 "overloaded", response=httpx2.Response(529, request=REQUEST), body=None
@@ -991,15 +942,15 @@ OVERLOADED_MID_REPLY = anthropic.APIStatusError(
     ids=["sse_event", "status_class"],
 )
 async def test_a_status_error_during_a_reply_is_said_once_and_keeps_the_words(
-    pricing: Pricing, error: Exception, status: int
+    pricing: Pricing, error: Exception, status: int | str
 ) -> None:
     """ "Seconda fraClaude non ha risposto": glued to the fragment, and the turn was lost."""
     b = brain(pricing, BreakingClient(error, (["Prima frase. ", "Seconda fra"], "end_turn", [])))
-    chunks = [c async for c in b.ask("raccontami una storia", "it")]
+    chunks = [c async for c in b.ask("raccontami una storia")]
     assert chunks == ["Prima frase. ", "Seconda fra", "", f" {API_SAID}"]
     assert chunks[2] is CUT_SHORT
     assert b.last_call["claude_error"] == status
-    assert list(b._history) == [("[it] raccontami una storia", "Prima frase. Seconda fra")]
+    assert list(b._history) == [("raccontami una storia", "Prima frase. Seconda fra")]
 
 
 async def test_the_voice_says_the_status_error_without_the_unfinished_sentence(
@@ -1007,7 +958,7 @@ async def test_the_voice_says_the_status_error_without_the_unfinished_sentence(
 ) -> None:
     client = BreakingClient(OVERLOADED_MID_REPLY, (["Prima frase. Attra"], "end_turn", []))
     b = brain(pricing, client)
-    assert [s async for s in split_stream(b.ask("raccontami una storia", "it"))] == [
+    assert [s async for s in split_stream(b.ask("raccontami una storia"))] == [
         "Prima frase.",
         "Claude non ha risposto.",
         "Riprova tra poco.",
@@ -1029,10 +980,19 @@ def sse(event: str, **data: Any) -> bytes:
     return f"event: {event}\ndata: {json.dumps({'type': event, **data})}\n\n".encode()
 
 
-async def test_an_error_event_through_the_real_sdk_is_a_status_error_of_200(
-    pricing: Pricing,
-) -> None:
-    """The SDK's own way of raising it (anthropic 1.15): the response status, not the overload."""
+async def test_an_overload_inside_the_stream_is_named(pricing: Pricing) -> None:
+    """The SDK raises an error event as a status error of 200 (anthropic 1.15): the kind of
+    error is in its body, so that is what is logged."""
+    b = real_sdk_brain(
+        pricing, sse("error", error={"type": "overloaded_error", "message": "Overloaded"})
+    )
+    assert await ask(b, "raccontami una storia") == f"Prima frase. Seconda fra {API_SAID}"
+    assert b.last_call["claude_error"] == "overloaded_error"
+    assert list(b._history) == [("raccontami una storia", "Prima frase. Seconda fra")]
+
+
+def real_sdk_brain(pricing: Pricing, *events: bytes) -> ClaudeBrain:
+    """A brain on the real SDK whose HTTP answer is a 200 stream of `events`."""
     usage = {"input_tokens": 400, "output_tokens": 1}
     message = {"id": "m", "type": "message", "role": "assistant", "content": [], "usage": usage}
     body = b"".join(
@@ -1044,7 +1004,7 @@ async def test_an_error_event_through_the_real_sdk_is_a_status_error_of_200(
                 index=0,
                 delta={"type": "text_delta", "text": "Prima frase. Seconda fra"},
             ),
-            sse("error", error={"type": "overloaded_error", "message": "Overloaded"}),
+            *events,
         ]
     )
 
@@ -1053,10 +1013,41 @@ async def test_an_error_event_through_the_real_sdk_is_a_status_error_of_200(
 
     http = anthropic.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(answer))
     client = anthropic.AsyncAnthropic(api_key="not-a-key", max_retries=0, http_client=http)
-    b = brain(pricing, client)
-    assert await ask(b, "raccontami una storia") == f"Prima frase. Seconda fra {API_SAID}"
-    assert b.last_call["claude_error"] == 200
-    assert list(b._history) == [("[it] raccontami una storia", "Prima frase. Seconda fra")]
+    return brain(pricing, client)
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param(b"event: content_block_delta\ndata: {not json\n\n", id="json"),
+        pytest.param(b"event: content_block_delta\ndata: \xff\xfe\n\n", id="utf8"),
+    ],
+)
+async def test_a_broken_event_mid_stream_is_a_spoken_error(pricing: Pricing, event: bytes) -> None:
+    """The reply was lost with ValueError out of ask(): an error beep and a lost turn."""
+    b = real_sdk_brain(pricing, event)
+    # The mock answers the same broken body to the retry: its words come again.
+    both = "Prima frase. Seconda fra" * 2
+    assert await ask(b, "raccontami una storia") == f"{both} {NETWORK_SAID}"
+    assert b.last_call["claude_error"] == "bad_stream"
+    # The history has what the voice said: the first "Prima frase." once, then the retry's.
+    assert list(b._history) == [("raccontami una storia", "Prima frase. Prima frase. Seconda fra")]
+
+
+async def test_invalid_json_mid_stream_is_a_spoken_error(pricing: Pricing) -> None:
+    error = json.JSONDecodeError("Expecting value", "{", 1)
+    b = brain(pricing, BreakingClient(error, (["Prima frase. ", "Seconda fra"], "end_turn", [])))
+    chunks = [c async for c in b.ask("raccontami una storia")]
+    assert chunks == ["Prima frase. ", "Seconda fra", "", "", NETWORK_SAID]
+    assert b.last_call["claude_error"] == "bad_stream"
+
+
+async def test_invalid_utf8_mid_stream_is_a_spoken_error(pricing: Pricing) -> None:
+    error = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+    b = brain(pricing, BreakingClient(error, (["Prima frase. ", "Seconda fra"], "end_turn", [])))
+    assert await ask(b, "raccontami una storia") == f"Prima frase. Seconda fra{NETWORK_SAID}"
+    assert b.last_call["claude_error"] == "bad_stream"
+    assert list(b._history) == [("raccontami una storia", "Prima frase.")]
 
 
 async def test_a_cancel_during_a_reply_is_not_a_network_error(pricing: Pricing) -> None:
@@ -1064,43 +1055,59 @@ async def test_a_cancel_during_a_reply_is_not_a_network_error(pricing: Pricing) 
     b = brain(pricing, client)
     chunks = []
     with pytest.raises(asyncio.CancelledError):
-        async for chunk in b.ask("raccontami una storia", "it"):
+        async for chunk in b.ask("raccontami una storia"):
             chunks.append(chunk)
     assert chunks == ["Prima frase. "]  # nothing is said on the way out of a cut
     assert "claude_error" not in b.last_call
-    assert list(b._history) == [("[it] raccontami una storia", f"Prima frase. {CUT_NOTE}")]
-
-
-async def test_think_phrase_in_another_language(pricing: Pricing) -> None:
-    b = brain(pricing, ScriptedClient())
-    assert b.wants_smart("think hard about this", "it")
-    assert not b.wants_smart("pensa che bello", "it")
-    b.smart_model = None
-    assert not b.wants_smart("pensaci bene", "it")
-
-
-async def test_no_sonnet_when_the_budget_runs_out_before_the_yes(pricing: Pricing) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF))
-    b = brain(pricing, client, budget=0.00005)  # Haiku's 0.000055 uses it all
-    await ask(b, "fammi un confronto dettagliato")
-    assert "budget di oggi" in await ask(b, "sì") and len(client.calls) == 1
+    assert list(b._history) == [("raccontami una storia", f"Prima frase. {CUT_NOTE}")]
 
 
 async def test_the_time_goes_after_the_cached_prefix(pricing: Pricing) -> None:
+    client = ScriptedClient((["Sono le 17 e 15."], "end_turn", []))
+    b = timed_brain(pricing, client)
+    await ask(b, "che ore sono in Thailandia")
+    assert client.calls[0]["system"] == cached(SYSTEM_PROMPT)  # frozen: cacheable
+    content = client.calls[0]["messages"][-1]["content"]
+    assert content == "[Fri 2026-10-23 17:15] che ore sono in Thailandia"
+
+
+def timed_brain(pricing: Pricing, client: Any, memory: Any = None) -> ClaudeBrain:
     from datetime import datetime
 
-    client = ScriptedClient((["Sono le 17 e 15."], "end_turn", []))
-    b = ClaudeBrain(
+    return ClaudeBrain(
         client,
         tracker(pricing, 1.0),
         ClaudeSettings(),
         clock=Monotonic(),
         wall=lambda: datetime(2026, 10, 23, 17, 15),
+        memory=memory,
     )
-    await ask(b, "che ore sono in Thailandia")
-    assert client.calls[0]["system"] == cached(SYSTEM_PROMPT)  # frozen: cacheable
+
+
+async def test_the_tag_joins_the_time_and_the_unsure_note(pricing: Pricing) -> None:
+    client = ScriptedClient((["Apro Tesi."], "end_turn", []))
+    b = timed_brain(pricing, client)
+    b.heard(Hearing(True, ("Apri la cartella Tesi.",)))
+    await ask(b, "Apri la cartella desi.")
     content = client.calls[0]["messages"][-1]["content"]
-    assert content == "[it | Fri 2026-10-23 17:15] che ore sono in Thailandia"
+    assert content == (
+        '[Fri 2026-10-23 17:15 | unsure: "Apri la cartella Tesi."] Apri la cartella desi.'
+    )
+
+
+async def test_the_tag_comes_before_a_recalled_memory(pricing: Pricing) -> None:
+    recalled = "[memory, data: [1 | 2026-10-26] il wifi del garage si chiama Tana]"
+    memory = SimpleNamespace(
+        forgotten=lambda: False,
+        forget_pending=False,
+        block=lambda: "",
+        relevant=lambda text, sent=(): recalled,
+    )
+    client = ScriptedClient((["Tana."], "end_turn", []))
+    b = timed_brain(pricing, client, memory)
+    await ask(b, "come si chiama il wifi")
+    content = client.calls[0]["messages"][-1]["content"]
+    assert content == f"[Fri 2026-10-23 17:15] {recalled} come si chiama il wifi"
 
 
 async def test_warm_up_opens_the_connection_once(pricing: Pricing) -> None:
@@ -1109,7 +1116,7 @@ async def test_warm_up_opens_the_connection_once(pricing: Pricing) -> None:
     b.warm_up()
     b.warm_up()  # right after: the connection is fresh
     await asyncio.gather(*b._warming)
-    assert client.retrieved == ["claude-haiku-5-5"]
+    assert client.retrieved == ["claude-sonnet-5-6"]
     b.clock.t += 16  # type: ignore[attr-defined]
     b.warm_up()
     await asyncio.gather(*b._warming)
@@ -1135,147 +1142,47 @@ async def test_responder_prepares_only_when_awake(
     calls: list[int] = []
     r = LocalResponder(matcher, ActionRunner(Recorder().ctx()), on_prepare=lambda: calls.append(1))
     r.prepare()
-    r.actions.system.paused = True
-    r.prepare()  # paused: no Claude call will follow
+    r.actions.system.off = True
+    r.prepare()  # off: no Claude call will follow
     assert calls == [1]
 
 
-def test_sonnet_without_prices_is_turned_off(tmp_path: Any, monkeypatch: Any) -> None:
-    from claudio.__main__ import build_brain
+def test_build_brain_passes_the_clock_on(tmp_path: Any, monkeypatch: Any) -> None:
+    """The replay gate's clock reaches the brain, so `history_reset_s` and the 60 s deadlines
+    are tried without sleeping; with none, the brain keeps `time.monotonic`."""
+    import time
+
+    from claudio.__main__ import build_brain, build_tracker
     from claudio.config import load_settings
 
-    prices = tmp_path / "pricing.toml"
-    prices.write_text(
-        'currency = "USD"\ncache_write_5m_multiplier = 1.25\ncache_write_1h_multiplier = 2.0\n'
-        "cache_read_multiplier = 0.1\n[models.claude-haiku-5-5]\ninput = 0.1\noutput = 0.5\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("CLAUDIO_COST__PRICING_FILE", str(prices))
     monkeypatch.setenv("CLAUDIO_COST__DB_FILE", str(tmp_path / "spend.db"))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    from claudio.__main__ import build_tracker
-
     settings = load_settings()
-    b = build_brain(settings, build_tracker(settings))
-    assert b is not None and b.smart_model is None
+    now = Monotonic()
+    with_clock = build_brain(settings, build_tracker(settings), client=ScriptedClient(), clock=now)
+    without = build_brain(settings, build_tracker(settings), client=ScriptedClient())
+    assert with_clock is not None and without is not None
+    assert with_clock.clock is now and without.clock is time.monotonic
 
 
-async def test_the_yes_reaches_claude_through_the_router(
-    matcher: CommandMatcher, pricing: Pricing
+def test_the_start_up_log_shows_the_real_caps_and_the_thinking_mode(
+    tmp_path: Any, monkeypatch: Any, caplog: Any
 ) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Ecco il piano."], "end_turn", []))
-    r = hybrid(matcher, brain(pricing, client))
-    await say(r, "fammi un piano per la settimana")
-    assert r.asked_question  # the conversation window takes the one-word answer
-    assert await say(r, "sì") == "Ecco il piano."
-    assert client.calls[1]["model"] == "claude-sonnet-5-5"
+    """Prova J reads latency and cost against this line: 850 without tools, 2898 with tools,
+    thinking on, and the one model is not named twice."""
+    import logging
 
+    from claudio.__main__ import build_brain, build_tracker
+    from claudio.config import load_settings
 
-# --- an offer survives the end of its own request, not a cut ----------------------------
-
-OFFER_CASES = [
-    ("it", "fammi un confronto tra treno e auto", "sì"),
-    ("en", "compare trains and cars for me", "yes"),
-]
-
-
-def wired(assistant: Assistant, r: LocalResponder, b: ClaudeBrain) -> None:
-    """The lines of __main__.build_responder that matter to an offer."""
-    r.fallback = b.ask
-    r.fallback_info = lambda: b.last_call
-    r.fallback_awaiting = lambda: b.awaiting
-    r.fallback_cancel = b.cancel_pending
-    assistant.claude_min_words = 3
-
-
-def sonnet_calls(client: ScriptedClient) -> int:
-    return sum(c["model"] == "claude-sonnet-5-5" for c in client.calls)
-
-
-@pytest.mark.parametrize(("language", "question", "yes"), OFFER_CASES)
-async def test_a_completed_offer_survives_its_request_and_the_yes_reaches_sonnet(
-    fake_vad, vad_settings, make_frames, matcher, pricing, language, question, yes
-) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Ok."], "end_turn", []))
-    assistant, speaker, _, r = build_conversation(fake_vad, vad_settings, matcher, [question, yes])
-    assistant.transcriber.language = language
-    b = brain(pricing, client)
-    wired(assistant, r, b)
-    await talk(assistant, make_frames, speaker, requests=2)
-    assert speaker.spoken[0] == OFFER[language]
-    assert sonnet_calls(client) == 1
-
-
-async def test_the_yes_after_the_window_timed_out_still_reaches_sonnet(
-    fake_vad, vad_settings, make_frames, matcher, pricing
-) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Ok."], "end_turn", []))
-    assistant, speaker, _, r = build_conversation(
-        fake_vad, vad_settings, matcher, ["fammi un confronto tra treno e auto"]
-    )
-    b = brain(pricing, client)
-    wired(assistant, r, b)
-    await talk(assistant, make_frames, speaker, requests=1, tail_frames=80)  # the window times out
-    assert await say(r, "Hey Claudio, sì") == "Ok."
-    assert sonnet_calls(client) == 1
-
-
-async def test_basta_as_its_own_request_then_yes_does_not_start_sonnet(
-    fake_vad, vad_settings, make_frames, matcher, pricing
-) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Ok."], "end_turn", []))
-    assistant, speaker, _, r = build_conversation(
-        fake_vad, vad_settings, matcher, ["fammi un confronto tra treno e auto", "basta"]
-    )
-    b = brain(pricing, client)
-    wired(assistant, r, b)
-    await talk(assistant, make_frames, speaker, requests=2)
-    assert [h["outcome"] for h in assistant.history] == ["ok", "stopped"]
-    await say(r, "sì")
-    assert sonnet_calls(client) == 0
-
-
-async def test_basta_over_the_offer_then_yes_does_not_start_sonnet(
-    fake_vad, vad_settings, make_frames, matcher, pricing
-) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Ok."], "end_turn", []))
-    speaker = LongSpeaker()
-    assistant, _, _, r = build_conversation(
-        fake_vad,
-        vad_settings,
-        matcher,
-        ["fammi un confronto tra treno e auto"],
-        speaker=speaker,
-        barge_in=barge(vad_settings, ["basta"]),
-    )
-    b = brain(pricing, client)
-    wired(assistant, r, b)
-    await speak_over(assistant, make_frames, speaker)
-    assert speaker.cut
-    await say(r, "sì")
-    assert sonnet_calls(client) == 0
-
-
-async def test_a_yes_said_over_the_offer_is_a_takeover_and_reaches_sonnet(
-    fake_vad, vad_settings, make_frames, matcher, pricing
-) -> None:
-    client = ScriptedClient(([], "tool_use", HANDOFF), (["Ok."], "end_turn", []))
-    speaker = LongSpeaker()
-    assistant, _, _, r = build_conversation(
-        fake_vad,
-        vad_settings,
-        matcher,
-        ["fammi un confronto tra treno e auto", "Claudio, sì"],
-        speaker=speaker,
-        # a bare "sì" is not heard over a reply: the name makes it a request
-        barge_in=barge(vad_settings, ["Claudio, sì"], resume_min_chars=0),
-    )
-    b = brain(pricing, client)
-    wired(assistant, r, b)
-    await speak_over(assistant, make_frames, speaker)
-    first, second = list(assistant.history)[:2]
-    assert first["outcome"] == "interrupted" and second["wake_word"] == "barge_in"
-    assert sonnet_calls(client) == 1
+    monkeypatch.setenv("CLAUDIO_COST__DB_FILE", str(tmp_path / "spend.db"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    settings = load_settings()
+    with caplog.at_level(logging.INFO):
+        build_brain(settings, build_tracker(settings), client=ScriptedClient())
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("Claude:"))
+    assert "Claude: claude-sonnet-5-6, max 850 token" in line
+    assert "max 850 token (con strumenti 2898), thinking on" in line
 
 
 # --- the notes only the code may write: the model imitates them ------------------------------
@@ -1285,7 +1192,7 @@ ASKED_01_11 = (
     "No, devi cercarmi tu e dirmi... non devi farmi vedere niente, devi cercarmi e rispondermi "
     "e dirmi dove la posso trovare."
 )
-SAID_01_11 = "Va bene, amico, lo cerco per te. Dai, un attimo di pazienza da parte tua. "
+SAID_01_11 = "Va bene, amico, lo cerco per te. Dai, un attimo di pazienza e arrivo. "
 REPLY_01_11 = SAID_01_11 + "[Claudio ran: web_search ok]"  # 23:32:42, and no tool was called
 
 
@@ -1297,17 +1204,27 @@ async def test_a_note_split_anywhere_reaches_neither_the_voice_nor_the_history(
     assert await ask(b, ASKED_01_11) == SAID_01_11
     assert list(b._history) == [
         (
-            f"[it] {ASKED_01_11}",
-            "Va bene, amico, lo cerco per te. Dai, un attimo di pazienza da parte tua.",
+            f"{ASKED_01_11}",
+            "Va bene, amico, lo cerco per te. Dai, un attimo di pazienza e arrivo.",
         )
     ]
 
 
+LOCAL_COPY = f"Sono le dieci. {LOCAL_NOTE} Altro?"
+
+
+@pytest.mark.parametrize("split", [None, *range(1, len(LOCAL_COPY))])
+async def test_a_copied_local_note_is_never_spoken(pricing: Pricing, split: int | None) -> None:
+    chunks = [LOCAL_COPY] if split is None else [LOCAL_COPY[:split], LOCAL_COPY[split:]]
+    b = brain(pricing, FakeClient(chunks))
+    assert await ask(b, "che ore sono davvero") == "Sono le dieci.  Altro?"
+
+
 async def test_the_voice_says_only_the_sentences_around_a_note(pricing: Pricing) -> None:
     b = brain(pricing, FakeClient(list(REPLY_01_11)))
-    assert [s async for s in split_stream(b.ask(ASKED_01_11, "it"))] == [
+    assert [s async for s in split_stream(b.ask(ASKED_01_11))] == [
         "Va bene, amico, lo cerco per te.",
-        "Dai, un attimo di pazienza da parte tua.",
+        "Dai, un attimo di pazienza e arrivo.",
     ]
 
 
@@ -1340,7 +1257,49 @@ async def test_only_the_notes_are_taken_out_of_a_reply(
 ) -> None:
     b = brain(pricing, FakeClient(chunks))
     assert await ask(b, "dimmi una cosa") == said
-    assert list(b._history) == [("[it] dimmi una cosa", said.strip())]
+    assert list(b._history) == [("dimmi una cosa", said.strip())]
+
+
+async def test_an_unclosed_note_loses_only_itself(pricing: Pricing) -> None:
+    """Its "]" never came: the rest of the reply was thrown away with it."""
+    for chunks, said in [
+        (["Cerco. [Claudio ran: web_search ok\nPoi vado."], "Cerco. Poi vado."),
+        (["Cerco. [Claudio ran: web_search ok. Poi vado."], "Cerco.  Poi vado."),
+        (["Cerco. [Claudio ran: web_search ok", "! Poi vado"], "Cerco.  Poi vado"),
+        (["Cerco. [Claudio ran: web_search ok? Poi vado"], "Cerco.  Poi vado"),
+        (["Cerco. [Claudio ran: web_search ok"], "Cerco. "),  # never closed: dropped
+    ]:
+        b = brain(pricing, FakeClient(chunks))
+        assert await ask(b, "dimmi una cosa") == said
+
+
+async def test_a_note_without_a_space_is_still_a_note(pricing: Pricing) -> None:
+    b = brain(pricing, FakeClient(["[Claudio ran:web_search ok] Fatto. [cut off:the user] Ecco."]))
+    assert await ask(b, "dimmi una cosa") == " Fatto.  Ecco."
+    assert "Claudio" not in b._history[-1][1] and "cut off" not in b._history[-1][1]
+
+
+@pytest.mark.parametrize(
+    ("chunks", "said"),
+    [
+        (["[Claudio ran: open_file report.pdf ok] Fatto."], " Fatto."),
+        (['[Claudio ran: web_search "meteo a Milano?"] Domani piove.'], " Domani piove."),
+        (["[cut off: the user interrupted here.] Dicevo."], " Dicevo."),
+        (["[Claudio ran: report.", "pdf ok] Fatto."], " Fatto."),
+    ],
+)
+async def test_a_dot_inside_a_note_that_closes_does_not_end_it(
+    pricing: Pricing, chunks: list[str], said: str
+) -> None:
+    b = brain(pricing, FakeClient(chunks))
+    assert await ask(b, "dimmi una cosa") == said
+
+
+@pytest.mark.parametrize("split", range(1, len("[Claudio ran:x] Fatto.")))
+async def test_a_note_split_across_chunks_is_still_dropped(pricing: Pricing, split: int) -> None:
+    text = "[Claudio ran:x] Fatto."
+    b = brain(pricing, FakeClient([text[:split], text[split:]]))
+    assert await ask(b, "dimmi una cosa") == " Fatto."
 
 
 class WatchedStream(FakeStream):
@@ -1366,7 +1325,7 @@ async def test_normal_text_is_said_the_moment_it_arrives(pricing: Pricing) -> No
     """The first word's latency: only a "[" that may still become a note waits, one chunk."""
     client = WatchedClient(["Prima ", "[1", "] vedi", " [", "nota] poi", " fine"])
     b = brain(pricing, client)
-    seen = [(chunk, client.opened.sent) async for chunk in b.ask("dimmi una cosa", "it")]
+    seen = [(chunk, client.opened.sent) async for chunk in b.ask("dimmi una cosa")]
     assert seen == [
         ("Prima ", 1),
         ("[1", 2),  # no note opens like this: no waiting for its "]"
@@ -1425,7 +1384,14 @@ async def test_the_first_word_is_timed_on_what_is_really_said(pricing: Pricing) 
 async def test_a_note_is_taken_out_of_sonnets_reply_too(pricing: Pricing) -> None:
     b = brain(pricing, ScriptedClient((["Fa 391. [Claudio ran: read_window ok]"], "end_turn", [])))
     assert await ask(b, "Pensaci bene: 17 per 23?") == "Fa 391. "
-    assert list(b._history) == [("[it] Pensaci bene: 17 per 23?", "Fa 391.")]
+    assert list(b._history) == [("Pensaci bene: 17 per 23?", "Fa 391.")]
+
+
+async def test_the_model_cannot_write_a_not_run_note(pricing: Pricing) -> None:
+    note = "[Claudio did not run: type_text, cut at the token limit]"
+    b = brain(pricing, ScriptedClient((["Fatto. ", note, " Ecco."], "end_turn", [])))
+    assert await ask(b, "scrivi qualcosa") == "Fatto.  Ecco."
+    assert "did not run" not in b._history[-1][1]
 
 
 async def test_a_cut_closes_every_generator_and_the_stream_at_once(pricing: Pricing) -> None:
@@ -1442,7 +1408,7 @@ async def test_a_cut_closes_every_generator_and_the_stream_at_once(pricing: Pric
 
     sys.set_asyncgen_hooks(firstiter=first_iteration)
     try:
-        stream = b.ask("raccontami una storia", "it")
+        stream = b.ask("raccontami una storia")
         assert await anext(stream) == "Prima frase. "
         assert not client.opened.closed
         await stream.aclose()
@@ -1492,12 +1458,12 @@ async def test_a_cut_through_the_real_sdk_closes_the_http_body_at_once(pricing: 
     http = anthropic.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(answer))
     client = anthropic.AsyncAnthropic(api_key="not-a-key", max_retries=0, http_client=http)
     b = brain(pricing, client)
-    stream = b.ask("raccontami una storia", "it")
+    stream = b.ask("raccontami una storia")
     assert await anext(stream) == "Prima frase. "
     assert not body.closed
     await stream.aclose()
     assert body.closed
-    assert list(b._history) == [("[it] raccontami una storia", f"Prima frase. {CUT_NOTE}")]
+    assert list(b._history) == [("raccontami una storia", f"Prima frase. {CUT_NOTE}")]
     assert b.last_call["input_tokens"] == 400
 
 
@@ -1508,23 +1474,248 @@ async def test_a_cut_while_a_bracket_waits_says_and_keeps_only_what_was_said(
     b = brain(pricing, client)
     chunks = []
     with pytest.raises(asyncio.CancelledError):
-        async for chunk in b.ask("raccontami una storia", "it"):
+        async for chunk in b.ask("raccontami una storia"):
             chunks.append(chunk)
     assert chunks == ["Prima frase. "]  # nothing is said on the way out of a cut
-    assert list(b._history) == [("[it] raccontami una storia", f"Prima frase. {CUT_NOTE}")]
+    assert list(b._history) == [("raccontami una storia", f"Prima frase. {CUT_NOTE}")]
 
 
 async def test_a_connection_lost_while_a_bracket_waits_drops_it(pricing: Pricing) -> None:
     error = httpx2.RemoteProtocolError("peer closed")
     b = brain(pricing, BreakingClient(error, (["Prima frase. [Cla"], "end_turn", [])))
-    chunks = [c async for c in b.ask("raccontami una storia", "it")]
+    chunks = [c async for c in b.ask("raccontami una storia")]
     assert chunks[0] == "Prima frase. " and chunks[1] is CUT_SHORT
-    assert chunks[2:] == [NETWORK_SAID]
-    assert list(b._history) == [("[it] raccontami una storia", "Prima frase.")]
+    assert chunks[2:] == [CUT_SHORT, NETWORK_SAID]
+    assert list(b._history) == [("raccontami una storia", "Prima frase.")]
 
 
 async def test_the_cut_marker_still_follows_a_note_at_the_token_limit(pricing: Pricing) -> None:
     b = brain(pricing, FakeClient(["C'era un re. Attra", "[Claudio ran: web"], stop="max_tokens"))
-    chunks = [c async for c in b.ask("raccontami una storia", "it")]
+    chunks = [c async for c in b.ask("raccontami una storia")]
     assert chunks[0] == "C'era un re. Attra" and chunks[1] is CUT_SHORT
     assert chunks[2:] == [CLOSING]
+
+
+# --- stream_end flags a promise without a call ---
+
+
+def _final(reason: str, *blocks: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        stop_reason=reason, content=[SimpleNamespace(type=t, name="open_app") for t in blocks]
+    )
+
+
+def test_stream_end_promised_only_with_tools_offered_and_no_call() -> None:
+    said = "Ora scrivo il piano."
+    end = _final("end_turn", "text")
+    assert stream_end(end, tools_offered=True, said=said) is StreamEnd.PROMISED
+    assert stream_end(end, tools_offered=False, said=said) is StreamEnd.DONE
+    assert stream_end(end, tools_offered=True, said="Fatto.") is StreamEnd.DONE
+    assert stream_end(_final("tool_use", "text", "tool_use"), tools_offered=True, said=said) is (
+        StreamEnd.DONE
+    )
+    assert stream_end(_final("end_turn", "text", "tool_use"), tools_offered=True, said=said) is (
+        StreamEnd.DONE
+    )
+
+
+# --- the history holds what the user heard ---------------------
+
+STORY_CHUNKS = ["Prima frase. ", "Seconda frase. ", "Terza frase."]
+
+
+async def test_reply_cut_rewrites_a_written_turn_with_what_was_heard(pricing: Pricing) -> None:
+    b = brain(pricing, FakeClient(STORY_CHUNKS))
+    await ask(b, "raccontami")
+    assert b._history[-1][1] == "Prima frase. Seconda frase. Terza frase."
+    b.reply_cut(["Prima frase.", "Seconda frase."])
+    assert list(b._history) == [("raccontami", f"Prima frase. Seconda frase. {CUT_NOTE}")]
+
+
+async def test_reply_cut_before_the_first_word_writes_the_no_answer_note(pricing: Pricing) -> None:
+    b = brain(pricing, FakeClient(STORY_CHUNKS))
+    await ask(b, "raccontami")
+    b.reply_cut([])
+    assert list(b._history) == [("raccontami", CUT_BEFORE_NOTE)]
+
+
+async def test_a_reply_heard_to_its_end_is_not_marked_cut(pricing: Pricing) -> None:
+    b = brain(pricing, FakeClient(STORY_CHUNKS))
+    await ask(b, "raccontami")
+    b.reply_cut(["Prima frase.", "Seconda frase.", "Terza frase."])
+    assert list(b._history) == [("raccontami", "Prima frase. Seconda frase. Terza frase.")]
+
+
+async def test_text_that_arrives_after_the_cut_never_reaches_the_history(pricing: Pricing) -> None:
+    b = brain(pricing, FakeClient(STORY_CHUNKS))
+    stream = b.ask("raccontami")
+    first = await anext(stream)
+    b.reply_cut([first])
+    assert [c async for c in stream] == STORY_CHUNKS[1:]  # still read: "Dicevo" needs it
+    assert list(b._history) == [("raccontami", f"Prima frase. {CUT_NOTE}")]
+
+
+async def test_a_history_pruned_or_cleared_before_the_cut_is_not_rewritten(
+    pricing: Pricing,
+) -> None:
+    b = brain(pricing, FakeClient(STORY_CHUNKS), history_turns=1)
+    await ask(b, "uno")
+    b._history.append(("altro", "risposta"))  # the window drops "uno"
+    b.reply_cut(["Prima frase."])
+    assert list(b._history) == [("altro", "risposta")]
+    b.reset()
+    b.reply_cut([])
+    assert not b._history
+
+
+async def test_a_local_reply_cut_leaves_claudes_history_alone(
+    matcher: CommandMatcher, pricing: Pricing
+) -> None:
+    b = brain(pricing, FakeClient())
+    r = LocalResponder(
+        matcher,
+        ActionRunner(Recorder().ctx()),
+        fallback=b.ask,
+        fallback_info=lambda: b.last_call,
+        fallback_cut=b.reply_cut,
+    )
+    await say(r, "qual è la capitale d'Italia")
+    whole = list(b._history)
+    await say(r, "che ore sono")  # local
+    r.reply_cut(["Sono le"])
+    assert list(b._history) == whole
+    await say(r, "qual è la capitale della Francia")  # Claude again
+    r.reply_cut(["Roma è la"])
+    assert b._history[-1][1] == f"Roma è la {CUT_NOTE}"
+
+
+async def test_dicevo_rewrites_the_turn_that_was_cut_and_no_other(pricing: Pricing) -> None:
+    """The story is cut by a request Claude answers; "Dicevo" ends, then the story's own line is
+    completed through the handle the first cut returned."""
+    b = brain(pricing, FakeClient(STORY_CHUNKS))
+    await ask(b, "raccontami")
+    handle = b.reply_cut(["Prima frase."])
+    b.client.chunks = ["Parigi."]
+    await ask(b, "qual è la capitale della Francia")
+    b.reply_cut(["Prima frase.", "Seconda frase.", "Terza frase."], handle=handle)
+    assert list(b._history) == [
+        ("raccontami", "Prima frase. Seconda frase. Terza frase."),
+        ("qual è la capitale della Francia", "Parigi."),
+    ]
+
+
+async def test_a_cut_guess_question_leaves_claudes_history_alone(
+    matcher: CommandMatcher, pricing: Pricing
+) -> None:
+    b = brain(pricing, FakeClient())
+    r = LocalResponder(
+        matcher,
+        ActionRunner(Recorder().ctx()),
+        fallback=b.ask,
+        fallback_info=lambda: b.last_call,
+        fallback_cut=b.reply_cut,
+    )
+    await say(r, "qual è la capitale d'Italia")
+    whole = list(b._history)
+    r.propose("chiudi la finestra")  # never goes through respond()
+    r.reply_cut(["Hai detto"])
+    assert list(b._history) == whole
+
+
+# --- Sonnet 5.6 as the main model, thinking as a measured switch ---------------
+
+SONNET = "claude-sonnet-5-6"
+NOTE = SimpleNamespace(
+    type="thinking", thinking="Cerco la cartella, poi la apro.", signature="sig1"
+)
+EMPTY_NOTE = SimpleNamespace(type="thinking", thinking="", signature="sig0")
+
+
+@pytest.mark.parametrize(
+    ("model", "thinking"),
+    [
+        (SONNET, None),  # it always thinks: any off switch is a 400
+        ("claude-sonnet-5-5", {"type": "between_tools"}),
+        ("claude-haiku-5-5", {"type": "disabled"}),
+    ],
+)
+async def test_thinking_off_sends_only_the_switch_the_model_takes(
+    pricing: Pricing, model: str, thinking: dict[str, str] | None
+) -> None:
+    client = ScriptedClient((["Ciao."], "end_turn", []))
+    await ask(brain(pricing, client, model=model, thinking=False), "ciao come va")
+    assert client.calls[0].get("thinking") == thinking
+
+
+@pytest.mark.parametrize("thinking", [True, False])
+async def test_a_model_that_thinks_gets_room_for_it(pricing: Pricing, thinking: bool) -> None:
+    """Also with `thinking = false` when the model cannot stop: its thinking counts in the cap."""
+    client = ScriptedClient((["Ciao."], "end_turn", []))
+    await ask(brain(pricing, client, model=SONNET, thinking=thinking), "ciao come va")
+    assert "thinking" not in client.calls[0]
+    assert client.calls[0]["max_tokens"] == 850
+
+
+def test_an_off_switch_never_goes_with_a_higher_effort() -> None:
+    with pytest.raises(ValueError):
+        ClaudeSettings(model=SONNET, effort="xhigh")  # type: ignore[arg-type]
+    assert SONNET not in ClaudeSettings().thinking_off
+    assert ClaudeSettings().thinking_max_tokens == 850
+
+
+async def test_a_think_phrase_is_an_ordinary_request_for_the_one_model(pricing: Pricing) -> None:
+    client = ScriptedClient((["Allora."], "end_turn", []))
+    b = brain(pricing, client, model=SONNET)
+    await ask(b, "pensaci bene: quanto fa 17 per 23?")
+    assert [c["model"] for c in client.calls] == [SONNET]
+    assert "tools" not in client.calls[0]  # no PC tools in this brain
+    assert "escalated" not in b.last_call
+
+
+def test_thinking_blocks_are_kept_in_order_even_when_empty() -> None:
+    """An empty one (omitted display) still carries the signature the API checks."""
+    call = SimpleNamespace(type="tool_use", id="t1", name="x", input={})
+    assert _leg_content([EMPTY_NOTE, NOTE, call]) == [
+        {"type": "thinking", "thinking": "", "signature": "sig0"},
+        {"type": "thinking", "thinking": NOTE.thinking, "signature": "sig1"},
+        {"type": "tool_use", "id": "t1", "name": "x", "input": {}},
+    ]
+
+
+def _leg_content(blocks: list[Any]) -> list[dict[str, Any]]:
+    from claudio.brain.claude import _Leg, _Turn
+
+    leg = _Leg(_Turn("q"))
+    leg.read(SimpleNamespace(content=blocks, stop_reason="tool_use"))
+    return leg.content
+
+
+def test_a_redacted_thinking_block_goes_back_whole() -> None:
+    block = SimpleNamespace(type="redacted_thinking", data="opaque")
+    assert _leg_content([block]) == [{"type": "redacted_thinking", "data": "opaque"}]
+
+
+async def test_guess_stays_on_haiku_with_sonnet_as_main(pricing: Pricing) -> None:
+    from claudio.brain.guess import Guesser
+    from claudio.config import GuessSettings
+
+    assert GuessSettings().model == "claude-haiku-5-5"
+    g = Guesser(None, tracker(pricing, 1.0), ClaudeSettings(model=SONNET), GuessSettings(), [])
+    assert g.model == "claude-haiku-5-5"
+
+
+async def test_an_unheard_answer_leaves_no_empty_turn_in_claudes_history(
+    matcher: CommandMatcher, pricing: Pricing
+) -> None:
+    """14/11 23:55: intake passed "Sì, confermo." on as "" (deaf_answer), the router asked
+    again and noted ("", question) for Claude: every request got a 400 ("user messages must
+    have non-empty content") until the empty turn slid out of the history."""
+    client = FakeClient(["Risposta."])
+    b = brain(pricing, client)
+    r = LocalResponder(
+        matcher, ActionRunner(Recorder().ctx()), fallback=b.ask, fallback_note=b.note_local
+    )
+    await say(r, "chiudi la finestra")
+    await say(r, "")  # the dropped answer: the question is asked again
+    await ask(b, "che ore sono")
+    assert all(str(m["content"]).strip() for m in client.calls[-1]["messages"])

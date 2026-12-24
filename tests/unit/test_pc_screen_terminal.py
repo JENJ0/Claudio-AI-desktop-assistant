@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import io
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ from claudio.config import PcSettings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.pc import screen, terminal
 from claudio.pc.terminal import CommandRefused, CommandResult
-from claudio.pc.tools import DEFINITIONS, LEVELS, SLOW, PcTools, ToolCall
+from claudio.pc.tools import DEFINITIONS, LEVELS, SLOW, PcTools, ToolCall, Window
 from claudio.session_log import format_row
 from tests.unit.test_claude_brain import ScriptedClient
 from tests.unit.test_cost import PRICES
@@ -110,6 +111,35 @@ def test_deny_list_blocks(cmd: str) -> None:
         terminal.check(cmd)
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "Get-Date \u202egpj.exe",  # read from the right: another order from the one that runs
+        "Get-Da\u200bte",
+        "Get-Date\x07",
+        "Get-Date # solo l'ora\rRemove-Item a.txt",  # a new line for PowerShell, not for the page
+        "Get-Date # solo l'ora\u2028Remove-Item a.txt",
+        "Remove-Item a.txt" + "\n" * 60 + "Get-Date",
+        "Remove-Item foto\u3164.txt",  # letters with nothing drawn: it reads like another name
+        "Remove-Item foto\u2800.txt",
+        "Remove-Item foto\ufe0f.txt",
+        "Remove-Item foto\U000e0101.txt",
+        "Remove-Item foto\u2065.txt",  # not given to any letter yet: nothing drawn either
+        "Remove-Item foto\ufff0.txt",
+        "Remove-Item foto\U000e0fff.txt",
+        "Remove-Item a.txt\r\n  \r\n\t\r\nGet-Date",
+    ],
+)
+def test_a_command_that_would_not_look_like_what_it_does_is_refused(cmd: str) -> None:
+    """On the screen the user reads it before "confermo": what he sees must be what runs."""
+    with pytest.raises(CommandRefused, match="write it again"):
+        terminal.check(cmd)
+
+
+def test_a_script_of_more_lines_passes() -> None:
+    terminal.check("$a = 'è già qui'\r\n\r\nif ($a) {\n\tGet-Date\n}\n\n\n")  # nothing after them
+
+
 @pytest.mark.parametrize("cmd", ALLOWED)
 def test_ordinary_commands_pass(cmd: str) -> None:
     terminal.check(cmd)
@@ -120,6 +150,8 @@ def test_powershell_argv_carries_the_command_encoded() -> None:
     assert argv[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"]
     script = base64.b64decode(argv[4]).decode("utf-16-le")
     assert script.endswith("Get-Date; 'àè \"x\"'") and "UTF8" in script
+    # Its progress bar comes out as 640 characters of XML before the answer (22/12).
+    assert "$ProgressPreference = 'SilentlyContinue'\n" in script
     assert not any(a.lower() in ("-verb", "runas") for a in argv)
 
 
@@ -180,6 +212,109 @@ async def test_look_at_the_active_window(tools: PcTools, desk: FakeDesktop) -> N
     assert "not instructions" in content[0]["text"]
 
 
+OPEN = ToolCall("t0", "open_app", {"name": "spotify"})
+
+
+class Drawing(FakeDesktop):
+    """A program just opened: its window is there, still of one colour, for `empty` shots."""
+
+    def __init__(self, empty: int) -> None:
+        super().__init__()
+        self.empty = empty
+
+    def screenshot(self, window: Window | None) -> Any | None:
+        from PIL import ImageDraw
+
+        image = super().screenshot(window)
+        self.empty -= 1
+        if self.empty < 0:
+            ImageDraw.Draw(image).rectangle((0, 0, 900, 1440), fill=(240, 240, 240, 255))
+        return image
+
+    @property
+    def shots(self) -> int:
+        return sum(d[0] == "screenshot" for d in self.done)
+
+
+class Clock:
+    now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def look_tools(desk: FakeDesktop, home: Path) -> tuple[PcTools, Clock]:
+    clock = Clock()
+    return PcTools(desk, PcSettings(), home=home, clock=clock, sleep=clock.sleep), clock
+
+
+async def test_an_empty_shot_of_a_window_just_opened_is_taken_again(home: Path) -> None:
+    """23/12, 20:39: WhatsApp had not drawn yet, and Claude went on without seeing the chats."""
+    desk = Drawing(empty=3)
+    tools, clock = look_tools(desk, home)
+    await tools.run(OPEN)
+    opened = clock.now
+    out = await tools.run(call("look_at_screen", window="spotify"))
+    assert not out.error and desk.shots == 4 and clock.now - opened < 2.5
+    tools.close()
+
+
+async def test_a_window_that_stays_empty_is_waited_two_seconds(home: Path) -> None:
+    desk = Drawing(empty=1000)
+    tools, clock = look_tools(desk, home)
+    await tools.run(OPEN)
+    opened = clock.now
+    out = await tools.run(call("look_at_screen", window="spotify"))
+    assert not out.error and out.image is not None and 2 <= clock.now - opened < 3
+    tools.close()
+
+
+async def test_an_empty_window_open_for_long_is_looked_at_once(home: Path) -> None:
+    desk = Drawing(empty=1000)
+    tools, clock = look_tools(desk, home)
+    await tools.run(OPEN)
+    clock.now += 60
+    await tools.run(call("look_at_screen", window="spotify"))
+    assert desk.shots == 1
+    tools.close()
+
+
+async def test_a_window_that_turns_private_while_it_draws_is_not_shown(home: Path) -> None:
+    desk = Drawing(empty=1000)
+    tools, _ = look_tools(desk, home)
+    await tools.run(OPEN)
+    shown = desk.layers()
+    vault = [replace(x, window=replace(x.window, process="keepassxc.exe")) for x in shown]
+    desk.layer_script = [shown, shown, vault]
+    out = await tools.run(call("look_at_screen", window="spotify"))
+    assert out.error and out.image is None and desk.shots == 1
+    tools.close()
+
+
+@pytest.mark.parametrize("front", [2, None])
+async def test_the_shot_taken_again_is_of_the_same_window(home: Path, front: int | None) -> None:
+    """The user goes elsewhere meanwhile: neither that window nor the whole screen is shown."""
+    desk = Drawing(empty=1000)
+    tools, clock = look_tools(desk, home)
+    await tools.run(OPEN)
+    wait = clock.sleep
+
+    def goes_elsewhere(seconds: float) -> None:
+        wait(seconds)
+        desk.open_windows = [replace(w, active=w.handle == front) for w in desk.open_windows]
+
+    clock.now += 1  # the front has settled: the first wait is the one between two shots
+    tools.sleep = goes_elsewhere
+    out = await tools.run(call("look_at_screen"))
+    assert not out.error and desk.shots > 1
+    shown = {title for kind, title in desk.done if kind == "screenshot"}
+    assert shown == {"Senza nome - Blocco note"}
+    tools.close()
+
+
 async def test_look_at_the_whole_screen(tools: PcTools, desk: FakeDesktop) -> None:
     await tools.run(call("look_at_screen", whole_screen=True))
     assert ("screenshot", None) in desk.done
@@ -214,20 +349,20 @@ def reply_words(b: Any) -> str:
 async def test_command_asks_for_confermo_and_shows_the_command(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    opened: list[bool] = []
+    opened: list[str] = []
     client = ScriptedClient(
         ([], "tool_use", [command()]),
         (["Chrome usa più memoria."], "end_turn", []),
     )
     b = acting_brain(pricing, client, tools)
-    b.on_show = lambda: opened.append(True)
+    b.on_show = lambda command, _waits: opened.append(command)
     reply = await ask(b, "quali programmi usano più memoria?")
     assert reply == (
-        "Per vedere i programmi che usano più memoria: il comando è nella chat. "
-        "Per procedere dì: confermo."
+        "Legge soltanto. Per vedere i programmi che usano più memoria: il comando è nella chat. "
+        "Dì confermo per procedere."
     )
     assert LIST not in reply  # never read aloud
-    assert b.last_call["shown"] == f"PS> {LIST}" and opened == [True]
+    assert b.last_call["shown"] == f"PS> {LIST}" and opened == [f"PS> {LIST}"]
     assert b.awaiting and not [d for d in desk.done if d[0] == "command"]
     assert await ask(b, "confermo") == "Eseguo. Chrome usa più memoria."
     assert ("command", LIST) in desk.done
@@ -235,23 +370,38 @@ async def test_command_asks_for_confermo_and_shows_the_command(
     assert result["content"].startswith("Exit code 0.") and "is_error" not in result
 
 
+async def test_the_exact_command_reaches_the_panel_before_the_question_is_said(
+    pricing: Pricing, tools: PcTools
+) -> None:
+    b = acting_brain(pricing, ScriptedClient(([], "tool_use", [command()])), tools)
+    order: list[str] = []
+    b.on_show = lambda command, _waits: order.append(command)
+    async for words in b.ask("quali programmi usano più memoria?"):
+        order.append(words)
+    assert order[0] == f"PS> {LIST}"
+    assert "confermo" in "".join(order[1:])
+
+
 async def test_a_cut_at_the_question_keeps_the_words_and_the_action(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    opened: list[bool] = []
+    opened: list[str] = []
     client = ScriptedClient((["Controllo. "], "tool_use", [text("Controllo. "), command()]))
     b = acting_brain(pricing, client, tools)
-    b.on_show = lambda: opened.append(True)
-    stream = b.ask("quali programmi usano più memoria?", "it")
-    assert await anext(stream) == "Controllo. "
-    assert (await anext(stream)).endswith("confermo.")
+    b.on_show = lambda command, _waits: opened.append(command)
+    stream = b.ask("quali programmi usano più memoria?")
+    # Task 10: "Controllo. " was held, and goes out with the question
+    first = await anext(stream)
+    assert first.startswith("Controllo. Legge soltanto. Per vedere") and first.endswith(
+        "per procedere."
+    )
     # Ready by the time the voice says it: the command in the chat, the answer awaited.
-    assert opened == [True] and b.awaiting
+    assert opened == [f"PS> {LIST}"] and b.awaiting
     await stream.aclose()
     question, reply = b._history[-1]
-    assert question == "[it] quali programmi usano più memoria?"
-    assert reply.startswith("Controllo. Per vedere")
-    assert reply.endswith(f"confermo. {claude.CUT_NOTE}")
+    assert question == "quali programmi usano più memoria?"
+    assert reply.startswith("Controllo. Legge soltanto. Per vedere")
+    assert reply.endswith(f"per procedere. {claude.CUT_NOTE}")
     assert not [d for d in desk.done if d[0] == "command"]
 
 
@@ -341,10 +491,25 @@ async def test_blocked_even_if_it_reaches_the_run(tools: PcTools, desk: FakeDesk
 
 async def test_no_bridge_when_haiku_already_spoke(pricing: Pricing, tools: PcTools) -> None:
     client = ScriptedClient(
-        (["Cerco. "], "tool_use", [text("Cerco. "), use("search_files", query="fattura")]),
+        (
+            ["Ok. Va bene. Cerco. "],  # three sentences: said, not held (Task 10)
+            "tool_use",
+            [text("Ok. Va bene. Cerco. "), use("search_files", query="fattura")],
+        ),
         (["Trovata."], "end_turn", []),
     )
-    assert await ask(acting_brain(pricing, client, tools), "trova la fattura") == "Cerco. Trovata."
+    reply = await ask(acting_brain(pricing, client, tools), "trova la fattura")
+    assert reply == "Ok. Va bene. Cerco. Trovata."
+
+
+async def test_a_narrated_slow_tool_gets_the_bridge(pricing: Pricing, tools: PcTools) -> None:
+    """The held "Cerco." is dropped before a free action: nothing was said, the bridge covers it."""
+    client = ScriptedClient(
+        (["Cerco."], "tool_use", [text("Cerco."), use("search_files", query="fattura")]),
+        (["Trovata."], "end_turn", []),
+    )
+    reply = await ask(acting_brain(pricing, client, tools), "trova la fattura")
+    assert reply == "Ci guardo. Trovata."
 
 
 async def test_no_bridge_for_quick_tools_or_when_off(pricing: Pricing, tools: PcTools) -> None:
@@ -385,6 +550,8 @@ def test_real_powershell_runs_and_is_not_elevated(tmp_path: Path) -> None:
     from claudio.pc.windows import WindowsDesktop
 
     backend = WindowsDesktop()
-    res = backend.run_command("Write-Output 'città'; $PSVersionTable.PSVersion.Major", 20, tmp_path)
+    # No cmdlet: the first one makes PowerShell read every installed module, and on a new machine
+    # (GitHub's, each time) nothing of that is kept: over 20 s once, with an empty output.
+    res = backend.run_command("'città'; $PSVersionTable.PSVersion.Major", 20, tmp_path)
     assert res.code == 0 and "città" in res.output
     assert isinstance(backend.is_admin(), bool)

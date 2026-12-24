@@ -1,5 +1,6 @@
 """AudioPlayer following Windows' default output, with a fake sounddevice stream."""
 
+import sys
 import threading
 from typing import ClassVar
 
@@ -7,9 +8,17 @@ import numpy as np
 import pytest
 
 import claudio.audio.player as player_module
-from claudio.audio.player import DUCK_RAMP_S, AudioPlayer
+from claudio.audio.player import (
+    DUCK_RAMP_S,
+    REOPEN_STEP_S,
+    REOPEN_WAIT_S,
+    START_STEP_S,
+    START_WAIT_S,
+    AudioPlayer,
+)
 
-DEVICES = {"Cuffie (Wireless Stereo Headset)": 5, "Odyssey G80SD (NVIDIA High Definition)": 7}
+HEADSET, MONITOR = "Cuffie (Wireless Stereo Headset)", "Odyssey G80SD (NVIDIA High Definition)"
+DEVICES = {HEADSET: 5, MONITOR: 7}
 
 
 class FakeStream:
@@ -103,6 +112,75 @@ def test_wasapi_default_that_does_not_open_falls_back(fake_audio, monkeypatch) -
     assert [s.device for s in fake_audio.opened] == [None]
 
 
+# --- the capture re-scanning the devices restarts PortAudio under the player --------------
+
+
+def not_initialized(*args) -> None:
+    """What sounddevice raises between the capture's sd._terminate() and sd._initialize()."""
+    import sounddevice as sd
+
+    raise sd.PortAudioError("PortAudio not initialized [PaErrorCode -10000]")
+
+
+def failing(times: int, then):
+    """`then`, except that its first `times` calls find PortAudio not initialized."""
+    left = [times]
+
+    def call(*args):
+        if left[0] > 0:
+            left[0] -= 1
+            not_initialized()
+        return then(*args)
+
+    return call
+
+
+def test_portaudio_restarting_under_a_write_is_waited_for(fake_audio, monkeypatch, caplog) -> None:
+    # 19/11 15:52:23: the capture re-scanned while the reply was playing
+    slept: list[float] = []
+    monkeypatch.setattr(player_module.time, "sleep", slept.append)
+    player = AudioPlayer(22050, windows_default=lambda: HEADSET)
+    player.start()
+    fake_audio.opened[0].write = not_initialized  # the re-scan took the open stream away
+    monkeypatch.setattr(player_module, "pick_output", failing(2, lambda spec, name: DEVICES[name]))
+    samples = np.zeros(100, np.int16)
+    with caplog.at_level("WARNING"):
+        assert player.write(samples) is True
+    assert slept == [REOPEN_STEP_S, REOPEN_STEP_S]
+    assert len(fake_audio.opened) == 2 and fake_audio.opened[0].closed
+    assert fake_audio.opened[-1].written == len(samples)  # the piece went out on the new stream
+    assert sum("riapro il dispositivo" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_portaudio_that_never_comes_back_raises_after_the_wait(fake_audio, monkeypatch) -> None:
+    import sounddevice as sd
+
+    slept: list[float] = []
+    monkeypatch.setattr(player_module.time, "sleep", slept.append)
+    player = AudioPlayer(22050, windows_default=lambda: HEADSET)
+    player.start()
+    fake_audio.opened[0].write = not_initialized
+    monkeypatch.setattr(player_module, "pick_output", not_initialized)
+    with pytest.raises(sd.PortAudioError):
+        player.write(np.zeros(100, np.int16))
+    assert sum(slept) == pytest.approx(REOPEN_WAIT_S)
+
+
+def test_the_windows_output_checked_while_portaudio_restarts_is_waited_for(
+    fake_audio, monkeypatch
+) -> None:
+    monkeypatch.setattr(player_module.time, "sleep", lambda s: None)
+    current = [HEADSET]
+    player = AudioPlayer(22050, windows_default=lambda: current[0])
+    player.start()
+    current[0] = MONITOR  # changed in Windows: write() looks it up with sd.query_devices()
+    monkeypatch.setattr(
+        player_module, "match_endpoint", failing(1, lambda name, kind: DEVICES.get(name))
+    )
+    assert player.write(np.zeros(100, np.int16)) is True
+    assert [s.device for s in fake_audio.opened] == [5, 7] and fake_audio.opened[1].written == 100
+
+
 # --- a reply lowered while a voice talks over it (ducking) fades, never steps -------------
 
 RATE = 10000  # a reply is queued in slices of 1000 samples
@@ -180,7 +258,7 @@ def test_beeps_are_never_lowered() -> None:
 def test_a_fade_goes_on_from_where_the_last_slice_left_it(
     monkeypatch, ramp_s: float, pieces: list[int]
 ) -> None:
-    """Voice hands a sentence over in pieces shorter than the fade; a fade longer than one
+    """Qwen3-TTS hands a sentence over in pieces shorter than the fade; a fade longer than one
     slice carries on in the next. Either way it never starts over nor jumps."""
     monkeypatch.setattr(player_module, "DUCK_RAMP_S", ramp_s)
     player, speakers = reply_player()
@@ -210,3 +288,101 @@ def test_after_a_silence_the_volume_asked_applies_at_once(gain: float) -> None:
     speakers.chunks.clear()
     player.write(np.full(1000, 10000, np.int16), cancel=cancel)
     assert (speakers.audio() == int(10000 * gain)).all()
+
+
+class SlowAudio:
+    """Windows just after the login: no output until PortAudio has looked `after` times more."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, after: int) -> None:
+        import sounddevice as sd
+
+        self.looks, self.waited, self.initialized = 0, 0.0, True
+
+        def stream(**kwargs) -> FakeStream:
+            assert self.initialized
+            self.waited += 0.001  # a try takes time too
+            if self.looks < after:
+                raise sd.PortAudioError("Error querying device -1")
+            return FakeStream(**kwargs)
+
+        monkeypatch.setattr(sd, "OutputStream", stream)
+        monkeypatch.setattr(sd, "_terminate", lambda: setattr(self, "initialized", False))
+        monkeypatch.setattr(sd, "_initialize", self._look)
+
+    def _look(self) -> None:
+        self.looks, self.initialized = self.looks + 1, True
+
+    def sleep(self, seconds: float) -> None:
+        self.waited += seconds
+
+
+def test_at_the_login_an_output_not_there_yet_is_waited_for(fake_audio, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    audio = SlowAudio(monkeypatch, after=3)
+    player = AudioPlayer(22050, windows_default=lambda: None)
+    player.start_when_there(sleep=audio.sleep, clock=lambda: audio.waited)
+    player.write(np.zeros(100, np.int16))
+    assert fake_audio.opened[-1].written == 100
+    assert audio.waited == pytest.approx(3 * START_STEP_S, abs=0.1)
+    assert sum("aspetto" in r.getMessage() for r in caplog.records) == 1  # not one a try
+
+
+def test_an_output_that_never_comes_is_an_error_like_before(fake_audio, monkeypatch) -> None:
+    import sounddevice as sd
+
+    audio = SlowAudio(monkeypatch, after=10**6)
+    player = AudioPlayer(22050, windows_default=lambda: None)
+    with pytest.raises(sd.PortAudioError):
+        player.start_when_there(sleep=audio.sleep, clock=lambda: audio.waited)
+    assert audio.waited == pytest.approx(START_WAIT_S, abs=START_STEP_S)
+
+
+def test_an_output_already_there_is_not_waited_for(fake_audio, monkeypatch) -> None:
+    audio = SlowAudio(monkeypatch, after=0)
+    AudioPlayer(22050, windows_default=lambda: None).start_when_there(sleep=audio.sleep)
+    assert audio.waited < START_STEP_S and not audio.looks
+
+
+EARLY_SOUNDDEVICE = """
+from pathlib import Path
+
+class PortAudioError(Exception): ...
+
+tries = Path(__file__).with_name("tries")
+tries.write_text(tries.read_text() + "x" if tries.exists() else "x")
+if len(tries.read_text()) < 3:
+    raise PortAudioError("Error initializing PortAudio")
+
+class OutputStream:
+    def __init__(self, **kwargs): ...
+    def start(self): ...
+"""
+
+
+def test_portaudio_that_does_not_even_start_is_waited_for(monkeypatch, tmp_path) -> None:
+    """It starts as `sounddevice` is imported, and at the login this is the first import."""
+    (tmp_path / "sounddevice.py").write_text(EARLY_SOUNDDEVICE, "utf-8")
+    monkeypatch.delitem(sys.modules, "sounddevice", raising=False)
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setattr(player_module, "describe_device", lambda index, kind: "")
+    monkeypatch.setattr(player_module, "stream_settings", lambda index: None)
+    monkeypatch.setattr(player_module, "pick_output", lambda spec, name: 1)
+    slept: list[float] = []
+    player = AudioPlayer(22050, windows_default=lambda: None)
+    player.start_when_there(sleep=slept.append)
+    assert slept == [START_STEP_S] * 2
+    monkeypatch.delitem(sys.modules, "sounddevice")
+
+
+def test_an_output_chosen_by_name_is_waited_for_too(fake_audio, monkeypatch) -> None:
+    audio, looks = SlowAudio(monkeypatch, after=0), []
+
+    def pick(spec, name) -> int:
+        looks.append(spec)
+        if len(looks) < 3:
+            raise ValueError("Nessun dispositivo 'Odyssey'")
+        return 7
+
+    monkeypatch.setattr(player_module, "pick_output", pick)
+    AudioPlayer(22050, device="Odyssey").start_when_there(sleep=audio.sleep)
+    assert fake_audio.opened[-1].device == 7 and audio.looks == 2

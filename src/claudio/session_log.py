@@ -4,20 +4,22 @@ read as it is (Claude reads the folder) instead of being copied into the chat.""
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
 import logging.handlers
+import os
 import shutil
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-from claudio.i18n import TranslateFilter
 
 log = logging.getLogger(__name__)
 
 CONSOLE_FILE = "console.log"
 CONVERSATION_FILE = "conversazione.md"
+REST_LOG = "a-riposo.jsonl"  # what was said at rest without the name, by whoever was talking
 LOG_MAX_BYTES = 5_000_000
 LOG_BACKUPS = 3
 CONSOLE_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
@@ -39,7 +41,6 @@ def start_session(logs_dir: Path, keep: int, now: datetime | None = None) -> Pat
         folder / CONSOLE_FILE, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS, encoding="utf-8"
     )
     handler.setFormatter(logging.Formatter(CONSOLE_FORMAT, datefmt="%H:%M:%S"))
-    handler.addFilter(TranslateFilter())
     logging.getLogger().addHandler(handler)
     (folder / CONVERSATION_FILE).write_text(
         f"# CLAUDIO, sessione del {now:%d/%m/%Y %H:%M}\n", encoding="utf-8"
@@ -50,21 +51,28 @@ def start_session(logs_dir: Path, keep: int, now: datetime | None = None) -> Pat
 
 
 def purge_old_logs(
-    logs_dir: Path, days: int, current: Path | None = None, now: float | None = None
+    logs_dir: Path,
+    days: int,
+    current: Path | None = None,
+    now: float | None = None,
+    rest_days: int = 7,
 ) -> int:
     """Privacy (logging.retention_days): delete what Claudio heard more than `days` ago, by
-    last change. Session folders (console and conversation), the WAVs in logs/audio/ (near
-    misses too, and those in its folders: rejected/) and the rotated metrics files; the live
-    metrics.jsonl and `current` stay. Returns how many were deleted."""
-    cutoff = (now if now is not None else time.time()) - days * 86400
+    last change. Session folders (console and conversation), the WAVs and notes in logs/audio/
+    (near misses too, and those in its folders: rejected/) and every rotated *.jsonl.N file (log,
+    metrics, chat, supervisor); the live metrics.jsonl loses its old head. `current` stays.
+    The words said at rest (REST_LOG) go after `rest_days`. Returns how many were deleted."""
+    now = time.time() if now is None else now
+    drop_old_lines(logs_dir / REST_LOG, now - rest_days * 86400)
+    cutoff = now - days * 86400
     old: list[Path] = []
     sessions = logs_dir / "sessions"
     if sessions.is_dir():
         old += [p for p in sessions.iterdir() if p.is_dir() and p != current]
     audio = logs_dir / "audio"
     if audio.is_dir():
-        old += list(audio.rglob("*.wav"))
-    old += list(logs_dir.glob("metrics.jsonl.*"))
+        old += list(audio.rglob("*.wav")) + list(audio.rglob("*.json"))  # notes: folder names
+    old += list(logs_dir.glob("*.jsonl.*"))
     removed = 0
     for path in old:
         try:
@@ -77,7 +85,73 @@ def purge_old_logs(
             removed += 1
         except OSError:
             log.warning("Impossibile eliminare il vecchio log %s", path)
+    if trimmed := drop_old_lines(logs_dir / "metrics.jsonl", cutoff):
+        log.info("Metriche: %d righe vecchie tolte da metrics.jsonl", trimmed)
     return removed
+
+
+def _line_time(line: bytes) -> float | None:
+    """The `ts` of a log line (ISO text) or metrics row (epoch seconds); None if unreadable."""
+    try:
+        ts = json.loads(line)["ts"]
+        if isinstance(ts, str):
+            return datetime.fromisoformat(ts).astimezone(UTC).timestamp()
+        return float(ts)
+    except (ValueError, KeyError, TypeError, OSError, OverflowError):
+        return None
+
+
+def drop_old_lines(path: Path, cutoff: float) -> int:
+    """Cut the lines older than `cutoff` (epoch seconds) from the head of a .jsonl file. Lines
+    are in time order: cut up to the last readable old line, so broken lines before it go too.
+    Returns the lines dropped; 0 if the file is missing, has nothing old, or cannot be replaced
+    (Windows refuses while a handler holds it open)."""
+    try:
+        lines = path.read_bytes().splitlines(keepends=True)
+    except OSError:
+        return 0
+    cut = 0
+    for i, line in enumerate(lines):
+        ts = _line_time(line)
+        if ts is None:
+            continue
+        if ts >= cutoff:
+            break
+        cut = i + 1
+    if cut == 0:
+        return 0
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_bytes(b"".join(lines[cut:]))
+        os.replace(tmp, path)
+    except OSError:
+        log.warning("Impossibile tagliare il vecchio log %s", path)
+        with contextlib.suppress(OSError):  # a privacy trim must never stop startup
+            tmp.unlink(missing_ok=True)
+        return 0
+    return cut
+
+
+class RestLog:
+    """The text of the phrases said at rest without the name, one JSON line each (22/12):
+    to find a name Whisper missed. They may be other people's words, so they are kept nowhere
+    else, and for less time than the other logs."""
+
+    def __init__(self, path: Path, days: int = 7) -> None:
+        self.path, self.days = path, days
+        self._trimmed = time.time()  # purge_old_logs did it at the start
+
+    def add(self, text: str) -> None:
+        now = time.time()
+        if now - self._trimmed >= 86400:  # CLAUDIO stays on for weeks
+            drop_old_lines(self.path, now - self.days * 86400)
+            self._trimmed = now
+        row = {"ts": round(now, 3), "text": text}
+        try:
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            log.exception("Frase a riposo non salvata")
 
 
 class ConversationLog:
@@ -99,7 +173,12 @@ class ConversationLog:
 def _details(row: dict[str, Any]) -> list[str]:
     """The figures of a row (latencies, cost, flags), in the order they are written."""
     details = []
-    for key, label in (("m1_ms", "M1"), ("m2_ms", "M2"), ("stt_ms", "STT")):
+    for key, label in (
+        ("audible_ms", "Udibile"),
+        ("m1_ms", "M1"),
+        ("m2_ms", "M2"),
+        ("stt_ms", "STT"),
+    ):
         if row.get(key) is not None:
             details.append(f"{label} {row[key]:.0f} ms")
     if row.get("claude_first_ms") is not None:
@@ -117,10 +196,11 @@ def _details(row: dict[str, Any]) -> list[str]:
         )
     for key in (
         "claude_error",
+        "stream_retry",
+        "promised",
         "barge_in",
         "wake_check",
         "closed_list_from",
-        "retried_from",
         "recovered_from",
     ):
         if row.get(key):
@@ -143,7 +223,7 @@ def format_row(row: dict[str, Any]) -> str:
             head += f" ({row['command']})"
     lines = [head, ""]
     if row.get("text"):
-        lines.append(f"**the user:** {row['text']}")
+        lines.append(f"**Utente:** {row['text']}")
     if row.get("reply"):
         lines.append(f"**Claudio:** {row['reply']}")
     if row.get("tools"):

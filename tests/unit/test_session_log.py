@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
-from datetime import datetime
+import os
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +17,9 @@ from claudio.session_log import (
     CONSOLE_FILE,
     CONVERSATION_FILE,
     ConversationLog,
+    drop_old_lines,
     format_row,
+    purge_old_logs,
     start_session,
 )
 
@@ -99,7 +104,7 @@ def test_a_claude_request_reads_like_a_chat() -> None:
     }
     text = format_row(row)
     assert "## 16:32:44 · hey_claudio 1.00 · ok · claude" in text
-    assert "**the user:** Quanto dista Napoli?" in text
+    assert "**Utente:** Quanto dista Napoli?" in text
     assert "**Claudio:** Da dove parti?" in text
     assert "M1 2698 ms" in text and "Claude prima parola 950 ms" in text
     assert "claude-haiku-5-5 324 in / 101 out = 0.00008 $" in text
@@ -134,14 +139,13 @@ def test_a_full_row_is_written_in_a_fixed_order() -> None:
         "barge_in": True,
         "wake_check": "Ehi Claudio.",
         "closed_list_from": "a",
-        "retried_from": "b",
         "recovered_from": "c",
         "audio_file": "last.wav",
     }
     assert format_row(row) == (
         "\n## 16:32:44 · claudio 0.90 · ok · router (apri chrome)\n"
         "\n"
-        "**the user:** apri chrome\n"
+        "**Utente:** apri chrome\n"
         "**Claudio:** Fatto.\n"
         "**Azioni:** apri Chrome; digita ciao\n"
         "**Comando proposto:** `dir C:\\`\n"
@@ -150,7 +154,7 @@ def test_a_full_row_is_written_in_a_fixed_order() -> None:
         " · TTFT 610 · - ms (rete 220 ms, connessione nuova)"
         " · claude-haiku-5-5 100 in / 20 out = 0.00000 $"
         " · claude_error: boom · barge_in: True · wake_check: Ehi Claudio."
-        " · closed_list_from: a · retried_from: b · recovered_from: c"
+        " · closed_list_from: a · recovered_from: c"
         " · audio: last.wav_\n"
     )
 
@@ -172,7 +176,7 @@ def test_metrics_rows_reach_the_conversation(tmp_path: Path, session: Path) -> N
     writer = MetricsWriter(tmp_path / "metrics.jsonl", ConversationLog(session))
     inter = Interaction(info={"wake_word": "hey_claudio", "outcome": "ok", "text": "che ore sono"})
     writer.write(inter)
-    assert "**the user:** che ore sono" in (session / CONVERSATION_FILE).read_text(encoding="utf-8")
+    assert "**Utente:** che ore sono" in (session / CONVERSATION_FILE).read_text(encoding="utf-8")
 
 
 def test_a_near_miss_stays_in_the_metrics_and_out_of_the_conversation(
@@ -226,7 +230,7 @@ def test_a_row_json_cannot_encode_does_not_stop_the_request(
     )
     row = writer.write(inter)
     assert row["outcome"] == "ok"
-    assert "**the user:** che ore sono" in (session / CONVERSATION_FILE).read_text(encoding="utf-8")
+    assert "**Utente:** che ore sono" in (session / CONVERSATION_FILE).read_text(encoding="utf-8")
     written = tmp_path / "metrics.jsonl"
     assert not written.exists() or written.read_text(encoding="utf-8") == ""  # no half a line
 
@@ -264,3 +268,156 @@ def test_each_claude_call_shows_its_first_word_and_headers() -> None:
     assert "TTFT 610 · 560 ms (rete 220 ms)" in format_row({**row, "api_rtt_ms": 220})
     new = {**row, "api_rtt_ms": 305, "api_rtt_new_connection": True}
     assert "(rete 305 ms, connessione nuova)" in format_row(new)
+
+
+NOW_TS = 1_792_000_000.0
+CUTOFF = NOW_TS - 30 * 86400
+
+
+def _iso_line(ts: float, msg: str = "x") -> bytes:
+    stamp = datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds")
+    return (json.dumps({"ts": stamp, "level": "INFO", "msg": msg}) + "\n").encode()
+
+
+def _metrics_line(ts: float) -> bytes:
+    return (json.dumps({"ts": ts, "outcome": "ok"}) + "\n").encode()
+
+
+def test_drop_old_lines_cuts_the_old_head(tmp_path: Path) -> None:
+    path = tmp_path / "claudio.log.jsonl"
+    recent = _iso_line(NOW_TS - 86400, "recent")
+    path.write_bytes(_iso_line(CUTOFF - 200000) + _iso_line(CUTOFF - 100) + recent)
+    assert drop_old_lines(path, CUTOFF) == 2
+    assert path.read_bytes() == recent
+
+
+def test_drop_old_lines_reads_metrics_rows(tmp_path: Path) -> None:
+    path = tmp_path / "metrics.jsonl"
+    recent = _metrics_line(NOW_TS - 100)
+    path.write_bytes(_metrics_line(CUTOFF - 5) + recent)
+    assert drop_old_lines(path, CUTOFF) == 1
+    assert path.read_bytes() == recent
+
+
+def test_drop_old_lines_drops_a_broken_line_among_old_ones(tmp_path: Path) -> None:
+    path = tmp_path / "claudio.log.jsonl"
+    recent = _iso_line(NOW_TS - 100)
+    path.write_bytes(_iso_line(CUTOFF - 9) + b"garbage{\n" + _iso_line(CUTOFF - 5) + recent)
+    assert drop_old_lines(path, CUTOFF) == 3
+    assert path.read_bytes() == recent
+
+
+def test_drop_old_lines_keeps_an_unreadable_line_after_the_old_ones(tmp_path: Path) -> None:
+    path = tmp_path / "claudio.log.jsonl"
+    rest = b"garbage{\n" + _iso_line(NOW_TS - 100)
+    path.write_bytes(_iso_line(CUTOFF - 5) + rest)
+    assert drop_old_lines(path, CUTOFF) == 1
+    assert path.read_bytes() == rest
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    ["1960-01-01T00:00:00", "9999-12-31T23:59:59-01:00", "0001-01-01T00:00:00+01:00", 1e400],
+)
+def test_drop_old_lines_survives_a_timestamp_the_clock_cannot_convert(
+    tmp_path: Path, stamp: object
+) -> None:
+    path = tmp_path / "claudio.log.jsonl"
+    recent = _iso_line(NOW_TS - 100)
+    bad = (json.dumps({"ts": stamp}) + "\n").encode()
+    path.write_bytes(_iso_line(CUTOFF - 5) + bad + recent)
+    assert drop_old_lines(path, CUTOFF) == 1
+    assert path.read_bytes() == bad + recent
+
+
+def test_drop_old_lines_keeps_unreadable_files(tmp_path: Path) -> None:
+    path = tmp_path / "claudio.log.jsonl"
+    content = b"garbage{\nmore garbage\n"
+    path.write_bytes(content)
+    assert drop_old_lines(path, CUTOFF) == 0
+    assert path.read_bytes() == content
+
+
+def test_drop_old_lines_leaves_recent_and_missing_files_alone(tmp_path: Path) -> None:
+    path = tmp_path / "claudio.log.jsonl"
+    path.write_bytes(_iso_line(NOW_TS - 100))
+    before = path.stat().st_mtime_ns
+    assert drop_old_lines(path, CUTOFF) == 0
+    assert path.stat().st_mtime_ns == before
+    assert drop_old_lines(tmp_path / "missing.jsonl", CUTOFF) == 0
+
+
+def test_drop_old_lines_survives_a_file_held_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "claudio.log.jsonl"
+    content = _iso_line(CUTOFF - 5) + _iso_line(NOW_TS)
+    path.write_bytes(content)
+
+    def locked(*args: object, **kwargs: object) -> None:
+        raise PermissionError("held open")
+
+    monkeypatch.setattr(os, "replace", locked)
+    assert drop_old_lines(path, CUTOFF) == 0
+    assert path.read_bytes() == content
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_purge_old_logs_removes_rotated_logs_and_trims_metrics(tmp_path: Path) -> None:
+    old_age = NOW_TS - 40 * 86400
+    old_rotated = tmp_path / "claudio.log.jsonl.1"
+    new_rotated = tmp_path / "claudio.log.jsonl.2"
+    old_rotated.write_text("old")
+    new_rotated.write_text("new")
+    os.utime(old_rotated, (old_age, old_age))
+    os.utime(new_rotated, (NOW_TS, NOW_TS))
+    metrics = tmp_path / "metrics.jsonl"
+    recent = _metrics_line(NOW_TS - 100)
+    metrics.write_bytes(_metrics_line(old_age) + recent)
+    purge_old_logs(tmp_path, 30, now=NOW_TS)
+    assert not old_rotated.exists()
+    assert new_rotated.exists()
+    assert metrics.read_bytes() == recent
+
+
+def test_main_trims_the_log_before_logging_opens_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from claudio import __main__ as entry
+
+    log_file = tmp_path / "claudio.log.jsonl"
+    recent = _iso_line(time.time() - 100, "recent")
+    log_file.write_bytes(_iso_line(time.time() - 40 * 86400, "old") + recent)
+    seen: list[bytes] = []
+
+    def stub(*args: object, **kwargs: object) -> None:
+        seen.append(log_file.read_bytes())
+        raise RuntimeError("stop here")
+
+    monkeypatch.setenv("CLAUDIO_LOGS_DIR", str(tmp_path))
+    monkeypatch.setenv("CLAUDIO_LOGGING__RETENTION_DAYS", "30")
+    monkeypatch.setattr(entry, "setup_logging", stub)
+    with pytest.raises(RuntimeError, match="stop here"):
+        entry.main([])
+    assert seen == [recent]
+
+
+@pytest.mark.parametrize("argv", [["--check"], ["--text", "ciao"]])
+def test_main_does_not_trim_the_live_log_for_short_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    from claudio import __main__ as entry
+
+    log_file = tmp_path / "claudio.log.jsonl"
+    content = _iso_line(time.time() - 40 * 86400, "old") + _iso_line(time.time() - 100, "recent")
+    log_file.write_bytes(content)
+
+    def stub(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("stop here")
+
+    monkeypatch.setenv("CLAUDIO_LOGS_DIR", str(tmp_path))
+    monkeypatch.setenv("CLAUDIO_LOGGING__RETENTION_DAYS", "30")
+    monkeypatch.setattr(entry, "setup_logging", stub)
+    with pytest.raises(RuntimeError, match="stop here"):
+        entry.main(argv)
+    assert log_file.read_bytes() == content

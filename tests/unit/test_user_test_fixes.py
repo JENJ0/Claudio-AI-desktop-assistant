@@ -1,4 +1,4 @@
-"""Fixes from the user's test of v0.3.0 (23/10): weak wakes, Sonnet for detail, Voice's pace."""
+"""Fixes from the user's test of v0.3.0 (23/10): weak wakes, Sonnet for detail, Qwen3-TTS's pace."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import pytest
 
 from claudio.app import Assistant, State
 from claudio.audio.vad import Endpointer
-from claudio.brain.prompts import OFFER
 from claudio.metrics import MetricsWriter
 from tests.unit.test_app import (
     AudioClock,
@@ -33,7 +32,7 @@ class WeakWake(FakeWake):
 
 
 class OnlyCommands(FakeResponder):
-    def understands(self, text: str, language: str = "it", memory: bool = True) -> bool:
+    def understands(self, text: str, memory: bool = True) -> bool:
         return "chrome" in text.lower()
 
 
@@ -71,7 +70,7 @@ async def test_weak_wake_with_the_name_or_a_command_wakes(
     command was already said, before the model fired: what the second chance heard is the
     request, answered without waiting for another phrase."""
     assistant, speaker = weak(fake_vad, vad_settings, tmp_path, heard)
-    await run_frames(assistant, make_frames("silence", 2400))
+    await run_frames(assistant, make_frames("silence", 2640))  # +3 blocks for the check's wait
     assert speaker.beeps[0] == "wake"
     if heard == "Hey Claudio.":  # only the name: the request comes next
         assert assistant.state is State.LISTENING and assistant._interaction is not None
@@ -95,24 +94,6 @@ async def test_a_strong_wake_needs_no_check(fake_vad, vad_settings, make_frames,
     )
     await run_frames(assistant, make_frames("silence", 2400))
     assert assistant.state is State.LISTENING and check.heard == []
-
-
-async def test_asking_for_detail_proposes_sonnet_without_haiku(pricing) -> None:  # noqa: F811
-    client = ScriptedClient((["Il mutuo..."], "end_turn", []), (["Ecco."], "end_turn", []))
-    b = brain(pricing, client)
-    reply = await ask(b, "Spiegami in dettaglio come funziona un mutuo a tasso variabile.")
-    assert reply == OFFER["it"] and client.calls == []
-    assert b.last_call["escalated"] == "offered"
-    await ask(b, "sì")
-    assert [c["model"] for c in client.calls] == ["claude-sonnet-5-5"]
-
-
-async def test_detail_phrases_need_sonnet_and_escalation(pricing) -> None:  # noqa: F811
-    b = brain(pricing, ScriptedClient((["Ok."], "end_turn", [])), escalate=False)
-    assert await ask(b, "spiegami in dettaglio il mutuo") == "Ok."
-    assert not b.wants_offer("dettagli a parte, come stai", "it")
-    b.smart_model = None
-    assert not b.wants_offer("spiegami in dettaglio il mutuo", "it")
 
 
 def test_jack_speed_plan() -> None:

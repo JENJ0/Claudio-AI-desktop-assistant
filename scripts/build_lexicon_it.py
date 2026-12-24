@@ -1,5 +1,5 @@
-"""Build Voice's pronunciation data from kaikki.org's extract of the Italian words in the English
-Wiktionary (CC BY-SA 4.0): data/stress_it.tsv, the accents Voice writes (claudio.tts.stress_it),
+"""Build Qwen3-TTS's pronunciation data from kaikki.org's extract of Italian words in the English
+Wiktionary (CC BY-SA 4.0): data/stress_it.tsv, the accents for Qwen3-TTS (claudio.tts.stress_it),
 and data/respell_en.tsv, proposals for English loanwords (claudio.tts.loanwords).
 Run once; the download (77 MB compressed) stays out of git, in models/kaikki/:
 
@@ -11,7 +11,7 @@ Where the stress is: the syllabification ("ac‧cèn‧di‧ti", 103k entries), 
 conjugation tables ("accèndo", 825k forms), and for plurals, feminines and participles the
 stress of the word they come from. The IPA, when there is one, decides how many syllables
 follow the stress. A word with two stresses (àncora/ancóra) is left as written.
-English loanwords: their Italian IPA written as Voice reads it ("/onˈlajn/" -> "onlàin")."""
+English loanwords: their Italian IPA written as Qwen3-TTS reads it ("/onˈlajn/" -> "onlàin")."""
 
 from __future__ import annotations
 
@@ -82,10 +82,10 @@ _SIMPLE = {
     "ʦ": "z",
     "ʣ": "z",
 }
-# Words Voice says right as written and worse with the accent (scripts/stress_ab.py, 30/10):
+# Words Qwen3-TTS says right as written and worse with the accent (scripts/stress_ab.py, 30/10):
 # "càlmati" heard "chiamati", "cialmati", "calmate" 3 times in 5, "calmati" 5/5 without.
 _SAID_WORSE = {"calmati"}
-# Imperative + "ti" that is also a participle, accented where a clause starts: the ones Voice says
+# Imperative + "ti" that is also a participle, accented where a clause starts: those Qwen3-TTS says
 # to the user. Any other ("copiati", "aggiornati") is left as written, read as the participle.
 _IMPERATIVES_SAID = {
     "accomodati",
@@ -483,8 +483,8 @@ def build(collector: Collector) -> Lexicon:
         guess = split(key) if word.plain_word else None
         if guess is None or out.words.get(key) == guess:
             continue
-        # "Fermati!" or "si sono fermati": only the imperatives Voice says; "copiati", "salvati"
-        # open Claudio's reports as participles ("Chiusa, amico." in the 30/10 session).
+        # "Fermati!" or "si sono fermati": only the imperatives Qwen3-TTS says; "copiati", "salvati"
+        # open Claudio's reports as participles ("Copiati.").
         if key in _IMPERATIVES_SAID:
             out.at_start[key] = guess
             out.words.pop(key, None)
@@ -501,14 +501,14 @@ def build(collector: Collector) -> Lexicon:
 
 
 def number_words() -> set[str]:
-    """The words digits_to_words_it writes ("tredici", "sedici"): Voice says them every day, so
+    """The words digits_to_words_it writes ("tredici", "sedici"): Qwen3-TTS says them every day, so
     they stay as written also when Claude types them in letters."""
     return {w for n in range(2101) for w in digits_to_words_it(str(n)).split()}
 
 
 def write(path: Path, lexicon: Lexicon, source: Path) -> None:
     lines = [
-        "# Accents Voice writes (claudio.tts.stress_it), built by scripts/build_lexicon_it.py",
+        "# Accents written for Qwen3-TTS (claudio.tts.stress_it), by scripts/build_lexicon_it.py",
         f"# on {date.today().isoformat()} from {SOURCE_URL} ({source.name}).",
         "# Data: Wiktionary contributors, https://en.wiktionary.org (via kaikki.org, wiktextract).",
         "# License: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/ - this file",
@@ -524,7 +524,7 @@ def write(path: Path, lexicon: Lexicon, source: Path) -> None:
 
 def write_proposals(path: Path, proposals: dict[str, str], source: Path) -> None:
     lines = [
-        "# English loanwords respelled for Voice from Wiktionary's Italian IPA: proposals to hear",
+        "# English loanwords for Qwen3-TTS from Wiktionary's Italian IPA: proposals to hear",
         "# (scripts/jack_variants.py --words WORD), never applied. Built by",
         f"# scripts/build_lexicon_it.py on {date.today().isoformat()} from {source.name}.",
         "# Data: Wiktionary contributors (via kaikki.org); CC BY-SA 4.0.",

@@ -9,7 +9,6 @@ Again on the requests saved in logs/audio, through the live pipeline (no action 
 to compare settings on your own voice:
     uv run python scripts/benchmark_latency.py --replay
     uv run python scripts/benchmark_latency.py --replay --beam 1 --model large-v3
-    uv run python scripts/benchmark_latency.py --replay --languages it   # without detection
 --lead-in is how much of the audio before the wake word fired reaches Whisper: seconds,
 "full" (all of it, wake word included) or "none".
 
@@ -26,7 +25,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from claudio.config import in_language, load_settings
+from claudio.audio.recorder import DEAF_SUFFIX
+from claudio.config import load_settings
 from claudio.metrics import summarize
 
 
@@ -39,6 +39,27 @@ def print_summary(title: str, rows: list[dict], keys: tuple[str, ...]) -> None:
         )
 
 
+PATHS = {
+    "locale": {"local", "memory", "unknown"},
+    "conferma": {"confirm", "confirmed", "refused", "confirm_timeout"},
+    "Claude": {"claude"},
+}
+
+
+def print_by_path(rows: list[dict]) -> None:
+    """The primary metric (end of speech -> first audible sample), then m1_ms, per path."""
+    print("\n== per percorso: fine parlato -> primo campione udibile (audible_ms), m1_ms")
+    known = set().union(*PATHS.values())
+    groups = {name: [r for r in rows if r.get("route") in routes] for name, routes in PATHS.items()}
+    groups["altro"] = [r for r in rows if r.get("route") not in known]
+    for name, group in groups.items():
+        for key, stats in summarize(group, ("audible_ms", "m1_ms")).items():
+            print(
+                f"  {name:<9} {key:<10} n={stats['n']:<3} mediana={stats['median']:>7.1f} ms   "
+                f"p90={stats['p90']:>7.1f} ms"
+            )
+
+
 def from_log(path: Path) -> None:
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
     misses = [r for r in rows if r.get("outcome") == "near_miss"]
@@ -49,6 +70,7 @@ def from_log(path: Path) -> None:
         peaks = ", ".join(f"{r['wake_score']:.2f}" for r in misses[-20:])
         print(f"{len(misses)} wake word sotto soglia (ultimi picchi: {peaks})")
     print_summary("dal vivo", ok, ("m1_ms", "m2_ms", "vad_wait_ms", "stt_ms", "tts_first_ms"))
+    print_by_path(ok)
     print("\n== ultime richieste: esito, wake word, voce (picco), guadagno, VAD, testo, audio")
     for r in rows[-20:]:
         level, gain = r.get("speech_dbfs"), r.get("gain_db")
@@ -63,15 +85,16 @@ def from_log(path: Path) -> None:
 def offline(wav_dir: Path, model_names: list[str], device: str) -> None:
     from claudio.__main__ import build_responder
     from claudio.audio.vad import Endpointer, EndpointEvent, SileroVad
+    from claudio.router.actions import ActionContext
     from claudio.stt.transcriber import WhisperTranscriber
     from claudio.tts.speaker import PiperSynth, voice_path
 
     settings = load_settings()
     models = settings.resolve(settings.models_dir)
-    wavs = sorted(wav_dir.glob("*.wav"))
+    wavs = [w for w in sorted(wav_dir.glob("*.wav")) if not w.name.endswith(DEAF_SUFFIX)]
     if not wavs:
         raise SystemExit(f"Nessun WAV in {wav_dir}: registra con scripts/record_samples.py")
-    responder = build_responder(settings)
+    responder = build_responder(settings, ActionContext())
     vad = SileroVad(models / "vad" / "silero_vad.onnx")
     endpointer = Endpointer(vad, settings.vad)
     try:
@@ -112,12 +135,9 @@ def offline(wav_dir: Path, model_names: list[str], device: str) -> None:
             t2 = time.perf_counter()
 
             # Route only (actions are not executed in the benchmark).
-            match = responder.matcher.match(text, stt.language)
+            match = responder.matcher.match(text)
             t3 = time.perf_counter()
-            if match:
-                reply = match.command.reply_in(match.language)
-            else:
-                reply = in_language(settings.router.unknown_reply, stt.language)
+            reply = match.command.reply if match else settings.router.unknown_reply
             tts_ms = 0.0
             if synth and reply:
                 t4 = time.perf_counter()
@@ -130,10 +150,7 @@ def offline(wav_dir: Path, model_names: list[str], device: str) -> None:
             row["m1_ms"] = vad_wait + row["stt_ms"] + row["route_ms"] + tts_ms
             rows.append(row)
             flag = "ok " if got == expected else "ERR"
-            print(
-                f"  {flag} {wav.stem[:40]:<40} {row['stt_ms']:6.0f} ms  {stt.language} "
-                f"{text!r} -> {got}"
-            )
+            print(f"  {flag} {wav.stem[:40]:<40} {row['stt_ms']:6.0f} ms  {text!r} -> {got}")
         print(f"  riconosciuti {correct}/{len(clips)}")
         print_summary(name, rows, ("m1_ms", "stt_ms", "route_ms", "tts_first_ms"))
 
@@ -161,13 +178,14 @@ def replay(
     lead_in: str | None,
     beam: int | None,
     model: str | None,
-    languages: list[str] | None = None,
 ) -> None:
     import asyncio
 
     import claudio.app as app
+    import claudio.assistant.waking as waking
     from claudio.__main__ import build_responder
     from claudio.audio.vad import Endpointer, SileroVad
+    from claudio.router.actions import ActionContext
     from claudio.stt.transcriber import WhisperTranscriber
 
     settings = load_settings()
@@ -179,32 +197,28 @@ def replay(
     if not wavs:
         raise SystemExit(f"Nessuna richiesta salvata in {audio_dir} con le sue metriche")
     if lead_in == "full":
-        app.LEAD_IN_S = app.PREWAKE_S
+        waking.LEAD_IN_S = app.PREWAKE_S
     elif lead_in is not None:
-        app.LEAD_IN_S = 0.0 if lead_in == "none" else float(lead_in)
+        waking.LEAD_IN_S = 0.0 if lead_in == "none" else float(lead_in)
     update: dict[str, object] = {"beam_size": beam} if beam else {}
     if model:
         update["model"] = model
-    if languages:
-        update.update(languages=languages, language="")
     stt_settings = settings.stt.model_copy(update=update)
     stt = WhisperTranscriber(stt_settings, models / "whisper")
     vad = SileroVad(models / "vad" / "silero_vad.onnx")
-    matcher = build_responder(settings).matcher
+    matcher = build_responder(settings, ActionContext()).matcher
 
     class DryResponder:  # routes, never executes
         def __init__(self) -> None:
             self.last_route: dict[str, str] = {}
-            self.language = "it"
 
-        async def respond(self, text: str, language: str = "it"):
-            match = matcher.match(text, language)
-            self.language = match.language if match else language
+        async def respond(self, text: str, named: bool = False):
+            match = matcher.match(text)
             self.last_route = {"command": match.command.id if match else "-"}
             yield "ok"
 
     class Silent:
-        async def speak(self, text_stream, on_first_audio=None, language="it") -> None:
+        async def speak(self, text_stream, on_first_audio=None) -> None:
             async for _ in text_stream:
                 pass
 
@@ -212,10 +226,7 @@ def replay(
             pass
 
     beam_size = stt_settings.beam_size
-    print(
-        f"lead-in {app.LEAD_IN_S:.2f} s, beam {beam_size}, {stt.model_name} su {stt.device}, "
-        f"lingue {', '.join(stt_settings.languages)}"
-    )
+    print(f"lead-in {waking.LEAD_IN_S:.2f} s, beam {beam_size}, {stt.model_name} su {stt.device}")
     changed = understood = 0
     stt_ms: list[float] = []
     for wav in wavs:
@@ -237,15 +248,11 @@ def replay(
         asyncio.run(assistant.run(frames()))
         got = assistant.history[0] if assistant.history else {}
         text, command = got.get("text", ""), got.get("command", "-")
-        language = got.get("stt_language", "")
         changed += text != row.get("text", "")
         understood += command != "-"
         if got.get("stt_ms") is not None:
             stt_ms.append(got["stt_ms"])
-        print(
-            f"  {wav.stem[:22]:<22} live {row.get('text', '')!r:<34} ora {language} {text!r} "
-            f"-> {command}"
-        )
+        print(f"  {wav.stem[:22]:<22} live {row.get('text', '')!r:<34} ora {text!r} -> {command}")
     print(f"comandi riconosciuti {understood}/{len(wavs)}")
     print(f"testo cambiato rispetto al live {changed}/{len(wavs)} (anche solo punto o maiuscola)")
     if stt_ms:
@@ -264,7 +271,6 @@ def main() -> None:
     parser.add_argument("--lead-in", help='secondi, "full" o "none" (predefinito: come dal vivo)')
     parser.add_argument("--beam", type=int)
     parser.add_argument("--model", dest="stt_model", help="modello Whisper per --replay")
-    parser.add_argument("--languages", nargs="+", help="lingue tra cui scegliere, per --replay")
     args = parser.parse_args()
     if args.replay:
         replay(
@@ -273,7 +279,6 @@ def main() -> None:
             args.lead_in,
             args.beam,
             args.stt_model,
-            args.languages,
         )
     elif args.log:
         from_log(args.log)

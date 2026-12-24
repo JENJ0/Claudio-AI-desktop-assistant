@@ -1,6 +1,6 @@
 """Claude's memory tools, "remember" and "forget", offered with the PC tools.
 
-the user's own "ricordati che..." is understood locally (voice.py) for free; these tools catch
+The user's own "ricordati che..." is understood locally (voice.py) for free; these tools catch
 what the local patterns miss ("segnatelo", a misheard "ricordati") and let Claude forget a
 memory it sees in the prompt by its number.
 
@@ -41,18 +41,10 @@ _REFUSED = {
     "full": "memory full: the user must have something forgotten first",
 }
 _SAY = {
-    "it": {
-        "fact": 'mi segno "{text}"',
-        "rule": 'da ora in poi "{text}"',
-        "forget": 'dimentico "{text}"',
-        "more": " e altri {n}",
-    },
-    "en": {
-        "fact": 'I\'ll note "{text}"',
-        "rule": 'from now on "{text}"',
-        "forget": 'I\'ll forget "{text}"',
-        "more": " and {n} more",
-    },
+    "fact": 'mi segno "{text}"',
+    "rule": 'da ora in poi "{text}"',
+    "forget": 'dimentico "{text}"',
+    "more": " e altri {n}",
 }
 
 
@@ -91,8 +83,8 @@ class MemoryTools:
             {
                 "name": FORGET,
                 "description": (
-                    "Forget memories the user asks you to forget, by their numbers in your memory "
-                    "list. the user is asked to confirm first."
+                    "Forget memories the user asks you to forget, by their numbers in your "
+                    "memory list. The user is asked to confirm first."
                 ),
                 "input_schema": {
                     "type": "object",
@@ -129,18 +121,17 @@ class MemoryTools:
             return f"too long to be read out for the user's yes: at most {SPOKEN_CHARS} characters"
         return None
 
-    def describe(self, name: str, args: Mapping[str, Any], language: str) -> str:
+    def describe(self, name: str, args: Mapping[str, Any]) -> str:
         """What will happen, read in the confirmation question: a memory to keep in full."""
-        say = _SAY.get(language) or _SAY["it"]
         if name == REMEMBER:
             kind = "rule" if args.get("kind") == "rule" else "fact"
-            return say[kind].format(text=" ".join(str(args.get("text", "")).split()))
+            return _SAY[kind].format(text=" ".join(str(args.get("text", "")).split()))
         ids = set(_ids(args))
         gone = [m for m in self.store.items() if m.id in ids]
         if not gone:
-            return say["forget"].format(text="?")
-        more = say["more"].format(n=len(gone) - 1) if len(gone) > 1 else ""
-        return say["forget"].format(text=_short(gone[0].text)) + more
+            return _SAY["forget"].format(text="?")
+        more = _SAY["more"].format(n=len(gone) - 1) if len(gone) > 1 else ""
+        return _SAY["forget"].format(text=_short(gone[0].text)) + more
 
     def run(self, name: str, args: Mapping[str, Any]) -> str:
         """Do it; the tool result for Claude. Raises MemoryToolError when nothing was done."""
@@ -153,8 +144,8 @@ class MemoryTools:
             if not new:
                 return f"Already in your memory as [{memory.id}]: say you knew it, in a few words."
             return (
-                f"Saved as [{memory.id}]. Answer the user's request and say in a few words what "
-                'you will remember ("Mi segno che sei vegetariano."), never its number.'
+                f"Saved as [{memory.id}]. Answer the user's request and say in a few words "
+                'what you will remember ("Mi segno che sei vegetariano."), never its number.'
             )
         if name == FORGET:
             gone = self.store.remove(_ids(args))

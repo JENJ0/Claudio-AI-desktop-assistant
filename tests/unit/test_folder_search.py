@@ -169,6 +169,13 @@ async def test_open_path_ignores_accents(tools: PcTools, home: Path) -> None:
     assert ("open", (home / "Desktop" / "UNIVERSITA'").resolve()) in tools.desktop.done
 
 
+async def test_open_path_never_opens_a_program(tools: PcTools, home: Path) -> None:
+    program = home / "Games" / "gioco.exe"
+    program.write_text("x")
+    out = await tools.run(ToolCall("1", "open_path", {"path": str(program)}))
+    assert out.error and not [d for d in tools.desktop.done if d[0] == "open"]
+
+
 def test_spaces_do_not_count(home: Path) -> None:
     """26/10: "BB Port Windows" and "BBPortWindows" for Desktop\\BLOODBORNE\\bbport-windows."""
     (home / "Desktop" / "BLOODBORNE" / "bbport-windows").mkdir(parents=True)

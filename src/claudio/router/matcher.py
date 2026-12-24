@@ -1,73 +1,47 @@
 """Match a transcription to a local command: exact first, then fuzzy (rapidfuzz).
 
-Each command has its phrases and reply in Italian (`phrases`, `reply`) and optionally in
-other languages (`phrases_en`, `reply_en`...). The language Whisper heard is tried first,
-then the others, so a request still works when the language was misjudged. `keywords_xx`
-are words a fuzzy match in that language must contain ("what's the weather" is close to
-"what's the date" but has no "date").
+Each command has its phrases and reply in Italian (`phrases`, `reply`). `keywords` are words a
+fuzzy match must contain ("che tempo fa" is close to "che giorno e" but has no "giorno").
 
 Last, in Italian, the phrases are compared by how they sound (phonetic.py): Whisper's "Claudio
 QDT" is "chiuditi" spelled as letters, "kiudi" is "chiudi"."""
 
 from __future__ import annotations
 
-import re
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 from rapidfuzz import fuzz, process
 
-from claudio.config import DEFAULT_LANGUAGE
-from claudio.i18n import tr
-from claudio.router.normalizer import extract_number, last_clauses, normalize
-from claudio.router.normalizer import language as language_rules
+from claudio.router.normalizer import (
+    RULES,
+    after_i_said,
+    extract_number,
+    last_clauses,
+    loses_not,
+    normalize,
+    strip_wake_words,
+)
 from claudio.router.phonetic import sound_key, spell_capitals
 
-_TRANSLATED = re.compile(r"^(phrases|reply|keywords|confirm)_([a-z]{2})$")
-SOUND_LANGUAGES = ("it",)  # the sound rules are Italian
+ARTICLES = RULES.articles
 
 
 @dataclass(frozen=True)
 class Command:
     id: str
-    phrases: tuple[str, ...]  # in DEFAULT_LANGUAGE
+    phrases: tuple[str, ...]
     action: str
     params: dict[str, Any] = field(default_factory=dict)
     reply: str = ""
     exact: bool = False  # only an exact phrase counts: "spegni" must not shut CLAUDIO down
-    other_phrases: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    other_replies: dict[str, str] = field(default_factory=dict)
-    keywords: dict[str, frozenset[str]] = field(default_factory=dict)  # per language
+    keywords: frozenset[str] | None = None  # a fuzzy match must contain one of them
     level: int = 1  # safety level: 1 runs at once, 2 asks yes/no, 3 asks an explicit "confermo"
-    confirm: str = ""  # the question asked at level 2-3 (Italian; confirm_xx for the others)
-    other_confirms: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def languages(self) -> tuple[str, ...]:
-        return (DEFAULT_LANGUAGE, *self.other_phrases)
-
-    def phrases_in(self, language: str) -> tuple[str, ...]:
-        return (
-            self.phrases if language == DEFAULT_LANGUAGE else self.other_phrases.get(language, ())
-        )
-
-    def reply_in(self, language: str) -> str:
-        """The reply in `language`, else the Italian one."""
-        return self.other_replies.get(language, self.reply)
-
-    def confirm_in(self, language: str) -> str:
-        """The question for `language`, else the Italian one (may be empty: the generic one)."""
-        return self.other_confirms.get(language, self.confirm)
-
-    def has_reply_in(self, language: str) -> bool:
-        return language == DEFAULT_LANGUAGE or language in self.other_replies
-
-    def param_in(self, name: str, language: str) -> Any:
-        """params["<name>_<language>"], else params["<name>"]."""
-        return self.params.get(f"{name}_{language}", self.params.get(name))
+    confirm: str = ""  # the question asked at level 2-3
 
 
 @dataclass(frozen=True)
@@ -75,7 +49,6 @@ class Match:
     command: Command
     score: float
     number: int | None = None
-    language: str = DEFAULT_LANGUAGE  # of the phrase that matched
 
 
 @dataclass(frozen=True)
@@ -94,23 +67,6 @@ def load_commands(path: Path) -> list[Command]:
     commands = []
     seen: set[str] = set()
     for raw in data.get("command", []):
-        other_phrases: dict[str, tuple[str, ...]] = {}
-        other_replies: dict[str, str] = {}
-        other_confirms: dict[str, str] = {}
-        keywords: dict[str, frozenset[str]] = {}
-        if "keywords" in raw:
-            keywords[DEFAULT_LANGUAGE] = _keywords(raw["keywords"], DEFAULT_LANGUAGE)
-        for key, value in raw.items():
-            if m := _TRANSLATED.match(key):
-                kind, lang = m.groups()
-                if kind == "phrases":
-                    other_phrases[lang] = tuple(value)
-                elif kind == "reply":
-                    other_replies[lang] = str(value)
-                elif kind == "confirm":
-                    other_confirms[lang] = str(value)
-                else:
-                    keywords[lang] = _keywords(value, lang)
         cmd = Command(
             id=raw["id"],
             phrases=tuple(raw["phrases"]),
@@ -118,202 +74,203 @@ def load_commands(path: Path) -> list[Command]:
             params=dict(raw.get("params", {})),
             reply=raw.get("reply", ""),
             exact=bool(raw.get("exact", False)),
-            other_phrases=other_phrases,
-            other_replies=other_replies,
-            keywords=keywords,
+            keywords=_keywords(raw["keywords"]) if "keywords" in raw else None,
             level=int(raw.get("level", 1)),
             confirm=raw.get("confirm", ""),
-            other_confirms=other_confirms,
         )
         if cmd.level not in (1, 2, 3):
             raise ValueError(
-                tr(
-                    "{path}: il comando '{command}' ha un livello non valido ({level})",
-                    path=path,
-                    command=cmd.id,
-                    level=cmd.level,
-                )
+                f"{path}: il comando '{cmd.id}' ha un livello non valido ({cmd.level})"
             )
         if cmd.id in seen:
-            raise ValueError(tr("{path}: comando duplicato '{command}'", path=path, command=cmd.id))
+            raise ValueError(f"{path}: comando duplicato '{cmd.id}'")
         if not cmd.phrases:
-            raise ValueError(
-                tr("{path}: il comando '{command}' non ha frasi", path=path, command=cmd.id)
-            )
+            raise ValueError(f"{path}: il comando '{cmd.id}' non ha frasi")
         seen.add(cmd.id)
         commands.append(cmd)
     return commands
 
 
-def _keywords(words: list[str], lang: str) -> frozenset[str]:
-    return frozenset(normalize(w, drop_fillers=False, lang=lang) for w in words)
+def _keywords(words: list[str]) -> frozenset[str]:
+    return frozenset(normalize(w, drop_fillers=False) for w in words)
+
+
+def _words(norm: str) -> list[str]:
+    """The words of a normalized text, and each two neighbours joined: Whisper splits a word."""
+    words = norm.split()
+    return words + [a + b for a, b in pairwise(words)]
+
+
+# Measured 15/11: heard verbs score 71 or more ("ambasso"/"abbassa"), wrong ones 67 or less.
+VERB_MIN = 70.0
+
+
+def _close(heard: str, verb: str) -> bool:
+    return fuzz.ratio(heard, verb) >= VERB_MIN
+
+
+def _cut_off(heard: list[str], command: Command) -> bool:
+    """An exact-only command ("spegniti") must be all that was said, not cut off on an article
+    ("spegni il..."). One in front has lost its verb: twice on 22/12 "la barra" was "chiudi la
+    barra", and showed it. Not for a command written that way, nor for a stop, "spegniti" and
+    "accenditi": those are never missed."""
+
+    def article_first(words: list[str]) -> bool:
+        said = [w for w in strip_wake_words(words) if w not in RULES.fillers]
+        return bool(said) and said[0] in ARTICLES
+
+    lost_verb = (
+        command.action not in ("stop", "system")
+        and article_first(heard)
+        and not any(
+            article_first(normalize(p, drop_fillers=False).split()) for p in command.phrases
+        )
+    )
+    return lost_verb or (bool(heard) and heard[-1] in ARTICLES)
 
 
 class CommandMatcher:
     def __init__(self, commands: list[Command], threshold: float = 85) -> None:
         self.threshold = threshold
-        self._by_phrase: dict[str, dict[str, Command]] = {}  # language -> phrase -> command
-        self._written: dict[str, dict[str, str]] = {}  # language -> phrase -> as in the file
+        self._by_phrase: dict[str, Command] = {}
+        self._written: dict[str, str] = {}  # phrase -> as in the file
         for cmd in commands:
-            for language in cmd.languages:
-                table = self._by_phrase.setdefault(language, {})
-                for phrase in cmd.phrases_in(language):
-                    norm = normalize(phrase, lang=language)
-                    self._written.setdefault(language, {}).setdefault(norm, phrase)
-                    other = table.get(norm)
-                    if other and other.id != cmd.id:
-                        raise ValueError(
-                            tr(
-                                "Frase '{phrase}' ambigua: {first} e {second}",
-                                phrase=phrase,
-                                first=other.id,
-                                second=cmd.id,
-                            )
-                        )
-                    table[norm] = cmd
-        self._choices = {
-            language: [p for p, cmd in table.items() if not cmd.exact]
-            for language, table in self._by_phrase.items()
-        }
+            for phrase in cmd.phrases:
+                norm = normalize(phrase)
+                self._written.setdefault(norm, phrase)
+                other = self._by_phrase.get(norm)
+                if other and other.id != cmd.id:
+                    raise ValueError(f"Frase '{phrase}' ambigua: {other.id} e {cmd.id}")
+                self._by_phrase[norm] = cmd
+        self._choices = [p for p, cmd in self._by_phrase.items() if not cmd.exact]
         # How each phrase sounds -> its command. Two phrases sounding alike are one command
         # (they were written as variants of the same words).
-        self._by_sound: dict[str, dict[str, Command]] = {}
-        self._sound_phrase: dict[str, dict[str, str]] = {}  # language -> sound -> phrase
-        for language in SOUND_LANGUAGES:
-            sounds = self._by_sound[language] = {}
-            for phrase, cmd in self._by_phrase.get(language, {}).items():
-                sounds.setdefault(sound_key(phrase), cmd)
-                self._sound_phrase.setdefault(language, {}).setdefault(sound_key(phrase), phrase)
+        self._by_sound: dict[str, Command] = {}
+        self._sound_phrase: dict[str, str] = {}  # sound -> phrase
+        for phrase, cmd in self._by_phrase.items():
+            self._by_sound.setdefault(sound_key(phrase), cmd)
+            self._sound_phrase.setdefault(sound_key(phrase), phrase)
         # The same sounds with the spaces gone: Whisper splits a word it did not know
         # ("a cenditi", "spegni ti") or joins two.
         self._by_joined_sound = {
-            language: {k.replace(" ", ""): cmd for k, cmd in reversed(sounds.items())}
-            for language, sounds in self._by_sound.items()
+            k.replace(" ", ""): cmd for k, cmd in reversed(self._by_sound.items())
         }
-        self._sound_choices = {
-            language: [k for k, cmd in sounds.items() if not cmd.exact]
-            for language, sounds in self._by_sound.items()
-        }
-
-    @property
-    def languages(self) -> list[str]:
-        return list(self._by_phrase)
+        self._sound_choices = [k for k, cmd in self._by_sound.items() if not cmd.exact]
 
     def command(self, command_id: str) -> Command | None:
-        """The command with this id, in any language; None when there is none."""
-        for table in self._by_phrase.values():
-            for cmd in table.values():
-                if cmd.id == command_id:
-                    return cmd
+        """The command with this id; None when there is none."""
+        for cmd in self._by_phrase.values():
+            if cmd.id == command_id:
+                return cmd
         return None
 
-    def match(self, text: str, language: str = DEFAULT_LANGUAGE) -> Match | None:
-        order = [language, *(lang for lang in self._by_phrase if lang != language)]
+    def match(self, text: str) -> Match | None:
+        if said := after_i_said(text):
+            found = self.match(said)
+            asks = said.endswith("?") and found is not None and found.command.action == "stop"
+            return None if asks else found  # "ti ho detto, stop?" stops nothing
         # A stop goes before the fuzzy match: "apri la calcolatrice, stop" is close to a command.
-        found = self._exact(text, order) or self._stop_at_end(text, order)
+        found = self._exact(text) or self._stop_at_end(text)
         if found is not None:
             return found
-        for lang in order:
-            norm, number = extract_number(normalize(text, lang=lang), lang)
-            if not norm or not self._choices.get(lang):
-                continue
+        norm, number = extract_number(normalize(text))
+        if norm and self._choices:
             words = set(norm.split())
             for phrase, score, _ in process.extract(
-                norm, self._choices[lang], scorer=fuzz.ratio, score_cutoff=self.threshold, limit=5
+                norm, self._choices, scorer=fuzz.ratio, score_cutoff=self.threshold, limit=5
             ):
-                cmd = self._by_phrase[lang][phrase]
-                needed = cmd.keywords.get(lang)
-                if needed is None or words & needed:
-                    return Match(cmd, float(score), number, lang)
-        return self._match_sound(text, order)
+                if loses_not(text, phrase):
+                    continue  # nor by its sound: Claude knows what the "non" is about
+                cmd = self._by_phrase[phrase]
+                if cmd.keywords is None or words & cmd.keywords:
+                    return self._with_verb(text, Match(cmd, float(score), number))
+        return self._match_sound(text)
 
-    def _exact(self, text: str, order: list[str]) -> Match | None:
-        """`text` is a command's phrase, in any language: that beats a fuzzy match in the first."""
+    def _with_verb(self, text: str, found: Match) -> Match | None:
+        """The closest command decides: without its verb the phrase goes to Claude, never to
+        the next one ("dimmi la finestra della chat" lacks close_chat's verb, and open_chat
+        has "chat" as the verb of its phrase "chat": skipping would open it)."""
+        return found if self.verb_heard(text, found.command) else None
+
+    def verb_heard(self, text: str, command: Command) -> bool:
+        """Whether `text` holds the verb of `command`, the first word of one of its phrases:
+        "chiudi la cartella download" is 86 from "apri la cartella download" without its
+        "apri". By letters or by sound, one word or two joined (Whisper's "ap ri" = apri)."""
+        verbs = {norm.split()[0] for norm in map(normalize, command.phrases) if norm}
+        if any(_close(word, verb) for word in _words(normalize(text)) for verb in verbs):
+            return True
+        sounds = {sound_key(verb) for verb in verbs}
+        heard = _words(normalize(spell_capitals(text)))
+        return any(_close(sound_key(word), sound) for word in heard for sound in sounds)
+
+    def _exact(self, text: str) -> Match | None:
+        """`text` is a command's phrase: that beats a fuzzy match."""
         raw = normalize(text, drop_fillers=False).split()
-        for lang in order:
-            norm, number = extract_number(normalize(text, lang=lang), lang)
-            cmd = self._by_phrase.get(lang, {}).get(norm) if norm else None
-            if cmd is None:
-                continue
-            # An exact-only command ("shut down") must be all that was said: not cut off
-            # on an article ("shut down the...") nor followed by a number ("by ten").
-            if cmd.exact and (
-                number is not None or (raw and raw[-1] in language_rules(lang).articles)
-            ):
-                continue
-            return Match(cmd, 100.0, number, lang)
-        return None
+        norm, number = extract_number(normalize(text))
+        cmd = self._by_phrase.get(norm) if norm else None
+        if cmd is None:
+            return None
+        if cmd.exact and (number is not None or _cut_off(raw, cmd)):
+            return None
+        return Match(cmd, 100.0, number)
 
-    def _stop_at_end(self, text: str, order: list[str]) -> Match | None:
+    def _stop_at_end(self, text: str) -> Match | None:
         """A longer phrase said to Claudio whose last clause is a stop: what came before it is
         not done, and Claude is not asked ("No, Claudio, non parlare. Claudio, stop.", 01/11)."""
-        for lang in order:
-            for clause in last_clauses(text, lang):
-                found = self._exact(clause, [lang])
-                if found is not None and found.command.action == "stop":
-                    return found
+        for clause in last_clauses(text):
+            found = self._exact(clause)
+            if found is not None and found.command.action == "stop":
+                return found
         return None
 
-    def _match_sound(self, text: str, order: list[str]) -> Match | None:
+    def _match_sound(self, text: str) -> Match | None:
         """The same, comparing how the phrases sound: an exact command ("chiuditi") only when
         the sounds are the same ("QDT" = cu-di-ti), the others also when they are close."""
         spelled = spell_capitals(text)
         raw = normalize(spelled, drop_fillers=False).split()
-        for lang in order:
-            sounds = self._by_sound.get(lang)
-            if not sounds:
+        norm, number = extract_number(normalize(spelled))
+        if not self._by_sound or not norm:
+            return None
+        key = sound_key(norm)
+        cmd = self._by_sound.get(key) or self._by_joined_sound.get(key.replace(" ", ""))
+        if cmd is not None and not (cmd.exact and (number is not None or _cut_off(raw, cmd))):
+            return Match(cmd, 100.0, number)
+        heard = set(key.split())
+        for phrase, score, _ in process.extract(
+            key, self._sound_choices, scorer=fuzz.ratio, score_cutoff=self.threshold
+        ):
+            if loses_not(text, self._sound_phrase[phrase]):
                 continue
-            norm, number = extract_number(normalize(spelled, lang=lang), lang)
-            if not norm:
-                continue
-            key = sound_key(norm)
-            cmd = sounds.get(key) or self._by_joined_sound[lang].get(key.replace(" ", ""))
-            if cmd is not None and not (
-                cmd.exact
-                and (number is not None or (raw and raw[-1] in language_rules(lang).articles))
-            ):
-                return Match(cmd, 100.0, number, lang)
-            heard = set(key.split())
-            for phrase, score, _ in process.extract(
-                key, self._sound_choices[lang], scorer=fuzz.ratio, score_cutoff=self.threshold
-            ):
-                cmd = sounds[phrase]
-                needed = cmd.keywords.get(lang)
-                if needed is None or heard & {sound_key(w) for w in needed}:
-                    return Match(cmd, float(score), number, lang)
+            cmd = self._by_sound[phrase]
+            if cmd.keywords is None or heard & {sound_key(w) for w in cmd.keywords}:
+                return self._with_verb(text, Match(cmd, float(score), number))
         return None
 
-    def nearest(
-        self, texts: Sequence[str], language: str = DEFAULT_LANGUAGE, limit: int = 4
-    ) -> list[Near]:
+    def nearest(self, texts: Sequence[str], limit: int = 4) -> list[Near]:
         """The commands `texts` (a transcription and Whisper's other guesses) come closest to
         without matching, best first, one entry per command. Letters and sound are both
         compared, and exact-only commands count too: "Claudio spegni ti" is 94 from
         "spegniti", which never matches fuzzily. Keywords are not required: this only
-        lists candidates for Claude to judge (brain/guess.py). Only the phrases of `language`:
-        "Come stai?" is 74 from the English "come again", and means nothing like it."""
+        lists candidates for Claude to judge (brain/guess.py)."""
         best: dict[str, Near] = {}
 
         def keep(cmd: Command, phrase: str, score: float) -> None:
             if cmd.id not in best or score > best[cmd.id].score:
                 best[cmd.id] = Near(cmd, phrase, float(score))
 
-        table = self._by_phrase.get(language, {})
-        sounds = self._by_sound.get(language, {})
-        written = self._written.get(language, {})
         for text in texts:
-            norm, _ = extract_number(normalize(text, lang=language), language)
-            if not norm or not table:
+            norm, _ = extract_number(normalize(text))
+            if not norm or not self._by_phrase:
                 continue
             for phrase, score, _ in process.extract(
-                norm, list(table), scorer=fuzz.ratio, limit=limit * 3
+                norm, list(self._by_phrase), scorer=fuzz.ratio, limit=limit * 3
             ):
-                keep(table[phrase], written[phrase], score)
-            spelled, _ = extract_number(normalize(spell_capitals(text), lang=language), language)
-            if not sounds or not spelled:
+                keep(self._by_phrase[phrase], self._written[phrase], score)
+            spelled, _ = extract_number(normalize(spell_capitals(text)))
+            if not self._by_sound or not spelled:
                 continue
             for key, score, _ in process.extract(
-                sound_key(spelled), list(sounds), scorer=fuzz.ratio, limit=limit * 3
+                sound_key(spelled), list(self._by_sound), scorer=fuzz.ratio, limit=limit * 3
             ):
-                keep(sounds[key], written[self._sound_phrase[language][key]], score)
+                keep(self._by_sound[key], self._written[self._sound_phrase[key]], score)
         return sorted(best.values(), key=lambda near: -near.score)[:limit]

@@ -105,7 +105,7 @@ def _worker(monkeypatch, chunk: np.ndarray) -> tuple[w.Worker, list, list]:
 def test_a_take_is_drawn_with_its_own_seed_and_leveled(monkeypatch) -> None:
     from claudio.tts.loudness import integrated_lufs
 
-    # -14 LUFS: a loud take like 039 of 30/10 (the guard turns down by 15 dB at most)
+    # -14 LUFS: a take as loud as one of 30/10 (the guard turns down by 15 dB at most)
     loud = (0.3 * np.sin(2 * np.pi * 140 * np.arange(16_000) / 24_000)).astype(np.float32)
     worker, events, seeds = _worker(monkeypatch, loud)
     worker.speak({"op": "speak", "id": 1, "text": "Ciao, amico.", "rvc": "none", "seed": 9})

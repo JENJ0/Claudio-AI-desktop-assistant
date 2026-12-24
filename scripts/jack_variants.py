@@ -1,4 +1,4 @@
-"""Compare Voice's voice settings by ear and by numbers: every variant speaks the same replies,
+"""Compare the Qwen3-TTS settings by ear and by numbers: every variant speaks the same replies,
 split into sentences as Claudio does, then Whisper writes down what it hears (WER).
 
   uv run python scripts/jack_variants.py                 # all variants (~5 min of GPU)
@@ -7,7 +7,7 @@ split into sentences as Claudio does, then Whisper writes down what it hears (WE
   uv run python scripts/jack_variants.py --words file online subprime   # yours: table, proposal
   uv run python scripts/jack_variants.py --from-log latest   # Claudio's real replies, C/F/T/Q
   uv run python scripts/jack_variants.py --only R K      # timbre: new draw each time vs fixed seed
-  uv run python scripts/jack_variants.py --seeds 1 7 42 99   # which seed is the best Voice (~3 min)
+  uv run python scripts/jack_variants.py --seeds 1 7 42 99   # which seed is best (~3 min)
 
 Against the "robotic at times" tone: F (RVC pitch cleanup), T (F + livelier Qwen3) and Q
 (Qwen3 alone, no RVC: if Q is robotic where C is, the cause is Qwen3, not RVC). The report
@@ -43,14 +43,14 @@ from claudio.tts.spoken_text import to_spoken_it  # noqa: E402
 from claudio.tts.stress_it import StressLexicon  # noqa: E402
 from claudio.tts.voice_check import pitch_stats, suspicious  # noqa: E402
 
-# Replies like Haiku's with Claudio's personality: commas, a question, numbers, an acronym.
+# Replies like Haiku's: commas, a question, numbers, an acronym.
 REPLIES = [
-    "Ah, eccoti, capo. Ho aperto Chrome, e la pagina è già pronta.",
+    "Ah, eccoti, capo. Ho aperto Chrome, e la pagina si sta caricando.",
     "Sono le 22 e 51, e domani alle 8 hai la riunione con il capo.",
     "Il PC è al 35% di batteria: attaccalo, se non vuoi perdere tutto.",
     "Ho trovato tre file nella cartella Download, vuoi che apra il più recente?",
-    "Non ci sono riuscito. Qualcuno ha rotto qualcosa, e adesso controllo che cosa manca.",
-    "Fuori ci sono 18 gradi e piove: meglio portare con sé un ombrello.",
+    "Non ci sono riuscito. La cartella non si apre, e credo che il disco non sia collegato.",
+    "Fuori ci sono 18 gradi e piove: perfetto per restare a casa a lavorare al caldo.",
 ]
 GAP_S = 0.12  # silence between the sentences of a reply in the WAV (like the player's)
 
@@ -101,7 +101,7 @@ VARIANTS: dict[str, tuple[str, dict[str, Any], int | None]] = {
         None,
     ),
     "Q": (
-        "solo Qwen3, senza RVC né rallentamento (diagnosi: voce non di Voice)",
+        "solo Qwen3, senza RVC né rallentamento (diagnosi: senza il timbro di RVC)",
         {"jack_temperature": 0.7, "jack_rvc": "none"},
         None,
     ),
@@ -248,7 +248,7 @@ def transcribe(settings: Any, results: dict[str, list[dict]]) -> None:
 
 def report(results: dict[str, list[dict]], out: Path) -> str:
     lines = [
-        "# Varianti della voce di Voice",
+        "# Varianti della voce Qwen3-TTS",
         "",
         "| Variante | Cosa cambia | WER medio | Prima audio (ms) | Pausa max (ms) "
         "| Salti d'ottava | Tremolii | Melodia (semitoni) | Frasi sospette |",
@@ -296,7 +296,7 @@ def report(results: dict[str, list[dict]], out: Path) -> str:
     return text
 
 
-# Ways to write a word Voice says wrong; each goes in a sentence, with the configured settings.
+# Ways to write a word Qwen3-TTS says wrong; each goes in a sentence, with the configured settings.
 # The winner goes in [tts.jack_words] of claudio.toml.
 SPELLINGS = {
     "socio": ["socio", "sòcio", "sòccio", "sò-cio"],
@@ -305,7 +305,7 @@ SPELLINGS = {
     "blocco note": ["blocco note", "blòcco nòte", "blocco-note"],
 }
 SPELLING_SENTENCE = {
-    "amico": "Fatto, {}, ho trovato la cartella.",
+    "socio": "Il {} ha trovato la cartella.",
     "desktop": "La cartella è sul {}, dentro università.",
     "Claude": "È una cartella di sistema di {}, non la tua.",
     "blocco note": "Apro il {} e scrivo qualcosa.",
@@ -440,7 +440,7 @@ def main() -> None:
         "--seeds",
         nargs="+",
         type=int,
-        help="variant K with each of these seeds: pick the best Voice, put it in jack_seed",
+        help="variant K with each of these seeds: pick the best one, put it in jack_seed",
     )
     args = parser.parse_args()
     settings = load_settings()
@@ -465,7 +465,7 @@ def main() -> None:
             names.append(name)
     results = {name: run_variant(settings, name, out, replies) for name in names}
     if Silent.used:
-        print(f"ATTENZIONE: {Silent.used} frasi non dette da Voice (worker caduto)")
+        print(f"ATTENZIONE: {Silent.used} frasi non dette da Qwen3-TTS (worker caduto)")
     print("Whisper ascolta le frasi...")
     transcribe(settings, results)
     text = report(results, out)

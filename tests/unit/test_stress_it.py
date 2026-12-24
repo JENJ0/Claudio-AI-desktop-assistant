@@ -40,7 +40,7 @@ def test_syllables_after_the_stress(word: str, after: int) -> None:
 def test_the_written_accent_and_its_place() -> None:
     assert stress_index("accènditi") == 3
     assert stress_index("perché") == 5
-    assert stress_index("socio") is None
+    assert stress_index("amico") is None
     assert stress_index("àncóra") is None  # two accents: no single stress
     assert plain("Àbitano accènditi") == "Abitano accenditi"
     assert put_accent("Abitano", 0, "à") == "Àbitano"
@@ -81,7 +81,7 @@ def _lexicon() -> StressLexicon:
         ("dammi", None),
         ("dagli", None),
         ("aprile", None),  # a real word, not "apri" + "le"
-        ("socio", None),  # not in the lexicon: the voice already says it right
+        ("amico", None),  # not in the lexicon: the voice already says it right
         ("fermati", None),  # only where a clause starts
     ],
 )
@@ -95,6 +95,7 @@ def test_words_stressed_before_the_second_to_last_syllable(word: str, stressed: 
         ("Fermati!", "Férmati!"),
         ("Amico, fermati.", "Amico, férmati."),  # a comma after a vocative
         ("Dai, fermati.", "Dai, férmati."),
+        *((f"{word}, fermati.", f"{word}, férmati.") for word in ("Socio", "Eroe", "Capo")),
         ("Ora fermati. E fermati!", "Ora férmati. E férmati!"),  # an opener that starts it
         ("Si sono fermati qui.", "Si sono fermati qui."),
         ("Sono ora fermati.", "Sono ora fermati."),  # "ora" inside the clause
@@ -162,7 +163,7 @@ def test_a_missing_lexicon_turns_the_accents_off(tmp_path, caplog) -> None:
         lexicon = StressLexicon.load(tmp_path / "missing.tsv")
     assert lexicon.words == {} and lexicon.hosts == {}
     assert mark_stress("Amico, accenditi e dammelo.", lexicon) == "Amico, accenditi e dammelo."
-    assert "Accenti di Voice spenti" in caplog.text
+    assert "Accenti di Qwen3-TTS spenti" in caplog.text
 
 
 @pytest.fixture(scope="module")
@@ -197,7 +198,7 @@ def real() -> StressLexicon:
         ("Gli utensili e i micrometri.", "Gli utensili e i micrometri."),  # two stresses
         ("Gli obiettivi perseguiti.", "Gli obiettivi perseguiti."),
         ("Ecco i risultati. Risultati veri.", "Ecco i risultati. Risultati veri."),  # a noun
-        ("Rilassati! Si sono rilassati.", "Rilàssati! Si sono rilassati."),  # a Voice line
+        ("Rilassati! Si sono rilassati.", "Rilàssati! Si sono rilassati."),  # a Qwen3-TTS line
         ("Aggrappati! Sono aggrappati.", "Aggrappati! Sono aggrappati."),  # not in the list
         ("I dispositivi sono ora collegati.", "I dispositivi sono ora collegati."),
         ("Copiati, rinominati e ordinati.", "Copiati, rinominati e ordinati."),

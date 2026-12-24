@@ -49,13 +49,13 @@ def test_respellings_win_over_the_acronym_rule_and_keep_other_words() -> None:
     assert respell("niente", {}) == "niente"
 
 
-def test_the_default_config_respells_the_words_user_heard_wrong() -> None:
+def test_the_default_config_respells_the_words_the_user_heard_wrong() -> None:
     from claudio.config import DEFAULT_CONFIG, load_settings
 
     words = load_settings(DEFAULT_CONFIG).tts.jack_words
     assert {"PC", "file", "download", "Claude", "desktop"} <= set(words)
     assert to_spoken_it("Sul Desktop di Claude", words) == "Sul dèsk-top di clòdd"
-    assert {"chat", "team", "on", "off"} <= set(words)  # the user took every proposal (31/10)
+    assert {"chat", "team", "on", "off"} <= set(words)  # The user took every proposal (31/10)
 
 
 @pytest.mark.parametrize(
@@ -65,7 +65,7 @@ def test_the_default_config_respells_the_words_user_heard_wrong() -> None:
         ("dentro UNIVERSITA'. Aperta TESI", "dentro università. Aperta tesi"),
         ("la cartella PROGETTI sul Desktop", "la cartella progetti sul Desktop"),
         ("Aspetta un po' e vedrai.", "Aspetta un pò e vedrai."),
-        ("l'acqua e dell'orto", "l'acqua e dell'orto"),
+        ("l'acqua e dell'amico", "l'acqua e dell'amico"),
         ("Visita www.Sito.it", "Visita il link"),
     ],
 )
@@ -82,7 +82,7 @@ def test_jack_writes_the_accent_on_the_sdrucciole() -> None:
     assert to_spoken_it("Sono le tredici.") == "Sono le tredici."  # also typed in letters
 
 
-def test_users_table_wins_over_the_accents() -> None:
+def test_the_users_table_wins_over_the_accents() -> None:
     assert to_spoken_it("Abitano qui.") == "Àbitano qui."
     assert to_spoken_it("Abitano qui.", {"abitano": "abitano"}) == "abitano qui."
 

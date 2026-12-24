@@ -1,9 +1,9 @@
-"""Manual test of Voice's worker: speaks a few sentences, prints timings, saves WAVs.
+"""Manual test of the Qwen3-TTS worker: speaks a few sentences, prints timings, saves WAVs.
 
   models\\voices\\jack\\worker\\env\\Scripts\\python.exe scripts\\try_jack.py [--play]
 
 Runs with the worker venv (numpy and soundfile are there); Claudio's venv is not needed.
-The model is not included."""
+The WAVs go to logs/jack-try/, which is not committed."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ import soundfile as sf  # noqa: E402
 from claudio.tts.jack import JackSynth  # noqa: E402
 
 SENTENCES = [
-    "Ciao, sono Claudio. Ho aperto Chrome: la pagina è pronta.",
-    "Volume al massimo. Adesso sì che si ragiona!",
+    "Ciao, sono Claudio. Ho aperto Chrome: la pagina è già pronta.",
+    "Volume al massimo. Adesso sì che si sente!",
     "Ti ho trovato tre file nella cartella Download. Eccoli, capo.",
     "Non ci sono riuscito. Riprova tra un attimo.",
 ]

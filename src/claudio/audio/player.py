@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -23,9 +25,17 @@ log = logging.getLogger(__name__)
 CHUNK_S = 0.1  # audio is queued in slices this long, so that a sentence can be cut short
 # A change of the reply's volume fades sample by sample, a full swing (0 to 1) taking this
 # long, instead of jumping at a slice edge (heard as the reply stepping down and up). 80 ms
-# sounds like a quick fade, not a click, and the duck to 0.3 (56 ms) is over within the
-# first 100 ms slice after it is asked: the reply goes down as soon as it did before.
+# sounds like a quick fade, not a click, and the duck to 0.3 (56 ms) or 0.15 (68 ms, the webcam
+# with the monitor) is over within the first 100 ms slice after it is asked: the reply goes
+# down as soon as it did before.
 DUCK_RAMP_S = 0.08
+# The capture re-scanning the devices restarts PortAudio (sd._terminate(), sd._initialize()):
+# a reopen meanwhile finds it not initialized, so it tries again every step for this long.
+REOPEN_WAIT_S = 1.0
+REOPEN_STEP_S = 0.05
+# Started at the login, CLAUDIO may be there before the PC's audio.
+START_WAIT_S = 20.0
+START_STEP_S = 0.5
 
 
 def resample(audio: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
@@ -58,6 +68,7 @@ class AudioPlayer:
         self._stream: Any = None
         self._index: int | None = None
         self._default_name: str | None = None
+        self._output_name = ""  # describe_device() of the last device opened
         # Volume of what is played, read at every slice (lowered while a voice may be
         # interrupting). Only replies sent with `cancel` are sliced, so beeps keep their level.
         self.gain = 1.0
@@ -72,6 +83,30 @@ class AudioPlayer:
         name = self.windows_default() if self.windows_default else None
         self._default_name = name
         self._open(pick_output(self.device, name))
+
+    def start_when_there(
+        self,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """`start`, waiting for an output that is not there yet; after START_WAIT_S its error.
+        Only before anything else uses PortAudio: looking for new devices restarts it."""
+        began, told = clock(), False
+        while True:
+            try:
+                return self.start()
+            except Exception as exc:  # PortAudio may fail in its import: no name for that yet
+                if clock() - began >= START_WAIT_S:
+                    raise
+                if not told:
+                    log.warning("Uscita audio non ancora pronta (%s): aspetto", exc)
+                    told = True
+            sleep(START_STEP_S)
+            if sd := sys.modules.get("sounddevice"):  # else the next import starts it
+                with contextlib.suppress(sd.PortAudioError):
+                    sd._terminate()
+                with contextlib.suppress(sd.PortAudioError):
+                    sd._initialize()
 
     def _open(self, index: int | None) -> None:
         import sounddevice as sd
@@ -97,11 +132,14 @@ class AudioPlayer:
         stream.start()
         self._stream, self._index = stream, index
         self._latency_s = float(getattr(stream, "latency", 0.0) or 0.0)
-        log.info(
-            "Uscita audio: %s (latenza %.0f ms)",
-            describe_device(index, "output"),
-            self._latency_s * 1000,
-        )
+        self._output_name = describe_device(index, "output")
+        log.info("Uscita audio: %s (latenza %.0f ms)", self._output_name, self._latency_s * 1000)
+
+    @property
+    def output_name(self) -> str:
+        """The device the sound comes out of, as describe_device() names it ("" before the
+        first one is opened). Following Windows, it changes only when the stream moves."""
+        return self._output_name
 
     def _follow_default(self) -> None:
         """Move to Windows' default output if it changed since the last sentence."""
@@ -132,12 +170,18 @@ class AudioPlayer:
         """Blocking: returns when the audio has been queued to the device. With `cancel`,
         it is queued in CHUNK_S slices and stops as soon as the event is set ("basta");
         returns False when it was cut short."""
+        import sounddevice as sd
+
         audio = resample(audio, sample_rate or self.sample_rate, self.sample_rate)
         data = np.ascontiguousarray(audio, dtype=np.int16)
         step = max(1, int(self.sample_rate * CHUNK_S)) if cancel is not None else len(data)
         with self._lock:
             if self.windows_default is not None:
-                self._follow_default()
+                try:
+                    self._follow_default()
+                except sd.PortAudioError as exc:  # the devices looked up while PortAudio restarts
+                    log.warning("Uscita audio non disponibile (%s): riapro il dispositivo", exc)
+                    self._reopen()
             if self._stream is None:
                 self.start()
             if cancel is not None and self._ends_at <= self.clock():
@@ -180,14 +224,33 @@ class AudioPlayer:
         returns once it is queued, and the device adds its own delay (HDMI, Bluetooth)."""
         return max(self._ends_at + self._latency_s - self.clock(), 0.0)
 
+    def starts_in_s(self) -> float:
+        """Seconds until a sound written now is heard: what is queued, then the device."""
+        return max(self._ends_at - self.clock(), 0.0) + self._latency_s
+
     def _write(self, data: np.ndarray) -> None:
         try:
             self._stream.write(data)
-        except Exception as exc:  # device unplugged: reopen once and retry
+        except Exception as exc:  # device unplugged, or PortAudio restarted: reopen and retry
             log.warning("Uscita audio non disponibile (%s): riapro il dispositivo", exc)
-            self.close()
-            self.start()
+            self._reopen()
             self._stream.write(data)
+
+    def _reopen(self) -> None:
+        """Close and open again: at once, then every REOPEN_STEP_S while PortAudio restarts,
+        for REOPEN_WAIT_S at most; the last failure is raised."""
+        import sounddevice as sd
+
+        self.close()
+        steps = round(REOPEN_WAIT_S / REOPEN_STEP_S)
+        for step in range(steps + 1):
+            try:
+                self.start()
+                return
+            except sd.PortAudioError:
+                if step == steps:
+                    raise
+                time.sleep(REOPEN_STEP_S)
 
     def close(self) -> None:
         if self._stream is not None:

@@ -1,4 +1,4 @@
-# Builds the venv of Voice's voice worker (Qwen3-TTS + Applio RVC) in models\voices\jack\worker\env.
+# Builds the venv of the local voice's worker (Qwen3-TTS + Applio RVC) in models\voices\jack\worker\env.
 # Needs uv and Applio 3.7.0 in models\voices\jack\rvc\Applio (the trained voice is not in Git).
 # Log: models\voices\jack\worker\setup.log
 $models = Join-Path (Split-Path $PSScriptRoot -Parent) "models"

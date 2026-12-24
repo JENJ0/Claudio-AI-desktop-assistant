@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from claudio.pc.keys import BadKey, canonical, escape_text, parse_combos, spoken, to_send_keys
+from claudio.pc.keys import BadKey, canonical, escape_text, parse_combos, said, to_send_keys
 
 
 @pytest.mark.parametrize(
@@ -32,6 +32,12 @@ def test_canonical(given: str, expected: str) -> None:
 def test_bad_keys_are_refused(bad: str) -> None:
     with pytest.raises(BadKey):
         canonical(bad)
+
+
+@pytest.mark.parametrize("keys", [[1], [None], ["win", 1]], ids=repr)
+def test_keys_from_claude_that_are_not_text_are_refused(keys: list[object]) -> None:
+    with pytest.raises(BadKey):
+        parse_combos(keys)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -68,6 +74,6 @@ def test_text_is_typed_literally() -> None:
     assert escape_text("perché è così") == "perché è così"
 
 
-def test_spoken() -> None:
-    assert spoken("ctrl+shift+t", "it") == "control maiuscolo T"
-    assert spoken("page_down", "en") == "page down"
+def test_a_shortcut_with_no_sentence_is_said_by_name() -> None:
+    assert said(["ctrl+shift+k"], "qui") == ("uso la scorciatoia control maiuscolo K qui", "lì")
+    assert said(["insert"], "qui") == ("uso il tasto insert qui", "lì")

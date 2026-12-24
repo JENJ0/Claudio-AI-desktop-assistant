@@ -1,6 +1,7 @@
 import json
 import re
 
+import numpy as np
 import pytest
 
 from claudio.metrics import Interaction, MetricsWriter, percentile, summarize
@@ -28,56 +29,16 @@ async def test_responder_known_unknown_and_error(matcher) -> None:
     assert await collect(r.respond("Apri Chrome.")) == ["Apro Chrome."]
     assert r.last_route["command"] == "open_chrome"
     assert await collect(r.respond("prenota un volo")) == ["Questo non lo so ancora fare."]
-    assert r.last_route == {"route": "unknown", "language": "it"}
+    assert r.last_route == {"route": "unknown"}
     r = make_responder(matcher, fail=True)
     assert await collect(r.respond("apri chrome")) == ["Non ci sono riuscito."]
     assert r.last_route["error"] is True
-    assert await collect(r.respond("open chrome", "en")) == ["I couldn't do it."]
 
 
-async def test_claude_answers_in_a_language_with_no_fixed_reply(matcher) -> None:
-    """No "non lo so fare" in French, so the fixed reply would be Italian. Claude can write it."""
-
-    async def claude(text: str, language: str):
-        yield language
-
-    r = make_responder(matcher)
-    r.fallback = claude
-    assert await collect(r.respond("quelle heure est-il", "fr")) == ["fr"]
-    assert r.language == "fr"
-
-
-async def test_responder_answers_in_the_language_of_the_phrase(matcher) -> None:
-    r = make_responder(matcher)
-    assert await collect(r.respond("Open Chrome, please.", "en")) == ["Opening Chrome."]
-    assert r.language == "en" and r.last_route["language"] == "en"
-    # Whisper thought it was Italian, but the phrase is English: the reply follows the phrase
-    assert await collect(r.respond("open the calculator", "it")) == ["Opening the calculator."]
-    assert r.language == "en"
-    assert await collect(r.respond("book a flight", "en")) == ["I can't do that yet."]
-    assert await collect(r.respond("apri la calcolatrice", "en")) == ["Apro la calcolatrice."]
-    assert r.language == "it"
-
-
-async def test_reply_text_and_voice_agree(matcher, tmp_path) -> None:
-    """No Italian text read by the English voice, nor English text by the Italian one."""
-    from claudio.router.matcher import CommandMatcher, load_commands
-
-    f = tmp_path / "c.toml"
-    f.write_text(
-        '[[command]]\nid="s"\nphrases=["apri spotify"]\nphrases_en=["open spotify"]\n'
-        'action="open_app"\nparams={ app="notepad" }\nreply="Apro Spotify."\n',
-        encoding="utf-8",
-    )
+async def test_the_unknown_and_error_replies_come_from_the_settings(matcher) -> None:
     ctx = ActionContext(run=lambda a: None, open_path=lambda p: None, press_key=lambda k: None)
-    r = LocalResponder(CommandMatcher(load_commands(f)), ActionRunner(ctx))
-    assert await collect(r.respond("open spotify", "en")) == ["Apro Spotify."]
-    assert r.language == "it"  # no reply_en: the Italian reply, with the Italian voice
-    r = LocalResponder(matcher, ActionRunner(ctx), unknown_reply={"it": "Non so."})
-    assert await collect(r.respond("book a flight", "en")) == ["Non so."] and r.language == "it"
-    r = LocalResponder(matcher, ActionRunner(ctx), voiced={"it"})  # no English voice
-    assert await collect(r.respond("open chrome", "en")) == ["Apro Chrome."]
-    assert r.language == "it"
+    r = LocalResponder(matcher, ActionRunner(ctx), unknown_reply="Non so.")
+    assert await collect(r.respond("prenota un volo")) == ["Non so."]
 
 
 def test_interaction_metrics(tmp_path) -> None:
@@ -160,21 +121,20 @@ def test_invented_endings_also_repeated_or_after_a_thanks(text: str, expected: b
     assert is_hallucination(text) is expected
 
 
-def test_every_end_of_the_shipped_prompts_is_heard_again_without_them() -> None:
+def test_every_end_of_the_shipped_prompt_is_heard_again_without_it() -> None:
     """On unclear audio Whisper repeats the end of its prompt ("Basta, grazie." for "Claudio,
-    chiudi il Blocco note", 29/10), and the prompts end in a command ("poi alza il volume"):
+    chiudi il Blocco note", 29/10), and the prompt ends in a command ("poi alza il volume"):
     every end of 2+ words is caught as an echo, so it is transcribed again, never run."""
     from claudio.config import DEFAULT_CONFIG, load_settings
     from claudio.stt.transcriber import ECHO_END_WORDS, is_prompt_echo
 
-    prompts = load_settings(DEFAULT_CONFIG).stt.prompts
-    assert prompts
-    for prompt in prompts.values():
-        words = re.split(r"(?<=[.?!])\s+", prompt.strip())[-1].split()
-        assert len(words) > ECHO_END_WORDS
-        for start in range(len(words) - ECHO_END_WORDS + 1):
-            end = " ".join(words[start:])
-            assert is_prompt_echo(end, prompt) and is_hallucination(end, prompt), end
+    prompt = load_settings(DEFAULT_CONFIG).stt.initial_prompt
+    assert prompt
+    words = re.split(r"(?<=[.?!])\s+", prompt.strip())[-1].split()
+    assert len(words) > ECHO_END_WORDS
+    for start in range(len(words) - ECHO_END_WORDS + 1):
+        end = " ".join(words[start:])
+        assert is_prompt_echo(end, prompt) and is_hallucination(end, prompt), end
 
 
 def test_a_piece_of_the_prompt_is_transcribed_again_without_it() -> None:
@@ -195,7 +155,7 @@ def test_a_piece_of_the_prompt_is_transcribed_again_without_it() -> None:
             return super().transcribe(audio, **kwargs)
 
     stt = make_stt()
-    stt.settings = SttSettings(prompts={"it": "Ehi Claudio. Apri Chrome, poi alza il volume."})
+    stt.settings = SttSettings(initial_prompt="Ehi Claudio. Apri Chrome, poi alza il volume.")
     speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
     stt._model = EchoingWhisper(" Chiudi il blocco note.")
     assert stt.transcribe(speech) == "Chiudi il blocco note."
@@ -206,13 +166,34 @@ def test_a_piece_of_the_prompt_is_transcribed_again_without_it() -> None:
     assert stt.transcribe(speech) == ""  # the second pass is filtered too
 
 
+def test_last_prompt_is_the_request_prompt_not_the_quick_one() -> None:
+    import numpy as np
+
+    from claudio.config import SttSettings
+
+    stt = make_stt()
+    stt.vocabulary = lambda: "Cartelle: Tesi."
+    stt.settings = SttSettings(initial_prompt="Apri Chrome.")
+    speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
+    stt._model.text = " Chiudi il blocco note."  # not a piece of the prompt: one pass
+    stt.transcribe(speech)
+    assert stt.last_prompt == "Cartelle: Tesi. Apri Chrome."
+    stt.transcribe(speech, quick=True)  # the wake word's second look must not replace it
+    assert stt.last_prompt == "Cartelle: Tesi. Apri Chrome."
+    stt.transcribe(np.zeros(16000, dtype=np.float32))  # silence: no pass at all
+    assert stt.last_prompt == ""
+    stt._model.text = " Apri Chrome."  # Whisper echoed the prompt: the real pass had none
+    stt.transcribe(speech)
+    assert stt.last_prompt == ""
+
+
 def test_an_ordinary_request_takes_one_pass() -> None:
     import numpy as np
 
     from claudio.config import SttSettings
 
     stt = make_stt()
-    stt.settings = SttSettings(prompts={"it": "Apri Chrome, poi alza il volume."})
+    stt.settings = SttSettings(initial_prompt="Apri Chrome, poi alza il volume.")
     speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
     stt._model.text = " Claudio, alza il volume."
     assert stt.transcribe(speech) == "Claudio, alza il volume." and stt._model.calls == 1
@@ -221,6 +202,12 @@ def test_an_ordinary_request_takes_one_pass() -> None:
 class FakeWhisper:
     def __init__(self, text: str = " Apri Chrome.") -> None:
         self.calls, self.text = 0, text
+        # hear_name() windows and encodes the audio first: only the shapes matter here
+        self.feature_extractor = lambda audio: np.zeros((80, 100), np.float32)
+        self.feature_extractor.nb_max_frames = 3000
+
+    def encode(self, features):
+        return features
 
     def transcribe(self, audio, **kwargs):
         from faster_whisper.transcribe import get_compression_ratio
@@ -238,10 +225,42 @@ def make_stt():
 
     stt = WhisperTranscriber.__new__(WhisperTranscriber)
     stt.settings = SttSettings()
-    stt.language, stt.language_confidence, stt._encoded, stt._reused = "it", 1.0, None, 0
-    stt.last_language = "it"
+    stt._encoded, stt._reused, stt.last_prompt = None, 0, ""
     stt._model = FakeWhisper()
     return stt
+
+
+@pytest.mark.parametrize(
+    ("seconds", "tokens"), [(1, 80), (8, 80), (15, None), (30, None), (60, None)]
+)
+def test_a_long_request_has_room_for_all_its_words(seconds: int, tokens: int | None) -> None:
+    """23/12: 30 s of speech came out as the words of the first 15, and nothing said so."""
+    import numpy as np
+
+    stt = make_stt()
+    stt.transcribe((np.sin(np.arange(16000 * seconds) / 5) * 0.1).astype(np.float32))
+    assert stt._model.kwargs["max_new_tokens"] == tokens
+
+
+@pytest.mark.parametrize(("seconds", "longest"), [(2, 90), (20, 448)])
+def test_the_other_transcriptions_have_as_much_room(seconds: int, longest: int) -> None:
+    """Claude reads them when Whisper is unsure: without their end they are another request."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    import numpy as np
+
+    stt = make_stt()
+    stt.vocabulary = None
+    stt._model = MagicMock(max_length=448)
+    stt._model.get_prompt.return_value = [0] * 10
+    stt._model.model.generate.return_value = [SimpleNamespace(sequences_ids=[])]
+    with (
+        patch("faster_whisper.tokenizer.Tokenizer"),
+        patch("faster_whisper.transcribe.pad_or_trim"),
+    ):
+        stt.candidates(np.full(16000 * seconds, 0.1, dtype=np.float32))
+    assert stt._model.model.generate.call_args.kwargs["max_length"] == longest
 
 
 def test_silence_never_reaches_whisper() -> None:
@@ -266,6 +285,39 @@ def test_repetition_loops_are_dropped() -> None:
     assert stt._model.kwargs["max_new_tokens"] <= 100  # a loop stops early anyway
     stt._model.text = " No, no, no, apri Chrome."  # a few repeats are fine
     assert stt.transcribe(speech) == "No, no, no, apri Chrome."
+
+
+def _heard_with_voice(text: str, voice_ms: int | None, limit: float = 10.0) -> str:
+    """What transcribe() gives for `text` when the audio holds `voice_ms` of voice."""
+    import numpy as np
+
+    stt = make_stt()
+    stt.settings = stt.settings.model_copy(update={"max_words_per_s": limit})
+    stt._model.text = text
+    if voice_ms is not None:
+        stt.voice_meter = lambda audio: voice_ms
+    return stt.transcribe((np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32))
+
+
+def test_words_faster_than_anyone_speaks_are_invented() -> None:
+    """21/12: a noise of 0.1-0.4 s became "Ehi Claudio, che ore sono?", the prompt's first words,
+    and a local command is never judged by the noise filter."""
+    invented = "Ehi Claudio, che ore sono?"
+    assert _heard_with_voice(invented, 320) == ""  # 15.6 words a second
+    assert _heard_with_voice(invented, 0) == ""  # no voice at all
+    assert _heard_with_voice(invented, 704) == invented  # 7.1, as the fastest real phrase
+
+
+@pytest.mark.parametrize("text", ["Apri Chrome.", "Certo che sì.", "Va bene ma no."])
+def test_short_texts_are_never_too_fast(text: str) -> None:
+    """Said fast, a real answer of 3 or 4 words can hold 96-384 ms of measured voice: the 145
+    safety takes lost a "certo che sì" at 3 words or more (21/12)."""
+    assert _heard_with_voice(text, 96) == text
+
+
+def test_the_speed_rule_can_be_off() -> None:
+    assert _heard_with_voice("Ehi Claudio, che ore sono?", 32, limit=0) != ""
+    assert _heard_with_voice("Ehi Claudio, che ore sono?", None) != ""  # nothing measures it
 
 
 def test_whisper_starts_offline_when_downloaded(monkeypatch, tmp_path) -> None:
@@ -294,144 +346,22 @@ def test_whisper_starts_offline_when_downloaded(monkeypatch, tmp_path) -> None:
     assert [c.get("local_files_only") for c in calls] == [True, None]  # not cached: download
 
 
-async def test_paused_responder_answers_only_system_commands(matcher) -> None:
-    r = make_responder(matcher)
-    assert await collect(r.respond("Claudio, vai in pausa")) == [
-        "Vado in pausa. Per riattivarmi chiamami e di' svegliati."
-    ]
-    assert await collect(r.respond("apri chrome")) == []
-    assert r.last_route == {"route": "paused"}
-    assert await collect(r.respond("prenota un volo")) == []
-    assert await collect(r.respond("svegliati")) == ["Eccomi."]
-    assert await collect(r.respond("apri chrome")) == ["Apro Chrome."]
-
-
-@pytest.mark.parametrize(
-    ("probs", "last", "expected"),
-    [
-        ({"it": 0.7, "en": 0.2, "es": 0.1}, "it", "it"),
-        ({"en": 0.8, "it": 0.1}, "it", "en"),
-        ({"es": 0.9, "it": 0.08, "en": 0.02}, "en", "it"),  # Spanish is not a choice
-        ({"it": 0.45, "en": 0.4}, "en", "en"),  # 53%: unsure, keep the last language
-        ({"fr": 1.0}, "en", "en"),
-    ],
-)
-def test_language_is_picked_among_the_configured_ones(probs, last, expected) -> None:
-    from claudio.stt.transcriber import pick_language
-
-    assert pick_language(probs, ["it", "en"], last, 0.6)[0] == expected
-
-
-class FakeFeatures:
-    nb_max_frames = 3000
-
-    def __call__(self, audio):
-        import numpy as np
-
-        frames = len(audio) // 160 + 1
-        return np.tile(np.arange(frames, dtype=np.float32), (2, 1))
-
-
-class FakeMultilingualWhisper(FakeWhisper):
-    """Encodes and detects the language like faster-whisper: transcribe() encodes the first
-    30 s window through self.encode."""
-
-    def __init__(self, probs: list[tuple[str, float]], text: str = " Open Chrome.") -> None:
-        super().__init__(text)
-        self.feature_extractor = FakeFeatures()
-        self.encoded = 0
-        self.model = type("Ct2", (), {"detect_language": lambda _self, enc: [probs]})()
-
-    def encode(self, features):
-        self.encoded += 1
-        return ("encoded", features.shape)
-
-    def transcribe(self, audio, **kwargs):
-        from faster_whisper.audio import pad_or_trim
-
-        features = self.feature_extractor(audio)
-        self.encode(pad_or_trim(features[:, : features.shape[-1] - 1]))
-        return super().transcribe(audio, **kwargs)
-
-
-def test_language_detection_reuses_the_encoder_pass() -> None:
-    import numpy as np
-
-    from claudio.config import SttSettings
-
-    stt = make_stt()
-    stt.settings = SttSettings(
-        languages=["it", "en"],
-        prompts={"it": "Apri la cartella.", "en": "Open the folder."},
-        other_confidence=0.8,
-    )
-    stt._model = FakeMultilingualWhisper([("<|en|>", 0.8), ("<|it|>", 0.15), ("<|de|>", 0.05)])
-    speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
-    assert stt.transcribe(speech) == "Open Chrome."
-    assert stt.language == "en" and stt._model.kwargs["language"] == "en"
-    assert stt._model.kwargs["initial_prompt"] == "Open the folder."
-    assert stt._model.encoded == 1 and stt._reused == 1  # one encoder pass, not two
-    assert "encode" not in vars(stt._model)  # Whisper's own encoder is back
-    stt._model.model = type("Ct2", (), {"detect_language": lambda s, e: [[("<|it|>", 0.5)]]})()
-    stt._model.text = " Apri Chrome."
-    assert stt.transcribe(speech) == "Apri Chrome." and stt.language == "it"
-
-
-def test_only_real_requests_set_the_fallback_language() -> None:
-    """An unsure detection keeps the last request's language: a lone wake word or a dropped
-    hallucination (English for everyone) must not become that language."""
-    import numpy as np
-
-    from claudio.config import SttSettings
-
-    stt = make_stt()
-    stt.settings = SttSettings(languages=["it", "en"])
-    speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
-    for heard in (" Hey Jarvis.", " Thanks for watching!"):
-        stt._model = FakeMultilingualWhisper([("<|en|>", 0.9)], text=heard)
-        stt.transcribe(speech)
-        assert stt.language == "en" and stt.last_language == "it"
-    stt._model = FakeMultilingualWhisper([("<|it|>", 0.40), ("<|en|>", 0.35)], text=" Muto.")
-    assert stt.transcribe(speech) == "Muto." and stt._model.kwargs["language"] == "it"
-    stt._model = FakeMultilingualWhisper([("<|en|>", 0.9)], text=" Open Chrome.")
-    stt.transcribe(speech)
-    assert stt.last_language == "en"
-
-
-def test_quick_mode_is_a_short_look_that_remembers_nothing() -> None:
+def test_quick_mode_is_a_short_look_with_the_shipped_prompt() -> None:
     """The wake word's second chance: the shipped prompt (30/10: a lone "Claudio" came out
-    "Grazie." without it), few tokens, and the language kept for an unsure request stays
-    that of the last real one."""
+    "Grazie." without it) and few tokens."""
     import numpy as np
 
     from claudio.config import SttSettings
 
     stt = make_stt()
-    stt.settings = SttSettings(languages=["it", "en"], prompts={"it": "Hey Claudio.", "en": "x"})
+    stt.settings = SttSettings(initial_prompt="Hey Claudio.")
     speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
-    stt._model = FakeMultilingualWhisper([("<|en|>", 0.9)], text=" Open Chrome.")
-    assert stt.transcribe(speech, quick=True) == "Open Chrome."
+    assert stt.transcribe(speech, quick=True) == "Apri Chrome."
     kwargs = stt._model.kwargs
-    assert kwargs["initial_prompt"] == "x" and kwargs["max_new_tokens"] == 24
-    assert stt.last_language == "it"  # a real request would have made it English
-    stt.transcribe(speech)
-    assert stt._model.kwargs["initial_prompt"] == "x" and stt.last_language == "en"
+    assert kwargs["initial_prompt"] == "Hey Claudio." and kwargs["max_new_tokens"] == 24
 
 
-def test_the_warm_up_does_not_choose_the_language(monkeypatch) -> None:
-    from pathlib import Path
-
-    from claudio.config import SttSettings
-    from claudio.stt.transcriber import WhisperTranscriber
-
-    fake = FakeMultilingualWhisper([("<|en|>", 0.9)])  # Whisper hears English in the hiss
-    monkeypatch.setattr(WhisperTranscriber, "_open", lambda self, name, **kwargs: fake)
-    stt = WhisperTranscriber(SttSettings(device="cpu", languages=["it", "en"]), Path("."))
-    assert fake.calls == 1  # the warm-up ran
-    assert stt.language == stt.last_language == "it"
-
-
-def test_one_language_skips_the_detection() -> None:
+def test_whisper_always_gets_italian() -> None:
     import numpy as np
 
     stt = make_stt()
@@ -440,12 +370,7 @@ def test_one_language_skips_the_detection() -> None:
     assert stt._model.kwargs["language"] == "it" and stt._reused == 0
 
 
-def test_stt_languages_and_prompts() -> None:
-    from claudio.config import SttSettings
-
-    s = SttSettings(languages=["it", "en"], initial_prompt="Apri Chrome.", prompts={"en": "Hi."})
-    assert s.prompt("it") == "Apri Chrome." and s.prompt("en") == "Hi."
-    assert SttSettings(languages=["it", "en"], language="en").languages == ["en"]
+def test_english_hallucinations_are_dropped() -> None:
     assert is_hallucination("Thanks for watching!") and is_hallucination("you")
 
 
@@ -457,14 +382,124 @@ def test_the_names_on_the_pc_come_before_the_sentences() -> None:
     from claudio.config import SttSettings
 
     stt = make_stt()
-    stt.settings = SttSettings(languages=["it"], prompts={"it": "Ehi Claudio, che ore sono?"})
-    stt.vocabulary = lambda language: "Cartelle: Tesi, PSS." if language == "it" else ""
+    stt.settings = SttSettings(initial_prompt="Ehi Claudio, che ore sono?")
+    stt.vocabulary = lambda: "Cartelle: Tesi, PSS."
     speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
-    stt._model = FakeMultilingualWhisper([("<|it|>", 0.9)], text=" Apri la cartella Tesi.")
+    stt._model.text = " Apri la cartella Tesi."
     assert stt.transcribe(speech) == "Apri la cartella Tesi."
     prompt = stt._model.kwargs["initial_prompt"]
     assert prompt == "Cartelle: Tesi, PSS. Ehi Claudio, che ore sono?"
     stt.transcribe(speech, quick=True)
     assert stt._model.kwargs["initial_prompt"] == "Ehi Claudio, che ore sono?"
     stt.vocabulary = None
-    assert stt.prompt("it") == "Ehi Claudio, che ore sono?"
+    assert stt.prompt() == "Ehi Claudio, che ore sono?"
+
+
+@pytest.mark.parametrize(
+    ("answers", "waits", "expected"),
+    [
+        ("Claudio, conferma.", True, "Claudio, conferma."),
+        ("Claudio, conferma.", False, "Claudio, chiuditi."),
+        ("", True, "Claudio, chiuditi."),  # no sentences of their own: one text for all
+    ],
+)
+def test_an_answer_is_heard_with_its_own_sentences(
+    answers: str, waits: bool, expected: str
+) -> None:
+    """Each pass that may hear a yes: the request's, the closed list's, the phrase said over the
+    question (quick)."""
+    import numpy as np
+
+    from claudio.config import SttSettings
+
+    stt = make_stt()
+    stt.settings = SttSettings(initial_prompt="Claudio, chiuditi.", answer_prompt=answers)
+    stt.awaits_answer = lambda: waits
+    speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
+    stt.transcribe(speech)
+    assert stt._model.kwargs["initial_prompt"] == stt.last_prompt == expected
+    stt.transcribe(speech, quick=True)
+    assert stt._model.kwargs["initial_prompt"] == expected
+    assert stt.prompt() == expected
+
+
+def test_from_log_groups_latency_by_path(tmp_path, capsys) -> None:
+    import sys
+
+    from claudio.config import PROJECT_ROOT
+
+    sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+    import benchmark_latency
+
+    def row(route: str, audible: float | None, m1: float) -> dict:
+        return {"outcome": "ok", "route": route, "audible_ms": audible, "m1_ms": m1}
+
+    rows = [
+        row("local", 300.0, 250.0),
+        row("confirmed", 500.0, 450.0),
+        row("claude", 1200.0, 1100.0),
+        row("claude", None, 900.0),  # written before audible_ms existed
+    ]
+    log = tmp_path / "metrics.jsonl"
+    log.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    benchmark_latency.from_log(log)
+    out = capsys.readouterr().out
+    audible = {line.split()[0]: line for line in out.splitlines() if " audible_ms " in line}
+    assert "300.0" in audible["locale"]
+    assert "500.0" in audible["conferma"]
+    assert "n=1" in audible["Claude"] and "1200.0" in audible["Claude"]  # the old row is skipped
+    assert any(
+        line.split()[:2] == ["Claude", "m1_ms"] and "n=2" in line for line in out.splitlines()
+    )
+
+
+class EncodingWhisper(FakeWhisper):
+    """Says each of `texts` in turn, and asks the encoder for the audio's window as faster-whisper
+    does; the encoder calls that really reach it are counted."""
+
+    def __init__(self, texts: list[str]) -> None:
+        super().__init__()
+        self.texts, self.encoded = list(texts), []
+
+    def encode(self, features):
+        self.encoded.append(object())
+        return self.encoded[-1]
+
+    def transcribe(self, audio, **kwargs):
+        from faster_whisper.audio import pad_or_trim
+
+        self.text = self.texts.pop(0)
+        self.encode(pad_or_trim(self.feature_extractor(audio)[:, :99]))  # the hook, when set
+        return super().transcribe(audio, **kwargs)
+
+
+def test_hear_name_asked_again_without_the_prompt_encodes_once() -> None:
+    """The first look is a piece of the prompt: the second, without it, must reuse the encoder
+    pass, and the scorer must work on that same pass."""
+    from claudio.config import SttSettings
+
+    prompt = "Claudio, apri la calcolatrice e il blocco note"
+    stt = make_stt()
+    stt.settings = SttSettings(initial_prompt=prompt)
+    model = stt._model = EncodingWhisper([prompt, "Claudio."])
+    scored = []
+    stt._fit = lambda encoded, words: scored.append(encoded) or []
+    speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
+
+    heard = stt.hear_name(speech)
+    heard.fit(["Claudio."])
+
+    assert heard.text == "Claudio."
+    assert model.kwargs["initial_prompt"] is None  # the second pass had no prompt
+    assert len(model.encoded) == 1  # one encoder pass for the whole call
+    assert scored == model.encoded  # and the scorer works on that one
+
+
+@pytest.mark.parametrize("text", ["Claudio, vai in pausa", "vai in pausa", "svegliati"])
+async def test_pause_phrases_are_ordinary_requests(matcher, text: str) -> None:
+    """The pause is gone (19/12): no local command matches, the phrase goes to the fallback."""
+    r = make_responder(matcher)
+    assert await collect(r.respond(text)) == ["Questo non lo so ancora fare."]
+    assert r.last_route == {"route": "unknown"}
+    assert not hasattr(r.actions.system, "paused")
+    assert await collect(r.respond("apri chrome")) == ["Apro Chrome."]  # still on

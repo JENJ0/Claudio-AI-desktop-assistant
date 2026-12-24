@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from claudio.echo import is_echo, recent_reply, similarity
+from claudio.echo import echo_around_name, is_echo, recent_reply, similarity, word_share
 
 REPLY = (
-    "Sono le 19 e 42. Il tempo passa anche per la storia dell'universo, che è in linea. "
+    "Sono le 19 e 42. Il corso comincia adesso con la storia dell'universo, che è in linea. "
     "Cos'altro ti serve, capitano?"
 )
 
@@ -62,3 +62,71 @@ def test_a_long_story_does_not_swallow_requests() -> None:
     story = " ".join(f"Frase numero {n} della storia del robot che scappa." for n in range(40))
     recent = recent_reply(["Frase numero 38 della storia.", "Frase numero 39 della storia."], story)
     assert not is_echo("Claudio, che ore sono?", recent, story, 70)
+
+
+# A story about CLAUDIO (H2 12/11): the name is in the reply too.
+SHEPHERD = [
+    "C'era una volta un pastore giovanissimo di nome Claudio.",
+    "Era così paziente che gli agnelli lo seguivano.",
+    "Trovò un amico che cercava da tre ore la strada che aveva perso.",
+    "Claudio lo salvò, naturalmente.",
+]
+SAID = " ".join(SHEPHERD)  # all of it has played
+NOW = " ".join(SHEPHERD[-2:])  # what plays now
+
+
+@pytest.mark.parametrize(
+    "heard",
+    [
+        "Claudio, che ore sono?",
+        "Ehi Claudio, che ore sono?",
+        "Che ore sono, Claudio?",
+        "Claudio, volume su",
+        "Claudio, pausa",
+        "Claudio, no",  # "Claudio lo" in the story: one letter apart, other words
+        "Claudio, sei giovanissimo",  # "giovanissimo" is in the story, not next to the name
+    ],
+)
+def test_the_user_says_other_words_around_the_name(heard: str) -> None:
+    assert not echo_around_name(heard, SAID, NOW)
+
+
+@pytest.mark.parametrize(
+    "heard",
+    [
+        "Claudio lo salvò naturalmente",
+        "Claudio lo salva naturalmente",  # misheard
+        "Claudio l'ha salvato naturalmente",  # misheard, 87
+        "Claudio salvò naturalmente",  # Whisper dropped "lo"
+        "Claudio, naturalmente",  # dropped two words, 73: just over the bar
+        "un pastore giovanissimo di nome Claudio",  # the first sentence, heard late
+    ],
+)
+def test_the_echo_says_the_story_words_around_the_name(heard: str) -> None:
+    assert echo_around_name(heard, SAID, NOW)
+
+
+@pytest.mark.parametrize("heard", ["Claudio?", "Ehi Claudio"])
+def test_a_lone_name_is_the_echo_only_when_what_plays_says_it(heard: str) -> None:
+    assert echo_around_name(heard, SAID, NOW)
+    assert not echo_around_name(heard, SAID, " ".join(SHEPHERD[1:3]))
+
+
+def test_one_word_around_the_name_is_compared_with_what_plays_now() -> None:
+    """A long story says "Claudio si", "Claudio non" somewhere: one word would always match."""
+    said = "Claudio si alzò presto. Claudio non aveva paura. Poi Claudio continuò a camminare."
+    now = "Claudio non aveva paura. Poi Claudio continuò a camminare."
+    assert not echo_around_name("Claudio, sì", said, now)
+    # Accepted limit: said while "Claudio si alzò" plays, the yes is taken for its echo.
+    assert echo_around_name("Claudio, sì", said, "Claudio si alzò presto.")
+
+
+def test_a_name_not_said_yet_is_no_echo() -> None:
+    assert not echo_around_name("Claudio lo salvò naturalmente", SHEPHERD[1], SHEPHERD[1])
+    assert not echo_around_name("lo salvò naturalmente", SAID, NOW)  # no name heard
+
+
+def test_the_echo_of_a_code_name_is_known_by_the_words_the_voice_said() -> None:
+    """The chat has «StringSplitOptions.RemoveEmptyEntries», the loudspeaker says its words."""
+    written = "Usa StringSplitOptions.RemoveEmptyEntries al 50% in C#."
+    assert word_share("split options punto remove empty per cento sharp", written) == 1.0

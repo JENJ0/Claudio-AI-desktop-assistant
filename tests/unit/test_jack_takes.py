@@ -1,4 +1,4 @@
-"""Voice's takes checked before they are played (a fake worker: no GPU)."""
+"""Qwen3-TTS's takes checked before they are played (a fake worker: no GPU)."""
 
 import json
 import sys
@@ -13,8 +13,8 @@ from claudio.tts.spoken_text import to_spoken_it
 from claudio.tts.takes import TakeStore
 from claudio.tts.voice_check import TakeJudge, TakeVerdict
 
-# Same protocol as jack_worker.py. A take is a 120 Hz tone (Voice's usual register) or, for
-# the seeds in argv[1], a 300 Hz one (the high one); 3 chunks of 0.67 s, with
+# Same protocol as jack_worker.py. A take is a 120 Hz tone (Qwen3-TTS's usual register) or, for
+# the seeds in argv[1], a 300 Hz one (too high); 3 chunks of 0.67 s, with
 # argv[3] seconds between them. Every speak request is logged to argv[2].
 FAKE_WORKER = textwrap.dedent(
     """
@@ -52,7 +52,7 @@ FAKE_WORKER = textwrap.dedent(
               "seed": req.get("seed"), "raw_lufs": -24.0, "raw_clipped": 0})
     """
 )
-TEXT = "Ci guardo, amico, aspetta un attimo."  # 36 characters: 2 s is Voice's usual pace
+TEXT = "Ci guardo, amico, aspetta un attimo."  # 36 characters: 2 s is Qwen3-TTS's usual pace
 
 
 def pitch(audio: np.ndarray) -> float:
@@ -60,7 +60,7 @@ def pitch(audio: np.ndarray) -> float:
     return float(np.fft.rfftfreq(len(audio), 1 / 24_000)[np.argmax(spectrum)])
 
 
-class Voice:
+class Qwen:
     def __init__(self, tmp_path, bad: str = "", pause: float = 0.0, **kwargs) -> None:
         script = tmp_path / "fake_worker.py"
         script.write_text(FAKE_WORKER, encoding="utf-8")
@@ -80,14 +80,14 @@ class Voice:
 
 @pytest.fixture
 def jacks():
-    made: list[Voice] = []
+    made: list[Qwen] = []
     yield made
     for jack in made:
         jack.synth.close()
 
 
-def make(jacks, tmp_path, **kwargs) -> Voice:
-    jack = Voice(tmp_path, **kwargs)
+def make(jacks, tmp_path, **kwargs) -> Qwen:
+    jack = Qwen(tmp_path, **kwargs)
     jacks.append(jack)
     return jack
 
@@ -210,7 +210,7 @@ def test_a_text_whose_take_was_bad_starts_from_another_seed(tmp_path, jacks) -> 
     jack = make(jacks, tmp_path, bad="7,8", takes=takes)
     jack.synth.synthesize(TEXT)  # the opening piece: seeds 7 and 8, both bad, 8 is played
     assert jack.seeds() == [7, 8]
-    # Keyed by the text as Voice reads it: "un attimo" is "un àttimo" (stress_it.py).
+    # Keyed by the text as Qwen3-TTS reads it: "un attimo" is "un àttimo" (stress_it.py).
     spoken = to_spoken_it(TEXT, jack.synth.words)
     assert takes.bad_seeds(takes.key(spoken, jack.synth.rvc)) == {7, 8}
     audio = jack.synth.synthesize(TEXT)

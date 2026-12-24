@@ -19,7 +19,10 @@ SILERO_URL = (
 )
 OWW_BASE = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/"
 OWW_FILES = ("melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx")
-PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+# A fixed revision, like the other models: on main a voice changes under us (paola was
+# retrained on 13/11/2026). This one (17/11/2026) is the last that touched paola's files.
+PIPER_REVISION = "0ca208afc2a2ee102b1e961e72e0a7e4907be3d0"
+PIPER_BASE = f"https://huggingface.co/rhasspy/piper-voices/resolve/{PIPER_REVISION}/"
 KOKORO_BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 KOKORO_VOCAB = (
     "https://raw.githubusercontent.com/thewh1teagle/kokoro-onnx/"
@@ -55,8 +58,7 @@ def main() -> int:
     )
     parser.add_argument("--skip-whisper", action="store_true")
     parser.add_argument("--skip-kokoro", action="store_true")
-    voices = [settings.tts.piper_voice_for(lang) for lang in ("it", *settings.stt.languages)]
-    parser.add_argument("--voices", nargs="*", default=list(dict.fromkeys(voices)))
+    parser.add_argument("--voices", nargs="*", default=[settings.tts.voice])
     args = parser.parse_args()
     models = settings.resolve(settings.models_dir)
 
@@ -66,7 +68,7 @@ def main() -> int:
     for name in OWW_FILES:
         fetch(OWW_BASE + name, models / "wakeword" / name)
     if not args.skip_kokoro:
-        print("Kokoro (voci Nicola e Michael, ~350 MB)")
+        print("Kokoro (voce Nicola, ~350 MB)")
         for name in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
             fetch(KOKORO_BASE + name, models / "kokoro" / name)
         fetch(KOKORO_VOCAB, models / "kokoro" / "config.json")

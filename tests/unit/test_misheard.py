@@ -8,12 +8,14 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from claudio.brain.claude import CUT_BEFORE_NOTE
 from claudio.config import PcSettings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.intake import Hearing, Segment, unsure
+from claudio.metrics import Interaction
 from claudio.pc import files
 from claudio.pc.tools import PcTools, ToolCall
 from tests.unit.test_app import FakeResponder, FakeStt, build, run_frames
@@ -48,9 +50,73 @@ async def test_unsure_request_carries_the_alternatives(pricing: Pricing) -> None
     await ask(b, "Apri la cartella desi.")
     content = client.calls[0]["messages"][-1]["content"]
     assert content == (
-        '[it | unsure: "Apri la cartella Tesi." / "Apri la \'cartella\' tesi"] '
-        "Apri la cartella desi."
+        '[unsure: "Apri la cartella Tesi." / "Apri la \'cartella\' tesi"] Apri la cartella desi.'
     )
+
+
+# -- the second opinion reaches Claude --
+
+HEARD = "Chi li ha il blocco note?"
+CLOSED_LIST = ["Chiude il blocco note.", "Che lì il blocco note?"]
+
+
+async def tell(
+    fake_vad,
+    vad_settings,
+    proposal: str | None,
+    segment: Segment = DOUBTED,
+    closed=CLOSED_LIST,
+    alternatives: int = 2,
+) -> tuple[Hearing, Interaction]:
+    """What `_tell_hearing` gives Claude once the second opinion proposed `proposal`."""
+    assistant, _, _, responder = build(fake_vad, vad_settings, FakeStt(), set())
+    responder.understands = lambda text, memory=True: False  # type: ignore[method-assign]
+    told: list[Hearing] = []
+    assistant.on_heard = told.append
+    assistant.unsure_logprob = -0.2
+    assistant.alternatives = alternatives
+    assistant.closed_list = lambda audio: list(closed)
+    inter = Interaction()
+    if proposal is not None:
+        inter.info["recovery"] = proposal
+    await assistant._tell_hearing(np.zeros(1600, dtype=np.float32), HEARD, [segment], inter)
+    return told[0], inter
+
+
+async def test_unsure_request_carries_the_second_opinion(fake_vad, vad_settings) -> None:
+    hearing, inter = await tell(fake_vad, vad_settings, "Chiudi il blocco note.")
+    expected = ("Chiude il blocco note.", "Che lì il blocco note?", "Chiudi il blocco note.")
+    assert hearing.unsure and hearing.alternatives == expected
+    assert inter.info["stt_alternatives"] == list(expected)
+
+
+@pytest.mark.parametrize(
+    ("proposal", "expected"),
+    [
+        ("chi li ha il blocco note", CLOSED_LIST),  # the text, without case and punctuation
+        ("CHE LI' IL BLOCCO NOTE", CLOSED_LIST),  # an alternative: only once, and in its place
+        ("", CLOSED_LIST),
+        ("   ", CLOSED_LIST),
+        (None, CLOSED_LIST),
+    ],
+)
+async def test_the_second_opinion_is_not_repeated(
+    fake_vad, vad_settings, proposal: str | None, expected: list[str]
+) -> None:
+    hearing, _ = await tell(fake_vad, vad_settings, proposal)
+    assert hearing.alternatives == tuple(expected)
+
+
+async def test_alternatives_zero_is_the_note_alone(fake_vad, vad_settings) -> None:
+    hearing, inter = await tell(fake_vad, vad_settings, "Chiudi il blocco note.", alternatives=0)
+    assert hearing.unsure and hearing.alternatives == ()
+    assert "stt_alternatives" not in inter.info
+
+
+async def test_a_sure_request_gets_no_second_opinion(fake_vad, vad_settings) -> None:
+    hearing, inter = await tell(fake_vad, vad_settings, "Chiudi il blocco note.", SURE)
+    assert not hearing.unsure and hearing.alternatives == ()
+    assert "stt_alternatives" not in inter.info
 
 
 async def test_unsure_without_alternatives_and_read_once(pricing: Pricing) -> None:
@@ -59,16 +125,16 @@ async def test_unsure_without_alternatives_and_read_once(pricing: Pricing) -> No
     b.heard(Hearing(True))
     await ask(b, "pure sono")
     await ask(b, "che ore sono")  # the next request was not doubted: no stale note
-    assert client.calls[0]["messages"][-1]["content"] == "[it | unsure] pure sono"
-    assert client.calls[1]["messages"][-1]["content"] == "[it] che ore sono"
+    assert client.calls[0]["messages"][-1]["content"] == "[unsure] pure sono"
+    assert client.calls[1]["messages"][-1]["content"] == "che ore sono"
 
 
-async def test_sure_request_has_the_plain_tag(pricing: Pricing) -> None:
+async def test_sure_request_has_no_tag(pricing: Pricing) -> None:
     client = FakeClient(["Ok."])
     b = brain(pricing, client)
     b.heard(Hearing())
     await ask(b, "che ore sono")
-    assert client.calls[0]["messages"][-1]["content"] == "[it] che ore sono"
+    assert client.calls[0]["messages"][-1]["content"] == "che ore sono"
 
 
 def test_system_prompt_explains_misheard_requests(pricing: Pricing) -> None:
@@ -110,7 +176,7 @@ async def test_request_cut_before_the_answer_stays_in_the_history(pricing: Prici
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert list(b._history) == [("[it] raccontami una storia lunga", CUT_BEFORE_NOTE)]
+    assert list(b._history) == [("raccontami una storia lunga", CUT_BEFORE_NOTE)]
 
 
 # -- in the Assistant --
@@ -123,7 +189,7 @@ class Claude(FakeResponder):
         super().__init__()
         self.hearings: list[Hearing] = []
 
-    def understands(self, text: str, language: str = "it", memory: bool = True) -> bool:
+    def understands(self, text: str, memory: bool = True) -> bool:
         return "chrome" in text
 
 
@@ -141,8 +207,8 @@ def setup(fake_vad, vad_settings, text: str, segments: list[Segment], candidates
     assistant.on_heard = responder.hearings.append
     passes: list[str] = []
 
-    def closed_list(audio, language):
-        passes.append(language)
+    def closed_list(audio):
+        passes.append("run")
         return candidates
 
     assistant.closed_list = closed_list
@@ -161,7 +227,7 @@ async def test_doubted_request_gets_whispers_other_guesses(
     )
     await run_frames(assistant, request(make_frames))
     # The closed list already ran (short, not a command): its n-best is reused, no new pass.
-    assert passes == ["it"]
+    assert passes == ["run"]
     assert responder.hearings == [Hearing(True, ("Apri la cartella Tesi.", "x"))]
     row = assistant.history[-1]
     assert row["stt_unsure"] is True and row["stt_alternatives"] == ["Apri la cartella Tesi.", "x"]
@@ -175,7 +241,7 @@ async def test_long_doubted_question_pays_one_more_pass(
         fake_vad, vad_settings, question, [DOUBTED], ["Raccontami una storia lunga su un robot"]
     )
     await run_frames(assistant, request(make_frames))
-    assert passes == ["it"]  # the closed list skipped it (a question): one pass, for Claude
+    assert passes == ["run"]  # the closed list skipped it (a question): one pass, for Claude
     assert responder.hearings == [Hearing(True, ("Raccontami una storia lunga su un robot",))]
     assert "alternatives_ms" in assistant.history[-1]
 
@@ -187,7 +253,7 @@ async def test_the_other_guesses_are_of_this_phrase(fake_vad, vad_settings, make
     )
     assistant._candidates = ["the closed list of the phrase before"]
     await run_frames(assistant, request(make_frames))
-    assert passes == ["it"]
+    assert passes == ["run"]
     assert responder.hearings == [Hearing(True, ("Raccontami una storia lunga su un robot",))]
 
 

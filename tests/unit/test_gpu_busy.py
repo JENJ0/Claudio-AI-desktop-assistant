@@ -1,4 +1,4 @@
-"""IT-1 5.3: Voice's worker with the graphics card full (a game). 30/10: ready in 21 s, or no
+"""IT-1 5.3: the Qwen3-TTS worker with the graphics card full (a game). 30/10: ready in 21 s, or no
 answer in 90 s; meanwhile every piece of a reply waited up to 30 s for it."""
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ def test_the_spoken_notice_says_the_card_was_full_without_blaming_it() -> None:
     jack = settings.model_copy(update={"tts": settings.tts.model_copy(update={"engine": "jack"})})
     busy = startup_notices(jack, jack_running=False, stt_device="cuda", gpu_busy=True)
     assert busy == [
-        "La voce di Voice non è partita: uso quella di riserva.",
+        "La voce locale non è partita: uso quella di riserva.",
         "All'avvio la scheda video era quasi piena.",
         "Il motivo è nel log.",
     ]
@@ -162,21 +162,21 @@ def test_a_full_card_lets_the_fallback_speak_at_once(tmp_path, synths) -> None:
     start = time.monotonic()
     synth.synthesize("Ciao.")
     assert time.monotonic() - start < 0.5 and fallback.texts == ["Ciao."]
-    assert synth.starting  # Voice keeps loading: later replies use him once he is ready
+    assert synth.starting  # Qwen3-TTS keeps loading: later replies use it once it is ready
 
 
 def test_a_reply_begun_in_the_fallback_voice_ends_in_it(tmp_path, synths) -> None:
-    """Review of 5.3: Voice ready halfway through a reply would change the voice mid-reply."""
+    """Review of 5.3: Qwen3-TTS ready halfway through a reply would change the voice mid-reply."""
     synth, fallback = late(tmp_path, 0.5, startup_timeout_s=10, first_wait_s=0)
     synths.append(synth)
     synth.start_in_background(wait_s=0.0)
     synth.begin_reply()
-    synth.synthesize("Uno.")  # Voice still loading
+    synth.synthesize("Uno.")  # Qwen3-TTS still loading
     assert synth.wait_started(10) and synth.alive()
     synth.synthesize("Due.")  # same reply: same voice
     assert fallback.texts == ["Uno.", "Due."]
     synth.begin_reply()
-    assert len(synth.synthesize("Tre.")) == 300  # the next reply: Voice
+    assert len(synth.synthesize("Tre.")) == 300  # the next reply: Qwen3-TTS
     assert fallback.texts == ["Uno.", "Due."]
 
 

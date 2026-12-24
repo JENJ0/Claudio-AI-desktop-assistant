@@ -5,6 +5,7 @@ from claudio.router.normalizer import (
     heard_wake_word,
     normalize,
     only_wake_words,
+    split_at_wake_word,
     strip_accents,
 )
 
@@ -23,6 +24,7 @@ from claudio.router.normalizer import (
         ),  # the models may wake on it: not part of the command
         ("Potresti aprire la calcolatrice?", "apri calcolatrice"),
         ("Ehi, mi apri i Download?", "apri download"),
+        ("Hi Claudio, muto", "muto"),
         ("Hey Jarvis, che ore sono?", "che ore sono"),  # wake word said in the same breath
         ("Ehi Giarvis apri la calcolatrice", "apri calcolatrice"),
         ("Hey Clodio, alza il volume", "alza volume"),
@@ -30,7 +32,7 @@ from claudio.router.normalizer import (
         ("Ejci Arvis, che ore sono.", "che ore sono"),
         ("E i Jarvis che ore sono.", "che ore sono"),
         ("Apri la calcolatrice, Jarvis", "apri calcolatrice"),
-        ("Svegliati, Claudio.", "svegliati"),  # a command before the name is kept
+        ("Spegniti, Claudio.", "spegniti"),  # a command before the name is kept
         ("Apri Chrome, Claudio", "apri chrome"),
         ("Scusa Claudio, apri la calcolatrice", "apri calcolatrice"),
         ("   ", ""),
@@ -83,35 +85,6 @@ def test_extract_number(text: str, rest: str, number: int | None) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("Hey Claudio, could you open the calculator, please?", "open calculator"),
-        ("What's the time?", "what s time"),
-        ("Can you turn the volume up for me?", "turn volume up"),
-        ("Hi Claudio, mute", "mute"),
-    ],
-)
-def test_normalize_english(text: str, expected: str) -> None:
-    assert normalize(text, lang="en") == expected
-
-
-@pytest.mark.parametrize(
-    ("text", "rest", "number"),
-    [
-        ("turn up volume by 10", "turn up volume", 10),
-        ("lower volume three times", "lower volume", 3),
-        ("turn down volume", "turn down volume", None),
-    ],
-)
-def test_extract_number_english(text: str, rest: str, number: int | None) -> None:
-    assert extract_number(text, "en") == (rest, number)
-
-
-def test_unknown_language_uses_the_italian_rules() -> None:
-    assert normalize("Apri il blocco note", lang="de") == "apri blocco note"
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
         ("Hey Claudio", True),
         ("Claudio, che ore sono?", True),
         ("ok clodio", True),
@@ -126,3 +99,21 @@ def test_unknown_language_uses_the_italian_rules() -> None:
 )
 def test_heard_wake_word_is_the_name_itself(text: str, expected: bool) -> None:
     assert heard_wake_word(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Ciao anche a te. Ehi Claudio.", ("Ciao anche a te.", "Ehi Claudio.")),
+        ("Claudio, che ore sono?", ("", "Claudio, che ore sono?")),
+        (
+            "Sono io, Claudio Rossi, il vicino di casa. Ciao.",
+            ("Sono io,", "Claudio Rossi, il vicino di casa. Ciao."),
+        ),
+        ("Ok, hey Claudio apri chrome", ("Ok,", "hey Claudio apri chrome")),
+        ("che ore sono", ("", "che ore sono")),
+        ("Ehi!", ("", "Ehi!")),  # a greeting alone is not the name
+    ],
+)
+def test_split_at_wake_word(text: str, expected: tuple[str, str]) -> None:
+    assert split_at_wake_word(text) == expected

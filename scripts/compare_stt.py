@@ -13,8 +13,9 @@ Engines:
     turbo     Whisper large-v3-turbo (CLAUDIO's model until 29/10)
     large-v3  Whisper large-v3: slower, sometimes more accurate on fast speech
     lista     the "closed list": turbo proposes 5 transcriptions, the first known command wins
-    frase     turbo with a natural-sentence prompt (NATURAL_PROMPT, or --prompt) instead of the
-              command list in [stt.prompts]: does it hear "Claudio" and free questions better?
+    frase     turbo with the natural-sentence prompt (NATURAL_PROMPT, the shipped
+              [stt] initial_prompt, or --prompt): does it hear "Claudio" and free questions
+              better? Same as `turbo` (same model, same shipped prompt) unless --prompt is given.
     nomi      turbo with the names on this PC first in the prompt (folders and programs, as
               [stt] vocabulary does live), then the shipped sentences
     parakeet  NVIDIA Parakeet TDT 0.6B v3 (ONNX int8, via onnx-asr): fast, guesses the language
@@ -32,7 +33,7 @@ import gc
 import json
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,8 +47,8 @@ from claudio.wakeword.verifier import wake_confirmed
 ENGINES = ("turbo", "large-v3", "lista", "frase", "nomi", "parakeet")
 # How the user talks to CLAUDIO, written as Whisper would: the prompt is read as the text said just
 # before, so whole sentences bias it less toward commands than a list of them.
-NATURAL_PROMPT = (  # config/claudio.toml [stt.prompts] it, the one CLAUDIO uses
-    "Ehi Claudio, che ore sono? Claudio, raccontami una storia breve. "
+NATURAL_PROMPT = (  # config/claudio.toml [stt] initial_prompt, the one CLAUDIO uses
+    "Ehi Claudio, che ore sono? Claudio, chiudi la finestra. Claudio, chiuditi. "
     "Apri Chrome e la cartella Download, poi alza il volume."
 )
 LEAD_IN_S = 1.5  # app.LEAD_IN_S: the audio before the detection that reaches Whisper
@@ -89,6 +90,25 @@ def load_requests(audio_dir: Path, log_path: Path, sample_rate: int = 16000) -> 
     return requests
 
 
+def _first_known(candidates: Sequence[str], is_known: Callable[[str], bool]) -> str:
+    """The closed list: the first candidate that is a known command, else the most likely."""
+    return next((c for c in candidates if is_known(c)), candidates[0] if candidates else "")
+
+
+def _closed_list(candidates: Sequence[str], matcher: CommandMatcher) -> str:
+    """The live closed list: a candidate counts when the router understands it and its command
+    has its verb in the first candidate (the text Whisper heard)."""
+    if not candidates:
+        return ""
+    heard = candidates[0]
+
+    def keeps(text: str) -> bool:
+        match = matcher.match(text)
+        return match is not None and matcher.verb_heard(heard, match.command)
+
+    return _first_known(candidates, keeps)
+
+
 def whisper_engine(
     settings: Settings,
     model: str,
@@ -96,10 +116,10 @@ def whisper_engine(
     matcher: CommandMatcher,
     prompt: str | None = None,
 ) -> Callable[[np.ndarray], str]:
-    from claudio.stt.transcriber import WhisperTranscriber, first_known
+    from claudio.stt.transcriber import WhisperTranscriber
 
     update: dict[str, object] = {"model": model}
-    if prompt is not None:  # in place of the first language's prompt
+    if prompt is not None:  # in place of the shipped initial_prompt
         update["initial_prompt"] = prompt
     stt_settings = settings.stt.model_copy(update=update)
     stt = WhisperTranscriber(stt_settings, settings.resolve(settings.models_dir) / "whisper")
@@ -108,7 +128,7 @@ def whisper_engine(
         print(f"  prompt: {prompt!r}")
     if not closed_list:
         return stt.transcribe
-    return lambda audio: first_known(stt.candidates(audio), lambda t: matcher.match(t) is not None)
+    return lambda audio: _closed_list(stt.candidates(audio), matcher)
 
 
 def parakeet_engine() -> Callable[[np.ndarray], str]:
@@ -135,9 +155,8 @@ def build_engine(
 
         vocabulary = build_vocabulary(settings)
         vocabulary.read_now()  # now, not in the background: the first request needs it
-        language = settings.stt.languages[0]
-        names = vocabulary.text(language)
-        prompt = " ".join(p for p in (names, settings.stt.prompt(language)) if p)
+        names = vocabulary.text()
+        prompt = " ".join(p for p in (names, settings.stt.initial_prompt) if p)
         return whisper_engine(settings, "large-v3-turbo", False, matcher, prompt)
     model = "large-v3" if name == "large-v3" else "large-v3-turbo"
     return whisper_engine(

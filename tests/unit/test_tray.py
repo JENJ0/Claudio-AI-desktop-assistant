@@ -13,7 +13,8 @@ from typing import Any
 import pytest
 
 from claudio import __version__
-from claudio.system import OFF, ON, PAUSE, SHUTDOWN, SystemControl
+from claudio.chat.launcher import DOUBLE_CLICK_S, Clickable
+from claudio.system import OFF, ON, SHUTDOWN, SystemControl
 from claudio.tray import COLORS, Tray, icon_image, start_tray, tooltip, tray_state
 
 
@@ -77,12 +78,19 @@ class FakePystray:
     Icon, Menu, MenuItem = FakeIcon, FakeMenu, FakeItem
 
 
-class FakeChat:
+CHAT = "Apri o chiudi la chat"
+
+
+class FakeChat(Clickable):
     def __init__(self) -> None:
-        self.opened = 0
+        self.in_sight = False
 
     def open(self) -> bool:
-        self.opened += 1
+        self.in_sight = True
+        return True
+
+    def close(self) -> bool:
+        self.in_sight = False
         return True
 
 
@@ -113,10 +121,8 @@ def test_the_state_shown() -> None:
     system = SystemControl()
     assert tray_state(system, ready=False) == "starting"
     assert tray_state(system, ready=True) == "on"
-    system.apply(PAUSE)
-    assert tray_state(system, True) == "paused"
     system.apply(OFF)
-    assert tray_state(system, True) == "off"  # off wins over the pause
+    assert tray_state(system, True) == "off"
     system.apply(SHUTDOWN)
     assert tray_state(system, True) == "closing"
 
@@ -124,7 +130,6 @@ def test_the_state_shown() -> None:
 def test_tooltip_and_colors() -> None:
     assert tooltip("on") == f"CLAUDIO {__version__}: acceso"
     assert "accenditi" in tooltip("off")
-    assert "svegliati" in tooltip("paused")
     for state, color in COLORS.items():
         image = icon_image(state)
         assert image.size == (64, 64)
@@ -136,8 +141,8 @@ def test_tooltip_and_colors() -> None:
 async def test_the_menu(shown: Any) -> None:
     _, _, _, icon = shown
     texts = [i.text for i in icon.menu.items]
-    assert texts == ["Spegni", "Pausa", "Apri la chat", "- - - -", "Chiudi CLAUDIO"]
-    assert item(icon, "Apri la chat").default  # a left click opens the chat
+    assert texts == ["Spegni", CHAT, "- - - -", "Chiudi CLAUDIO"]
+    assert item(icon, CHAT).default  # a left click opens the chat, the next one closes it
     assert icon.title == f"CLAUDIO {__version__}: acceso"
 
 
@@ -150,30 +155,73 @@ async def test_off_and_on_from_the_menu(shown: Any) -> None:
     assert icon.icon.getpixel((32, 5))[:3] == COLORS["off"]
     assert icon.menu_updates > updates
     assert item(icon, "Accendi").text == "Accendi"  # the same item, now the other way
-    assert item(icon, "Pausa").enabled is False  # off: only "accenditi"
     await click(item(icon, "Accendi"))
     assert not system.off
     assert icon.title.endswith("acceso")
 
 
-async def test_pause_from_the_menu(shown: Any) -> None:
-    _, system, _, icon = shown
-    await click(item(icon, "Pausa"))
-    assert system.paused
-    assert item(icon, "Pausa").checked is True
-    assert "in pausa" in icon.title
-    await click(item(icon, "Pausa"))
-    assert not system.paused
-    assert item(icon, "Pausa").checked is False
+async def test_tray_menu_has_no_pause(shown: Any) -> None:
+    _, _, _, icon = shown
+    assert [i.text for i in icon.menu.items] == [
+        "Spegni",
+        CHAT,
+        "- - - -",
+        "Chiudi CLAUDIO",
+    ]
+    assert set(COLORS) == {"starting", "on", "off", "closing"}  # no color for a removed state
 
 
 async def test_chat_and_close_from_the_menu(shown: Any) -> None:
     _, system, chat, icon = shown
-    await click(item(icon, "Apri la chat"))
-    assert chat.opened == 1
+    await click(item(icon, CHAT))
+    assert chat.in_sight
+    chat.clicked_at -= 2 * DOUBLE_CLICK_S  # a while later
+    await click(item(icon, CHAT))
+    assert not chat.in_sight
     await click(item(icon, "Chiudi CLAUDIO"))
     assert system.stopping
     assert icon.title.endswith("si chiude...")
+
+
+class FakePresence:
+    size = "normal"
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.listeners: list[Callable[[dict[str, Any]], None]] = []
+
+    def subscribe(self, listener: Callable[[dict[str, Any]], None]) -> None:
+        self.listeners.append(listener)
+
+    def send(self, **message: Any) -> None:
+        self.sent.append(message)
+
+
+async def test_size_of_the_bar_from_the_menu() -> None:
+    presence = FakePresence()
+    loop = asyncio.get_running_loop()
+    icon_tray = Tray(SystemControl(), loop, None, backend=FakePystray, presence=presence)
+    assert icon_tray.start()
+    icon = icon_tray._icon
+    assert [i.text for i in icon.menu.items] == ["Spegni", "Chat", "- - - -", "Chiudi CLAUDIO"]
+    sizes = {i.text: i for i in item(icon, "Chat").action.items}  # type: ignore[union-attr]
+    assert {name: i.checked for name, i in sizes.items()} == {
+        "Estesa": False,
+        "Normale": True,
+        "Piccola": False,
+        "Nascosta": False,
+    }
+    await click(sizes["Nascosta"])
+    assert presence.sent == [{"do": "size", "size": "hidden"}]
+
+    updates = icon.menu_updates
+    presence.size = "hidden"  # the graphics says so, on its own thread
+    await asyncio.to_thread(presence.listeners[0], {"size": "hidden"})
+    await asyncio.to_thread(presence.listeners[0], {"panel": None})  # nothing for the menu
+    await asyncio.sleep(0)
+    assert icon.menu_updates == updates + 1  # Windows builds the ticks in advance
+    assert sizes["Nascosta"].checked
+    icon_tray.stop()
 
 
 async def test_a_voice_command_changes_the_icon(shown: Any) -> None:
@@ -193,7 +241,7 @@ async def test_starting_until_the_models_load() -> None:
     assert thread is not None
     try:
         assert icon.title.endswith("si avvia...")
-        assert "Apri la chat" not in [i.text for i in icon.menu.items]  # no chat window
+        assert CHAT not in [i.text for i in icon.menu.items]  # no chat window
         assert icon.running.wait(5)  # its loop runs in the "tray" thread
         icon_tray.set_ready()
         assert icon.title.endswith("acceso")
@@ -327,8 +375,7 @@ def test_listeners_hear_every_real_change() -> None:
 
     system.subscribe(broken)  # an error in one listener...
     system.subscribe(seen.append)  # ...does not stop the next one
-    assert system.apply(PAUSE) is True
-    assert system.apply(PAUSE) is False  # already paused: nothing to tell
-    system.apply(OFF)
+    assert system.apply(OFF) is True
+    assert system.apply(OFF) is False  # already off: nothing to tell
     system.apply(ON)
-    assert seen == [PAUSE, OFF, ON]
+    assert seen == [OFF, ON]

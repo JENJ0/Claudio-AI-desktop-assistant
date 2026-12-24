@@ -495,7 +495,7 @@ def test_threshold_pick_prefers_recall_within_the_false_wake_target() -> None:
 
 
 def test_claudia_may_wake_claudio_and_no_synthetic_negative_says_it() -> None:
-    """the user does not mind "Claudia" waking CLAUDIO, and refusing it taught the single-word
+    """The user does not mind "Claudia" waking CLAUDIO, and refusing it taught the single-word
     model to refuse "Claudio" in his own voice too."""
     texts = [*phrases.NEGATIVE_PROMPTS]
     for lang in phrases.ADVERSARIAL:
@@ -858,16 +858,45 @@ def test_command_takes_never_overwrite(tmp_path: Path) -> None:
         def __init__(self, id_: str, phrase: str) -> None:
             self.id, self.phrase = id_, phrase
 
-        def phrases_in(self, language: str) -> list[str]:
-            return [self.phrase] if language == "it" else []
+        @property
+        def phrases(self) -> list[str]:
+            return [self.phrase]
 
     commands = [Command("open_chrome", "apri chrome"), Command("mute", "muto")]
     (tmp_path / "open_chrome__apri_chrome__1.wav").write_bytes(b"")
-    prompts = record_samples.command_prompts(commands, "it", 2, 3.5, tmp_path)
+    prompts = record_samples.command_prompts(commands, 2, 3.5, tmp_path)
     assert [p[2] for p in prompts] == [
         "open_chrome__apri_chrome__2",
         "open_chrome__apri_chrome__3",
         "mute__muto__0",
         "mute__muto__1",
     ]
-    assert record_samples.command_prompts(commands, "en", 2, 3.5, tmp_path) == []
+
+
+def test_safety_prompts_read_the_phrases_file(tmp_path: Path) -> None:
+    tsv = tmp_path / "phrases.tsv"
+    tsv.write_text("# note\nyes\tsì, grazie\n\nno\tno aspetta\n", encoding="utf-8")
+    out = tmp_path / "safety"
+    (out / "yes").mkdir(parents=True)
+    (out / "yes" / "s_grazie__0.wav").write_bytes(b"")
+    prompts = record_samples.safety_prompts(tsv, 2, 3.5, out)
+    assert [p[2] for p in prompts] == [
+        "yes/s_grazie__1",
+        "no/no_aspetta__0",
+        "no/no_aspetta__1",
+    ]
+    assert prompts[0][1] == 'di\': "sì, grazie"'
+    with pytest.raises(ValueError, match="maybe"):
+        tsv.write_text("maybe\tforse\n", encoding="utf-8")
+        record_samples.safety_prompts(tsv, 1, 3.5, out)
+
+
+def test_safety_prompts_only_ask_for_the_missing_takes(tmp_path: Path) -> None:
+    tsv = tmp_path / "phrases.tsv"
+    tsv.write_text("yes\tsì\nno\tno\n", encoding="utf-8")
+    out = tmp_path / "safety"
+    (out / "yes").mkdir(parents=True)
+    for n in (0, 1):
+        (out / "yes" / f"s__{n}.wav").write_bytes(b"")
+    prompts = record_samples.safety_prompts(tsv, 2, 3.5, out)
+    assert [p[2] for p in prompts] == ["no/no__0", "no/no__1"]

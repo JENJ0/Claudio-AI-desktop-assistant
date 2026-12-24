@@ -91,6 +91,9 @@ def test_claudio_falls_back_to_piper_when_kokoro_is_missing(monkeypatch, tmp_pat
     monkeypatch.setattr(speaker, "voice_path", lambda folder, voice: folder / voice)
     monkeypatch.setattr(speaker, "PiperSynth", lambda path, tts: ("piper", path.name))
     settings = load_settings(models_dir=tmp_path)
+    # the toml turns Qwen3-TTS on demand on: here the worker must fail at start, as before
+    tts = settings.tts.model_copy(update={"jack_on_demand": False})
+    settings = settings.model_copy(update={"tts": tts})
     with caplog.at_level("WARNING"):
         synth, name = build_synth(settings)
     assert synth == ("piper", "it_IT-paola-medium") and name == "Piper it_IT-paola-medium"
@@ -106,52 +109,12 @@ def test_kokoro_and_piper_share_one_espeak() -> None:
     assert piper_phonemizer() is shared and piper_voice._ESPEAK_PHONEMIZER is shared
 
 
-def test_english_keeps_its_own_sounds() -> None:
-    class Phonemizer:
-        def phonemize(self, voice: str, text: str) -> list[list[str]]:
-            assert voice == "en-us"
-            return [list("bˈɛɾɚ kˈæts tʃˈiːz pˌiːʲˈɛm")]
-
-    synth = KokoroSynth.__new__(KokoroSynth)
-    synth._phonemizer, synth.language = Phonemizer(), "en"
-    assert synth.phonemes("Better cats cheese p.m.") == "bˈɛɾɚ kˈæts ʧˈiːz pˌiːˈɛm"
-
-
-def test_one_kokoro_model_speaks_every_language() -> None:
+def test_an_unknown_voice_names_the_italian_ones() -> None:
     from claudio.config import TtsSettings
 
     synth = KokoroSynth.__new__(KokoroSynth)
-    synth._settings = TtsSettings()
+    synth._settings = TtsSettings(kokoro_voice="im_nobody")
     synth._voices = type("Npz", (), {"files": ["im_nicola", "am_michael"], "__getitem__": str})()
-    synth._session = object()
-    synth._use_voice("it")
-    english = synth.for_language("en")
-    assert (synth.voice, synth.language) == ("im_nicola", "it")
-    assert (english.voice, english.language) == ("am_michael", "en")
-    assert english._session is synth._session  # one model in memory
-    with pytest.raises(ValueError, match="am_michael"):
-        synth._settings = TtsSettings(voices={"en": {"kokoro_voice": "am_nobody"}})
-        synth.for_language("en")
-
-
-def test_every_language_gets_a_voice_or_falls_back(monkeypatch, tmp_path, caplog) -> None:
-    import claudio.tts.speaker as speaker
-    from claudio.__main__ import build_voices
-    from claudio.config import load_settings
-
-    def piper(path, tts):
-        if "ryan" not in path.name:
-            raise FileNotFoundError(path.name)
-        return ("piper", path.name)
-
-    monkeypatch.setattr(speaker, "voice_path", lambda folder, voice: folder / voice)
-    monkeypatch.setattr(speaker, "PiperSynth", piper)
-    settings = load_settings(models_dir=tmp_path)
-    settings.stt.languages = ["it", "en"]  # English is off in claudio.toml for now
-    assert build_voices(settings, object()) == {
-        "en": (("piper", "en_US-ryan-low"), "en_US-ryan-low")
-    }
-    settings.tts.voices["en"].voice = "en_US-missing-low"
-    with caplog.at_level("WARNING"):
-        assert build_voices(settings, object()) == {}
-    assert "uso quella principale" in caplog.text
+    with pytest.raises(ValueError, match="im_nicola") as exc:
+        synth._use_voice()
+    assert "am_michael" not in str(exc.value)

@@ -1,11 +1,11 @@
 """CLAUDIO's icon in the system tray, next to the clock: its state at a glance, and a menu to
-turn it off or on, pause it, open the chat and close it without saying a word.
+turn it off or on, open the chat and close it without saying a word.
 
-The color follows the state: blue while the models load, green when on, amber when paused,
-gray when off. A left click opens the chat. pystray runs the Windows message loop in a
-thread of its own ("tray"): every click is handed to the assistant's event loop
-(call_soon_threadsafe), the thread that owns CLAUDIO's state, exactly as a voice command
-would change it. Without pystray (not installed) CLAUDIO runs as before, with a warning."""
+The color follows the state: blue while the models load, green when on, gray when off. A left
+click opens the chat. pystray runs the Windows message loop in a thread of its own ("tray"):
+every click is handed to the assistant's event loop (call_soon_threadsafe), the thread that
+owns CLAUDIO's state, exactly as a voice command would change it. Without pystray (not installed)
+CLAUDIO runs as before, with a warning."""
 
 from __future__ import annotations
 
@@ -19,16 +19,14 @@ from collections.abc import Callable
 from typing import Any
 
 from claudio import __version__
-from claudio.i18n import tr
-from claudio.system import OFF, ON, PAUSE, RESUME, SHUTDOWN, SystemControl
+from claudio.system import OFF, ON, SHUTDOWN, SystemControl
 
 log = logging.getLogger(__name__)
 
-STARTING, ON_STATE, PAUSED, OFF_STATE, CLOSING = "starting", "on", "paused", "off", "closing"
+STARTING, ON_STATE, OFF_STATE, CLOSING = "starting", "on", "off", "closing"
 COLORS = {
     STARTING: (37, 99, 235),  # blue: the models are loading, nothing listens yet
     ON_STATE: (22, 163, 74),  # green: listening for the wake word
-    PAUSED: (217, 119, 6),  # amber: only "svegliati" is answered
     OFF_STATE: (107, 114, 128),  # gray: only "accenditi" is heard
     CLOSING: (107, 114, 128),
 }
@@ -41,19 +39,16 @@ def tray_state(system: SystemControl, ready: bool) -> str:
         return CLOSING
     if not ready:
         return STARTING
-    if system.off:
-        return OFF_STATE
-    return PAUSED if system.paused else ON_STATE
+    return OFF_STATE if system.off else ON_STATE
 
 
 def tooltip(state: str) -> str:
     """The text shown when the mouse rests on the icon."""
     texts = {
-        STARTING: tr("si avvia..."),
-        ON_STATE: tr("acceso"),
-        PAUSED: tr('in pausa: di\' "Claudio, svegliati"'),
-        OFF_STATE: tr('spento: di\' "Claudio, accenditi"'),
-        CLOSING: tr("si chiude..."),
+        STARTING: "si avvia...",
+        ON_STATE: "acceso",
+        OFF_STATE: 'spento: di\' "Claudio, accenditi"',
+        CLOSING: "si chiude...",
     }
     return f"CLAUDIO {__version__}: {texts[state]}"
 
@@ -77,7 +72,8 @@ def icon_image(state: str, size: int = ICON_SIZE) -> Any:
 
 
 class Tray:
-    """The icon and its menu. `chat`: the chat window launcher (None: no "open the chat")."""
+    """The icon and its menu. `chat`: the chat window launcher (None: no "open the chat");
+    `presence`: the graphics on the screen (None: no "bar" menu)."""
 
     def __init__(
         self,
@@ -85,10 +81,14 @@ class Tray:
         loop: asyncio.AbstractEventLoop,
         chat: Any = None,
         backend: Any = None,
+        presence: Any = None,
     ) -> None:
         self.system = system
         self.loop = loop
         self.chat = chat
+        self.presence = presence  # the graphics: the bar's size is one more menu
+        if presence is not None:
+            presence.subscribe(self._bar_changed)
         self.ready = False  # set once the models have loaded
         self._backend = backend  # the pystray module; None: imported by start()
         self._icon: Any = None
@@ -145,6 +145,15 @@ class Tray:
         except Exception:  # the tray must never break a voice command
             log.exception("Icona nella system tray non aggiornata")
 
+    def _bar_changed(self, answer: dict[str, Any]) -> None:
+        if "size" in answer:
+            self._later(self._redraw_menu)
+
+    def _redraw_menu(self) -> None:
+        if self._icon is not None:
+            with contextlib.suppress(Exception):  # an old tick is no reason to stop
+                self._icon.update_menu()
+
     def stop(self) -> None:
         """Remove the icon (none is left behind next to the clock) and end its thread."""
         if self._icon is not None:
@@ -163,28 +172,33 @@ class Tray:
     def _menu(self, pystray: Any) -> Any:
         item, separator = pystray.MenuItem, pystray.Menu.SEPARATOR
         items = [
-            item(lambda _: tr("Accendi") if self.system.off else tr("Spegni"), self._on_off),
-            item(
-                tr("Pausa"),
-                self._pause,
-                checked=lambda _: self.system.paused,
-                enabled=lambda _: not self.system.off,
-            ),
+            item(lambda _: "Accendi" if self.system.off else "Spegni", self._on_off),
         ]
         if self.chat is not None:
-            items.append(item(tr("Apri la chat"), self._open_chat, default=True))
-        items += [separator, item(tr("Chiudi CLAUDIO"), self._close)]
+            items.append(item("Apri o chiudi la chat", self._click_chat, default=True))
+        if self.presence is not None:
+            sizes = (
+                ("Estesa", "big"),
+                ("Normale", "normal"),
+                ("Piccola", "small"),
+                ("Nascosta", "hidden"),
+            )
+            items.append(item("Chat", pystray.Menu(*(self._bar_item(item, *s) for s in sizes))))
+        items += [separator, item("Chiudi CLAUDIO", self._close)]
         return pystray.Menu(*items)
+
+    def _bar_item(self, item: Any, label: str, size: str) -> Any:
+        def choose() -> None:
+            self.presence.send(do="size", size=size)
+
+        return item(label, choose, checked=lambda _: self.presence.size == size, radio=True)
 
     def _on_off(self) -> None:
         self._later(self.system.apply, ON if self.system.off else OFF)
 
-    def _pause(self) -> None:
-        self._later(self.system.apply, RESUME if self.system.paused else PAUSE)
-
-    def _open_chat(self) -> None:
+    def _click_chat(self) -> None:
         if self.chat is not None:
-            self._later(self.chat.open)
+            self._later(self.chat.click)
 
     def _close(self) -> None:
         log.info("Chiusura chiesta dall'icona nella system tray")
@@ -196,10 +210,12 @@ class Tray:
             self.loop.call_soon_threadsafe(action, *args)
 
 
-def start_tray(enabled: bool, system: SystemControl, chat: Any = None) -> Tray | None:
+def start_tray(
+    enabled: bool, system: SystemControl, chat: Any = None, presence: Any = None
+) -> Tray | None:
     """The tray icon, shown at once (blue while the models load); None when it is switched
     off ([startup] tray) or cannot be shown. Called from the running event loop."""
     if not enabled:
         return None
-    tray = Tray(system, asyncio.get_running_loop(), chat)
+    tray = Tray(system, asyncio.get_running_loop(), chat, presence=presence)
     return tray if tray.start() else None

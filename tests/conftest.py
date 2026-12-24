@@ -7,7 +7,7 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
-from claudio.config import PROJECT_ROOT, Settings, VadSettings
+from claudio.config import DEFAULT_CONFIG, PROJECT_ROOT, Settings, VadSettings
 from claudio.router.matcher import CommandMatcher, load_commands
 
 COMMANDS_FILE = PROJECT_ROOT / "config" / "commands.toml"
@@ -29,17 +29,29 @@ class FakeVad:
 
 
 @pytest.fixture(autouse=True)
-def no_real_key_presses(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`ActionContext()` presses real keys by default: a test saying "chiudi la finestra" would
-    send a real Alt+F4 to the window in front (05/11: a probe closed the editor this way). Use
-    `Recorder().ctx()`."""
+def no_real_key_or_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second defence: `ActionContext()` now refuses real actions, but a test that builds
+    `ActionContext.real()` and says "chiudi la finestra" would really close the window in
+    front (05/11: a probe closed the editor this way). Use `Recorder().ctx()`."""
     if sys.platform != "win32":
         return
+    import win32gui
+
+    from claudio.presence import link
+
+    def no_graphics(_command: object) -> None:
+        raise OSError("no window on the real screen during the tests")
+
+    monkeypatch.setattr(link, "_popen", no_graphics)
 
     def refuse(*args: object) -> None:
         raise AssertionError("a test pressed a real key")
 
+    def refuse_close(*args: object) -> None:
+        raise AssertionError("a test closed a real window")
+
     monkeypatch.setattr(ctypes.windll.user32, "keybd_event", refuse)
+    monkeypatch.setattr(win32gui, "PostMessage", refuse_close)  # WM_CLOSE, as in actions.py
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +59,8 @@ def ignore_the_developers_env_file(monkeypatch: pytest.MonkeyPatch) -> None:
     """The .env on a developer's PC (their voice, their microphone) must not change what a
     test expects of the shipped settings. Tests that need a value set it in the environment."""
     monkeypatch.setitem(Settings.model_config, "env_file", None)
+    # load_settings() leaves its path on the class: a test's bad file must not reach the next.
+    monkeypatch.setattr(Settings, "_toml_path", DEFAULT_CONFIG)
 
 
 @pytest.fixture

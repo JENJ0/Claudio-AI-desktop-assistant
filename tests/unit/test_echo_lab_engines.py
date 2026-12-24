@@ -1,0 +1,65 @@
+"""Tests for tools/echo_lab/engines.py: synthetic signals only, no audio device."""
+
+import sys
+
+import numpy as np
+import pytest
+
+from claudio.config import PROJECT_ROOT
+
+sys.path.insert(0, str(PROJECT_ROOT / "tools"))
+
+from echo_lab import engines
+
+RATE = 16_000
+BLOCK = 160
+
+
+def _echo_pair(seconds: int = 6, delay_ms: int = 40) -> tuple[np.ndarray, np.ndarray]:
+    """White-noise reference and a microphone that hears it delayed, scaled and with hiss."""
+    rng = np.random.default_rng(7)
+    n = seconds * RATE
+    reference = (rng.standard_normal(n) * 3000).astype(np.float64)
+    shift = delay_ms * RATE // 1000
+    echo = np.zeros(n)
+    echo[shift:] = reference[: n - shift] * 0.3
+    mic = echo + rng.standard_normal(n) * 3
+    return mic.astype(np.int16), reference.astype(np.int16)
+
+
+def test_none_returns_the_mic_unchanged() -> None:
+    mic, reference = _echo_pair(1)
+    out, _ = engines.run(engines.make("none", 0), mic, reference)
+    assert out.dtype == np.int16
+    assert np.array_equal(out, mic)
+
+
+def test_run_pads_the_last_block() -> None:
+    mic = np.arange(BLOCK * 2 + 37, dtype=np.int16)
+    out, stats = engines.run(engines.make("none", 0), mic, np.zeros_like(mic))
+    assert len(out) == len(mic)
+    assert np.array_equal(out, mic)
+    assert stats.median_ms >= 0 and stats.p95_ms >= stats.median_ms
+
+
+def test_run_rejects_different_lengths() -> None:
+    with pytest.raises(ValueError):
+        engines.run(
+            engines.make("none", 0), np.zeros(BLOCK, np.int16), np.zeros(BLOCK * 2, np.int16)
+        )
+
+
+def test_engine_rejects_wrong_rate() -> None:
+    with pytest.raises(ValueError):
+        engines.run(
+            engines.make("none", 0), np.zeros(BLOCK, np.int16), np.zeros(BLOCK, np.int16), 44_100
+        )
+
+
+def test_aec3_loopback_engine_removes_the_echo() -> None:
+    mic, reference = _echo_pair(2)
+    out, _ = engines.run(engines.make("aec3_loopback", 40), mic, reference)
+    tail = slice(-RATE, None)
+    energy_out = float(np.mean(out[tail].astype(np.float64) ** 2))
+    energy_mic = float(np.mean(mic[tail].astype(np.float64) ** 2))
+    assert 10 * np.log10(energy_mic / max(energy_out, 1e-9)) >= 10

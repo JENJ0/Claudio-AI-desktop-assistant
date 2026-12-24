@@ -12,12 +12,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import soundfile as sf
 
 from claudio.app import Assistant, State
 from claudio.audio.recorder import UtteranceRecorder
 from claudio.audio.vad import Endpointer
 from claudio.chat.store import ChatStore
 from claudio.config import NoiseSettings, SttSettings, WakeWordSettings
+from claudio.intake import FOLLOW_UP
 from claudio.logging_setup import JsonFormatter
 from claudio.metrics import Interaction, MetricsWriter
 from claudio.protocols import StrictWake
@@ -25,9 +27,10 @@ from claudio.router.actions import ActionRunner
 from claudio.router.matcher import CommandMatcher
 from claudio.router.responder import LocalResponder
 from claudio.session_log import CONSOLE_FORMAT, ConversationLog
+from claudio.stt.recovery import NO_FIT, SecondHearing
 from claudio.stt.transcriber import QUICK_NEW_TOKENS, WhisperTranscriber
 from claudio.system import SystemControl
-from claudio.wakeword.detector import best_detection, raised
+from claudio.wakeword.detector import at_least, best_detection
 from tests.unit.test_actions import Recorder
 from tests.unit.test_app import (
     AudioClock,
@@ -47,6 +50,19 @@ from tests.unit.test_conversation import (
     talk,
 )
 from tests.unit.test_listening_it1 import CueSpeaker, say_over_the_reply, slicing_barge
+from tests.unit.test_own_sound import (
+    ECHO_DBFS,
+    SILENCE,
+    VOICE_DBFS,
+    HeardStt,
+    answering,
+    levels_of,
+    play,
+    raw,
+    several,
+    the_question_then,
+    voiced,
+)
 
 # --- the words: Whisper's spellings of the same sounds ------------------------------------
 
@@ -98,20 +114,7 @@ def test_chiuditi_still_closes(matcher: CommandMatcher, text: str) -> None:
     assert match is not None and match.command.id == "shutdown"
 
 
-def test_english_phrases(matcher: CommandMatcher) -> None:
-    assert matcher.match("Stop listening", "en").command.id == "off"  # type: ignore[union-attr]
-    assert matcher.match("Turn yourself on", "en").command.id == "on"  # type: ignore[union-attr]
-    assert matcher.match("Shut down", "en").command.id == "shutdown"  # type: ignore[union-attr]
-
-
 # --- the state --------------------------------------------------------------------------
-
-
-def test_on_also_ends_a_pause() -> None:
-    system = SystemControl()
-    system.apply("pause")
-    assert system.apply("on") and not system.paused and not system.off
-    assert not system.apply("on")  # nothing left to change
 
 
 def test_off_and_shutdown_are_separate() -> None:
@@ -124,7 +127,7 @@ def test_off_and_shutdown_are_separate() -> None:
 
 
 async def say(r: LocalResponder, text: str) -> str:
-    return "".join([c async for c in r.respond(text, "it")])
+    return "".join([c async for c in r.respond(text)])
 
 
 async def test_while_off_only_accenditi_is_answered(matcher: CommandMatcher) -> None:
@@ -152,19 +155,12 @@ async def test_while_off_only_accenditi_is_answered(matcher: CommandMatcher) -> 
 # --- the wake word threshold --------------------------------------------------------------
 
 
-def test_strict_thresholds_are_a_little_higher() -> None:
+def test_a_score_good_enough_while_on_is_too_weak_while_off() -> None:
     thresholds = {"hey_claudio": 0.3, "claudio": 0.95}
-    strict = raised(thresholds, WakeWordSettings().off_threshold_boost)
-    assert strict == pytest.approx({"hey_claudio": 0.4, "claudio": 0.99})
-    assert best_detection({"hey_claudio": 0.35}, thresholds) is not None
-    assert best_detection({"hey_claudio": 0.35}, strict) is None  # too weak while off
-
-
-def test_boost_is_validated() -> None:
-    with pytest.raises(ValueError):
-        WakeWordSettings(off_threshold_boost=-0.1)
-    with pytest.raises(ValueError):
-        WakeWordSettings(off_threshold_boost=0.6)
+    strict = at_least(thresholds, WakeWordSettings().off_threshold)
+    assert best_detection({"hey_claudio": 0.55}, thresholds) is not None
+    assert best_detection({"hey_claudio": 0.55}, strict) is None
+    assert best_detection({"hey_claudio": 0.65, "claudio": 0.9}, strict) == ("hey_claudio", 0.65)
 
 
 # --- the whole assistant ------------------------------------------------------------------
@@ -189,9 +185,10 @@ class Heard:
     def __init__(self, texts: list[str]) -> None:
         self.texts, self.calls = texts, 0
 
-    def __call__(self, audio: np.ndarray) -> str:
+    def __call__(self, audio: np.ndarray) -> SecondHearing:
         self.calls += 1
-        return self.texts[min(self.calls, len(self.texts)) - 1]
+        text = self.texts[min(self.calls, len(self.texts)) - 1]
+        return SecondHearing(text, lambda texts: [NO_FIT] * len(texts))
 
 
 def build(
@@ -226,7 +223,7 @@ async def test_off_is_silent_until_accenditi(
     fake_vad, vad_settings, make_frames, matcher: CommandMatcher
 ) -> None:
     """Off, Whisper checks every detection: only the name wakes CLAUDIO, with a soft tick
-    (the user 30/10), and of what follows only "accenditi" is answered."""
+    (30/10), and of what follows only "accenditi" is answered."""
     texts = ["Claudio, spegniti.", "Claudio, apri Chrome.", "Claudio, accenditi."]
     heard = ["Claudio, apri", "che ore sono", "Claudio, accenditi."]
     assistant, speaker, system, wake, rec, checks = build(
@@ -259,8 +256,8 @@ async def test_off_without_the_name_whispers_other_guesses_are_searched_for_acce
     in the request."""
     guesses: list[str] = []
 
-    def closed_list(audio: np.ndarray, language: str) -> list[str]:
-        guesses.append(language)
+    def closed_list(audio: np.ndarray) -> list[str]:
+        guesses.append("run")
         return ["Grazie a te.", "Dai, accenditi."]
 
     texts = ["Claudio, spegniti.", "Grazie a te."]
@@ -304,6 +301,34 @@ async def test_off_accenditi_heard_by_the_second_chance_alone_turns_claudio_on(
     assert checks.calls == 1 and stt.heard  # the second chance's audio, transcribed
     assert not system.off and speaker.spoken == ["Eccomi, sono acceso."]
     assert speaker.beeps == ["tick"]
+
+
+async def test_a_prompt_sentence_heard_by_the_second_chance_alone_is_a_request(
+    fake_vad, vad_settings, make_frames, matcher: CommandMatcher
+) -> None:
+    """The same late wake word, a near miss with Claudio on: the endpointer resumes with the
+    second chance's audio and never judged its voice, so a sentence of Whisper's prompt there
+    is not taken for a copy of it the time is told."""
+    what_time = "Ehi Claudio, che ore sono?"
+    rec = Recorder()
+    speaker, stt = FakeSpeaker(), FakeStt([what_time])
+    stt.last_prompt = what_time
+    checks = Heard([what_time])
+    assistant = Assistant(
+        FakeWake(set(), miss_on={26}),
+        Endpointer(fake_vad, vad_settings),
+        stt,
+        LocalResponder(matcher, ActionRunner(rec.ctx(), SystemControl())),
+        speaker,
+        clock=AudioClock(),
+        second_chance=checks,
+        conversation_s=0,
+    )
+    frames = make_frames("silence", 160) + make_frames("speech", 800)
+    await run_frames(assistant, frames + make_frames("silence", 2400))
+    assert checks.calls == 1 and stt.heard
+    row = assistant.history[-1]
+    assert row["outcome"] == "ok" and row["command"] == "tell_time" and "noise" not in row
 
 
 async def test_off_noise_never_reaches_whisper(
@@ -396,7 +421,7 @@ async def test_going_busy_during_the_closed_list_stops_the_second_chance(
     are not the second chance's."""
     reached, gate = threading.Event(), threading.Event()
 
-    def closed_list(audio: np.ndarray, language: str) -> list[str]:
+    def closed_list(audio: np.ndarray) -> list[str]:
         reached.set()
         assistant.clock.t += 5.0
         gate.wait(5)
@@ -412,7 +437,8 @@ async def test_going_busy_during_the_closed_list_stops_the_second_chance(
         metrics=MetricsWriter(tmp_path / "metrics.jsonl"),
     )
     system.apply("off")
-    await assistant.handle_frame(make_frames("speech", 80)[0])
+    for frame in make_frames("speech", 80)[:1] + make_frames("silence", 240):  # + the 200 ms wait
+        await assistant.handle_frame(frame)
     for _ in range(500):
         if reached.is_set():
             break
@@ -430,7 +456,7 @@ async def test_going_busy_during_the_closed_list_stops_the_second_chance(
 async def test_a_failing_closed_list_while_off_is_a_plain_rejection(
     fake_vad, vad_settings, make_frames, matcher: CommandMatcher, tmp_path, caplog
 ) -> None:
-    def closed_list(audio: np.ndarray, language: str) -> list[str]:
+    def closed_list(audio: np.ndarray) -> list[str]:
         raise RuntimeError("CUDA esplosa")
 
     assistant, speaker, system, _, _, checks = build(
@@ -473,7 +499,6 @@ SAID_FIELDS = {
     "second_chance",
     "second_chance_from",
     "closed_list_from",
-    "retried_from",
     "continued_from",
     "relisten",
     "barge_in",
@@ -486,12 +511,22 @@ def seg(text: str, no_speech: float = 0.01, logprob: float = -0.2, ratio: float 
     )
 
 
+class FeatureExtractor:
+    """hear_name() windows the audio before Whisper hears it: only the shape matters here."""
+
+    nb_max_frames = 3000
+
+    def __call__(self, audio: np.ndarray) -> np.ndarray:
+        return np.zeros((80, 100), np.float32)
+
+
 class WhisperModel:
     """The model under the real WhisperTranscriber: each pass writes the next of `phrases`, and
     each short look of the second chance the next of `names`; then nothing."""
 
     def __init__(self, phrases: Sequence[object], names: Sequence[object] = ()) -> None:
         self.phrases, self.names = list(phrases), list(names)
+        self.feature_extractor = FeatureExtractor()
 
     def transcribe(self, audio: np.ndarray, **kwargs):
         heard = self.names if kwargs["max_new_tokens"] == QUICK_NEW_TOKENS else self.phrases
@@ -504,9 +539,8 @@ class WhisperModel:
 
 def real_whisper(phrases: Sequence[object], names: Sequence[object], prompt: str = ""):
     stt = WhisperTranscriber.__new__(WhisperTranscriber)
-    stt.settings = SttSettings(languages=["it"], prompts={"it": prompt})
-    stt.language, stt.language_confidence, stt._encoded, stt._reused = "it", 1.0, None, 0
-    stt.last_language, stt.last_segments = "it", []
+    stt.settings = SttSettings(initial_prompt=prompt)
+    stt._encoded, stt._reused, stt.last_segments = None, 0, []
     stt._model = WhisperModel(phrases, names)
     return stt
 
@@ -531,17 +565,23 @@ def disk(tmp_path: Path) -> Iterator[Path]:
 
 
 def holding(word: str, disk: Path) -> set[str]:
-    """The files under `disk` with `word` in their bytes, whatever they are (SQLite too)."""
+    """The files under `disk` with `word` in their bytes, whatever they are (SQLite too). Not
+    the WAV notes: they hold the configured Whisper prompt, never what was said; `notes()`
+    checks that none is left from a phrase heard while off."""
     needle = word.encode()
     return {
         path.relative_to(disk).as_posix().removesuffix("-wal")
         for path in disk.rglob("*")
-        if path.is_file() and needle in path.read_bytes().lower()
+        if path.is_file() and path.suffix != ".json" and needle in path.read_bytes().lower()
     }
 
 
 def wavs(disk: Path) -> set[str]:
     return {path.name for path in disk.rglob("*.wav")}
+
+
+def notes(disk: Path) -> set[str]:
+    return {path.stem for path in disk.rglob("*.json") if path.parent.name in ("audio", "rejected")}
 
 
 def in_the_console(disk: Path) -> str:
@@ -568,7 +608,7 @@ def on_disk(
     (disk / "session").mkdir(exist_ok=True)
     options.setdefault(
         "second_chance",
-        (lambda audio: stt.transcribe(audio, quick=True)) if names is not None else None,
+        stt.hear_name if names is not None else None,
     )
     return Assistant(
         wake or StrictOnsetWake(),
@@ -590,20 +630,26 @@ def on_disk(
     )
 
 
-async def the_whole_story(assistant: Assistant, make_frames, disk: Path, while_off: int) -> None:
+async def the_whole_story(
+    assistant: Assistant, make_frames, disk: Path, while_off: int, names: int = 0
+) -> None:
     """ "Spegniti" said while on: kept. `while_off` requests: nothing of them stays, in any
-    file. "Accenditi": its text and its audio stay, and Claudio is on. What is said after it
-    is in every file that keeps words: the walk does see them."""
+    file, but the audio of the `names` Whisper's check heard, apart and with no note.
+    "Accenditi": its text and its audio stay, and Claudio is on. What is said after it is in
+    every file that keeps words: the walk does see them."""
     system = assistant.system
     await run_requests(assistant, make_frames, 1)
     assert system.off
     kept = wavs(disk)
     assert len(kept) == 1 and rows(disk)[-1]["text"] == "Claudio, spegniti."
+    assert notes(disk) == {Path(name).stem for name in kept}
 
     await run_requests(assistant, make_frames, while_off)
     assert system.off
     assert holding(WORD, disk) == set()
-    assert wavs(disk) == kept  # no *_off.wav, no *_timeout.wav, no near miss
+    off_names = wavs(disk) - kept  # no *_off.wav, no *_timeout.wav, no near miss
+    assert len(off_names) == names and all(n.endswith("_off_name.wav") for n in off_names)
+    assert notes(disk) == {Path(name).stem for name in kept}  # and no note of what was said
     for row in rows(disk)[1:]:
         assert not SAID_FIELDS & set(row), row
         assert "audio_file" not in row
@@ -611,13 +657,17 @@ async def the_whole_story(assistant: Assistant, make_frames, disk: Path, while_o
     await run_requests(assistant, make_frames, 1)
     assert not system.off
     assert rows(disk)[-1]["text"] == "Claudio, accenditi."
-    assert len(wavs(disk)) == 2 and any(name.endswith("_ok.wav") for name in wavs(disk) - kept)
+    requests = wavs(disk) - off_names
+    assert len(requests) == 2 and any(name.endswith("_ok.wav") for name in requests - kept)
     assert "'Claudio, accenditi.'" in in_the_console(disk)
+    assert notes(disk) == {Path(name).stem for name in requests}  # the turn-on's is kept
     assert holding(WORD, disk) == set()
 
     await run_requests(assistant, make_frames, 1)
-    assert holding(SAID_ON, disk) == EVERY_FILE_WITH_WORDS
-    assert len(wavs(disk)) == 3
+    # A phrase dropped as noise stays out of the chat, on or off.
+    not_there = {"chat.db"} if assistant.history[-1].get("dropped") else set()
+    assert holding(SAID_ON, disk) == EVERY_FILE_WITH_WORDS - not_there
+    assert len(wavs(disk) - off_names) == 3
 
 
 TURNS_OFF, TURNS_ON = "Claudio, spegniti.", "Claudio, accenditi."
@@ -643,11 +693,6 @@ THEN_ON = f"Claudio, una ricetta col {SAID_ON}."
             id="noise, dropped",
         ),
         pytest.param([f"Claudio, lo {WORD} e"], {"continue_s": 0.2}, id="left halfway, then over"),
-        pytest.param(
-            [f"Claudio, lo {WORD}.", f"Ancora lo {WORD}."],
-            {"retry_language": "en"},
-            id="tried again in another language",
-        ),
         pytest.param(["Claudio."], {}, id="only the name, then nothing"),
     ],
 )
@@ -666,7 +711,7 @@ class Guesses:
     def __init__(self, *lists: list[str]) -> None:
         self.lists = list(lists)
 
-    def __call__(self, audio: np.ndarray, language: str) -> list[str]:
+    def __call__(self, audio: np.ndarray) -> list[str]:
         return self.lists.pop(0) if self.lists else []
 
 
@@ -684,6 +729,7 @@ async def test_the_closed_list_while_off_leaves_nothing_on_disk(
     ("names", "phrases", "guesses"),
     [
         pytest.param([f"Lo {WORD} è finito."], [], [[f"Il {WORD}."]], id="no name, no accenditi"),
+        # The audio of a name with no turn-on after it is kept (22/12): its words are not.
         pytest.param([f"Claudio, lo {WORD}"], [f"Claudio, lo {WORD}."], [], id="the name"),
         pytest.param([seg(WORD, ratio=3.0)], [], [], id="whisper: a repetition"),
         pytest.param(
@@ -706,7 +752,9 @@ async def test_the_second_chance_while_off_leaves_nothing_on_disk(
         [*names, TURNS_ON],
         closed_list=Guesses(*guesses),
     )
-    await the_whole_story(assistant, make_frames, disk, 1)
+    await the_whole_story(
+        assistant, make_frames, disk, 1, names=int(names == [f"Claudio, lo {WORD}"])
+    )
 
 
 async def test_what_the_turn_on_was_first_heard_as_does_not_stay(
@@ -743,13 +791,6 @@ async def test_what_the_turn_on_was_first_heard_as_does_not_stay(
             "second_chance",
             id="the second chance heard the name and more",
         ),
-        pytest.param(
-            [TURNS_OFF, f"Lo {WORD}.", TURNS_ON],
-            None,
-            {"retry_language": "en"},
-            "retried_from",
-            id="the retry found it",
-        ),
     ],
 )
 async def test_a_turn_on_keeps_its_phrase_and_no_other_words(
@@ -784,6 +825,18 @@ async def test_a_turn_on_after_a_phrase_left_halfway_keeps_its_phrase_and_no_oth
     assert row["text"] == TURNS_ON and row["continued_from"] == "<hidden: off>"
 
 
+async def test_a_cut_phrase_while_off_does_not_listen_to_more_of_the_room(
+    disk, fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    settings = vad_settings.model_copy(update={"max_utterance_s": 2.0})
+    said = f"Claudio, lo {WORD}."
+    assistant = on_disk(disk, fake_vad, settings, matcher, [said, said], continue_s=1.0)
+    assistant.system.apply("off")
+    frames = make_frames("silence", 160) + make_frames("speech", 3600)
+    await run_frames(assistant, frames + make_frames("silence", 1600))
+    assert rows(disk)[0]["speech_ms"] < 2000
+
+
 async def test_nothing_heard_while_off_is_not_logged_as_a_hidden_phrase(
     disk, fake_vad, vad_settings, make_frames, matcher
 ) -> None:
@@ -791,7 +844,7 @@ async def test_nothing_heard_while_off_is_not_logged_as_a_hidden_phrase(
     assistant.system.apply("off")
     await run_requests(assistant, make_frames, 1)
     console = in_the_console(disk)
-    assert "Trascritto (it): ''" in console and HIDDEN_IN_THE_LOG not in console
+    assert "Trascritto: ''" in console and HIDDEN_IN_THE_LOG not in console
 
 
 async def test_a_voice_the_meter_rejects_while_off_saves_no_audio(
@@ -829,7 +882,7 @@ async def test_a_row_heard_while_off_keeps_every_figure(
     (row,) = rows(disk)
     assert row["outcome"] == row["route"] == "off"
     assert row["wake_word"] == "claudio" and row["wake_score"] == 0.9
-    assert row["stt_language"] == "it"  # which language, not what was said
+    assert "stt_language" not in row  # the field is gone with the English
     for figure in ("stt_ms", "speech_ms", "second_chance_ms", "voice_ms", "speech_dbfs"):
         assert row[figure] is not None, figure
 
@@ -916,9 +969,7 @@ async def test_a_phrase_still_going_when_mi_spengo_ends_leaves_nothing_on_disk(
 @pytest.mark.parametrize(
     ("said", "options", "in_the_log"),
     [
-        pytest.param(
-            f"Claudio, lo {WORD}.", {}, f"Trascritto (it): {HIDDEN_IN_THE_LOG}", id="a phrase"
-        ),
+        pytest.param(f"Claudio, lo {WORD}.", {}, f"Trascritto: {HIDDEN_IN_THE_LOG}", id="a phrase"),
         pytest.param(
             "Sono le 14 e 5.",
             {"claude_min_words": 1, "only_addressed": False},
@@ -930,7 +981,42 @@ async def test_a_phrase_still_going_when_mi_spengo_ends_leaves_nothing_on_disk(
 async def test_a_phrase_heard_after_the_tray_switched_claudio_off_leaves_nothing(
     disk, fake_vad, vad_settings, make_frames, matcher, said, options, in_the_log
 ) -> None:
-    """The conversation window was already open: the state when it was heard is what counts."""
+    """The phrase had just begun in the session, which is not closed under it: the state when it
+    was heard is what counts."""
+    speaker = FakeSpeaker()
+    assistant = on_disk(
+        disk,
+        fake_vad,
+        vad_settings,
+        matcher,
+        ["che ore sono", said],
+        wake=FakeWake({3}),
+        speaker=speaker,
+        **options,
+    )
+    assistant.conversation_s = 1.0
+    began: list[str] = []
+
+    def tray_off_as_it_begins() -> None:  # the wake word, then the phrase in the session
+        began.append("")
+        if len(began) == 2:
+            assistant.system.apply("off")
+
+    assistant.responder.prepare = tray_off_as_it_begins
+    await talk(assistant, make_frames, speaker, requests=2)
+    assert assistant.system.off
+    assert holding(WORD, disk) == set()
+    assert len(wavs(disk)) == 1  # "che ore sono"
+    assert in_the_log in in_the_console(disk)
+    assert [row.get("text") for row in rows(disk)] == ["che ore sono", None]
+
+
+async def test_the_turn_on_in_the_window_keeps_nothing_of_its_deaf_start(
+    disk, fake_vad, vad_settings, make_frames, matcher
+) -> None:
+    """Off from the tray at the beep of the answer window (no session: it would close), then
+    "Claudio, accenditi." in it: its WAV stays, the deaf start before it was heard while off and
+    does not (no file, no deaf_ms)."""
 
     class TrayOffInTheWindow(FakeSpeaker):
         async def beep(self, kind: str = "wake") -> None:
@@ -944,18 +1030,95 @@ async def test_a_phrase_heard_after_the_tray_switched_claudio_off_leaves_nothing
         fake_vad,
         vad_settings,
         matcher,
-        ["che ore sono", said],
+        ["chiudi la finestra", TURNS_ON],
         wake=FakeWake({3}),
         speaker=speaker,
-        **options,
     )
-    assistant.conversation_s = 1.0
     await talk(assistant, make_frames, speaker, requests=2)
-    assert assistant.system.off
-    assert holding(WORD, disk) == set()
-    assert len(wavs(disk)) == 1  # "che ore sono"
-    assert in_the_log in in_the_console(disk)
-    assert [row.get("text") for row in rows(disk)] == ["che ore sono", None]
+    assert not assistant.system.off
+    (turn_on,) = [row for row in assistant.history if row.get("text") == TURNS_ON]
+    assert turn_on["wake_word"] == FOLLOW_UP
+    wav = disk / "audio" / turn_on["audio_file"]
+    assert wav.is_file() and not wav.with_suffix(".deaf.wav").exists()
+    assert "deaf_ms" not in json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))
+    # the window after it was heard while on: that deaf start may stay
+    assert {path.name for path in disk.rglob("*.deaf.wav")} <= {
+        row["audio_file"].replace(".wav", ".deaf.wav")
+        for row in assistant.history
+        if row.get("audio_file") and row is not turn_on
+    }
+
+
+@pytest.mark.parametrize("on_again", [True, False], ids=["off and on again", "off"])
+async def test_a_voice_heard_while_off_in_the_deaf_start_is_never_kept(
+    fake_vad, vad_settings, matcher, tmp_path: Path, on_again: bool
+) -> None:
+    """The tray switches Claudio off as the answer window opens, and on
+    again (or not) before it listens. A voice in the deaf start, over the question's echo, was
+    heard while off: it never reaches Whisper nor the .deaf.wav, and nothing is kept."""
+    stt = HeardStt(["chiudi la finestra", f"sì, {WORD}"])
+    deaf = [*raw(VOICE_DBFS, 3), *raw(ECHO_DBFS, 4)]
+    sink = UtteranceRecorder(tmp_path)
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), audio_sink=sink
+    )
+    system = assistant.system
+    switches = {0: lambda: system.apply("off")}
+    if on_again:
+        switches[5] = lambda: system.apply("on")  # two deaf frames heard while on after it
+    seen: list[bool] = []
+
+    steps = the_question_then(assistant, speaker, deaf, several(SILENCE, 50), seen, 10, switches)
+    await play(assistant, steps)
+
+    assert seen == [True] * len(deaf) + [False]
+    assert system.off is not on_again
+    assert stt.heard == ["chiudi la finestra"]
+    assert rec.closed == []
+    assert not assistant.history[1].get("deaf_kept_ms")
+    deaf_wavs = list(tmp_path.glob("*.deaf.wav"))
+    assert bool(deaf_wavs) is on_again  # off: nothing saved; on again: the frames heard on
+    for deaf_wav in deaf_wavs:
+        audio, _ = sf.read(deaf_wav, dtype="float32")
+        assert max(levels_of(audio)) < VOICE_DBFS - 10, deaf_wav.name  # the echo at most
+
+
+@pytest.mark.parametrize(
+    ("request_text", "options", "then"),
+    [
+        # Off closes the session: at rest only the wake word is listened to.
+        pytest.param("apri chrome", {"conversation_s": 3.0}, [], id="session"),
+        pytest.param("chiudi la finestra", {}, ["che ore sono"], id="answer window"),
+    ],
+)
+async def test_a_phrase_begun_while_off_loses_what_was_heard_off_when_the_tray_turns_on(
+    fake_vad, vad_settings, matcher, tmp_path: Path, request_text: str, options: dict, then: list
+) -> None:
+    """Final review: the tray switches Claudio off as the window opens; a voice in
+    its deaf start goes on once it listens and starts a phrase while off; the tray turns Claudio
+    on mid-phrase. Nothing heard while off reaches Whisper, the answer or a file: the rest of
+    the voice, heard on, is a phrase of its own."""
+    heard_off, heard_on = -34.0, -26.0
+    stt = HeardStt([request_text, "che ore sono"])
+    deaf = [*raw(ECHO_DBFS), *raw(heard_off, 6)]
+    heard = [*raw(heard_off, 4), *raw(heard_on, 8), *several(SILENCE, 40)]
+    sink = UtteranceRecorder(tmp_path)
+    assistant, speaker, rec = answering(
+        fake_vad, vad_settings, matcher, stt, len(deaf), audio_sink=sink, **options
+    )
+    system = assistant.system
+    switches = {0: lambda: system.apply("off"), len(deaf) + 4: lambda: system.apply("on")}
+
+    await play(assistant, the_question_then(assistant, speaker, deaf, heard, [], 10, switches))
+
+    assert not system.off
+    assert stt.heard == [request_text, *then]
+    assert [voiced(audio) for audio in stt.audio[1:]] == [[round(heard_on)] * 8 for _ in then]
+    assert rec.closed == []
+    assert not list(tmp_path.glob("*.deaf.wav"))
+    for wav in tmp_path.glob("*.wav"):
+        audio, _ = sf.read(wav, dtype="float32")
+        assert round(heard_off) not in voiced(audio), wav.name
 
 
 async def test_what_whisper_heard_before_the_tray_turned_claudio_on_does_not_stay(
@@ -963,9 +1126,9 @@ async def test_what_whisper_heard_before_the_tray_turned_claudio_on_does_not_sta
 ) -> None:
     """The second chance's audio was heard while off; the state changed during its pass."""
 
-    def hears(audio: np.ndarray) -> str:
+    def hears(audio: np.ndarray) -> SecondHearing:
         assistant.system.apply("on")
-        return f"Claudio, lo {WORD}"
+        return SecondHearing(f"Claudio, lo {WORD}", lambda texts: [NO_FIT] * len(texts))
 
     assistant = on_disk(disk, fake_vad, vad_settings, matcher, second_chance=hears)
     assistant.system.apply("off")
@@ -991,7 +1154,7 @@ async def test_a_question_armed_before_the_tray_switched_off_leaves_nothing_on_d
     disk."""
     asked: list[str] = []
 
-    async def claude(text: str, language: str) -> AsyncGenerator[str, None]:
+    async def claude(text: str) -> AsyncGenerator[str, None]:
         asked.append(text)
         yield f"Hai detto {WORD}."
 
@@ -1016,7 +1179,7 @@ async def test_an_answer_to_hai_detto_while_off_is_hidden_in_the_log(
 ) -> None:
     system = SystemControl()
     responder = LocalResponder(matcher, ActionRunner(Recorder().ctx(), system))
-    responder.propose("apri chrome", "it")
+    responder.propose("apri chrome")
     system.apply("off")
     with caplog.at_level("INFO"):
         assert await say(responder, said) == ""
@@ -1028,7 +1191,7 @@ async def test_a_message_typed_while_off_is_kept(disk, fake_vad, vad_settings, m
     is not answered."""
     assistant = on_disk(disk, fake_vad, vad_settings, matcher)
     assistant.system.apply("off")
-    assert await assistant.handle_typed(f"una ricetta col {WORD}", "it") == ""
+    assert await assistant.handle_typed(f"una ricetta col {WORD}") == ""
     assert rows(disk)[0]["route"] == "off"
     assert "chat.db" in holding(WORD, disk)
 
@@ -1053,7 +1216,6 @@ def test_the_row_of_a_phrase_heard_while_off_has_no_field_with_words() -> None:
         "wake_score": 0.9,
         "outcome": "off",
         "route": "off",
-        "stt_language": "it",
         "second_chance_ms": 120,
         "rejected": "no_name",
     }
@@ -1072,7 +1234,7 @@ def test_whispers_own_logs_hide_a_second_hearing_while_off(caplog) -> None:
     stt.hides_text = lambda: True
     speech = (np.sin(np.arange(16000) / 5) * 0.1).astype(np.float32)
     with caplog.at_level("INFO"):
-        assert stt.listen_again(speech, "", "it").text == ""
+        assert stt.listen_again(speech, "").text == ""
     assert WORD not in caplog.text and HIDDEN_IN_THE_LOG in caplog.text
 
 
@@ -1094,7 +1256,7 @@ async def test_while_off_an_open_question_is_dropped_not_answered(
     armed = [True] if asked_by == "claude" else []
     asked: list[str] = []
 
-    async def claude(text: str, language: str) -> AsyncGenerator[str, None]:
+    async def claude(text: str) -> AsyncGenerator[str, None]:
         asked.append(text)
         yield "Ok."
 
@@ -1108,15 +1270,15 @@ async def test_while_off_an_open_question_is_dropped_not_answered(
     if asked_by == "a command":
         await say(r, "chiudi la finestra")
     elif asked_by == "a guess":
-        r.propose("chiudi la finestra", "it")
+        r.propose("chiudi la finestra")
     assert r.awaiting
     system.apply("off")
     assert await say(r, "sì") == ""
     assert r.last_route == {"route": "off"}
-    assert rec.combos == [] and asked == [] and not r.awaiting
+    assert rec.closed == [] and asked == [] and not r.awaiting
     assert (await say(r, "accenditi")).startswith("Eccomi") and not system.off
     await say(r, "sì")  # now an ordinary request: the question is gone
-    assert rec.combos == []
+    assert rec.closed == []
 
 
 async def test_a_story_cut_by_spegniti_does_not_go_on_while_off(
@@ -1161,3 +1323,14 @@ async def test_the_turn_ons_wav_leaves_out_what_was_said_before_its_wake_word(
     row = assistant.history[-1]
     assert not system.off and row["text"] == "Claudio, accenditi." and row["prewake_ms"] > 0
     assert len(saved) == 1 and len(saved[0]) / 16000 < 1.3  # the phrase alone
+
+
+def test_spegniti_and_accenditi_unchanged() -> None:
+    system = SystemControl()
+    assert system.apply("off") and system.off
+    assert not system.apply("off")
+    assert system.apply("on") and not system.off
+    assert not system.apply("on")  # nothing left to change
+    for gone in ("pause", "resume"):
+        with pytest.raises(ValueError):
+            system.apply(gone)

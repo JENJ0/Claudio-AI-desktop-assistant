@@ -1,5 +1,5 @@
 """Resuming a reply cut short by a new request: "raccontami una storia" ... "che ore sono?"
-... "Sono le 19 e 44." ... "Dicevo: ..." (the user, 25/10)."""
+... "Sono le 19 e 44." ... "Dicevo: ..." (25/10)."""
 
 from __future__ import annotations
 
@@ -7,17 +7,19 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Sequence
 
-from claudio.intake import asks_something
 from claudio.router.normalizer import normalize
-from claudio.tts.sentence_splitter import joined_reply
+from claudio.tts.sentence_splitter import SentenceSplitter, joined_reply
 
 # The new request ends the old reply instead of pausing it ("ok, va bene, grazie").
 CLOSERS = frozenset(
     {"ok", "okay", "va", "bene", "grazie", "basta", "stop", "lascia", "stare", "perfetto"}
-    | {"capito", "non", "importa", "niente", "fa", "nulla", "thanks", "thank", "you", "fine"}
+    | {"capito", "non", "importa", "niente", "fa", "nulla", "fine"}
     | {"claudio", "ehi", "hey", "e", "si", "no", "allora", "dai"}
 )
-RESUME_PREFIX = {"it": "Dicevo:", "en": "As I was saying:"}
+RESUME_PREFIX = "Dicevo:"
+# Said after a local answer given over a reply whose action was stopped: "Dicevo" would repeat the
+# promise of that action.
+ACTION_STOPPED = "Ho lasciato stare l'azione di prima."
 
 
 class DrainedStream:
@@ -54,6 +56,11 @@ class DrainedStream:
             await self._new.wait()
 
     @property
+    def ended(self) -> bool:
+        """The whole reply has arrived (not cancelled, not still being written)."""
+        return self._task.done() and not self._task.cancelled()
+
+    @property
     def text(self) -> str:
         """What the voice would say: a reply cut at the token limit loses its fragment."""
         return joined_reply(self.parts)
@@ -85,11 +92,25 @@ def remainder(text: str, played: Sequence[str]) -> str:
 
 
 def worth_resuming(reply: str, min_chars: int) -> bool:
-    """A long reply that does not end asking something: a story or an explanation. Of the 14
-    replies resumed in the user's logs up to 30/10 the 9 wrong ones were answers, banter and
-    questions ("Dicevo: Non è chiaro cosa intendi, amico: chi ha fatto cosa?"); every reply
-    worth resuming had more than 200 characters."""
-    return len(reply.strip()) >= min_chars and not asks_something(reply)
+    """A long reply: a story or an explanation. Of the 14 replies resumed in the user's logs up to
+    30/10 the 9 wrong ones were answers and banter; every reply worth resuming had more than 200
+    characters. A story ending with "Vuoi il seguito?" is still one (17:08, 05/11); a reply that
+    waits for a yes is the caller's to keep out."""
+    return len(reply.strip()) >= min_chars
+
+
+# A story has at least this many sentences: an answer ("quanto dista la Luna?") has one or two,
+# even when it is long enough to be worth resuming (H2 ter, 13/11: 224 characters, 2 sentences).
+STORY_SENTENCES = 3
+
+
+def is_story(reply: str, min_chars: int) -> bool:
+    """A reply "continua" goes back to (13/11): worth resuming, and made of
+    STORY_SENTENCES sentences or more, counted the way the voice splits them."""
+    if not worth_resuming(reply, min_chars):
+        return False  # the cheap check first: a short reply never reaches the splitter
+    splitter = SentenceSplitter(max_chars=len(reply) + 1)  # whole sentences: none cut for length
+    return len(splitter.feed(reply)) + len(splitter.flush()) >= STORY_SENTENCES
 
 
 def ends_the_reply(request: str) -> bool:

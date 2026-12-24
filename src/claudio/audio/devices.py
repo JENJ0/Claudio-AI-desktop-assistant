@@ -6,14 +6,12 @@ import contextlib
 import logging
 import sys
 import threading
-import time
-from typing import Any
-
-from claudio.i18n import tr
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, cast
 
 log = logging.getLogger(__name__)
 
-AUTO = "auto"  # input_device: the microphone with the most signal (probe_inputs)
+AUTO = "auto"  # input_device: MicrophoneForOutput's, followed (another only when it is mute)
 PREFERRED_HOST_API = "WASAPI"  # lowest latency on Windows; same name also appears under MME/DS
 MME_NAME_LENGTH = 31  # MME cuts device names to this many characters
 
@@ -109,12 +107,13 @@ class WindowsDefaultOutput:
         if not hasattr(local, "enumerator"):
             with contextlib.suppress(OSError):  # already initialised in this thread
                 comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
-            local.enumerator = AudioUtilities.GetDeviceEnumerator()
+            local.enumerator = cast(Any, AudioUtilities.GetDeviceEnumerator())
             local.id, local.name = None, None
         device = local.enumerator.GetDefaultAudioEndpoint(self.FLOW, 1)  # multimedia role
         device_id = device.GetId()
         if device_id != local.id:
-            local.id, local.name = device_id, AudioUtilities.CreateDevice(device).FriendlyName
+            made = cast(Any, AudioUtilities.CreateDevice(device))  # None only without a device
+            local.id, local.name = device_id, made.FriendlyName
         return local.name
 
 
@@ -122,6 +121,47 @@ class WindowsDefaultInput(WindowsDefaultOutput):
     """Name of the microphone Windows uses right now (Settings > Sound > Input)."""
 
     FLOW = 1  # eCapture
+
+
+def connected_microphones() -> list[str]:
+    """Windows names of the microphones connected now, asked of Core Audio (about 1 ms):
+    PortAudio's list is the one of its start. Empty off Windows or if it cannot be read."""
+    if sys.platform != "win32":
+        return []
+    try:
+        from claudio.audio import wasapi
+
+        return wasapi.input_names()
+    except Exception as exc:
+        log.debug("Microfoni collegati non leggibili: %s", exc)
+        return []
+
+
+class MicrophoneForOutput:
+    """Name of the microphone that goes with the output Windows uses right now: `by_output`'s
+    ({part of the output's name: part of the microphone's}, any case; the first output found
+    wins) when it is connected, else the microphone Windows uses."""
+
+    def __init__(
+        self,
+        by_output: Mapping[str, str],
+        output: Callable[[], str | None] | None = None,
+        connected: Callable[[], list[str]] = connected_microphones,
+        windows_default: Callable[[], str | None] | None = None,
+    ) -> None:
+        self.by_output = by_output
+        self._output = output or WindowsDefaultOutput()
+        self._connected = connected
+        self._windows_default = windows_default or WindowsDefaultInput()
+
+    def __call__(self) -> str | None:
+        output = self._output() or ""
+        wanted = next((mic for out, mic in self.by_output.items() if has_name(output, [out])), None)
+        if wanted is not None:
+            for name in self._connected():
+                if has_name(name, [wanted]):
+                    return name
+        return self._windows_default()
 
 
 def resolve_device(
@@ -149,12 +189,8 @@ def resolve_device(
     ]
     if not matches:
         raise ValueError(
-            tr(
-                "Nessun dispositivo di {kind} contiene '{spec}'. Elencali con: "
-                "uv run python scripts/list_audio_devices.py",
-                kind=kind,
-                spec=spec,
-            )
+            f"Nessun dispositivo di {kind} contiene '{spec}'. Elencali con: "
+            "uv run python scripts/list_audio_devices.py"
         )
     for index in matches:
         if PREFERRED_HOST_API in str(hostapis[devices[index]["hostapi"]]["name"]):
@@ -170,30 +206,58 @@ def describe_device(device: int | None, kind: str) -> str:
     return f"{info['name']} ({sd.query_hostapis(info['hostapi'])['name']})"
 
 
+def device_name(description: str) -> str:
+    """The device's name in a describe_device() text, without the host API."""
+    return description.rsplit(" (", 1)[0] if description.endswith(")") else description
+
+
 def microphone_key(description: str) -> str:
     """The microphone's own name in a describe_device() text, the same under every host API:
     "Microfono (Wireless Stereo Headset) (Windows WASAPI)" and MME's cut "Microfono (Wireless
     Stereo Head (MME)" are one microphone."""
-    name = description.rsplit(" (", 1)[0] if description.endswith(")") else description
-    return name[:MME_NAME_LENGTH]
+    return device_name(description)[:MME_NAME_LENGTH]
 
 
-def stream_settings(device: int | None) -> Any:
+RAW_STREAM_OPTION = 1  # eStreamOptionRaw in pa_win_wasapi.h: no Windows audio effects
+
+
+def stream_settings(device: int | None, raw: bool = False) -> Any:
     """WASAPI shared mode only accepts the mixer's rate (e.g. 48 kHz): let Windows convert
-    our 16 kHz / 22.05 kHz streams. Other host APIs convert on their own."""
+    our 16 kHz / 22.05 kHz streams. Other host APIs convert on their own.
+
+    `raw`: also open the stream in RAW mode (no Windows effects). sounddevice has no argument
+    for it, so the private field is set; `version` stays 1 (PortAudio refuses any other)."""
     if device is None:
         return None
     import sounddevice as sd
 
     api = sd.query_hostapis(sd.query_devices(device)["hostapi"])["name"]
-    return sd.WasapiSettings(auto_convert=True) if PREFERRED_HOST_API in api else None
+    if PREFERRED_HOST_API not in api:
+        return None
+    settings = sd.WasapiSettings(auto_convert=True)
+    if raw:
+        try:
+            cast(Any, settings)._streaminfo.streamOption = RAW_STREAM_OPTION
+        except (AttributeError, TypeError) as exc:  # sounddevice changed its private field
+            log.warning("Modo RAW non disponibile (%s): apro il microfono senza", exc)
+    return settings
+
+
+def raw_applied(settings: Any) -> bool:
+    """Whether stream_settings() really put the RAW option in (False for None or a non-WASAPI
+    stream, and when sounddevice's private field was missing)."""
+    info = getattr(settings, "_streaminfo", None)
+    return getattr(info, "streamOption", None) == RAW_STREAM_OPTION
+
+
+def has_name(description: str, names: Sequence[str]) -> bool:
+    """Whether a device's description contains one of `names` (case ignored)."""
+    lowered = description.lower()
+    return any(name.lower() in lowered for name in names)
 
 
 # Inputs that are not a microphone: they hear what the PC plays (Claudio's own voice).
 NOT_A_MICROPHONE = ("loopback", "stereo mix", "missaggio stereo", "what u hear", "wave out")
-PROBE_S = 0.6  # how long every microphone is listened to when choosing one
-PROBE_WINDOW = 512  # 32 ms at 16 kHz: the level is the loudest window
-DEFAULT_MARGIN_DB = 10.0  # another microphone must be this much louder than Windows' one
 DEAD_DBFS = -90.0  # quieter than this: switched off or muted, not a quiet room
 
 
@@ -212,67 +276,3 @@ def candidate_inputs(
         i for i in usable if PREFERRED_HOST_API in str(hostapis[devices[i]["hostapi"]]["name"])
     ]
     return wasapi or usable
-
-
-def choose_input(levels: dict[int, float], default: int | None) -> int | None:
-    """The microphone that hears the most (loudest 32 ms, dBFS). Windows' own keeps the job
-    unless another is clearly louder or it hears nothing at all (switched off, muted): room
-    noise alone must not make Claudio jump between microphones."""
-    alive = {i: db for i, db in levels.items() if db > DEAD_DBFS}
-    if not alive:
-        return default
-    best = max(alive, key=lambda i: alive[i])
-    if default in alive and alive[best] - alive[default] < DEFAULT_MARGIN_DB:
-        return default
-    return best
-
-
-def probe_inputs(sample_rate: int, seconds: float = PROBE_S) -> dict[int, float]:
-    """Listen to every microphone at once for `seconds`: {device index: loudest 32 ms in
-    dBFS}. One that cannot be opened is left out. Blocking (run it in a thread)."""
-    import sounddevice as sd
-
-    loudest: dict[int, float] = {}
-    streams = []
-
-    def callback_for(index: int) -> Any:
-        def callback(indata: Any, frames: int, time_info: object, status: object) -> None:
-            import numpy as np
-
-            audio = indata[:, 0].astype(np.float32) / 32768.0
-            n = len(audio) // PROBE_WINDOW
-            if n:
-                windows = audio[: n * PROBE_WINDOW].reshape(n, PROBE_WINDOW)
-                level = float(np.max(np.mean(np.square(windows), axis=1)))
-                loudest[index] = max(loudest.get(index, 0.0), level)
-
-        return callback
-
-    for index in candidate_inputs():
-        try:
-            stream = sd.InputStream(
-                samplerate=sample_rate,
-                blocksize=PROBE_WINDOW,
-                channels=1,
-                dtype="int16",
-                device=index,
-                callback=callback_for(index),
-                extra_settings=stream_settings(index),
-            )
-            stream.start()
-            streams.append(stream)
-        except Exception as exc:  # busy, unplugged, exclusive mode...
-            log.debug("Microfono %d non apribile per la prova: %s", index, exc)
-    try:
-        time.sleep(seconds)
-    finally:
-        for stream in streams:
-            with contextlib.suppress(Exception):
-                stream.close()
-    return {i: _dbfs(loudest.get(i, 0.0)) for i in loudest}
-
-
-def _dbfs(mean_square: float) -> float:
-    import math
-
-    return round(10 * math.log10(mean_square), 1) if mean_square > 0 else -120.0

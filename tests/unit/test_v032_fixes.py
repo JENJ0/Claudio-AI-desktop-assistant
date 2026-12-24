@@ -14,6 +14,7 @@ from claudio.cost.pricing import Pricing, load_pricing
 from claudio.intake import short_request
 from claudio.pc.tools import PcTools, ToolCall
 from claudio.router.matcher import CommandMatcher
+from claudio.safety.confirmation import ASK_AGAIN_EXPLICIT
 from tests.unit.test_claude_brain import FakeClient, Monotonic, ScriptedClient, hybrid, say
 from tests.unit.test_cost import PRICES, tracker
 from tests.unit.test_pc_screen_terminal import command
@@ -46,7 +47,14 @@ def tools(desk: FakeDesktop, tmp_path: Path) -> Any:
         ("Felice.", False),  # one word: only as the answer to a question
         ("Vai via.", False),
         ("Ma dai.", False),
-        ("Scrivi.", False),
+        ("Scrivi.", True),  # a lone request verb is a request
+        ("Procedi.", True),
+        ("Cosa?", False),  # a lone question word is not
+        ("Perché?", False),
+        ("Come mai?", True),
+        ("Allora cosa?", True),
+        ("Dove?", False),
+        ("Quando?", False),
     ],
 )
 def test_short_requests(text: str, wanted: bool) -> None:
@@ -90,17 +98,20 @@ async def test_confermo_with_the_wake_word_after_the_window_closed(
     assert [d for d in desk.done if d[0] == "command"]
 
 
-async def test_a_new_request_replaces_the_pending_action(
+async def test_a_long_unclear_phrase_does_not_replace_the_pending_action(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop
 ) -> None:
-    client = ScriptedClient(
-        ([], "tool_use", [command()]),
-        (["Sono le tre."], "end_turn", []),
-    )
+    """It pinned the old rule (a long phrase was a new request). Now: asked once more, then
+    cancelled, and Claude is not called again; with the name the responder takes it."""
+    client = ScriptedClient(([], "tool_use", [command()]))
     b = acting_brain(pricing, client, tools)
     await ask(b, "quali programmi usano più memoria")
-    assert await ask(b, "che ore sono adesso in Giappone") == "Sono le tre."
+    assert await ask(b, "che ore sono adesso in Giappone") == ASK_AGAIN_EXPLICIT.format(
+        what="Legge soltanto. Per vedere i programmi che usano più memoria: il comando è nella chat"
+    )
+    assert await ask(b, "che ore sono adesso in Giappone") == "Non lo faccio."
     assert not [d for d in desk.done if d[0] == "command"] and not b.awaiting
+    assert len(client.calls) == 1
 
 
 async def test_history_says_the_command_ran(pricing: Pricing, tools: PcTools) -> None:
@@ -140,7 +151,7 @@ async def test_index_results_outside_home_still_walk_the_folders(
 
     progetti = tmp_path / "Desktop" / "PROGETTI"
     progetti.mkdir(parents=True)
-    desk.index = [Found(Path("/Utenti/the user/Desktop/PROGETTI"), 0.0)]
+    desk.index = [Found(Path("/Utenti/utente/Desktop/PROGETTI"), 0.0)]
     out = await tools.run(ToolCall("t1", "search_files", {"query": "Progetti", "kind": "folder"}))
     assert "PROGETTI" in out.text and "Utenti" not in out.text
 
@@ -148,10 +159,10 @@ async def test_index_results_outside_home_still_walk_the_folders(
 @pytest.mark.parametrize(
     ("url", "wanted"),
     [
-        ("file:C:/Users/the user/Desktop/PROGETTI", Path("C:/Users/the user/Desktop/PROGETTI")),
+        ("file:C:/Users/utente/Desktop/PROGETTI", Path("C:/Users/utente/Desktop/PROGETTI")),
         (
-            "FILE:C:/Users/the user/Desktop/UNIVERSITA'/TESI",
-            Path("C:/Users/the user/Desktop/UNIVERSITA'/TESI"),
+            "FILE:C:/Users/utente/Desktop/UNIVERSITA'/TESI",
+            Path("C:/Users/utente/Desktop/UNIVERSITA'/TESI"),
         ),
         ("mapi://{S-1-5}/Inbox", None),
         ("file:", None),
@@ -176,11 +187,11 @@ async def test_sentences_of_two_steps_keep_a_space(pricing: Pricing, tools: PcTo
     """25/10: "La apro.Aperta la cartella" reached the voice without a pause."""
     (tools.policy.home / "Desktop" / "PROGETTI").mkdir(parents=True)
     client = ScriptedClient(
-        (["La apro."], "tool_use", [use("open_path", path="~\\Desktop\\PROGETTI")]),
+        (["Vado. Cerco. La apro."], "tool_use", [use("open_path", path="~\\Desktop\\PROGETTI")]),
         (["Aperta."], "end_turn", []),
     )
     b = acting_brain(pricing, client, tools)
-    assert await ask(b, "apri la cartella progetti") == "La apro. Aperta."
+    assert await ask(b, "apri la cartella progetti") == "Vado. Cerco. La apro. Aperta."
 
 
 def test_game_shortcuts_are_apps(tmp_path: Path) -> None:

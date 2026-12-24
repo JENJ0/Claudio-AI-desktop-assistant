@@ -1,7 +1,7 @@
 """Which paths Claudio may touch, and the file actions that need no Windows API.
 
 Every path Claude sends is resolved (symlinks and junctions followed) and must sit inside one
-of the allowed roots (`[pc] roots`, by default the user's user folder). "*" allows any local
+of the allowed roots (`[pc] roots`, by default the user's folder). "*" allows any local
 drive; network paths (\\\\server\\share) never. Opening a runnable file (.exe, .bat, .lnk...)
 is refused: launching programs goes through `open_app`, which only knows the Start menu."""
 
@@ -11,7 +11,6 @@ import heapq
 import logging
 import os
 import re
-import shutil
 import threading
 import time
 import unicodedata
@@ -32,7 +31,11 @@ RUNNABLE = frozenset(
     | {".wsf", ".wsh", ".msi", ".msp", ".mst", ".scr", ".hta", ".cpl", ".lnk", ".url", ".reg"}
     | {".jar", ".pif", ".appref-ms", ".application", ".msc", ".inf", ".scf", ".gadget"}
     | {".settingcontent-ms", ".appx", ".msix", ".appinstaller", ".dll", ".sys", ".py", ".pyw"}
+    | {".pyz", ".pyzw", ".pyc", ".pyo", ".sh", ".chm", ".jnlp", ".xll"}
 )
+# Asked for a file with no extension, Windows may start one of these beside it. A folder is
+# opened as itself (pc/shell.py), whatever is beside it.
+TWINS = (".pif", ".com", ".exe", ".bat", ".lnk", ".cmd")
 KINDS = ("document", "picture", "music", "video", "folder")
 # Windows Search's System.Kind values for each kind (folders are matched by item type).
 INDEX_KINDS = {"document": "document", "picture": "picture", "music": "music", "video": "video"}
@@ -86,21 +89,33 @@ class PathPolicy:
         self.roots = [self.expand(r) for r in roots if r != ANYWHERE]
 
     def expand(self, raw: str) -> Path:
-        """ "~\\Downloads" -> C:\\Users\\the user\\Downloads; forward slashes accepted."""
+        """ "~\\Downloads" -> C:\\Users\\utente\\Downloads; forward slashes accepted. The folder of
+        a user Python does not find ("~name") stays as written: not an absolute path."""
         text = raw.strip().strip('"').strip()
         if text == "~" or text.startswith(("~/", "~\\")):
             text = str(self.home) + text[1:]
-        return Path(os.path.expandvars(text)).expanduser()
+        path = Path(os.path.expandvars(text))
+        try:
+            return path.expanduser()
+        except RuntimeError:
+            return path
+
+    def expand_local(self, raw: str) -> Path:
+        """`expand`, or PathRefused, without asking the disk: only asking Windows whether
+        \\\\server\\x exists already reaches that server. Expanded first: quotes and variables can
+        hide the two slashes."""
+        if not raw or not raw.strip():
+            raise PathRefused("empty path")
+        path = self.expand(raw)
+        if str(path).replace("/", "\\").startswith("\\\\"):
+            raise PathRefused("network paths are not allowed")
+        if not path.is_absolute():
+            raise PathRefused("use an absolute path or one starting with ~")
+        return path
 
     def check(self, raw: str, *, must_exist: bool = True) -> Path:
         """The resolved path, if Claudio may use it. Raises PathRefused."""
-        if not raw or not raw.strip():
-            raise PathRefused("empty path")
-        if raw.strip().startswith(("\\\\", "//")):
-            raise PathRefused("network paths are not allowed")
-        path = self.expand(raw)
-        if not path.is_absolute():
-            raise PathRefused("use an absolute path or one starting with ~")
+        path = self.expand_local(raw)
         try:
             path = path.resolve(strict=must_exist)
         except (OSError, RuntimeError) as exc:
@@ -116,7 +131,7 @@ class PathPolicy:
         home = str(self.home).replace("/", "\\").casefold() + "\\"
         if text.startswith("~\\"):
             text = text[2:]
-        elif text.casefold().startswith(home):  # C:\Users\the user\Progetti
+        elif text.casefold().startswith(home):  # C:\Users\utente\Progetti
             text = text[len(home) :]
         if not text or "\\" in text or ":" in text:
             return None  # a real path that is wrong: not guessed
@@ -152,8 +167,15 @@ class PathPolicy:
 
 
 def check_openable(path: Path) -> None:
-    if path.is_file() and path.suffix.lower() in RUNNABLE:
+    if not path.is_file():
+        return
+    # Not `suffix`: a file called only ".bat" has none for pathlib, and runs all the same.
+    _, dot, extension = path.name.lower().rpartition(".")
+    if dot + extension in RUNNABLE:
         raise PathRefused(f"{path.name} is a program or script: open_path does not run programs")
+    bare = not dot or " " in extension  # for Windows "a.pdf copia" has none either
+    if bare and any(path.with_name(path.name + twin).exists() for twin in TWINS):
+        raise PathRefused(f"a program called {path.name} is beside it: Windows may start that one")
 
 
 def search_terms(query: str) -> list[str]:
@@ -259,18 +281,6 @@ class Walk:
     # Nothing found: names that sound like the search (a misheard "desi" for "Tesi"), best
     # first. Empty when something was found or `similar` was 0.
     similar: list[Found] = field(default_factory=list)
-
-
-def walk_search(
-    terms: Iterable[str],
-    roots: Sequence[Path],
-    kind: str | None,
-    limit: int,
-    budget_s: float,
-) -> list[Found]:
-    """Without the Windows index: walk the roots for names holding every term, within
-    `budget_s` seconds (most recent first)."""
-    return walk(terms, roots, kind, limit, budget_s).found
 
 
 def walk(
@@ -482,12 +492,12 @@ def _kind_ok(name: str, kind: str | None) -> bool:
     return Path(name).suffix.lower() in _EXTENSIONS.get(kind, set())
 
 
-def move(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
-    """Move `src` to `dst_raw` (a folder: into it, keeping the name), never overwriting.
-    Returns where it went. Raises PathRefused."""
+def move_target(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
+    """Where `move` would put `src`: `dst_raw`, or inside it when it is a folder, keeping the
+    name. Raises PathRefused, also when something is already there."""
     if src in policy.roots or src == policy.home or src.parent == src:
         raise PathRefused("that folder cannot be moved")
-    dst = policy.expand(dst_raw)
+    dst = policy.expand_local(dst_raw)
     if dst.is_dir():
         dst = dst / src.name
     parent = policy.check(str(dst.parent))
@@ -496,16 +506,31 @@ def move(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
     target = parent / dst.name
     if not policy.allowed(target):
         raise PathRefused(f"outside the allowed folders: {dst_raw}")
+    if ":" in dst.name:  # a hidden stream of a file, not a name: what is written there is lost
+        raise PathRefused(f"not a file name: {dst.name}")
     if target.exists():
         raise PathRefused(f"already exists, not overwritten: {target.name}")
     if src.is_dir() and target.is_relative_to(src):
         raise PathRefused("a folder cannot be moved inside itself")
-    shutil.move(str(src), str(target))
+    return target
+
+
+def move(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
+    """Move `src` to `move_target`, never overwriting. Returns where it went. Raises
+    PathRefused."""
+    target = move_target(src, dst_raw, policy)
+    try:
+        # Not shutil.move: when the rename fails it copies, through junctions too, and deletes.
+        os.rename(src, target)
+    except OSError as exc:
+        raise PathRefused(
+            f"not moved: {exc.strerror or exc} (it, or something in it, may be open in a program)"
+        ) from exc
     return target
 
 
 def shorten(path: Path, home: Path) -> str:
-    """C:\\Users\\the user\\Downloads\\a.pdf -> ~\\Downloads\\a.pdf: fewer tokens, same path."""
+    """C:\\Users\\utente\\Downloads\\a.pdf -> ~\\Downloads\\a.pdf: fewer tokens, same path."""
     try:
         return "~" + os.sep + str(path.relative_to(home))
     except ValueError:

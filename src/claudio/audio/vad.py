@@ -5,13 +5,13 @@ from __future__ import annotations
 import enum
 import threading
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 
 from claudio.audio.level import CLIP_LEVEL
 from claudio.audio.ring_buffer import RingBuffer
 from claudio.config import VadSettings
-from claudio.i18n import tr
 from claudio.protocols import SpeechProbability
 
 
@@ -25,7 +25,7 @@ class SileroVad:
         import onnxruntime as ort
 
         if not model_path.is_file():
-            raise FileNotFoundError(tr("Modello Silero VAD mancante: {path}", path=model_path))
+            raise FileNotFoundError(f"Modello Silero VAD mancante: {model_path}")
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 1
         opts.inter_op_num_threads = 1
@@ -45,7 +45,7 @@ class SileroVad:
             None, {"input": x, "state": self._state, "sr": self._sr}
         )
         self._context = x[0, -self._context_size :]
-        return float(out[0, 0])
+        return float(cast(np.ndarray, out)[0, 0])
 
 
 LEAD_IN_GAP_S = 0.25  # a pause this long separates the phrase from what was said before
@@ -76,12 +76,19 @@ class Endpointer:
         self._preroll = RingBuffer(sample_rate * settings.pre_roll_ms // 1000)
         self.reset()
 
-    def reset(self, lead_in: np.ndarray | None = None, timeout_s: float | None = None) -> None:
+    def reset(
+        self,
+        lead_in: np.ndarray | None = None,
+        timeout_s: float | None = None,
+        long_pause: bool = False,
+    ) -> None:
         """Start a new phrase. `lead_in` (float32) is what was heard just before, wake word
         included: a phrase said in one breath ("hey claudio che ore sono") began before the
         wake word fired, and one said fast may be over by then. `timeout_s` replaces
-        no_speech_timeout_s for this phrase (the conversation window)."""
+        no_speech_timeout_s for this phrase (the conversation window). `long_pause`: the
+        longer pause ends it, however short it is (the request after the name alone)."""
         self._timeout_s = self.settings.no_speech_timeout_s if timeout_s is None else timeout_s
+        self._long_pause = long_pause
         self.vad.reset()
         self._preroll.clear()
         self._pending = np.zeros(0, dtype=np.float32)
@@ -92,6 +99,7 @@ class Endpointer:
         self._silence_run = 0
         self._elapsed = 0
         self._utterance_len = 0
+        self._cap_from = 0  # the utterance's length from which max_utterance_s counts: extend()
         self._start_len = 0  # the utterance's length when the speech began (pre-roll, lead-in)
         self._listened: list[np.ndarray] = []
         self._max_prob = 0.0
@@ -101,13 +109,22 @@ class Endpointer:
         self._clipped = 0  # samples of speech at full scale
         self._wait_ms = 0  # extend(): the pause that ends the phrase until the voice comes back
         self._extended = False
+        self._resumed = False
         self._spoke_again = False
         self._lead_only = False  # the phrase is all from the lead-in: nothing said since
         self._tell_start = False
         self._cut = False  # ended at max_utterance_s while the voice went on
         self._quiet_run = 0  # before the phrase starts: samples of silence in a row
+        self._run_loudest = 0.0  # mean square of the loudest window of the voice going on
+        self._short_voice: tuple[float, float] | None = None
         if lead_in is not None:
             self._begin_with(lead_in)
+
+    def restart(self) -> None:
+        """Forget everything heard since reset() (the phrase, its pre-roll, what listened()
+        keeps), but not the time already waited: TIMEOUT comes when it would have."""
+        left_s = self._timeout_s - self._elapsed / self.sample_rate
+        self.reset(timeout_s=max(left_s, 0.0), long_pause=self._long_pause)
 
     @property
     def started(self) -> bool:
@@ -126,6 +143,18 @@ class Endpointer:
     def quiet_s(self) -> float:
         """Before the phrase starts: how long the audio has been silence, without a break."""
         return self._quiet_run / self.sample_rate
+
+    @property
+    def speech_run_s(self) -> float:
+        """Before the phrase starts: how long the voice has gone on, without a break (a voice
+        begun, its START not reached yet)."""
+        return self._speech_run / self.sample_rate
+
+    def take_short_voice(self) -> tuple[float, float] | None:
+        """The last voice that stopped before its START, once: its length without a break (ms)
+        and its loudest 32 ms (dBFS)."""
+        short, self._short_voice = self._short_voice, None
+        return short
 
     def leftover(self) -> np.ndarray:
         """The samples after the last full VAD window (float32): a phrase that ended mid-frame
@@ -171,7 +200,14 @@ class Endpointer:
             self._clipped += int(np.count_nonzero(np.abs(window) >= CLIP_LEVEL))
         if not self._started:
             self._preroll.append(window)
-            self._speech_run = self._speech_run + self._win if prob >= s.threshold else 0
+            if prob >= s.threshold:
+                self._speech_run += self._win
+                self._run_loudest = max(self._run_loudest, energy / self._win)
+            else:
+                if self._speech_run:
+                    length_ms = self._speech_run * 1000 / self.sample_rate
+                    self._short_voice = (length_ms, dbfs(self._run_loudest))
+                self._speech_run, self._run_loudest = 0, 0.0
             self._quiet_run = self._quiet_run + self._win if prob < self._neg_threshold else 0
             if self._speech_run * 1000 >= s.min_speech_ms * self.sample_rate:
                 self._started = True
@@ -195,22 +231,23 @@ class Endpointer:
             self._start_len = self._utterance_len - self._win
         self._silence_run = self._silence_run + self._win if prob < self._neg_threshold else 0
         paused = self._silence_run * 1000 >= self._end_silence_ms() * self.sample_rate
-        if paused or self._utterance_len >= s.max_utterance_s * self.sample_rate:
+        if paused or self._utterance_len - self._cap_from >= s.max_utterance_s * self.sample_rate:
             self._finished, self._cut = True, not paused
             return EndpointEvent.END
         return EndpointEvent.NONE
 
     def _end_silence_ms(self) -> int:
         """The pause that closes the phrase: short for a command ("apri Chrome"), longer once
-        the phrase has gone on for long_after_s (a question: people stop to think)."""
+        the phrase has gone on for long_after_s (a question: people stop to think), or from the
+        start when reset() was told so."""
         s = self.settings
         if self._wait_ms:
             return self._wait_ms
         if self._lead_only:
             return max(round(LEAD_IN_END_S * 1000), s.end_silence_ms)
         spoken = self._utterance_len - self._start_len - self._silence_run
-        if s.long_end_silence_ms > s.end_silence_ms and spoken >= s.long_after_s * self.sample_rate:
-            return s.long_end_silence_ms
+        if self._long_pause or spoken >= s.long_after_s * self.sample_rate:
+            return max(s.long_end_silence_ms, s.end_silence_ms)
         return s.end_silence_ms
 
     def resume(self, audio: np.ndarray, timeout_s: float | None = None) -> None:
@@ -218,6 +255,7 @@ class Endpointer:
         another listener (the barge-in while CLAUDIO spoke). The next frames continue it."""
         self.reset(timeout_s=timeout_s)
         self._started = True
+        self._resumed = True
         self._chunks = [audio.astype(np.float32, copy=False)]
         self._listened = [self._chunks[0]]  # the saved WAV has the whole request
         self._utterance_len = len(audio)
@@ -231,11 +269,21 @@ class Endpointer:
     def extend(self, audio: np.ndarray, wait_s: float) -> None:
         """The phrase `audio` (float32) was left halfway ("apri Chrome e cerca..."): it goes
         on. It ends after `wait_s` of silence if nothing more is said, else with the usual
-        pause after the new words; audio() then holds both parts, for one transcription."""
+        pause after the new words; audio() then holds both parts, for one transcription. The
+        rest may be as long as a whole phrase: one cut at max_utterance_s has room for it."""
+        rest = self.leftover()  # heard after the last window; judged, it would end the wait
+        audio = np.concatenate([audio.astype(np.float32, copy=False), rest])
         self.resume(audio)
+        self._cap_from = len(audio)
         self._listened = [np.zeros(0, dtype=np.float32)]  # the saved WAV already has the start
         self._wait_ms = max(int(wait_s * 1000), 1)
         self._extended = True
+
+    @property
+    def resumed(self) -> bool:
+        """This phrase began with audio another listener heard (resume() since the last
+        reset(), extend() too): its voice is not in stats()."""
+        return self._resumed
 
     @property
     def extended(self) -> bool:

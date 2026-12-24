@@ -1,4 +1,4 @@
-"""Voice's voice, as a separate process: Qwen3-TTS (fine-tuned) -> RVC, in blocks of 250 ms
+"""The Qwen3-TTS voice, as a separate process: Qwen3-TTS (fine-tuned) -> RVC, in blocks of 250 ms
 or on the whole sentence.
 
 Run by claudio.tts.jack with the worker venv's interpreter (torch, faster-qwen3-tts and
@@ -28,7 +28,7 @@ Replies, one JSON line each on stdout:
   {"event": "done", "id": 7, "cancelled": false, "first_ms": 310, "total_ms": 900, "seed": 8,
    "raw_lufs": ...}
   {"event": "error", "id": 7, "message": "..."}
-The model is not included."""
+The model is not included: it takes one of your own."""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def to_pcm(audio: Any) -> bytes:
 
 
 def speed_plan(speed: float, rate_ratio: float = RVC_RATE / QWEN_RATE) -> tuple[int, int, int]:
-    """How to change Voice's pace: Qwen3's 24 kHz goes to RVC at its rate / speed (up/down of
+    """How to change the voice's pace: Qwen3's 24 kHz goes to RVC at its rate / speed (up/down of
     resample_poly), so it plays slower (< 1) or faster, and its pitch moves by the inverse;
     RVC takes it back with f0_up_key semitones (an integer: 0.9 leaves +0.2 semitones).
     `rate_ratio` is RVC's input rate over Qwen3's: 2 for the realtime path (48 kHz), 2/3 for
@@ -286,7 +286,10 @@ class RvcStream:
 
         os.chdir(applio)  # Applio resolves its assets and logs relative to its own folder
         sys.path.insert(0, str(applio))
-        from rvc.realtime.core import AUDIO_SAMPLE_RATE, VoiceChanger
+        from rvc.realtime.core import (  # pyright: ignore[reportMissingImports]
+            AUDIO_SAMPLE_RATE,
+            VoiceChanger,
+        )
 
         self.np = np
         zc = AUDIO_SAMPLE_RATE // 100
@@ -325,7 +328,7 @@ class RvcStream:
 
     def _convert(self, audio: Any, limit: int | None = None) -> Any:
         """One 48 kHz block through RVC; audio at 24 kHz. `limit` cuts the block short."""
-        import torch
+        import torch  # pyright: ignore[reportMissingImports]
         from scipy.signal import sosfilt
 
         np = self.np
@@ -383,7 +386,7 @@ class RvcSentence:
         self.pitch_fix = pitch_fix
         if str(applio) not in sys.path:
             sys.path.insert(0, str(applio))
-        from rvc.infer.infer import VoiceConverter
+        from rvc.infer.infer import VoiceConverter  # pyright: ignore[reportMissingImports]
 
         self.np = np
         self.vc = VoiceConverter()
@@ -464,14 +467,14 @@ class RvcSentence:
 
 class Worker:
     def __init__(self, args: argparse.Namespace) -> None:
-        import torch
-        from faster_qwen3_tts import FasterQwen3TTS
+        import torch  # pyright: ignore[reportMissingImports]
+        from faster_qwen3_tts import FasterQwen3TTS  # pyright: ignore[reportMissingImports]
 
         self.torch = torch
         t0 = time.perf_counter()
         self.tts = FasterQwen3TTS.from_pretrained(str(args.checkpoint))
         self.temperature = args.temperature
-        self.seed = args.seed
+        self.seed: int = args.seed
         self.top_p = args.top_p
         # Every take at one loudness, peaks limited instead of clipped (0 = off): 30/10 the
         # takes went from -28 to -9.5 LUFS, jumps of up to +15.7 dB within a reply.
@@ -602,11 +605,11 @@ class Worker:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument(
         "--checkpoint", type=Path, required=True, help="fine-tuned Qwen3-TTS folder"
     )
-    parser.add_argument("--rvc-model", type=Path, required=True, help="Voice's RVC .pth")
+    parser.add_argument("--rvc-model", type=Path, required=True, help="the RVC .pth")
     parser.add_argument("--applio", type=Path, required=True, help="Applio folder (rvc package)")
     parser.add_argument("--speed", type=float, default=1.0, help="pace: < 1 slower")
     parser.add_argument(

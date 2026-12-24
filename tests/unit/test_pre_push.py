@@ -1,0 +1,94 @@
+"""Tests for tools/pre_push.py (the runner is fake: no real process is started)."""
+
+import dataclasses
+import sys
+from pathlib import Path
+
+from claudio.config import PROJECT_ROOT
+
+sys.path.insert(0, str(PROJECT_ROOT / "tools"))
+
+import pre_push
+
+
+def runner_returning(codes: dict[str, int], calls: list[str]):
+    def runner(command: list[str]) -> int:
+        calls.append(command[0])
+        return codes.get(command[0], 0)
+
+    return runner
+
+
+def test_steps_in_order() -> None:
+    names = [step.name for step in pre_push.STEPS]
+    assert names == [
+        "ruff check",
+        "ruff format",
+        "mypy",
+        "parole private",
+        "banco di prova",
+        "vulnerabilità",
+    ]
+    assert [step.blocking for step in pre_push.STEPS] == [True] * 5 + [False]
+
+
+def test_blocking_failure_stops_push() -> None:
+    steps = [
+        pre_push.Step("a", ["a"], True),
+        pre_push.Step("b", ["b"], True),
+        pre_push.Step("c", ["c"], True),
+    ]
+    calls: list[str] = []
+
+    result = pre_push.run(steps, runner_returning({"b": 1}, calls))
+
+    assert result == 1
+    assert calls == ["a", "b"]
+
+
+def test_vulnerability_step_never_blocks(capsys) -> None:
+    for code in (1, 2):
+        steps = [pre_push.Step("vulnerabilità", ["v"], False)]
+
+        result = pre_push.run(steps, runner_returning({"v": code}, []))
+
+        assert result == 0
+        assert "avviso" in capsys.readouterr().out.lower()
+
+
+def test_step_skipped_when_required_file_is_missing(tmp_path: Path, capsys) -> None:
+    missing = tmp_path / "manifest.jsonl"
+    steps = [pre_push.Step("banco di prova", ["b"], True, requires=missing)]
+    calls: list[str] = []
+
+    result = pre_push.run(steps, runner_returning({"b": 1}, calls))
+
+    assert result == 0
+    assert calls == []
+    assert "saltato, manifest.jsonl non c'è" in capsys.readouterr().out
+
+
+def test_failed_replay_gate_says_to_close_claudio(capsys) -> None:
+    """Whisper loads on the GPU in the replay gate: with Claudio running it may have no VRAM."""
+    gate = next(step for step in pre_push.STEPS if step.name == "banco di prova")
+    # samples/ is outside Git: without this the step is skipped on a clean checkout (CI).
+    gate = dataclasses.replace(gate, requires=None)
+    result = pre_push.run([gate], lambda command: 1)
+
+    out = capsys.readouterr().out
+    assert result == 1
+    assert "VRAM" in out and "chiudilo" in out
+
+
+def test_a_failure_without_a_hint_prints_no_extra_line(capsys) -> None:
+    pre_push.run([pre_push.Step("a", ["a"], True)], lambda command: 1)
+
+    assert capsys.readouterr().out.strip().splitlines() == [
+        "== a",
+        "a: FALLITO (codice 1), push bloccato",
+    ]
+
+
+def test_the_hook_cannot_rewrite_the_lock_file() -> None:
+    hook = (PROJECT_ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
+    assert "uv run --locked " in hook

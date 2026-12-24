@@ -1,4 +1,4 @@
-# English loanwords respelled for Voice from Wiktionary's Italian IPA: proposals to hear
+# English loanwords for Qwen3-TTS from Wiktionary's Italian IPA: proposals to hear
 # (scripts/jack_variants.py --words WORD), never applied. Built by
 # scripts/build_lexicon_it.py on 2026-10-31 from kaikki.org-dictionary-Italian.jsonl.gz.
 # Data: Wiktionary contributors (via kaikki.org); CC BY-SA 4.0.

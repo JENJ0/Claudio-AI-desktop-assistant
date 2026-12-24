@@ -40,7 +40,13 @@ def unclear(text: str) -> bool:
 # What Whisper makes of a "Claudio" with a soft or cut "C" (the user's logs, 25-26/10): "l'audio",
 # "audio", "fraudio". Two edits away at most: "radio" and "studio" (three) are not the name.
 CLIPPED_MAX_EDITS = 2
-CLIPPED_LEAD = frozenset({"l", "e"})  # "l'audio", "e l'audio" (a fast "hey")
+CLIPPED_LEAD = frozenset(
+    {
+        "l",  # "l'audio"
+        "e",  # "e l'audio" (a fast "hey")
+        "la",  # 19/11 15:52:04, claudio 0.50: Whisper wrote "La audio..." for the name
+    }
+)
 
 
 def clipped_name(text: str) -> bool:
@@ -49,18 +55,27 @@ def clipped_name(text: str) -> bool:
     return _after_clipped_name(text) is not None
 
 
-def after_clipped_name(text: str) -> str:
+def after_clipped_name(
+    text: str, max_edits: int = CLIPPED_MAX_EDITS, not_names: frozenset[str] = frozenset()
+) -> str:
     """The words after a clipped name at the start, normalized ("Audio, alsa il volu" -> "alsa
     il volu"): what to compare with the commands. "" when there is no clipped name."""
-    return " ".join(_after_clipped_name(text) or [])
+    return " ".join(_after_clipped_name(text, max_edits, not_names) or [])
 
 
-def _after_clipped_name(text: str) -> list[str] | None:
+def _after_clipped_name(
+    text: str, max_edits: int = CLIPPED_MAX_EDITS, not_names: frozenset[str] = frozenset()
+) -> list[str] | None:
     from rapidfuzz.distance import Levenshtein
 
     words = normalize(text, drop_fillers=False).split()
     while words and (words[0] in GREETINGS or words[0] in CLIPPED_LEAD):
         words = words[1:]
-    if words and Levenshtein.distance(words[0], "claudio") <= CLIPPED_MAX_EDITS:
+    # a word next to a phrase opener ("chiudo" for "chiudi") is a verb, not a cut-off name
+    if (
+        words
+        and Levenshtein.distance(words[0], "claudio") <= max_edits
+        and all(Levenshtein.distance(words[0], opener) > 1 for opener in not_names)
+    ):
         return words[1:]
     return None

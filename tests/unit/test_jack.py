@@ -171,7 +171,7 @@ def test_cancel_reaches_a_running_worker(tmp_path, synths) -> None:
 
 def test_a_late_cancel_never_stops_a_newer_sentence(tmp_path, synths) -> None:
     """An abandoned stream closed after the next sentence was asked for cancels only its own
-    (the user 25/10: the answer after a takeover was silent)."""
+    (25/10: the answer after a takeover was silent)."""
     synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
     synths.append(synth)
     synth.start()
@@ -211,7 +211,7 @@ def test_build_synth_wraps_the_fallback_when_the_worker_starts(monkeypatch, tmp_
     settings = Settings(models_dir=tmp_path, tts={"engine": "jack"})
     synth, name = entry.build_synth(settings)
     assert isinstance(synth, jack.JackSynth) and synth.fallback is fallback
-    assert name == "Voice (fallback Fallback)"
+    assert name == "Qwen3-TTS (fallback Fallback)"
     assert synth.command[2:4] == [
         "--checkpoint",
         str(tmp_path / "voices/jack/ft/1.7B-calmo/checkpoint-epoch-7"),
@@ -278,7 +278,7 @@ def test_background_start_does_not_block_and_the_first_sentence_waits(tmp_path, 
     synths.append(synth)
     done = started_in_background(synth)
     assert synth.starting  # returned at once
-    assert len(synth.synthesize("Ciao.")) == 300  # waited for Voice instead of the fallback
+    assert len(synth.synthesize("Ciao.")) == 300  # waited for Qwen3-TTS instead of the fallback
     assert fallback.texts == [] and done == [None] and not synth.starting
 
 
@@ -385,7 +385,7 @@ def test_every_piece_said_goes_to_the_voice_monitor(tmp_path, synths) -> None:
     synths.append(synth)
     synth.start()
     synth.synthesize("Ciao capo, sono le 9.")
-    # the whole piece, once, with the words as Voice read them (its pace is judged on those)
+    # the whole piece, once, with the words as Qwen3-TTS read them (its pace is judged on those)
     assert monitor.checked == [("Ciao capo, sono le 9.", 300, 24000, "Ciao capo, sono le nove.")]
 
 
@@ -403,7 +403,7 @@ FAKE_APPLIO = textwrap.dedent(
             coarse, f0 = self.get_f0(audio, 4)
             self.pitch_seen.append((coarse.tolist(), f0.tolist()))
             self.calls.append((len(audio), pitch, f0_method))
-            return resample_poly(audio, 2, 1)  # 16 kHz in, 32 kHz out like Voice's model
+            return resample_poly(audio, 2, 1)  # 16 kHz in, 32 kHz out like the RVC model
 
     class VoiceConverter:
         def __init__(self):
@@ -536,7 +536,7 @@ def test_generate_take_passes_on_a_worker_error(tmp_path, synths) -> None:
     synth.start()
     with pytest.raises(WorkerError):
         synth.generate_take("Ciao.", 5)
-    assert fallback.texts == []  # a saved take is Voice's, or nothing
+    assert fallback.texts == []  # a saved take is Qwen3-TTS's, or nothing
 
 
 def test_whole_sentence_rvc_converts_once_at_the_end(tmp_path, monkeypatch) -> None:
@@ -569,3 +569,227 @@ def test_whole_sentence_rvc_converts_once_at_the_end(tmp_path, monkeypatch) -> N
     assert rvc.flush() == []  # nothing left
     # A NaN pitch is unvoiced, never an index outside the 256-entry pitch embedding.
     assert rvc.vc.vc.pitch_seen[-1] == ([1, 1, 1, 1], [0.0, 0.0, 0.0, 0.0])
+
+
+# -- on demand and idle close -----------------------------------------------------------------
+
+
+def wait_alive(synth: JackSynth, timeout: float = 10) -> bool:
+    deadline = time.monotonic() + timeout
+    while not synth.alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return synth.alive()
+
+
+def test_a_worker_never_started_loads_on_first_need_and_the_reply_stays_with_the_fallback(
+    tmp_path, synths
+) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10, first_wait_s=30)
+    synths.append(synth)
+    synth.begin_reply()
+    synth.synthesize("uno")  # never started: the fallback says it, the worker starts loading
+    assert fallback.texts == ["uno"] and (synth.starting or synth.alive())
+    synth.synthesize("due")  # same reply, worker maybe ready: still the fallback (no voice switch)
+    assert fallback.texts == ["uno", "due"]
+    assert wait_alive(synth)
+    synth.begin_reply()
+    assert len(synth.synthesize("tre")) == 300 and fallback.texts == ["uno", "due"]
+
+
+def test_on_demand_does_not_make_the_sentence_wait(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "slow_start", startup_timeout_s=60, first_wait_s=30)
+    synths.append(synth)
+    start = time.monotonic()
+    synth.synthesize("uno")
+    synth.synthesize("due")
+    assert time.monotonic() - start < 1 and fallback.texts == ["uno", "due"]
+
+
+def test_on_demand_waits_for_room_on_the_card(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.can_start = lambda: False
+    synth.synthesize("uno")
+    assert fallback.texts == ["uno"] and synth._proc is None
+    assert synth._restart_at > time.monotonic()  # tried again only after the cooldown
+
+
+def test_a_broken_install_on_demand_is_not_retried_every_sentence(tmp_path, synths, caplog) -> None:
+    synth, fallback = make(tmp_path, "bad_ready", startup_timeout_s=10)
+    synths.append(synth)
+    synth.synthesize("uno")
+    assert synth.wait_started(10)
+    synth.synthesize("due")
+    time.sleep(0.3)
+    assert fallback.texts == ["uno", "due"] and synth._proc is None
+    assert synth._restart_at == float("inf") and not synth.starting  # no new attempt
+    assert "Worker Qwen3-TTS su richiesta non partito" in caplog.text  # and the reason is logged
+
+
+def test_rearm_lets_a_given_up_worker_load_again_at_the_next_need(tmp_path, synths, caplog) -> None:
+    synth, fallback = make(tmp_path, "bad_ready", startup_timeout_s=10)
+    synths.append(synth)
+    starts: list[bool] = []
+    original = synth.start_in_background
+
+    def counting(*args, **kwargs):
+        starts.append(True)
+        return original(*args, **kwargs)
+
+    synth.start_in_background = counting  # type: ignore[method-assign]
+    synth.synthesize("uno")
+    assert synth.wait_started(10)
+    assert synth._restart_at == float("inf") and len(starts) == 1
+    caplog.set_level("INFO")
+    synth.rearm()
+    assert "ElevenLabs di nuovo a posto: al prossimo guasto riprovo a caricare" in caplog.text
+    synth.begin_reply()
+    synth.synthesize("due")
+    assert len(starts) == 2  # a new load started
+    assert fallback.texts == ["uno", "due"]  # and the sentence went to the fallback
+
+
+def test_rearm_does_nothing_to_a_live_or_loading_worker_or_one_waiting_its_pause(
+    tmp_path, synths
+) -> None:
+    live, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(live)
+    live.start()
+    live._restart_at = float("inf")
+    live.rearm()
+    assert live._restart_at == float("inf") and live._wanted
+
+    loading, _ = make(tmp_path, "slow_start", startup_timeout_s=60)
+    synths.append(loading)
+    started_in_background(loading)
+    loading._restart_at = float("inf")
+    loading.rearm()
+    assert loading._restart_at == float("inf")  # _wanted depends on the start thread's timing
+
+    paused, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(paused)
+    until = time.monotonic() + 30
+    paused._restart_at = until
+    paused._wanted = True
+    paused.rearm()
+    assert paused._restart_at == until and paused._wanted
+
+
+def test_close_if_idle_waits_idle_s_from_the_last_audio(tmp_path, synths) -> None:
+    synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.start()
+    synth._active_at -= 61  # idle since ready: only the audio below makes it "just spoke"
+    synth.synthesize("Ciao.")
+    assert not synth.close_if_idle(60)  # it just spoke
+    synth._active_at -= 61
+    assert synth.close_if_idle(60)
+    assert not synth.alive()
+
+
+def test_close_if_idle_counts_from_ready_when_jack_never_spoke(tmp_path, synths) -> None:
+    synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth._active_at -= 10**6  # only the update at ready makes it recent
+    synth.start()
+    assert not synth.close_if_idle(60)  # ready just now: the count starts here
+
+
+def test_close_if_idle_never_closes_a_loading_worker_and_zero_means_never(tmp_path, synths) -> None:
+    synth, _ = make(tmp_path, "slow_start", startup_timeout_s=60)
+    synths.append(synth)
+    started_in_background(synth)
+    assert not synth.close_if_idle(0.001)
+    ok, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(ok)
+    ok.start()
+    ok._active_at -= 10**6
+    assert not ok.close_if_idle(0)
+
+
+def test_after_an_idle_close_the_next_need_loads_on_demand_and_is_not_killed(
+    tmp_path, synths
+) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.start()
+    synth._active_at -= 61
+    assert synth.close_if_idle(60)
+    synth.begin_reply()
+    synth.synthesize("uno")  # right after the close: on demand again, reply in the fallback
+    synth.synthesize("due")
+    assert fallback.texts == ["uno", "due"]
+    assert wait_alive(synth)
+    time.sleep(3.5)  # longer than close()'s wait: the old close must not kill the new worker
+    assert synth.alive()
+
+
+# -- reviewer's extra tests (G12 final review) -------------------------------------------------
+
+
+def test_close_if_idle_without_a_live_worker_does_nothing(tmp_path, synths, caplog) -> None:
+    synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth._active_at -= 10**6
+    with caplog.at_level("INFO"):
+        assert not synth.close_if_idle(60)  # never started: the normal case with ElevenLabs
+    assert "Worker Qwen3-TTS chiuso" not in caplog.text
+
+
+def test_after_an_idle_close_a_reply_begun_in_the_fallback_ends_in_it(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.start()
+    synth._active_at -= 61
+    assert synth.close_if_idle(60)
+    synth.begin_reply()
+    synth.synthesize("uno")
+    assert wait_alive(synth)
+    synth.synthesize("due")  # Qwen3-TTS ready halfway: the reply keeps the fallback's voice
+    assert fallback.texts == ["uno", "due"]
+
+
+def test_on_demand_on_a_full_card_asks_the_card_once_per_cooldown(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    asked: list[int] = []
+    synth.can_start = lambda: asked.append(1) or False
+    synth.synthesize("uno")
+    synth.synthesize("due")
+    assert asked == [1] and fallback.texts == ["uno", "due"]
+
+
+def test_a_started_worker_that_dies_is_restarted_not_loaded_on_demand(tmp_path, synths) -> None:
+    synth, fallback = make(tmp_path, "die", startup_timeout_s=10, sentence_timeout_s=2)
+    synths.append(synth)
+    synth.start()
+    synth.synthesize("uno")  # engine "jack" as before G12: the restart path, not on demand
+    assert fallback.texts == ["uno"] and not synth._loading_reply
+
+
+def test_close_if_idle_takes_the_worker_at_once_and_stops_it_elsewhere(
+    tmp_path, synths, monkeypatch
+) -> None:
+    import claudio.tts.jack as jack_module
+
+    synth, _ = make(tmp_path, "ok", startup_timeout_s=10)
+    synths.append(synth)
+    synth.start()
+    old = synth._proc
+    later: list[tuple] = []
+
+    class Deferred:  # the stop's thread, run by hand below
+        def __init__(self, target, args=(), **kwargs) -> None:
+            later.append((target, args))
+
+        def start(self) -> None:
+            pass
+
+    synth._active_at -= 61
+    monkeypatch.setattr(jack_module.threading, "Thread", Deferred)
+    assert synth.close_if_idle(60)
+    monkeypatch.undo()
+    assert synth._proc is None  # taken now: a worker started next is never the one stopped
+    ((target, args),) = later  # and stopped on another thread, not on the voice's
+    target(*args)
+    assert old is not None and old.poll() is not None

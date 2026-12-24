@@ -7,13 +7,57 @@ Both processes share data/claudio.db, so the window shows the conversation live.
 from __future__ import annotations
 
 import logging
+import math
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 log = logging.getLogger(__name__)
+
+DOUBLE_CLICK_S = 0.6  # Windows' own is 0.5; from the taskbar each click starts a program
+
+
+class ChatWindow(Protocol):
+    """What "apri la chat" opens: this framed window, or the panel under the wide bar
+    (presence/extended.py)."""
+
+    @property
+    def is_open(self) -> bool: ...
+    @property
+    def in_sight(self) -> bool: ...  # open, and not behind another window
+    @property
+    def shows_command(self) -> bool: ...  # the one waiting for «confermo», in sight now
+    @property
+    def holds_command(self) -> bool: ...  # one waits, seen or not
+    @property
+    def hides_command(self) -> bool: ...  # it waits, and has never been in sight
+    def open(self) -> bool: ...
+    def close(self) -> bool: ...
+    def click(self, only_open: bool = False) -> None: ...
+    def show_command(self, command: str, waits: Callable[[], bool]) -> None: ...
+
+
+class Clickable:
+    """What a click on his icon does to the conversation, `in_sight`, `open` and `close`."""
+
+    clicked_at = -math.inf
+
+    def click(self: Any, only_open: bool = False) -> None:
+        """Closed when it is there to be seen; else opened, or brought back in front. The second
+        click of a double one does nothing: icons are opened like that."""
+        now = time.monotonic()
+        double, self.clicked_at = now - self.clicked_at < DOUBLE_CLICK_S, now
+        if double:
+            return
+        close = self.in_sight and not only_open
+        log.info("Clic sull'icona: %s la conversazione", "chiudo" if close else "apro")
+        if close:
+            self.close()
+        else:
+            self.open()
 
 
 def window_command(config: Path | None = None) -> list[str]:
@@ -36,7 +80,10 @@ def _popen(command: Sequence[str]) -> Any:
     )
 
 
-class ChatLauncher:
+class ChatLauncher(Clickable):
+    # Here it is read under the reply, once said.
+    shows_command = holds_command = hides_command = False
+
     def __init__(
         self, command: Sequence[str], popen: Callable[[Sequence[str]], Any] = _popen
     ) -> None:
@@ -48,6 +95,8 @@ class ChatLauncher:
     def is_open(self) -> bool:
         return self._process is not None and self._process.poll() is None
 
+    in_sight = is_open
+
     def open(self) -> bool:
         """Open the window; False when it is already open (the user closed it: reopened)."""
         if self.is_open:
@@ -55,6 +104,10 @@ class ChatLauncher:
         self._process = self._popen(self.command)
         log.info("Chat aperta", extra={"pid": getattr(self._process, "pid", None)})
         return True
+
+    def show_command(self, command: str, waits: Callable[[], bool]) -> None:
+        """An action waits for "confermo": here its exact text is read under the reply."""
+        self.open()
 
     def close(self) -> bool:
         """Close the window; False when it was not open."""

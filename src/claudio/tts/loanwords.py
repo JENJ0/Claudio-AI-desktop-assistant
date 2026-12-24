@@ -1,4 +1,4 @@
-"""English words Voice would read the Italian way ("subprime" -> "supprime"). the user's table
+"""English words Qwen3-TTS would read the Italian way ("subprime" -> "supprime"). The user's table
 [tts.jack_words] says how to respell them and stays the authority; a word that looks foreign and
 is not in it is logged once as a candidate, with a proposal from Wiktionary's Italian IPA when
 there is one (data/respell_en.tsv, built by scripts/build_lexicon_it.py). The proposals are only
@@ -63,7 +63,7 @@ def looks_foreign(word: str) -> bool:
 
 
 def load_proposals(path: Path = PROPOSALS) -> dict[str, str]:
-    """English word -> a way to write it for Voice ("online" -> "onlàin"); {} if missing."""
+    """English word -> a way to write it for Qwen3-TTS ("online" -> "onlàin"); {} if missing."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -74,7 +74,7 @@ def load_proposals(path: Path = PROPOSALS) -> dict[str, str]:
 
 class UnknownWords:
     """Logs once each foreign-looking word not respelled by the user's table, with its proposal
-    when there is one ("Voice: parola sconosciuta 'subprime'")."""
+    when there is one ("Qwen3-TTS: parola sconosciuta 'subprime'")."""
 
     def __init__(self, proposals: dict[str, str] | None = None, limit: int = LOG_LIMIT) -> None:
         self.proposals = load_proposals() if proposals is None else proposals
@@ -100,10 +100,11 @@ class UnknownWords:
             proposal = self.proposals.get(key)
             if proposal:
                 log.info(
-                    "Voice: parola sconosciuta %r (proposta: %r), candidata per [tts.jack_words]",
+                    "Qwen3-TTS: parola sconosciuta %r (proposta: %r), "
+                    "candidata per [tts.jack_words]",
                     key,
                     proposal,
                 )
             else:
-                log.info("Voice: parola sconosciuta %r, candidata per [tts.jack_words]", key)
+                log.info("Qwen3-TTS: parola sconosciuta %r, candidata per [tts.jack_words]", key)
         return found

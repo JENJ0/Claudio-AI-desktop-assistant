@@ -1,6 +1,6 @@
 """CLAUDIO.md: Claudio's personality, read once at start and sent after the system prompt.
 
-the user's copy lives in data/ (never touched by updates or Git); the first start makes it from
+The user's copy lives in data/ (never touched by updates or Git); the first start makes it from
 the default in config/. Read once, so the system prompt stays frozen and cached for the run."""
 
 from __future__ import annotations

@@ -38,6 +38,7 @@ def write_log(tmp_path: Path) -> tuple[Path, Path]:
             {"audio_file": name, "prewake_ms": prewake, "outcome": outcome, "text": f"t{i}"}
         )
     rows.append({"audio_file": "gone.wav", "prewake_ms": 1500, "outcome": "ok"})  # deleted WAV
+    sf.write(audio_dir / "req0.deaf.wav", np.zeros(SR, np.float32), SR)  # a deaf start: no request
     rows.append({"outcome": "ok"})  # no audio saved
     log = tmp_path / "metrics.jsonl"
     log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
@@ -99,4 +100,24 @@ def test_frase_is_turbo_with_the_natural_prompt(
 def test_the_natural_prompt_is_the_shipped_one() -> None:
     from claudio.config import DEFAULT_CONFIG, load_settings
 
-    assert load_settings(DEFAULT_CONFIG).stt.prompts["it"] == cs.NATURAL_PROMPT
+    assert load_settings(DEFAULT_CONFIG).stt.initial_prompt == cs.NATURAL_PROMPT
+
+
+@pytest.mark.parametrize(
+    ("candidates", "expected"),
+    [
+        (["cue the calculator", "apri la calcolatrice"], "apri la calcolatrice"),
+        (["cue the calculator", "grazie a tutti"], "cue the calculator"),  # none known: the best
+        ([], ""),
+    ],
+)
+def test_first_known(candidates: list[str], expected: str) -> None:
+    assert cs._first_known(candidates, lambda text: "apri" in text) == expected
+
+
+def test_the_closed_list_keeps_the_verb(matcher: CommandMatcher) -> None:
+    heard, swapped = "Claudio, chiudi il blocco note.", "Claudio, apri il blocco note."
+    assert matcher.match(swapped) is not None
+    assert matcher.match(heard) is None  # B2's "chiudi <program>" will fail here: update the test
+    assert cs._closed_list([heard, swapped], matcher) == heard
+    assert cs._closed_list([], matcher) == ""

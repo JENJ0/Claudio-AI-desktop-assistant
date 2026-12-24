@@ -1,24 +1,35 @@
-"""IT-0: Claudio's own commands as a tool for Claude. "Claudio, ok, la chata" (26/10) reached
+"""Claudio's own commands as a tool for Claude. "Claudio, ok, la chata" (26/10) reached
 Claude, which could guess the chat window but had no tool to open it."""
 
 from __future__ import annotations
 
+import logging
 import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from rapidfuzz import fuzz
 
 from claudio.__main__ import build_responder
-from claudio.brain.claude import CUT_NOTE
-from claudio.config import PcSettings, load_settings
+from claudio.brain.claude import CUT_NOTE, NOT_RUN_NOTE, ClaudeBrain
+from claudio.config import DEFAULT_CONFIG, PcSettings, load_settings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.pc.tools import PcTools
 from claudio.router.actions import MEDIA_KEYS, ActionRunner
 from claudio.router.command_tool import NAME, CommandTool
 from claudio.router.matcher import CommandMatcher, load_commands
+from claudio.router.normalizer import normalize
 from claudio.router.responder import LocalResponder
+from claudio.safety.confirmation import (
+    ASK_AGAIN,
+    ASK_AGAIN_EXPLICIT,
+    LEVEL_CONFIRM,
+    LEVEL_EXPLICIT,
+    Answer,
+    parse_answer,
+)
 from claudio.system import SystemControl
 from tests.conftest import COMMANDS_FILE
 from tests.unit.test_actions import Recorder
@@ -56,18 +67,24 @@ def tools(tool: CommandTool, tmp_path: Path) -> PcTools:
 
 def test_only_what_claude_cannot_do_otherwise(tool: CommandTool) -> None:
     offered = set(tool.definition["input_schema"]["properties"]["command"]["enum"])
-    assert {"volume_up", "mute", "media_next", "open_chat", "pause", "shutdown"} <= offered
+    assert {"volume_up", "mute", "media_next", "open_chat", "off", "shutdown"} <= offered
     assert {"tell_spend"} <= offered
-    # Claude opens apps and folders itself, knows the time, and is never asked while paused;
-    # "basta" and "ripeti" never reach it.
-    assert not offered & {"open_chrome", "open_downloads", "tell_time", "resume", "stop"}
+    # "nascondi la barra" is no phrase of the router's: Claude has to be able to do it
+    assert {"show_bar", "hide_bar", "smaller_bar", "bigger_bar"} <= offered
+    # Claude reads the first phrase of each: "crea barra", misheard, must find the right one.
+    listed = tool.definition["description"]
+    for command in ("expand_bar (apri la barra)", "close_bar (chiudi la barra)"):
+        assert command in listed
+    assert '"la barra" is the same thing' in listed and '"la chat" when you name them' in listed
+    # Claude opens apps and folders itself, knows the time; "basta" and "ripeti" never reach it.
+    assert not offered & {"open_chrome", "open_downloads", "tell_time", "stop"}
     assert not offered & {"repeat", "close_window"}
     assert "volume_up (alza il volume)" in tool.definition["description"]
 
 
-def test_switching_off_and_pausing_are_confirmed(tool: CommandTool) -> None:
+def test_switching_off_and_shutting_down_are_confirmed(tool: CommandTool) -> None:
     assert tool.level({"command": "shutdown"}) == 2
-    assert tool.level({"command": "pause"}) == 2
+    assert tool.level({"command": "off"}) == 2
     assert tool.level({"command": "volume_up"}) == 1
     assert tool.level({"command": "nonsense"}) == 1  # nothing runs: the result says why
 
@@ -77,7 +94,7 @@ def test_runs_through_the_routers_actions(
 ) -> None:
     assert tool.run({"command": "volume_up", "number": 3}) == "Volume alzato."
     assert rec.keys == [MEDIA_KEYS["volume_up"]] * 3
-    assert tool.run({"command": "shutdown"}, "en") == "See you soon."  # the request's language
+    assert tool.run({"command": "shutdown"}) == "A presto."
     assert system.stopping
 
 
@@ -103,25 +120,25 @@ async def test_runs_on_the_thread_of_the_spending_ledger(
     )
     t = PcTools(FakeDesktop(), PcSettings(), home=tmp_path, commands=tool)
     try:
-        out = await t.run(call(NAME, command="tell_spend"), "en")
+        out = await t.run(call(NAME, command="tell_spend"))
     finally:
         t.close()
-    assert not out.error and "spent" in out.text
+    assert not out.error and "speso" in out.text
 
 
 async def test_the_question_names_the_command(tool: CommandTool, tmp_path: Path) -> None:
     verbose = PcTools(FakeDesktop(), PcSettings(confirm_brief=False), home=tmp_path, commands=tool)
     try:
-        q = await verbose.question([call(NAME, command="shutdown")], "it")
+        q = await verbose.question([call(NAME, command="shutdown")])
     finally:
         verbose.close()
-    assert q == "Chiuditi. Confermi?"  # "spegniti" is off now, "chiuditi" closes
+    assert q == "Mi chiudo. Confermi?"  # the question reads the command in the first person
 
 
 async def test_garbled_request_runs_the_command_and_says_its_reply(
     pricing: Pricing, tools: PcTools, rec: Recorder
 ) -> None:
-    """IT-1 5.3: the command's own reply, at once: no second call just to say "Fatto"."""
+    """The command's own reply, at once: no second call just to say "Fatto"."""
     client = ScriptedClient(([], "tool_use", [use(NAME, command="volume_up", last=True)]))
     b = acting_brain(pricing, client, tools)
     assert await ask(b, "Audio alsa il volu") == "Volume alzato."
@@ -148,11 +165,11 @@ async def test_a_note_before_the_command_leaves_only_its_reply(
     b = acting_brain(pricing, client, tools)
     assert await ask(b, "Audio alsa il volu") == "Volume alzato."
     assert list(b._history) == [
-        ("[it] Audio alsa il volu", "Volume alzato. [Claudio ran: claudio_command ok]")
+        ("Audio alsa il volu", "Volume alzato. [Claudio ran: claudio_command ok]")
     ]
 
 
-async def test_what_haiku_said_comes_first_and_a_media_key_stays_silent(
+async def test_a_media_key_stays_silent_whatever_haiku_said_before_it(
     pricing: Pricing, tools: PcTools, rec: Recorder
 ) -> None:
     said = "Metto in pausa, amico."
@@ -161,7 +178,7 @@ async def test_what_haiku_said_comes_first_and_a_media_key_stays_silent(
         ([], "tool_use", [use(NAME, command="mute", last=True)]),
     )
     b = acting_brain(pricing, client, tools)
-    assert await ask(b, "ferma la musica") == f"{said} "  # play/pause has no reply
+    assert await ask(b, "ferma la musica") == ""  # Task 10: the words before it are held, dropped
     assert await ask(b, "togli l'audio") == ""  # nothing said: silent, as with the router
     assert len(client.calls) == 2 and len(rec.keys) == 2
 
@@ -199,12 +216,12 @@ async def test_a_command_after_a_tool_without_words_still_goes_back_to_claude(
 async def test_a_cut_at_the_commands_own_reply_is_marked(pricing: Pricing, tools: PcTools) -> None:
     client = ScriptedClient(([], "tool_use", [use(NAME, command="volume_up", last=True)]))
     b = acting_brain(pricing, client, tools)
-    stream = b.ask("Audio alsa il volu", "it")
+    stream = b.ask("Audio alsa il volu")
     assert await anext(stream) == "Volume alzato."
     await stream.aclose()
     # The finished entry before this one is the doubled cut bookkeeping: a known bug, not pinned.
     assert b._history[-1] == (
-        "[it] Audio alsa il volu",
+        "Audio alsa il volu",
         f"Volume alzato. {CUT_NOTE} [Claudio ran: claudio_command ok]",
     )
 
@@ -212,7 +229,6 @@ async def test_a_cut_at_the_commands_own_reply_is_marked(pricing: Pricing, tools
 async def test_nothing_claude_meant_to_add_is_dropped(pricing: Pricing, tools: PcTools) -> None:
     """Review of 5.3: the shortcut ends a request only when Claude marked the command
     `last` and nothing else ran or was asked for in it."""
-    sonnet = SimpleNamespace(type="tool_use", id="tu_s", name="ask_sonnet", input={})
     client = ScriptedClient(
         # "abbassa il volume e dimmi che ore sono": not marked, the time comes next.
         ([], "tool_use", [use(NAME, command="volume_down")]),
@@ -221,15 +237,11 @@ async def test_nothing_claude_meant_to_add_is_dropped(pricing: Pricing, tools: P
         ([], "tool_use", [use("open_app", name="spotify")]),
         ([], "tool_use", [use(NAME, command="volume_up", last=True)]),
         (["Spotify aperto e volume alzato."], "end_turn", []),
-        # "abbassa il volume e parlami della relatività": Haiku also asks for Sonnet.
-        ([], "tool_use", [use(NAME, command="volume_down", last=True), sonnet]),
-        (["La relatività dice che..."], "end_turn", []),
     )
     b = acting_brain(pricing, client, tools)
     assert await ask(b, "abbassa il volume e dimmi che ore sono") == "Fatto, e sono le 21:30."
     assert await ask(b, "apri spotify e poi alza il volume") == "Spotify aperto e volume alzato."
-    assert await ask(b, "abbassa e parlami della relatività") == "La relatività dice che..."
-    assert len(client.calls) == 7
+    assert len(client.calls) == 5
 
 
 async def test_switching_off_waits_for_the_yes(
@@ -250,12 +262,13 @@ async def test_a_silent_command_stays_silent_after_the_yes(
     monkeypatch.setattr(tools, "level", lambda c: 2)  # no silent command asks in commands.toml
     client = ScriptedClient(([], "tool_use", [use(NAME, command="mute", last=True)]))
     b = acting_brain(pricing, client, tools)
-    assert await ask(b, "togli l'audio") == "Confermi?"
-    assert [c async for c in b.ask("sì", "it")] == []
+    # The model said nothing before the question: it reads the action out (Task 10 fix round 1).
+    assert await ask(b, "togli l'audio") == "Togli l audio. Confermi?"
+    assert [c async for c in b.ask("sì")] == []
     assert rec.keys == [MEDIA_KEYS["mute"]] and len(client.calls) == 1
     assert b._history[-1] == (
-        "[it] togli l'audio",
-        "Confermi? [Claudio ran: claudio_command ok]",
+        "togli l'audio",
+        "Togli l audio. Confermi? [Claudio ran: claudio_command ok]",
     )
 
 
@@ -263,12 +276,18 @@ async def test_a_silent_command_stays_silent_after_the_yes(
 
 
 OFF_REPLY = "Mi spengo. Per riaccendermi di' Claudio, accenditi."
-OFF_REPLY_EN = "Turning off. To turn me back on, say Claudio, turn on."
 ASKED_02_11 = (
-    "Spegnermi? Va bene, amico, ma il mondo perderà il suo assistente. Confermi che mi spengo?"
+    "Spegnermi? Va bene, amico, ma il PC resterà acceso così come è ora. Confermi che mi spengo?"
 )
-NOT_UNDERSTOOD_IT = "Non ho capito: non lo faccio."
-NOT_UNDERSTOOD_EN = "I didn't catch that: not doing it."
+NOT_UNDERSTOOD_IT = "Non lo faccio."
+CLOSE_YOUTUBE = "Chiudo YouTube"
+
+
+async def unclear_twice(b: ClaudeBrain, said: str, asked: str) -> str:
+    """An answer not understood is asked once more, as `asked`; the second time it cancels."""
+    first = "".join([c async for c in b.ask(said)])
+    assert first == asked, first
+    return "".join([c async for c in b.ask(said)])
 
 
 def waiting(*calls: SimpleNamespace) -> ScriptedClient:
@@ -298,16 +317,25 @@ async def test_the_repeat_reaches_the_brain_through_the_router(
 ) -> None:
     client = waiting(use(NAME, command="off", last=True))
     b = acting_brain(pricing, client, tools)
-    r = LocalResponder(
-        matcher,
-        ActionRunner(Recorder().ctx(), system=system),
-        fallback=b.ask,
-        fallback_info=lambda: b.last_call,
-        fallback_awaiting=lambda: b.awaiting,
-    )
-    assert "".join([c async for c in r.respond("Ehi Claudio, spenitri.", "it")]) == "Confermi?"
-    assert "".join([c async for c in r.respond("Claudio, spegni.", "it")]) == OFF_REPLY
+    r = routed(b, matcher, system)
+    asked = "".join([c async for c in r.respond("Ehi Claudio, spenitri.")])
+    assert asked == "Mi spengo. Confermi?"  # nothing said before it: the action is read out
+    assert "".join([c async for c in r.respond("Claudio, spegni.")]) == OFF_REPLY
     assert system.off and len(client.calls) == 1
+
+
+async def test_the_waiting_command_said_exactly_is_the_yes_not_a_new_request(
+    matcher: CommandMatcher, pricing: Pricing, tools: PcTools, system: SystemControl
+) -> None:
+    """An exact local command ("spegniti") over Claude's own "Mi spengo. Confermi?" says the
+    waiting command again: the yes, not a cancel followed by the local command."""
+    client = waiting(use(NAME, command="off", last=True))
+    b = acting_brain(pricing, client, tools)
+    r = routed(b, matcher, system)
+    assert await say(r, "Ehi Claudio, spenitri.") == "Mi spengo. Confermi?"
+    assert await say(r, "spegniti") == OFF_REPLY
+    assert system.off and b.last_call["confirm"] == "yes"
+    assert len(client.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -323,7 +351,6 @@ async def test_the_repeat_reaches_the_brain_through_the_router(
         # Longer than any answer: a new request, were it not the very command that waits.
         ("off", "Claudio, smetti di ascoltare per favore adesso", "off"),
         ("shutdown", "Claudio, chiuditi.", "stopping"),
-        ("pause", "vai in pausa", "paused"),
     ],
 )
 async def test_the_waiting_command_said_again_is_a_yes(
@@ -344,41 +371,6 @@ async def test_the_waiting_command_said_again_is_a_yes(
 
 
 @pytest.mark.parametrize(
-    ("asked_in", "said", "reply", "runs"),
-    [
-        ("en", "Switch yourself off.", OFF_REPLY_EN, True),
-        ("en", "Sure, go silent.", OFF_REPLY_EN, True),
-        ("it", "Claudio, spegni.", OFF_REPLY, True),
-        ("it", "Switch yourself off.", NOT_UNDERSTOOD_IT, False),
-        ("en", "Claudio, spegni.", NOT_UNDERSTOOD_EN, False),
-    ],
-)
-async def test_a_repeat_counts_only_in_the_language_of_the_question(
-    pricing: Pricing,
-    tools: PcTools,
-    system: SystemControl,
-    asked_in: str,
-    said: str,
-    reply: str,
-    runs: bool,
-) -> None:
-    b = acting_brain(pricing, waiting(use(NAME, command="off", last=True)), tools)
-    [_ async for _ in b.ask("garbled words", asked_in)]
-    assert "".join([c async for c in b.ask(said, asked_in)]) == reply
-    assert system.off is runs
-
-
-async def test_a_word_close_to_a_phrase_of_another_language_closes_nothing(
-    pricing: Pricing, tools: PcTools, system: SystemControl
-) -> None:
-    """ "qui" is 85.7 from the English "quit": over an Italian question it is only "qui"."""
-    b = acting_brain(pricing, waiting(use(NAME, command="shutdown", last=True)), tools)
-    await ask(b, "parole confuse")
-    assert await ask(b, "qui") == NOT_UNDERSTOOD_IT
-    assert not system.stopping
-
-
-@pytest.mark.parametrize(
     "said",
     [
         "non spegnerti",
@@ -387,7 +379,7 @@ async def test_a_word_close_to_a_phrase_of_another_language_closes_nothing(
         "spegniti no",
         "Claudio, non spegnerti",
         "sì, non spegnerti",
-        "stop listening",
+        "aspetta, spegniti",
     ],
 )
 async def test_a_refusal_wins_over_a_repeat(
@@ -395,7 +387,7 @@ async def test_a_refusal_wins_over_a_repeat(
 ) -> None:
     b = acting_brain(pricing, waiting(use(NAME, command="off", last=True)), tools)
     await ask(b, "parole confuse")
-    assert await ask(b, said) == "Va bene, non lo faccio."
+    assert await ask(b, said) == "Non lo faccio."
     assert not system.off
 
 
@@ -406,10 +398,14 @@ async def test_a_refusal_wins_over_a_repeat(
         "sì, spegni la luce",
         "accenditi",
         "apri chrome",
-        "vai in pausa",  # a command too, but not the one that waits
         "Ti prendo i niti.",  # 02/11 16:23:57
         "Spegniti?",  # a question is no yes
-        "Claudio.",
+        "Spegniti?!",
+        "Spegniti?.",
+        "Spegniti?...",
+        "Spegniti? Grazie.",
+        "Sì, spegniti?!",
+        "Spegni?!",
     ],
 )
 async def test_what_is_not_the_waiting_command_is_no_yes(
@@ -418,48 +414,68 @@ async def test_what_is_not_the_waiting_command_is_no_yes(
     client = waiting(use(NAME, command="off", last=True))
     b = acting_brain(pricing, client, tools)
     await ask(b, "parole confuse")
-    assert await ask(b, said) == NOT_UNDERSTOOD_IT
-    assert not system.off and not system.paused
+    assert await unclear_twice(b, said, ASK_AGAIN.format(what="Mi spengo")) == NOT_UNDERSTOOD_IT
+    assert not system.off
     assert len(client.calls) == 1
 
 
-async def test_a_longer_request_still_replaces_the_waiting_command(
+async def test_the_name_alone_over_the_waiting_command_cancels_it(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    client = waiting(use(NAME, command="off", last=True))
+    r = routed(acting_brain(pricing, client, tools), matcher, system)
+    await say(r, "parole confuse")
+    assert await say(r, "Claudio.") == "Non lo faccio."
+    assert not system.off and len(client.calls) == 1 and not r.awaiting
+
+
+async def test_a_longer_phrase_without_the_name_no_longer_replaces_the_waiting_command(
     pricing: Pricing, tools: PcTools, system: SystemControl
 ) -> None:
-    client = ScriptedClient(
-        ([], "tool_use", [use(NAME, command="off", last=True)]),
-        (["Qui non ho luci."], "end_turn", []),
-    )
+    """It pinned the old rule (a long unclear phrase was a new request): now asked once, then
+    cancelled, and Claude is not called again."""
+    client = waiting(use(NAME, command="off", last=True))
     b = acting_brain(pricing, client, tools)
     await ask(b, "parole confuse")
-    assert await ask(b, "spegni la luce della cucina per favore") == "Qui non ho luci."
-    assert not system.off and len(client.calls) == 2
+    said = "spegni la luce della cucina per favore"
+    assert await unclear_twice(b, said, ASK_AGAIN.format(what="Mi spengo")) == NOT_UNDERSTOOD_IT
+    assert not system.off and len(client.calls) == 1
 
 
 @pytest.mark.parametrize(
-    "calls",
+    ("calls", "what"),
     [
-        [use(NAME, command="off", last=True), use("open_app", name="spotify")],
-        [use(NAME, command="off"), use(NAME, command="shutdown")],
-        [use(NAME, command="off", last=True), use(NAME, command="off", last=True)],
+        ([use(NAME, command="off", last=True), use("open_app", name="spotify")], "Mi spengo"),
+        ([use(NAME, command="off"), use(NAME, command="shutdown")], "Mi spengo, poi mi chiudo"),
+        (
+            [use(NAME, command="off", last=True), use(NAME, command="off", last=True)],
+            "Mi spengo, poi mi spengo",
+        ),
     ],
 )
 async def test_an_action_of_several_calls_is_never_a_repeat(
-    pricing: Pricing, tools: PcTools, system: SystemControl, calls: list[SimpleNamespace]
+    pricing: Pricing,
+    tools: PcTools,
+    system: SystemControl,
+    calls: list[SimpleNamespace],
+    what: str,
 ) -> None:
     b = acting_brain(pricing, waiting(*calls), tools)
     await ask(b, "parole confuse")
-    assert await ask(b, "spegniti") == NOT_UNDERSTOOD_IT
+    assert await unclear_twice(b, "spegniti", ASK_AGAIN.format(what=what)) == NOT_UNDERSTOOD_IT
     assert not system.off and not system.stopping
 
 
 async def test_saying_another_tool_again_is_no_yes(pricing: Pricing, tools: PcTools) -> None:
     b = acting_brain(pricing, waiting(use("close_window", window="chrome")), tools)
     await ask(b, "chiudi chrome")
-    assert await ask(b, "chiudi chrome") == NOT_UNDERSTOOD_IT
+    assert (
+        await unclear_twice(b, "chiudi chrome", ASK_AGAIN.format(what=CLOSE_YOUTUBE))
+        == NOT_UNDERSTOOD_IT
+    )
     assert not [d for d in tools.desktop.done if d[0] == "close"]
     # Not even a tool whose argument is called "command" too and names one of ours.
-    assert not tools.repeats([call("run_command", command="off")], "spegniti", "it")
+    assert not tools.repeats([call("run_command", command="off")], "spegniti")
 
 
 async def test_a_repeat_never_stands_in_for_the_explicit_confirmation(
@@ -473,7 +489,8 @@ async def test_a_repeat_never_stands_in_for_the_explicit_confirmation(
         call_off = ([], "tool_use", [use(NAME, command="off", last=True)])
         b = acting_brain(pricing, ScriptedClient(call_off, call_off), tools)
         await ask(b, "parole confuse")
-        assert await ask(b, "spegniti") == NOT_UNDERSTOOD_IT
+        again = ASK_AGAIN_EXPLICIT.format(what="Mi spengo")
+        assert await unclear_twice(b, "spegniti", again) == NOT_UNDERSTOOD_IT
         assert not system.off
         await ask(b, "parole confuse")
         assert await ask(b, "confermo") == OFF_REPLY  # it did wait for the explicit word
@@ -496,9 +513,317 @@ def test_a_repeat_is_as_close_as_the_matcher_asks(
             "router": settings.router.model_copy(update={"fuzzy_threshold": threshold}),
         }
     )
-    brain = build_responder(settings).fallback.__self__  # type: ignore[union-attr]
+    brain = build_responder(settings, Recorder().ctx()).fallback.__self__  # type: ignore[union-attr]
     try:
         off = [call(NAME, command="off")]
-        assert brain.tools.repeats(off, "Claudio, spegni.", "it") is repeats
+        assert brain.tools.repeats(off, "Claudio, spegni.") is repeats
     finally:
         brain.tools.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the PC tools are built only on Windows")
+def test_the_brain_knows_when_the_command_is_hidden(tmp_path: Path) -> None:
+    """Without this line "confermo" would run, over a game, a command nobody has read."""
+    settings = load_settings()
+    settings = settings.model_copy(
+        update={
+            "cost": settings.cost.model_copy(update={"db_file": tmp_path / "spend.db"}),
+            "memory": settings.memory.model_copy(update={"enabled": False}),
+        }
+    )
+    chat = SimpleNamespace(hides_command=False, show_command=lambda *_: None)
+    brain = build_responder(settings, Recorder().ctx(), chat=chat).fallback.__self__  # type: ignore[union-attr, arg-type]
+    try:
+        assert not brain.hides_command()
+        chat.hides_command = True  # asked every time: the game may come later
+        assert brain.hides_command()
+    finally:
+        brain.tools.close()
+
+
+def test_the_clock_reaches_the_brain_through_build_responder(tmp_path: Path) -> None:
+    """The replay gate builds through `build_responder`: its clock must arrive at the brain."""
+    settings = load_settings()
+    settings = settings.model_copy(
+        update={
+            "cost": settings.cost.model_copy(update={"db_file": tmp_path / "spend.db"}),
+            "memory": settings.memory.model_copy(update={"enabled": False}),
+        }
+    )
+
+    def now() -> float:
+        return 1000.0
+
+    brain = build_responder(settings, Recorder().ctx(), clock=now).fallback.__self__  # type: ignore[union-attr]
+    try:
+        assert brain.clock is now
+    finally:
+        brain.tools.close()
+
+
+def guess_responder(tmp_path: Path, **guess: object) -> LocalResponder:
+    settings = load_settings()
+    return build_responder(
+        settings.model_copy(
+            update={
+                "cost": settings.cost.model_copy(update={"db_file": tmp_path / "spend.db"}),
+                "memory": settings.memory.model_copy(update={"enabled": False}),
+                "guess": settings.guess.model_copy(update={"enabled": True, **guess}),
+            }
+        ),
+        Recorder().ctx(),
+    )
+
+
+def test_build_responder_keeps_the_guess_with_its_price(tmp_path: Path) -> None:
+    responder = guess_responder(tmp_path)
+    try:
+        assert responder.fallback_guess is not None
+    finally:
+        responder.fallback.__self__.tools.close()  # type: ignore[union-attr]
+
+
+def test_build_responder_drops_the_guess_without_its_price(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without a price `Guesser._record` would not count the spend: no guess at all."""
+    with caplog.at_level("ERROR"):
+        responder = guess_responder(tmp_path, model="claude-nope")
+    try:
+        assert responder.fallback is not None
+        assert responder.fallback_guess is None
+        assert any(
+            "claude-nope" in r.getMessage() and r.levelno == logging.ERROR for r in caplog.records
+        )
+    finally:
+        responder.fallback.__self__.tools.close()  # type: ignore[union-attr]
+
+
+# --- Fix round 0: the name rule lives in the responder, for Claude's question too -------
+
+
+def routed(b: ClaudeBrain, matcher: CommandMatcher, system: SystemControl) -> LocalResponder:
+    return LocalResponder(
+        matcher,
+        ActionRunner(Recorder().ctx(), system=system),
+        fallback=b.ask,
+        fallback_info=lambda: b.last_call,
+        fallback_awaiting=lambda: b.awaiting,
+        fallback_cancel=b.cancel_pending,
+        fallback_repeats=b.repeats_waiting,
+    )
+
+
+async def say(r: LocalResponder, text: str) -> str:
+    return "".join([c async for c in r.respond(text)])
+
+
+async def test_the_name_and_a_system_command_over_claudes_question_never_reach_claude(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    client = ScriptedClient(([], "tool_use", [use("close_window", window="chrome")]))
+    b = acting_brain(pricing, client, tools)
+    r = routed(b, matcher, system)
+    await say(r, "chiudi chrome")
+    assert r.awaiting
+    reply = await say(r, "Claudio, spegniti")
+    assert reply.startswith("Non lo faccio. ")
+    assert system.off and len(client.calls) == 1  # the router answered, Claude was not called
+    assert not b.awaiting and f"{NOT_RUN_NOTE}close_window" in b._history[-1][1]
+
+
+async def test_the_scene_of_17_20_17_cancels_and_reaches_claude_as_a_new_request(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    client = ScriptedClient(
+        ([], "tool_use", [use("close_window", window="chrome")]),
+        (["Ho un'idea."], "end_turn", []),
+    )
+    r = routed(acting_brain(pricing, client, tools), matcher, system)
+    await say(r, "chiudi chrome")
+    assert await say(r, "Claudio, che idea hai?") == "Non lo faccio. Ho un'idea."
+    assert len(client.calls) == 2 and not r.awaiting
+
+
+async def test_a_long_unclear_phrase_without_the_name_asks_once_then_cancels(
+    pricing: Pricing, tools: PcTools, system: SystemControl
+) -> None:
+    """17:16:09, "Si apre il blocco note.": the TV is no new request that can act."""
+    client = waiting(use("close_window", window="chrome"))
+    b = acting_brain(pricing, client, tools)
+    await ask(b, "chiudi chrome")
+    assert (
+        await unclear_twice(b, "Si apre il blocco note.", ASK_AGAIN.format(what=CLOSE_YOUTUBE))
+        == NOT_UNDERSTOOD_IT
+    )
+    assert len(client.calls) == 1
+
+
+async def test_the_name_over_the_second_question_cancels_it_too(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    client = ScriptedClient(
+        ([], "tool_use", [use("close_window", window="chrome")]),
+        (["Alle tre."], "end_turn", []),
+    )
+    r = routed(acting_brain(pricing, client, tools), matcher, system)
+    await say(r, "chiudi chrome")
+    assert await say(r, "boh forse") == ASK_AGAIN.format(what=CLOSE_YOUTUBE)
+    reply = await say(r, "Claudio, che ore sono")
+    assert reply.startswith("Non lo faccio. ") and r.last_route["command"] == "tell_time"
+    assert len(client.calls) == 1 and not r.awaiting
+
+
+async def test_certo_hey_claudio_only_cancels_over_claudes_question(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    client = waiting(use("close_window", window="chrome"))
+    r = routed(acting_brain(pricing, client, tools), matcher, system)
+    await say(r, "chiudi chrome")
+    assert await say(r, "Certo. Hey Claudio.") == "Non lo faccio."
+    assert not r.awaiting and len(client.calls) == 1
+
+
+# --- Cleanup: the review's rulings ----------------------------------------------------------
+
+
+def test_build_responder_wires_the_repeat_hook(tmp_path: Path) -> None:
+    """Without it "Claudio, spegni" over Claude's "spegniti" question would be cancelled."""
+    settings = load_settings()
+    settings = settings.model_copy(
+        update={
+            "cost": settings.cost.model_copy(update={"db_file": tmp_path / "spend.db"}),
+            "memory": settings.memory.model_copy(update={"enabled": False}),
+        }
+    )
+    responder = build_responder(settings, Recorder().ctx())
+    brain = responder.fallback.__self__  # type: ignore[union-attr]
+    try:
+        assert responder.fallback_repeats == brain.repeats_waiting
+        # Claude's question as said, for an answer said over it (none waits yet).
+        assert responder.fallback_question is not None
+        assert responder.fallback_question() is None
+    finally:
+        brain.tools.close()
+
+
+async def test_claudes_question_waiting_is_the_one_it_said_with_its_level(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    """An answer said over Claude's question is told by the sentence that asks it
+    and judged at its level; once answered no question waits."""
+    client = ScriptedClient(
+        ([], "tool_use", [use("close_window", window="chrome")]),
+        (["Fatto."], "end_turn", []),
+    )
+    b = acting_brain(pricing, client, tools)
+    r = routed(b, matcher, system)
+    r.fallback_question = lambda: b.question_waiting
+
+    said = await say(r, "chiudi chrome")
+    waiting = r.question_waiting
+    await say(r, "sì")
+
+    assert waiting is not None
+    asked, level = waiting
+    assert level == 2 and asked.endswith("Confermi?") and said.endswith(asked)
+    assert r.question_waiting is None and b.question_waiting is None
+
+
+async def test_claudes_question_waiting_holds_the_sentence_said_before_it(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    """Early answer: an answer begun over the sentence said right before «Confermi?» counts,
+    so the question waiting holds that sentence too, as the router's question does."""
+    close = use("close_window", window="chrome")
+    client = ScriptedClient(
+        (["Chiudo Chrome."], "tool_use", [text("Chiudo Chrome."), close]),
+        (["Fatto."], "end_turn", []),
+    )
+    b = acting_brain(pricing, client, tools)
+    r = routed(b, matcher, system)
+    r.fallback_question = lambda: b.question_waiting
+
+    said = await say(r, "chiudi chrome")
+
+    assert said == "Chiudo YouTube. Confermi?"
+    assert r.question_waiting == ("Chiudo YouTube. Confermi?", 2)
+
+
+async def test_the_row_keeps_the_name_cancel_and_claude_is_no_command(
+    pricing: Pricing, tools: PcTools, system: SystemControl, matcher: CommandMatcher
+) -> None:
+    client = waiting(use("close_window", window="chrome"))
+    r = routed(acting_brain(pricing, client, tools), matcher, system)
+    await say(r, "chiudi chrome")
+    await say(r, "Certo. Hey Claudio.")
+    assert r.last_route["answer"] == "name" and "command" not in r.last_route
+
+
+def test_a_question_read_back_is_never_a_command_or_a_yes(tool: CommandTool) -> None:
+    """The echo of the first or the second question must not run the command it asks about:
+    "Spegniti?" heard back is "spegniti" (matcher 100, said again). Claude reads the system
+    commands in the first person, so the question is not the command. Runs on the delivered
+    threshold: lowering it in the configuration must fail here."""
+    threshold = load_settings(DEFAULT_CONFIG).router.fuzzy_threshold
+    commands = load_commands(COMMANDS_FILE)
+    matcher = CommandMatcher(commands, threshold)
+    tool = CommandTool(commands, tool.actions, threshold)
+    asked = [
+        args for cmd_id in tool.commands if tool.level(args := {"command": cmd_id}) >= LEVEL_CONFIRM
+    ]
+    assert {a["command"] for a in asked} >= {"off", "shutdown"}
+    for args in asked:
+        reading = tool.phrase(args)
+        farthest = max(
+            fuzz.ratio(normalize(reading), normalize(p)) for p in tool.command(args).phrases
+        )
+        assert farthest < threshold, (reading, farthest)
+        level = tool.level(args)
+        again = ASK_AGAIN_EXPLICIT if level >= LEVEL_EXPLICIT else ASK_AGAIN
+        for heard in (
+            f"{reading}. Confermi?",
+            reading,
+            f"{reading}?",
+            f"{reading}.",
+            again.format(what=reading),
+            again.format(what=reading).rstrip("?"),
+        ):
+            assert matcher.match(heard) is None, heard
+            assert not tool.said_again(args, heard), heard
+            assert parse_answer(heard, level) is not Answer.YES, heard
+
+
+@pytest.mark.parametrize("echo", ["Mi spengo?", "Mi spengo."])
+async def test_the_echo_of_the_switch_off_question_does_not_switch_off(
+    pricing: Pricing, tools: PcTools, system: SystemControl, echo: str
+) -> None:
+    """Claude reads "off" in the first person in both questions: heard back, neither is the
+    command, and the second echo cancels."""
+    client = waiting(use(NAME, command="off", last=True))
+    b = acting_brain(pricing, client, tools)
+    assert await ask(b, "parole confuse") == "Mi spengo. Confermi?"
+    assert await unclear_twice(b, echo, "Mi spengo?") == NOT_UNDERSTOOD_IT
+    assert not system.off and len(client.calls) == 1
+
+
+def test_command_tool_offers_no_pause(tool: CommandTool) -> None:
+    offered = set(tool.definition["input_schema"]["properties"]["command"]["enum"])
+    assert not offered & {"pause", "resume"}
+    assert {"off", "on", "shutdown"} <= offered
+
+
+def test_the_router_question_gets_the_private_words(tmp_path: Path) -> None:
+    """Without the list, the spoken question would say a private title aloud."""
+    settings = load_settings()
+    settings = settings.model_copy(
+        update={
+            "cost": settings.cost.model_copy(update={"db_file": tmp_path / "spend.db"}),
+            "memory": settings.memory.model_copy(update={"enabled": False}),
+        }
+    )
+    responder = build_responder(settings, Recorder().ctx())
+    try:
+        assert list(responder.private_words) == settings.pc.private_windows
+    finally:
+        responder.fallback.__self__.tools.close()  # type: ignore[union-attr]

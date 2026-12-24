@@ -1,4 +1,4 @@
-"""Where the stress falls in the Italian words Voice would read wrong. Qwen3-TTS reads plain text
+"""Where the stress falls in the Italian words Qwen3-TTS would read wrong. It reads plain text
 and stresses a form it does not know on the second-to-last syllable: "accenditi" became
 "accendete". Words stressed earlier (sdrucciole: accènditi, àbitano) get their accent written;
 all the others stay as they are, because a written accent on a regular word made it worse
@@ -22,7 +22,7 @@ LEXICON = Path(__file__).resolve().parents[3] / "data" / "stress_it.tsv"
 KEEP = "-"  # second column of a word that must stay as written (homograph, not a verb + pronoun)
 HOST = "h"  # third column of a verb form that takes pronouns: "accendi" -> "accènditi"
 # Third column of an imperative + "ti" that is also a participle: accented only where a clause
-# starts ("Fermati!", "Amico, calmati") and left as written elsewhere ("si sono fermati").
+# starts ("Fermati!", "Dai, calmati") and left as written elsewhere ("si sono fermati").
 AT_START = "c"
 
 _PLAIN = str.maketrans("àèéìíòóùúÀÈÉÌÍÒÓÙÚ", "aeeiioouuAEEIIOOUU")
@@ -39,11 +39,11 @@ _CLITICS = sorted([(c, 1) for c in _ONE] + [(c, 2) for c in _TWO], key=lambda c:
 _SHORT_IMPERATIVES = {"da": "dà", "di": "dì", "fa": "fà", "sta": "stà", "va": "và"}
 _WORD = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]+")
 # Where a clause starts: after these marks; after a comma only behind a vocative or an
-# interjection ("Amico, fermati", not "chiusi, salvati"); after an opener that itself starts the
+# interjection ("Dai, fermati", not "chiusi, salvati"); after an opener that itself starts the
 # clause ("E ricordati", "Ora fermati", not "sono ora collegati").
 _SENTENCE_MARKS = frozenset('.;:!?…"«“(\n')
 _VOCATIVES = frozenset(
-    {"socio", "eroe", "claudio", "user", "capo", "amico", "ok", "okay", "dai", "ehi", "su"}
+    {"socio", "eroe", "claudio", "capo", "amico", "ok", "okay", "dai", "ehi", "su"}
     | {"allora", "ecco", "senti", "tranquillo", "bene", "perfetto", "fatto", "no"}
 )
 _OPENERS = frozenset(
@@ -115,7 +115,7 @@ class StressLexicon:
         try:
             text = path.read_text(encoding="utf-8")
         except OSError as exc:
-            log.warning("Accenti di Voice spenti: lessico non leggibile (%s)", exc)
+            log.warning("Accenti di Qwen3-TTS spenti: lessico non leggibile (%s)", exc)
             return lexicon
         for line in text.splitlines():
             if not line or line.startswith("#"):
@@ -130,7 +130,7 @@ class StressLexicon:
         return lexicon
 
     def stressed(self, word: str, starts_clause: bool = False) -> str | None:
-        """`word` with its accent written if Voice would stress it wrong (stress before the
+        """`word` with its accent written if Qwen3-TTS would stress it wrong (stress before the
         second-to-last syllable), else None. `word` has no accent of its own."""
         key = word.lower()
         if key in self.at_start:

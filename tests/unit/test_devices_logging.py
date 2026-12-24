@@ -1,10 +1,12 @@
 import json
 import logging
+import sys
 
 import pytest
 
+from claudio.audio import devices
 from claudio.audio.capture import apply_gain
-from claudio.audio.devices import resolve_device
+from claudio.audio.devices import MicrophoneForOutput, resolve_device
 from claudio.logging_setup import JsonFormatter, setup_logging
 
 DEVICES = [
@@ -61,6 +63,7 @@ def test_json_formatter_includes_extra_fields() -> None:
 
 def test_setup_logging_writes_json_file(tmp_path) -> None:
     setup_logging(tmp_path, "INFO")
+    assert logging.getLogger("httpx2").level == logging.WARNING  # one INFO line per request
     logging.getLogger("claudio.test").info("ciao à", extra={"route": "local"})
     for handler in logging.getLogger().handlers:
         handler.flush()
@@ -154,3 +157,48 @@ def test_windows_endpoint_name_finds_its_device() -> None:
         )
         is None
     )
+
+
+MONITOR_OUT = "Odyssey G80SD (NVIDIA High Definition Audio)"
+HEADSET_OUT = "Altoparlanti (2- Wireless Stereo Headset)"
+WEBCAM_MIC = "Microfono (Logi C270 HD WebCam)"
+HEADSET_MIC = "Microfono (2- Wireless Stereo Headset)"
+WINDOWS_MIC = "Microfono (USB)"  # Windows' own choice: neither of the two
+BY_OUTPUT = {"odyssey g80sd": "c270", "Wireless Stereo Headset": "Wireless Stereo Headset"}
+
+
+@pytest.mark.parametrize(
+    ("output", "connected", "expected"),
+    [
+        (MONITOR_OUT, [HEADSET_MIC, WEBCAM_MIC], WEBCAM_MIC),
+        (HEADSET_OUT, [WEBCAM_MIC, HEADSET_MIC], HEADSET_MIC),
+        (MONITOR_OUT, [HEADSET_MIC], WINDOWS_MIC),  # the webcam is not connected
+        ("Altoparlanti (Bluetooth)", [HEADSET_MIC, WEBCAM_MIC], WINDOWS_MIC),  # no pair
+        (None, [HEADSET_MIC, WEBCAM_MIC], WINDOWS_MIC),  # no output, or not readable
+    ],
+)
+def test_the_microphone_goes_with_the_output(
+    output: str | None, connected: list[str], expected: str
+) -> None:
+    """21/12: the webcam with the speakers, the headset's in the headset."""
+    microphone = MicrophoneForOutput(
+        BY_OUTPUT, lambda: output, lambda: connected, lambda: WINDOWS_MIC
+    )
+    assert microphone() == expected
+
+
+def test_without_pairs_the_microphone_is_windows_one() -> None:
+    microphone = MicrophoneForOutput({}, lambda: MONITOR_OUT, lambda: [WEBCAM_MIC], lambda: "USB")
+    assert microphone() == "USB"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Core Audio")
+def test_an_unreadable_microphone_list_is_an_empty_one(monkeypatch) -> None:
+    """The capture asks every 2 s while it listens: a COM error must not reach it."""
+    from claudio.audio import wasapi
+
+    def broken() -> list[str]:
+        raise OSError("errore COM 0x80070005")
+
+    monkeypatch.setattr(wasapi, "input_names", broken)
+    assert devices.connected_microphones() == []

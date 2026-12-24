@@ -61,8 +61,8 @@ async def test_split_stream() -> None:
 
 def test_first_clause_ends_at_a_comma_once_long_enough() -> None:
     s = SentenceSplitter(first_clause_chars=15)
-    assert s.feed("Ciao the user, sto bene") == []  # the first comma comes too early
-    assert s.feed(", grazie per averlo") == ["Ciao the user, sto bene,"]
+    assert s.feed("Ciao Marco, sto bene") == []  # the first comma comes too early
+    assert s.feed(", grazie per averlo") == ["Ciao Marco, sto bene,"]
     assert s.feed(" chiesto, davvero. Tu") == ["grazie per averlo chiesto, davvero."]  # whole
     assert s.flush() == ["Tu"]
 
@@ -85,13 +85,14 @@ def test_a_full_sentence_before_the_comma_wins() -> None:
     assert s.feed("Certo. Allora, vediamo, ") == ["Certo."]  # only the first piece is cut
 
 
-def test_sentences_glued_without_a_space_are_split() -> None:
-    """Replies with tools join their turns as "Cerco il nome.Nessuna cartella": two sentences."""
+def test_the_name_of_some_code_is_not_the_end_of_a_sentence() -> None:
+    """23/12: "testo.Split" was said in two sentences, with a pause inside the name."""
     from claudio.tts.sentence_splitter import SentenceSplitter
 
     splitter = SentenceSplitter()
-    out = splitter.feed("Cerco il nome.Nessuna cartella, amico. ") + splitter.flush()
-    assert out == ["Cerco il nome.", "Nessuna cartella, amico."]
+    code = "Scrivi testo.Split(null, StringSplitOptions.RemoveEmptyEntries)."
+    out = splitter.feed(f"{code} Poi basta. ") + splitter.flush()
+    assert out == [code, "Poi basta."]
     splitter = SentenceSplitter()
     assert splitter.feed("Gli U.S.A. e 3.5 restano. ") + splitter.flush() == [
         "Gli U.S.A. e 3.5 restano."
@@ -117,7 +118,7 @@ async def test_a_cut_reply_drops_its_unfinished_sentence(
     chunks: list[str], expected: list[str]
 ) -> None:
     assert [s async for s in split_stream(_raw(*((0, c) for c in chunks)))] == expected
-    # Voice's path (group_stream reads the raw chunks itself, IT-1 latenza) drops it too.
+    # The local voice's path (group_stream reads the raw chunks itself, IT-1 latenza) drops it too.
     from claudio.tts.sentence_splitter import group_stream
 
     pieces = await _collect(group_stream(_raw(*((0, c) for c in chunks)), 220))
@@ -129,10 +130,9 @@ def test_a_cut_reply_said_again_has_no_fragment() -> None:
     from claudio.protocols import CUT_SHORT
     from claudio.tts.sentence_splitter import joined_reply
 
-    parts = ["C'era una volta Voice. ", "Poi arrivò. Attra", CUT_SHORT, " Mi fermo qui."]
-    assert joined_reply(parts) == "C'era una volta Voice. Poi arrivò. Mi fermo qui."
-    assert joined_reply(["Ciao,\n", "amico.  "]) == "Ciao,
-amico."  # untouched without a cut
+    parts = ["C'era una volta Marco. ", "Poi arrivò. Attra", CUT_SHORT, " Mi fermo qui."]
+    assert joined_reply(parts) == "C'era una volta Marco. Poi arrivò. Mi fermo qui."
+    assert joined_reply(["Ciao,\n", "amico.  "]) == "Ciao,\namico."  # untouched without a cut
 
 
 def test_drop_unfinished_keeps_what_the_cut_completes() -> None:
@@ -210,7 +210,7 @@ async def test_group_stream_first_piece_waits_for_first_chars_or_the_end() -> No
 async def test_group_stream_first_piece_leaves_when_claude_pauses_for_a_tool() -> None:
     from claudio.tts.sentence_splitter import group_stream
 
-    # 30/10 14:07: "Ci guardo, amico." then three tool calls; the next text 2.1 s later.
+    # As on 30/10 14:07: "Ci guardo, amico." then three tool calls; the next text 2.1 s later.
     pieces = group_stream(
         _timed((0, "Ci guardo, amico."), (1.0, "Trovata sul desktop, la apro.")),
         220,
@@ -225,10 +225,10 @@ async def test_group_stream_first_piece_leaves_when_claude_pauses_for_a_tool() -
 async def test_group_stream_a_sentence_still_being_written_is_no_pause() -> None:
     from claudio.tts.sentence_splitter import group_stream
 
-    # A long second sentence streams in for longer than the pause (16 words x 30 ms = 0.48 s
+    # A long second sentence streams in for longer than the pause (17 words x 30 ms = 0.51 s
     # against 0.25 s), but every word is new text: one piece, as before.
     rest = (
-        "Accomodati, amico, che il racconto più lungo della serata sta per cominciare "
+        "Accomodati, amico, che il lettore più giovane della classe sta per cominciare "
         "la sua storia di oggi."
     )
     words = [(0.03, f" {word}") for word in rest.split()]

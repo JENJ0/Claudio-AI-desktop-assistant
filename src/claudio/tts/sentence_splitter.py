@@ -126,9 +126,7 @@ class SentenceSplitter:
             if j >= len(buf):
                 return None  # wait: the next chunk may continue the number/abbreviation
             if not buf[j].isspace():
-                if buf[j].isupper() and i > 0 and buf[i - 1].islower():
-                    return j  # "Cerco il nome.Nessuna cartella": two turns glued together
-                continue  # "3.5", "www.sito.it", "10:30", "U.S.A."
+                continue  # "3.5", "www.sito.it", "10:30", "U.S.A.", "testo.Split"
             if ch == "." and j == i + 1 and self._is_abbreviation(buf[: i + 1]):
                 continue
             return j
@@ -181,17 +179,17 @@ async def group_stream(
     """The sentences of streamed `text` joined into pieces of up to max_chars, each one
     said in a single breath.
 
-    Voice's voice drifts between sentences generated one by one (each draws its own take
-    of Voice); a reply in few generations keeps one voice (the user
-    28/10: tone changing between sentences). But waiting for max_chars before the first
-    piece delayed every reply by up to 2 s (the user 29/10: M1 up to 3.4 s), so a piece takes
+    The Qwen3-TTS voice drifts between sentences generated one by one (each draws its own take
+    of the voice); a reply in few generations keeps one voice
+    (28/10: tone changing between sentences). But waiting for max_chars before the first
+    piece delayed every reply by up to 2 s (29/10: M1 up to 3.4 s), so a piece takes
     only what has ARRIVED by the time it is asked for: the first one leaves as soon as it
     has `first_chars` (or the reply is over), and the rest of the reply, which Claude
     writes while the first piece is generated and played, goes out together in the next
     one. A sentence longer than max_chars stays whole.
 
     `pause_s` > 0: the first piece also leaves, shorter, once no new text has come for
-    that long: Claude is running a tool (30/10 14:07, "Ci guardo, amico." waited 2.1 s for
+    that long: Claude is running a tool (30/10 14:07, "Ci guardo." waited 2.1 s for
     three calls). It is timed on the text, not on whole sentences, so a long sentence still
     being written is not a pause; whitespace alone does not count as new text. The text
     written after such a pause starts a first piece again: nothing of it arrives while the
