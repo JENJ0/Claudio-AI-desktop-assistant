@@ -28,7 +28,7 @@ Replies, one JSON line each on stdout:
   {"event": "done", "id": 7, "cancelled": false, "first_ms": 310, "total_ms": 900, "seed": 8,
    "raw_lufs": ...}
   {"event": "error", "id": 7, "message": "..."}
-The model is not included."""
+The model is not included: it takes one of your own."""
 
 from __future__ import annotations
 

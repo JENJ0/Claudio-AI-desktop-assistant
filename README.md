@@ -308,8 +308,8 @@ has been silent for `jack_idle_close_s`. `CLAUDIO_TTS__ENGINE=kokoro` needs no k
 
 ## The local voice (Qwen3-TTS; model not included)
 
-With `engine = "jack"` in `[tts]`, or when the online voice fails, speaks a Qwen3-TTS model fine-tuned for
-Italian (RVC is loaded but not applied, `jack_rvc = "none"`: the worker still needs Applio and
+With `engine = "jack"` in `[tts]`, or when the online voice fails, speaks a Qwen3-TTS model of your own,
+fine-tuned for Italian (RVC is loaded but not applied, `jack_rvc = "none"`: the worker still needs Applio and
 the RVC model from step 1). It needs an NVIDIA
 GPU (~1.2 GB VRAM) and runs in a **separate worker process** with its own venv, so Claudio itself
 does not depend on torch. Without the model Claudio says "La voce locale non è partita"

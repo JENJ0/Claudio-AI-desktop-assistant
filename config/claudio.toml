@@ -138,7 +138,7 @@ length_scale = 0.77        # both engines: < 1 speaks faster (0.77 = about 30% f
 # noise_scale / noise_w_scale (Piper): voice variation (0 = identical every time); unset = default
 use_cuda = false           # Piper only
 
-# engine = "jack": a local voice (Qwen3-TTS + RVC) in a worker process with its own venv.
+# engine = "jack": Qwen3-TTS + RVC in a worker process with its own venv; the model is not included.
 # If the worker cannot start or answer, Kokoro/Piper speaks. Paths are relative to models/;
 # The model is not included. See README ("The local voice").
 # jack_python = "voices/jack/worker/env/Scripts/python.exe"

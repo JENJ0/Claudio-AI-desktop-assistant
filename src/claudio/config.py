@@ -254,7 +254,7 @@ class TtsSettings(BaseModel):
     # Nucleus sampling on Qwen3's codes: the rare codes cut off are where the odd, robotic
     # or too high takes come from. 1.0 = off.
     jack_top_p: float = Field(default=0.9, gt=0, le=1.0)
-    # How RVC turns Qwen3's voice: "blocks" of 250 ms as it is generated (first
+    # How RVC converts Qwen3's voice: "blocks" of 250 ms as it is generated (first
     # audio ~0.3 s, more mangled words), "sentence" whole (clearer, the audio waits for the
     # sentence), "auto" blocks for a reply's first sentence and whole for the next ones,
     # "none" Qwen3 alone: right stress and melody (the user's A/B, 28/10), timbre as the
