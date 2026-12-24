@@ -139,6 +139,21 @@ def troubles(rows: Sequence[Row], matcher: CommandMatcher) -> list[Trouble]:
     return found
 
 
+def missed_wakes(rows: Iterable[Row]) -> list[str]:
+    """The wakes missed without their words (only a-riposo.jsonl has them): hundreds a day, so
+    how many for each reason and model, and between which scores."""
+    scores: dict[tuple[str, str], list[float]] = {}
+    for row in rows:
+        if row.get("outcome") != "near_miss" or _heard(row):
+            continue
+        why = row.get("rejected") or ("superseded" if row.get("superseded") else "senza motivo")
+        scores.setdefault((why, str(row.get("wake_word"))), []).append(row.get("wake_score", 0.0))
+    return [
+        f"{why}, {model}: {len(found)} (punteggio {_it(min(found), 2)}-{_it(max(found), 2)})"
+        for (why, model), found in sorted(scores.items(), key=lambda kv: -len(kv[1]))
+    ]
+
+
 def latency(rows: Iterable[Row]) -> dict[str, tuple[float, int]]:
     """Median from the end of speech to the first sound, and how many phrases, by path."""
     paths: dict[str, list[float]] = {name: [] for name in REFERENCE_MS}
@@ -217,6 +232,9 @@ def report(root: Path, day: date) -> str:
         if mine := [t for t in found if t.kind == kind]:
             out += ["", f"{kind} ({len(mine)})"]
             out += [f"  {moment(t.ts):%H:%M:%S}  {t.what}" for t in mine]
+    if missed := missed_wakes(rows):
+        count = sum(r.get("outcome") == "near_miss" and not _heard(r) for r in rows)
+        out += ["", f"mancati risvegli ({count})", *(f"  {line}" for line in missed)]
     if nameless := [(r, m) for r in rest if (m := matcher.match(r["text"]))]:
         out += ["", f"comandi detti a riposo senza il nome: è voluto ({len(nameless)})"]
         out += [f"  {moment(r['ts']):%H:%M:%S}  {r['text']} = {m.command.id}" for r, m in nameless]

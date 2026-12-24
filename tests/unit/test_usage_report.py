@@ -70,6 +70,27 @@ def test_what_went_well_is_not_reported(matcher, info) -> None:
     assert kinds([row(**info)], matcher) == []
 
 
+def test_missed_wakes_without_their_words_are_counted_by_reason_and_model(matcher) -> None:
+    """Hundreds a day: a line for each reason and model, not one each."""
+    miss = {"outcome": "near_miss", "reply": None, "wake_word": "hey_claudio"}
+    rows = [
+        row(**miss, wake_score=0.31, rejected="no_name"),
+        row(**miss, wake_score=0.152, rejected="no_name"),
+        row(**miss, wake_score=0.2, rejected="no_voice"),
+        row(**miss, wake_score=0.4, superseded=True),
+        row(**miss, wake_score=0.5),
+        row(**miss, wake_score=0.6, second_chance="Che ore sono?"),  # before v0.5.0: as ever
+        row(text="Alza il volume", route="local", wake_word="hey_claudio", wake_score=0.9),
+    ]
+    assert ur.missed_wakes(rows) == [
+        "no_name, hey_claudio: 2 (punteggio 0,15-0,31)",
+        "no_voice, hey_claudio: 1 (punteggio 0,20-0,20)",
+        "superseded, hey_claudio: 1 (punteggio 0,40-0,40)",
+        "senza motivo, hey_claudio: 1 (punteggio 0,50-0,50)",
+    ]
+    assert kinds(rows, matcher) == [ur.COMMAND]
+
+
 def test_a_request_said_again_within_a_minute_is_reported(matcher) -> None:
     first = row("10:00:00", text="Claudio, che tempo fa a Roma?", route="claude")
     again = row("10:00:40", text="Claudio, che tempo fa a Roma", route="claude")
@@ -130,7 +151,9 @@ def test_the_whole_report_reads_a_folder_and_writes_nothing(tmp_path: Path, caps
     (tmp_path / "logs").mkdir()
     (tmp_path / "data").mkdir()
     said = row("10:01:02", outcome="noise", text="Chiudi la finestra.", reply=None)
-    (tmp_path / "logs" / "metrics.jsonl").write_text(json.dumps(said) + "\n", encoding="utf-8")
+    miss = row("10:02:00", outcome="near_miss", wake_word="claudio", wake_score=0.3, reply=None)
+    lines = [json.dumps(r) + "\n" for r in (said, {**miss, "rejected": "no_name"})]
+    (tmp_path / "logs" / "metrics.jsonl").write_text("".join(lines), encoding="utf-8")
     rest = {"ts": at("11:00:00"), "text": "Che ore sono?"}
     (tmp_path / "logs" / "a-riposo.jsonl").write_text(json.dumps(rest) + "\n", encoding="utf-8")
     db = sqlite3.connect(tmp_path / "data" / "spend.db")
@@ -144,4 +167,5 @@ def test_the_whole_report_reads_a_folder_and_writes_nothing(tmp_path: Path, caps
     out = capsys.readouterr().out
     assert "10:01:02" in out and "Chiudi la finestra." in out
     assert "11:00:00" in out and "0,250 $" in out
+    assert "mancati risvegli (1)" in out and "no_name, claudio: 1" in out
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
