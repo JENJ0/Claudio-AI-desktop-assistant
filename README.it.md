@@ -85,7 +85,7 @@ non si scrive niente. `[wakeword] name_anywhere = false` lo toglie.
 | "abbassa il volume" | volume giù |
 | "muto", "togli l'audio" | muto / riattiva |
 | "che ore sono", "che giorno è oggi" | risponde a voce |
-| "spegniti" | spento: niente beep né risposte, niente Claude; ascolta solo la wake word, più severa (`[wakeword] off_threshold`), per "Claudio, accenditi"; dopo 30 s Whisper lascia la scheda video (circa 4 GB liberi). Di quello che dici da spento resta su disco solo la riaccensione e l'audio, senza le parole, di una frase con il nome che non ha acceso niente (`logs/audio/rejected/`, `off_name`); se Whisper aveva lasciato la scheda, tutte e due le registrazioni cominciano 2,5 s prima della chiamata |
+| "spegniti" | spento: niente beep né risposte, niente Claude; ascolta solo la wake word, più severa (`[wakeword] off_threshold`), per "Claudio, accenditi"; dopo 30 s Whisper lascia la scheda video (circa 4 GB liberi). Di quello che dici da spento resta su disco solo la riaccensione e l'audio, senza le parole, di una frase con il nome che non ha acceso niente (`logs/audio/rejected/`, `off_name`); se Whisper aveva lasciato la scheda, tutte e due le registrazioni cominciano 2,5 s prima della chiamata. Limite noto: così fino a circa 2,5 s di quello che è stato detto prima del nome, da chiunque sia vicino al microfono, entrano nel file audio della riaccensione, che resta sul PC; si corregge dopo la v0.5.0 |
 | "accenditi" | si riaccende; se Whisper ha lasciato la scheda servono circa 3 s dal nome, e quello che dici intanto viene sentito. «Accendi» dalla tray lo richiama subito |
 | "chiuditi" | chiude CLAUDIO |
 | "quanto ho speso oggi" | la spesa di oggi per Claude e la quota del budget giornaliero |
@@ -117,6 +117,11 @@ parte niente. Un testo
 con un a capo si incolla soltanto, non diventa mai un Invio e non va mai in un terminale, dove
 partirebbe come comando (nemmeno uno con una tabulazione). Lì Invio, o un incolla, è di livello 3. Limite noto: un terminale dentro un
 altro programma (VS Code) conta come quel programma.
+Limite noto del sì a voce al livello 2 (digitare, chiudere una finestra, spostare un file): sulle
+145 registrazioni della prova di sicurezza, 11 delle 93 risposte che non sono un sì eseguono lo
+stesso l'azione (l'obiettivo è 1 al massimo), e dei 38 sì in italiano ne vengono capiti 26. La
+v0.5.0 esce con questo limite, e il lavoro per toglierlo è aperto. Il livello 3 vuole sempre
+"confermo".
 
 Dopo una risposta Claudio resta in ascolto per 60 secondi senza wake word (lo dice la barra
 sullo schermo; il bip c'è solo dopo "Confermi?", per la risposta): un altro comando non richiede

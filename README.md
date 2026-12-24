@@ -86,7 +86,7 @@ while off nothing is heard or written.
 | "abbassa il volume" | volume down |
 | "muto", "togli l'audio" | mute / unmute |
 | "che ore sono", "che giorno è oggi" | answers aloud |
-| "spegniti" | off: no beeps, no replies, nothing goes to Whisper twice or to Claude; only the wake word listens, stricter (`[wakeword] off_threshold`), for "Claudio, accenditi"; after 30 s Whisper leaves the graphics card (about 4 GB free). What is said while off stays off the disk, except the turn-on and the audio, without its words, of a phrase with the name that turned nothing on (`logs/audio/rejected/`, `off_name`); when Whisper had left the card, both recordings start 2.5 s before the call |
+| "spegniti" | off: no beeps, no replies, nothing goes to Whisper twice or to Claude; only the wake word listens, stricter (`[wakeword] off_threshold`), for "Claudio, accenditi"; after 30 s Whisper leaves the graphics card (about 4 GB free). What is said while off stays off the disk, except the turn-on and the audio, without its words, of a phrase with the name that turned nothing on (`logs/audio/rejected/`, `off_name`); when Whisper had left the card, both recordings start 2.5 s before the call. Known limit: so up to about 2.5 s of what was said before the name, by anyone near the microphone, goes into the audio file of the turn-on, which stays on the PC; to be fixed after v0.5.0 |
 | "accenditi" | back from off; when Whisper has left the card it takes about 3 s from the name, and what you say meanwhile is heard. "Accendi" in the tray brings him back at once |
 | "chiuditi" | closes CLAUDIO |
 | "quanto ho speso oggi" | today's Claude spending and the share of the daily budget |
@@ -122,6 +122,10 @@ Known limit (accepted): asked a second time at level 2 (`Non ho capito. {what}?`
 ends with the action read out, which can end in outside text such as a window title; a title
 ending with a yes word ("Conferma", "OK") whose echo outlasts the answer window's deaf tail could
 count as a yes.
+Known limit of the spoken yes at level 2 (typing, closing a window, moving a file): on the 145
+recordings of the safety test, 11 of the 93 answers that are not a yes run the action all the same
+(the target is 1 at most), and 26 of the 38 yeses in Italian are understood. v0.5.0 ships with
+this limit, and the work to remove it is open. Level 3 always wants "confermo".
 
 After a reply CLAUDIO keeps listening for 60 seconds without the wake word (the bar on the
 screen says so; only "Confermi?" beeps for its answer): another command needs no "Hey Claudio",
