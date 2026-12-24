@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] - echo of the PC's audio, CLAUDIO on the screen
+## [0.5.0] - 2026-12-24 - echo of the PC's audio, CLAUDIO on the screen
 
 ### Security: the deny list holds for a command written in a terminal
 - A line typed in a terminal or in the Run box goes through the same deny list as `run_command`,

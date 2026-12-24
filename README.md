@@ -12,10 +12,10 @@ Microphone ─► openWakeWord ("Hey Claudio", "Claudio") ─► beep
            └─► Silero VAD (end of speech) ─► faster-whisper (GPU) ─► local router or Claude ─► voice (ElevenLabs; Qwen3-TTS, then Kokoro, on the PC if it fails)
 ```
 
-Status: **v0.4.1** (05/11/2026). Since then, for the next version (see the
-[changelog](CHANGELOG.md)): long-term memory, one CLAUDIO at a time, restarted after a crash, the
-PC's own sound taken out of the microphone, a listening session of 60 seconds, the name understood
-anywhere in a phrase, brain and bar on the screen. Not there yet: recent conversations remembered,
+Status: **v0.5.0** (24/12/2026). New since v0.4.1 (see the
+[changelog](CHANGELOG.md)): the PC's own sound taken
+out of the microphone, a listening session of 60 seconds, the name understood anywhere in a phrase,
+brain and bar on the screen. Not there yet: recent conversations remembered,
 and automatic updates. The wake words are our own, trained on the owner's voice (see
 [scripts/wakeword/README.md](scripts/wakeword/README.md); the model files are not in Git):
 "Hey Claudio" and "Claudio" alone, which is weaker, so Whisper confirms each of its detections.
@@ -115,7 +115,7 @@ file. Writing and sending share one question, which reads the whole text: "Scriv
 poi do l'invio. Confermi?". Over 300 characters the sending is asked on its own, once the text is on
 the screen; if a read of the window shows that the text (12 characters
 or more) is not there, nothing is sent. A text with a
-new line is only pasted, never typed as Enter, and never goes into a terminal, where it would run.
+new line is only pasted, never typed as Enter, and never goes into a terminal, where it would run (nor does one with a tab).
 There Enter, or a paste, is level 3, and every command takes its own "confermo". Known limit: a terminal inside another program (VS Code) counts
 as that program.
 Known limit (accepted): asked a second time at level 2 (`Non ho capito. {what}?`), the question
@@ -285,7 +285,8 @@ profile, never as administrator (if Claudio itself runs elevated, commands are o
 after 30 s with its whole process tree, output cut at 2000 characters. A deny list in
 `src/claudio/pc/terminal.py` refuses, before asking, formatting, recursive deletes of drives
 and system folders, machine registry writes, Defender/firewall changes, download-and-run,
-encoded commands and elevation. It is a safety net, not a sandbox: read the command before
+encoded commands and elevation. The same list holds for a line typed in a terminal window or in
+the Run box, and there Enter is refused when other keys changed the line after it was typed. It is a safety net, not a sandbox: read the command before
 saying "confermo". `commands = false` in `[pc]` removes the tool.
 
 ## The online voice (default engine)

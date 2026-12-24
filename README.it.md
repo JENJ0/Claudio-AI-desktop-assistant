@@ -13,9 +13,8 @@ Microfono ─► openWakeWord ("Hey Claudio", "Claudio") ─► bip
          └─► Silero VAD (fine frase) ─► faster-whisper (GPU) ─► router locale o Claude ─► voce (ElevenLabs; se non va, sul PC Qwen3-TTS e poi Kokoro)
 ```
 
-Stato: **v0.4.1** (05/11/2026). Da allora, per la prossima versione (vedi il
-[changelog](CHANGELOG.md), in inglese): la memoria a lungo termine, un solo CLAUDIO alla volta,
-riavviato dopo un crash, il suono del PC tolto dal microfono, una sessione d'ascolto di 60 secondi,
+Stato: **v0.5.0** (24/12/2026). Di nuovo rispetto alla v0.4.1 (vedi il
+[changelog](CHANGELOG.md), in inglese): il suono del PC tolto dal microfono, una sessione d'ascolto di 60 secondi,
 il nome capito in qualsiasi punto della frase, cervello e barra sullo schermo. Mancano ancora il
 ricordo delle conversazioni recenti e gli aggiornamenti automatici. Le wake word sono le
 nostre, addestrate sulla voce del proprietario (vedi
@@ -113,7 +112,7 @@ il nome. Se Claude deve rifare X, quel sì copre quello che scrive, non una fine
 spostato o un tasto premuto; e non in un terminale, né dopo che ha letto una finestra, lo schermo o
 un file. Scrivere e inviare (Invio, da solo o con Ctrl o Alt) vogliono sempre un sì ciascuno. Un testo
 con un a capo si incolla soltanto, non diventa mai un Invio e non va mai in un terminale, dove
-partirebbe come comando. Lì Invio, o un incolla, è di livello 3. Limite noto: un terminale dentro un
+partirebbe come comando (nemmeno uno con una tabulazione). Lì Invio, o un incolla, è di livello 3. Limite noto: un terminale dentro un
 altro programma (VS Code) conta come quel programma.
 
 Dopo una risposta Claudio resta in ascolto per 60 secondi senza wake word (lo dice la barra
@@ -232,7 +231,8 @@ non si legge come testo, Claude guarda uno screenshot piccolo (1024 px, ~0,002 U
 uno schermo 16:9, mai salvato). Comandi PowerShell: sempre livello 3, scopo detto a voce, comando esatto sotto la barra, che si allarga da sola,
 eseguito solo dopo "confermo" detto a voce; mai da amministratore, stop dopo 30 s, lista nera
 in `src/claudio/pc/terminal.py` (formattare, cancellare dischi o cartelle di sistema, registro
-di sistema, Defender e firewall, scaricare ed eseguire). La lista nera è una rete di
+di sistema, Defender e firewall, scaricare ed eseguire). La stessa lista vale per una riga scritta in una finestra di terminale o
+in Esegui, e lì l'Invio è rifiutato se altri tasti hanno cambiato la riga dopo che è stata scritta. La lista nera è una rete di
 sicurezza, non una gabbia: leggi il comando prima di dire "confermo".
 
 I livelli di sicurezza sono fissi nel codice (`src/claudio/pc/tools.py`), mai scelti da Claude:
