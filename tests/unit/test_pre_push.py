@@ -21,8 +21,15 @@ def runner_returning(codes: dict[str, int], calls: list[str]):
 
 def test_steps_in_order() -> None:
     names = [step.name for step in pre_push.STEPS]
-    assert names == ["ruff check", "ruff format", "mypy", "banco di prova", "vulnerabilità"]
-    assert [step.blocking for step in pre_push.STEPS] == [True, True, True, True, False]
+    assert names == [
+        "ruff check",
+        "ruff format",
+        "mypy",
+        "parole private",
+        "banco di prova",
+        "vulnerabilità",
+    ]
+    assert [step.blocking for step in pre_push.STEPS] == [True] * 5 + [False]
 
 
 def test_blocking_failure_stops_push() -> None:
@@ -58,7 +65,7 @@ def test_step_skipped_when_required_file_is_missing(tmp_path: Path, capsys) -> N
 
     assert result == 0
     assert calls == []
-    assert "saltato" in capsys.readouterr().out
+    assert "saltato, manifest.jsonl non c'è" in capsys.readouterr().out
 
 
 def test_failed_replay_gate_says_to_close_claudio(capsys) -> None:

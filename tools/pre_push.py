@@ -12,6 +12,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPLAY_MANIFEST = PROJECT_ROOT / "samples" / "gate" / "manifest.jsonl"
+PRIVATE_WORDS = PROJECT_ROOT / "data" / "private_words.txt"
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,12 @@ STEPS: list[Step] = [
     Step("ruff check", [sys.executable, "-m", "ruff", "check", "."], True),
     Step("ruff format", [sys.executable, "-m", "ruff", "format", "--check", "."], True),
     Step("mypy", [sys.executable, "-m", "mypy", "src"], True),
+    Step(  # in CI it is too late, and the words are not there
+        "parole private",
+        [sys.executable, "-m", "pytest", "-q", "tests/unit/test_public_names.py"],
+        True,
+        requires=PRIVATE_WORDS,
+    ),
     Step(
         "banco di prova",
         [sys.executable, "scripts/replay_gate.py", "--report"],
@@ -46,7 +53,7 @@ def run(steps: list[Step], runner: Callable[[list[str]], int]) -> int:
     warnings: list[str] = []
     for step in steps:
         if step.requires is not None and not step.requires.exists():
-            print(f"{step.name}: saltato, samples/ non c'è su questo PC")
+            print(f"{step.name}: saltato, {step.requires.name} non c'è su questo PC")
             continue
         print(f"== {step.name}", flush=True)
         code = runner(step.command)
