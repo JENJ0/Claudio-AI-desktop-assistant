@@ -127,6 +127,25 @@ def test_hear_at_rest_never_logs_the_words(caplog) -> None:
     assert caplog.records and "Zafferano" not in caplog.text
 
 
+@pytest.mark.parametrize("check", [None, "heard", "failed"])
+def test_a_quick_look_logs_what_it_discards_also_after_a_check(caplog, check) -> None:
+    """Said over a reply, or after the wake word's check is over, even badly: not at rest."""
+    stt = real_whisper([], ["Claudio.", f"Grazie per la visione, {WORD}."])
+    caplog.set_level("INFO")
+    if check == "heard":
+        assert stt.hear_name(VOICE).text == "Claudio."
+    else:
+        stt._model.names.pop(0)
+    if check == "failed":
+        works, stt._model.transcribe = stt._model.transcribe, None
+        with pytest.raises(TypeError):
+            stt.hear_name(VOICE)
+        stt._model.transcribe = works
+
+    assert stt.transcribe(VOICE, quick=True) == ""
+    assert WORD in caplog.text
+
+
 def test_whisper_on_the_processor_does_not_listen_at_rest() -> None:
     stt, prompts = at_rest(["Che ore sono, Claudio?"], device="cpu")
 

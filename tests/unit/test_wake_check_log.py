@@ -438,6 +438,32 @@ async def test_the_shipped_hey_claudio_under_0_9_goes_through_the_check(
     assert (assistant.state is State.LISTENING) is (not checked)
 
 
+async def test_switched_off_while_scoring_the_row_has_no_words(
+    fake_vad, vad_settings, make_frames, tmp_path: Path
+) -> None:
+    system = SystemControl()
+
+    class SwitchedOff(ScoreSpy):
+        def __call__(self, texts) -> list[Fit]:
+            system.apply("off")
+            return super().__call__(texts)
+
+    assistant = scoring_assistant(
+        fake_vad,
+        vad_settings,
+        HEY,
+        "Una ricetta.",
+        SwitchedOff(-2.0),
+        system=system,
+        metrics=MetricsWriter(tmp_path / "m.jsonl"),
+    )
+    await feed(assistant, make_frames("silence", 2400))
+    written = (tmp_path / "m.jsonl").read_text(encoding="utf-8")
+    row = json.loads(written)
+    assert row["superseded"] is True and row["name_fit"] == -2.0 and row["wake_score"] == 0.5
+    assert "ricetta" not in written
+
+
 async def test_off_a_forced_score_only_ticks(fake_vad, vad_settings, make_frames) -> None:
     system = SystemControl()
     system.apply("off")
