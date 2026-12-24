@@ -140,7 +140,7 @@ use_cuda = false           # Piper only
 
 # engine = "jack": Qwen3-TTS + RVC in a worker process with its own venv; the model is not included.
 # If the worker cannot start or answer, Kokoro/Piper speaks. Paths are relative to models/;
-# The model is not included. See README ("The local voice").
+# put your own there. See README ("The local voice").
 # jack_python = "voices/jack/worker/env/Scripts/python.exe"
 # jack_checkpoint = "voices/jack/ft/1.7B-calmo/checkpoint-epoch-7"   # your Qwen3-TTS checkpoint
 # jack_rvc_model = "voices/jack/rvc/Applio/logs/jack/jack_100e_2800s.pth"
@@ -152,18 +152,18 @@ jack_min_free_vram_mb = 6500  # 03/12: Qwen3-TTS alone takes 6132 MiB measured, 
 jack_on_demand = true      # 03/12: the Qwen3-TTS worker loads on first need, not at start (it holds 6132 MiB of VRAM, about 6 GB, measured)
 jack_idle_close_s = 600    # ...and closes at the first sentence ElevenLabs says whole after Qwen3-TTS has been silent this many seconds; no timer (0 = never)
 jack_speed = 1.0           # the local voice's pace: < 1 slower; 1.0 = as generated (28/10: no slowing)
-jack_group_chars = 170     # a reply's sentences said together (one voice), up to ~10 s; 0 = one by one
+jack_group_chars = 170     # a reply's sentences said together (one voice), up to ~10 s (longer ones lose the tone; 220 gave 13 s, 31/10); 0 = one by one
 jack_group_first_chars = 40  # the first piece starts as soon as Claude wrote this much; the rest of the reply follows in one piece
 jack_group_pause_ms = 200  # ...or, shorter, once Claude stops writing this long (a tool is running); 0 = always wait for the 40 chars
 jack_seed = 7              # the first seed tried for a new text; each text then keeps the seed of its good take (data/jack_takes.json; -1 = random)
 jack_lufs = -24            # level guard: every take at this loudness, peaks limited instead of clipped (30/10: today's median; 0 = off)
-jack_take_check = true     # a high, loud or babbling take is generated again with the next seed before it is played
+jack_take_check = true     # a take too high, too loud or babbling is generated again with the next seed before it is played
 jack_take_retries = 2      # more takes of a piece at most, tried while the piece before it plays
 jack_first_retries = 1     # the first piece of a reply: ~0.8 s more only when its first chunk is bad (0 = never held back)
-jack_usual_hz = 132        # the local voice's usual register, the reference of "too high" measured
+jack_usual_hz = 132        # the local voice's usual register, the reference of "too high" (another model may need its own: scripts/jack_takes.py prints it)
 jack_top_p = 0.9           # Qwen3 sampling drops the rarest 10% of codes: fewer robotic / high-pitched takes (1.0 = off)
 jack_temperature = 0.7     # Qwen3 sampling: lower = steadier pronunciation (the user's pick C, 24/10)
-jack_rvc = "none"          # 28/10. Or "blocks" (fast, more
+jack_rvc = "none"          # 28/10, the pick by ear. Or "blocks" (fast, more
                            # mangled words), "sentence" (clearer, waits for the
                            # sentence) or "auto" (blocks for a reply's first sentence, then whole);
                            # "none" = Qwen3 alone: right pronunciation, timbre from the checkpoint

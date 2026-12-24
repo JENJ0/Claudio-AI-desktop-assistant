@@ -46,6 +46,10 @@
 - The config has a placeholder for the voice: put your voice's ID in `.env`, in
   `CLAUDIO_TTS__ELEVEN_VOICE_ID`, before updating. Until then the local voice speaks.
 
+### Changed: a neutral character by default
+- `config/CLAUDIO.md`, copied at the first start, is a friendly and direct assistant: write your own
+  character in `data/CLAUDIO.md`. Whoever already has that file keeps theirs, untouched.
+
 ### Changed: Claude writes, the code speaks
 - The chat shows numbers, times, symbols and code names as one writes them (75.767, 14:35, 50%,
   `Program.cs`, C#); only the voice gets them in words (`tts/written.py`). The word lit in the bar
@@ -589,7 +593,7 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   a look-ahead limiter at -1 dBFS instead of clipping. The 44 takes of 30/10: spread
   4.1 -> 0.9 dB, biggest jump 15.7 -> 2.6 dB, clipped samples 204 -> 0.
 - Every take is checked before it plays (`TakeJudge`, `jack_take_check`): too high (median
-  more than 5 semitones over `jack_usual_hz`, or any 1.5 s more than 9), loud
+  more than 5 semitones over `jack_usual_hz`, or any 1.5 s more than 9), too loud
   (raw take more than 6 dB over the target, or clipped) or babbling (under 12 or over 24
   characters a second) is generated again with the next seed (`jack_take_retries` = 2). The
   opening piece is judged on its first chunk (`jack_first_retries` = 1): +30 ms when good,
@@ -603,8 +607,8 @@ Review (3 reviewers + a verifier): 15 findings, 14 confirmed, all fixed with a t
   `data/jack_cache/` with no TTS, also while the worker loads.
 
 #### Changed
-- `jack_group_chars` 220 -> 170 (A/B, 31/10): 220 made pieces of 13-13.5 s, too long
-  to keep one tone.
+- `jack_group_chars` 220 -> 170 (A/B, 31/10): 220 made pieces of 13-13.5 s, too
+  long to keep one tone.
 - Pitch by FFT YIN over all frames (the same values, 11 times faster), voicing threshold 0.3,
   "f0 n/d" under 20 voiced frames; the log has LUFS, peak and the take's raw level.
 - Ducking fades the reply sample by sample (80 ms for a full step) instead of jumping, and is
@@ -878,13 +882,10 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 
 ### Changed
 - `[tts] jack_checkpoint` default `voices/jack/ft/1.7B-calmo/checkpoint-epoch-7`: a new
-  1.7B model. With the one before, a
-   long generation could slide into
-  a high register the codec renders robotic and stay there. The new one keeps its tone:
-  
-  whole paragraphs now stay steady. The user's pick by ear, 29/10.
-- Qwen3-TTS says a reply's sentences together (`[tts] jack_group_chars` 220, about 11 s
-  at most; past it the tone fades. 0 = one by one): each
+  1.7B model. With the one before, a long generation could drift away from the voice and stay
+  there; whole paragraphs now keep it. The user's pick by ear, 29/10.
+- Qwen3-TTS says a reply's sentences together (`[tts] jack_group_chars` 220, about 11 s: a much
+  longer piece loses the tone. 0 = one by one): each
   sentence generated on its own drew a slightly different voice, so the tone changed between
   sentences (28/10). Measured on 3 long paragraphs x 2 seeds (`jack_tone.py`): same-voice
   score 0.69 whole vs 0.63 sentence by sentence, pitch spread 3.2 vs 5.5 semitones; talker
@@ -898,9 +899,8 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 ## [0.4.0] - The local voice on Qwen3-TTS 1.7B
 
 ### Changed
-- `[tts] jack_checkpoint` default `voices/jack/ft/1.7B/checkpoint-epoch-7`: Qwen3-TTS 1.7B
-  fine-tuned (8-bit
-  AdamW). The user's pick by ear, 28/10. First audio ~225 ms as with 0.6B; the worker loads
+- `[tts] jack_checkpoint` default `voices/jack/ft/1.7B/checkpoint-epoch-7`: a fine-tuned
+  Qwen3-TTS 1.7B instead of 0.6B. The user's pick by ear, 28/10. First audio ~225 ms as with 0.6B; the worker loads
   slower and uses more VRAM.
 
 ## [0.4.0] - The local voice at its pace without RVC
@@ -915,9 +915,8 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 ### Changed
 - `[tts] jack_rvc` default `"none"` (new value): Qwen3 alone, no RVC. The user's A/B (28/10,
   `jack_variants.py` C/F/T/Q): only Q had the right stress and melody on every sentence; RVC
-  (even with `jack_pitch_fix`) brought the robotic tone and the wrong stresses. The timbre is
-  changed and `jack_speed` does not apply (RVC did the slowing) for now.
-  
+  (even with `jack_pitch_fix`) brought the robotic tone and the wrong stresses. For now
+  `jack_speed` does not apply (RVC did the slowing).
 ## [0.4.0] - own voice through the speakers
 
 ### Fixed
@@ -1168,8 +1167,8 @@ Iteration 0: five threads merged locally on the `it-0` branch (30/10).
 
 ### Added
 - CLAUDIO.md personality (`config/CLAUDIO.md`, copied to `data/CLAUDIO.md` at first start,
-  never overwritten): the assistant's character. Read
-  once and sent after the system prompt (frozen, cached); HTML comments are stripped, the text
+  never overwritten): the assistant's character, which everyone writes for
+  themselves. Read once and sent after the system prompt (frozen, cached); HTML comments are stripped, the text
   is cut at `[claude] personality_max_chars`.
 - `[tts] jack_language` ("Auto" or "Italian") for Qwen3: try "Italian" if accent or pace drift.
 

@@ -189,7 +189,7 @@ async def group_stream(
     one. A sentence longer than max_chars stays whole.
 
     `pause_s` > 0: the first piece also leaves, shorter, once no new text has come for
-    that long: Claude is running a tool (30/10 14:07, "Ci guardo, amico." waited 2.1 s for
+    that long: Claude is running a tool (30/10 14:07, "Ci guardo." waited 2.1 s for
     three calls). It is timed on the text, not on whole sentences, so a long sentence still
     being written is not a pause; whitespace alone does not count as new text. The text
     written after such a pause starts a first piece again: nothing of it arrives while the

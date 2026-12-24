@@ -22,7 +22,7 @@ LEXICON = Path(__file__).resolve().parents[3] / "data" / "stress_it.tsv"
 KEEP = "-"  # second column of a word that must stay as written (homograph, not a verb + pronoun)
 HOST = "h"  # third column of a verb form that takes pronouns: "accendi" -> "accènditi"
 # Third column of an imperative + "ti" that is also a participle: accented only where a clause
-# starts ("Fermati!", "Amico, calmati") and left as written elsewhere ("si sono fermati").
+# starts ("Fermati!", "Dai, calmati") and left as written elsewhere ("si sono fermati").
 AT_START = "c"
 
 _PLAIN = str.maketrans("àèéìíòóùúÀÈÉÌÍÒÓÙÚ", "aeeiioouuAEEIIOOUU")
@@ -39,7 +39,7 @@ _CLITICS = sorted([(c, 1) for c in _ONE] + [(c, 2) for c in _TWO], key=lambda c:
 _SHORT_IMPERATIVES = {"da": "dà", "di": "dì", "fa": "fà", "sta": "stà", "va": "và"}
 _WORD = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]+")
 # Where a clause starts: after these marks; after a comma only behind a vocative or an
-# interjection ("Amico, fermati", not "chiusi, salvati"); after an opener that itself starts the
+# interjection ("Dai, fermati", not "chiusi, salvati"); after an opener that itself starts the
 # clause ("E ricordati", "Ora fermati", not "sono ora collegati").
 _SENTENCE_MARKS = frozenset('.;:!?…"«“(\n')
 _VOCATIVES = frozenset(

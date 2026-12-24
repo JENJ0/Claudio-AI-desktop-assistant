@@ -230,7 +230,7 @@ class TtsSettings(BaseModel):
     # Qwen3-TTS says a reply's sentences together, up to this many characters per piece: one
     # generation keeps one voice, sentence by sentence the tone drifts (28/10; measured
     # on long paragraphs: same-voice score 0.69 vs 0.63). Long replies start a little later.
-    # A piece much longer than 12 s loses its timbre past that (29/10),
+    # A piece much longer than 12 s loses the voice's tone (29/10),
     # so a longer reply goes out in several pieces. 220 chars came out at 13-13.5 s (30/10);
     # A/B on 8 long replies, 170 vs 220: pieces over 12 s 1 vs 3, loudness drift inside a
     # piece 1.8 vs 2.5 dB, same Whisper WER, a third more pieces (the user chose 170, 31/10).
@@ -242,7 +242,7 @@ class TtsSettings(BaseModel):
     # characters).
     jack_group_first_chars: int = Field(default=40, ge=0, le=2000)
     # ...or once Claude's text has stopped for this long, shorter: Claude is running a tool
-    # (30/10: "Ci guardo, amico." waited 2.1 s for three calls). 0 = always wait for
+    # (30/10: "Ci guardo." waited 2.1 s for three calls). 0 = always wait for
     # jack_group_first_chars.
     jack_group_pause_ms: int = Field(default=200, ge=0, le=5000)
     # Qwen3 sampling: lower is steadier (fewer odd stresses), higher is livelier.
@@ -272,7 +272,7 @@ class TtsSettings(BaseModel):
     # +15.7 dB inside a reply). -24 is the median of that day: Windows' volume stays right
     # (30/10). 0 = off.
     jack_lufs: float = Field(default=-24.0, ge=-40, le=0)
-    # Every take is checked before it is played: a high, loud or babbling one is
+    # Every take is checked before it is played: one too high, too loud or babbling is
     # generated again with the next seed (8 of the 36 takes of 30/10). Pieces after the first
     # are checked whole while the one before plays; the first piece of a reply on its first
     # chunk, and generated again only when that shows it is bad (30/10: accepted).
@@ -281,9 +281,8 @@ class TtsSettings(BaseModel):
     # ...for the first piece of a reply, which the listener waits for: each costs ~0.8 s
     # (measured 30/10). 0 = the first piece is never held back.
     jack_first_retries: int = Field(default=1, ge=0, le=2)
-    # The local voice's usual register, the reference of "too high": measured
-    # (checkpoint 1.7B-calmo). Another checkpoint may need its own: scripts/jack_takes.py
-    # prints it.
+    # The local voice's usual register, the reference of "too high". Another checkpoint
+    # may need its own: scripts/jack_takes.py prints it.
     jack_usual_hz: float = Field(default=132.0, gt=50, lt=400)
     # The first piece of a reply may end at a comma once it is this long: the voice starts
     # before the whole first sentence has arrived from Claude (0 = whole sentences only).

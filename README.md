@@ -316,7 +316,7 @@ GPU (~1.2 GB VRAM) and runs in a **separate worker process** with its own venv, 
 does not depend on torch. Without the model Claudio says "La voce locale non è partita"
 at start and Kokoro speaks; `engine = "kokoro"` skips the attempt.
 
-1. The voice model is not in the repo. Put it under `models/voices/jack/`: the Qwen3
+1. The voice model is not in the repo. Put your own under `models/voices/jack/`: the Qwen3
    checkpoint (`ft/1.7B-calmo/checkpoint-epoch-7`), Applio 3.7.0 with the RVC model
    (`rvc/Applio/logs/jack/jack_100e_2800s.pth`); other paths: `jack_*` keys in `[tts]`.
 2. Build the worker venv once: `powershell -File scripts\setup_jack_worker.ps1`.
@@ -337,7 +337,7 @@ CC BY-SA 4.0), never on the other words, and an English word not in the table is
 options.
 
 Every take is brought to `jack_lufs` (-24 LUFS, peaks limited) and checked before it plays:
-one too high, loud or babbling is generated again with the next seed (`jack_take_check`),
+one too high, too loud or babbling is generated again with the next seed (`jack_take_check`),
 and the seed of a good take is kept for that text (`data/jack_takes.json`). The fixed replies
 (commands, confirmations, "Sono pronto.") can be made in advance, with the GPU free and
 Claudio closed: `uv run python scripts/jack_takes.py --from-logs 3` (about 10 minutes, report

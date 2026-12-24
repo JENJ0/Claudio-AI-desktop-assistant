@@ -644,7 +644,7 @@ class ClaudeBrain:
             # in the history Haiku copied it (05/11 17:04: "Ci guardo", and no action).
             return BRIDGE + " "
         # The space ends the sentence: it is said while the tools run. Without it
-        # the splitter held "Ci guardo, amico." for the next round's text (30/10
+        # the splitter held "Ci guardo." for the next round's text (30/10
         # 14:07: the first word came 2.1 s later, after three calls), and 25/10:
         # "La apro.Aperta" was read without a pause.
         said = _space(turn) if said_here else ""
@@ -841,7 +841,7 @@ class ClaudeBrain:
     def _end_with(self, turn: _Turn, words: str, new_reply: bool = False) -> str:
         """Only Claudio's own commands ran, marked `last` by Claude, and nothing else in this
         request (no earlier round): their reply ends it, without a second call
-        whose only job was "Fatto, amico" (+0.6-1 s and one more call).
+        whose only job was "Fatto" (+0.6-1 s and one more call).
         Returns what to say ("" = nothing: the media keys are silent, as with the router);
         a `new_reply` (after "sì") starts without the space that joins it to the turn."""
         if not words:

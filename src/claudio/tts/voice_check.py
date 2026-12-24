@@ -163,13 +163,12 @@ def semitones(hz: float, usual: float) -> float:
     return 12 * math.log2(hz / usual) if hz > 0 and usual > 0 else 0.0
 
 
-# The usual register: measured.
-# Fixed, not learnt as it speaks: it drifted down
-# and then flagged half of them.
+# The default of `[tts] jack_usual_hz`. Fixed, not learnt as it speaks: the median of the
+# takes it played drifted down and then flagged half of them.
 USUAL_HZ = 132.0
 HIGH_ST = 5.0  # a take whose median is this far over USUAL_HZ is too high
-WINDOW_ST = 9.0  # ...or any 1.5 s of it this far over: a high stretch in a long piece (018, 30/10)
-LOUD_DB = 6.0  # a take this far over the level target before the level guard was loud
+WINDOW_ST = 9.0  # ...or any 1.5 s of it this far over: a high stretch in a long piece
+LOUD_DB = 6.0  # a take this far over the level target before the level guard is too loud
 FLAT_SYLLABLES = 8  # a shorter phrase is flat by nature: "Apro la chat."
 LOUDNESS_TOLERANCE_DB = 3.0  # after the level guard, a piece further off the target is logged
 PACE_SLACK_S = 0.8  # silence a take may have around its words before it counts as too slow
@@ -201,16 +200,16 @@ class TakeVerdict:
 
 class TakeJudge:
     """Whether a take of Qwen3-TTS is one to throw away and generate again, decided in a few ms
-    before it is played: every Qwen3 generation is a new draw, and on 30/10 the same seed
-    gave takes far apart in pitch.
+    before it is played: every Qwen3 generation is a new draw, and the same seed
+    gave takes far apart in pitch (30/10).
 
     A take is bad when it is high (its median HIGH_ST over `usual_hz`, or any 1.5 s of it
     WINDOW_ST over), when it came out of Qwen3 more than LOUD_DB over the level target
-    (loud: the level guard evens out the volume) or past full scale, and
+    (the level guard evens out the volume, not the way it is said) or past full scale, and
     when it is said too slowly for its text (babbling on past it: also while it is still
     being generated) or, once whole, too fast. `raw` is the take's own level before the
     level guard, as the worker reports it (raw_lufs, raw_clipped). On the 36 takes of 30/10
-    it rejects 8: the five high ones (002, 004, 028, 038, 040), 012, 018 and 039."""
+    it rejects 8."""
 
     def __init__(
         self,
