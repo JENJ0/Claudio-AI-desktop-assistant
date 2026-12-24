@@ -21,8 +21,8 @@ import soundfile as sf  # noqa: E402
 from claudio.tts.jack import JackSynth  # noqa: E402
 
 SENTENCES = [
-    "Ciao, sono Claudio. Ho aperto Chrome: la pagina è pronta.",
-    "Volume al massimo. Adesso sì che si ragiona!",
+    "Ciao, sono Claudio. Ho aperto Chrome: la pagina è già pronta.",
+    "Volume al massimo. Adesso sì che si sente!",
     "Ti ho trovato tre file nella cartella Download. Eccoli, capo.",
     "Non ci sono riuscito. Riprova tra un attimo.",
 ]

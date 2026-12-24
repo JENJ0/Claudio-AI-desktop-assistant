@@ -16,7 +16,7 @@ def test_words_from_the_command_line_get_the_table_and_the_proposal() -> None:
 
 def test_wer_counts_the_words_said_not_the_accents_written_for_the_voice() -> None:
     assert jack_variants.words("Amico, accenditi e poi fermati.") == [
-        "socio",
+        "amico",
         "accenditi",
         "e",
         "poi",
@@ -29,7 +29,7 @@ def test_spellings_reach_the_worker_as_written() -> None:
     import claudio.tts.jack as jack_module
 
     with jack_variants.sent_as_written():
-        assert jack_module.to_spoken_it("Amico, accenditi.", {"socio": "sòcio"}) == (
+        assert jack_module.to_spoken_it("Amico, accenditi.", {"amico": "amìco"}) == (
             "Amico, accenditi."
         )
     assert jack_module.to_spoken_it("Amico, accenditi.") == "Amico, accènditi."

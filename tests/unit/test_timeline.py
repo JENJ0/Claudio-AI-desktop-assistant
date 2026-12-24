@@ -38,20 +38,20 @@ STORY = [  # a long reply, one sentence per chunk (as Haiku streams it)
 ]
 ASKING_STORY = [*STORY[:-1], STORY[-1] + " ", "Vuoi il seguito?"]  # Haiku's habit
 SENTENCES = [s.strip() for s in STORY]
-# 12/11: Claude's stories had CLAUDIO as their hero, so the name no longer told the user's voice
-# from the reply's echo. Over HERO "Claudio, che ore sono?" is mostly the reply's words
+# 12/11: Claude's stories were about CLAUDIO, so the name no longer told the user's voice
+# from the reply's echo. Over SHEPHERD "Claudio, che ore sono?" is mostly the reply's words
 # (claudio, che, ore); over MOON its long words sound like the reply's (claudio, sono ~ solo).
-HERO = [
-    "C'era una volta un pastore tranquillo di nome Claudio. ",
-    "Era così bello che i vicini chiedevano una fotografia. ",
-    "Trovò un amico che cercava da tre ore la porta che aveva davanti. ",
+SHEPHERD = [
+    "C'era una volta un pastore giovanissimo di nome Claudio. ",
+    "Era così paziente che gli agnelli lo seguivano. ",
+    "Trovò un amico che cercava da tre ore la strada che aveva perso. ",
     "Claudio lo salvò, naturalmente. ",
-    "Il robot si fermò di colpo, naturalmente.",
+    "Il gregge tornò con loro a casa, lentamente.",
 ]
 MOON = [
-    "Un'altra? Volentieri, amico, ma questa è l'ultima. ",
+    "Un'altra? Volentieri, amico, ma questa è più breve. ",
     "C'era una volta una luna abbandonata, dove un solo ristorante serviva zuppa di roccia. ",
-    "Ci arrivò Claudio, naturalmente il primo cliente della mattina. ",
+    "Ci arrivò Claudio, finalmente il cliente più atteso della serata. ",
     "Il cuoco, un robot arrugginito, gli disse che nessuno finiva mai il piatto. ",
     "Claudio sorrise e lo finì in tre cucchiaiate.",
 ]
@@ -797,7 +797,7 @@ async def test_17_13_story_then_new_request_does_not_resume(make_scene) -> None:
     assert not resumed(scene)
 
 
-@pytest.mark.parametrize("story", [HERO, MOON], ids=["word-share", "echo-of"])
+@pytest.mark.parametrize("story", [SHEPHERD, MOON], ids=["word-share", "echo-of"])
 async def test_the_name_over_a_story_about_claudio_is_the_user(
     make_scene, story: list[str]
 ) -> None:
@@ -819,16 +819,16 @@ async def test_the_name_over_a_story_about_claudio_is_the_user(
     [
         "Claudio lo salvò naturalmente",
         "Claudio?",
-        "un pastore tranquillo di nome Claudio",  # the first sentence, judged late
+        "un pastore giovanissimo di nome Claudio",  # the first sentence, judged late
     ],
 )
 async def test_the_echo_of_a_sentence_with_the_name_is_still_echo(make_scene, echo: str) -> None:
     """The story has said the name: its echo, or the lone name while the sentence playing says
     it, does not stop the reply."""
-    scene = make_scene(text_reply(*HERO), sentence_frames=PLAY, window_s=4.0)
+    scene = make_scene(text_reply(*SHEPHERD), sentence_frames=PLAY, window_s=4.0)
     await scene.say("raccontami una storia")
     await scene.until_speaking()
-    await scene.until(lambda: scene.speaker.played[-1:] == [HERO[3].strip()])
+    await scene.until(lambda: scene.speaker.played[-1:] == [SHEPHERD[3].strip()])
     await scene.say_over(echo)
     await idle(scene)
     assert scene.row(0)["outcome"] == "ok"
@@ -837,10 +837,10 @@ async def test_the_echo_of_a_sentence_with_the_name_is_still_echo(make_scene, ec
 async def test_a_short_command_over_a_sentence_with_the_name_is_the_user(make_scene) -> None:
     """The last sentences say "Claudio lo salvò": the name's letters alone made a short command
     look like them (review of 13/11)."""
-    scene = make_scene(text_reply(*HERO), sentence_frames=PLAY, window_s=4.0)
+    scene = make_scene(text_reply(*SHEPHERD), sentence_frames=PLAY, window_s=4.0)
     await scene.say("raccontami una storia")
     await scene.until_speaking()
-    await scene.until(lambda: scene.speaker.played[-1:] == [HERO[4].strip()])
+    await scene.until(lambda: scene.speaker.played[-1:] == [SHEPHERD[4].strip()])
     await scene.say_over("Claudio, volume su")
     await idle(scene)
     assert [r["outcome"] for r in scene.rows[:2]] == ["interrupted", "ok"]
@@ -1114,8 +1114,8 @@ PARIS = text_reply(
 MADRID = text_reply(
     "Madrid è la capitale della Spagna, amico, sta proprio al centro del paese e d'estate fa un "
     "caldo da non credere. ",
-    "Ha un palazzo reale enorme e un museo del Prado pieno di quadri che tu chiameresti "
-    "semplicemente antichi.",
+    "Ha un palazzo reale enorme e un museo del Prado pieno di quadri che molti chiamano "
+    "semplicemente capolavori.",
 )
 
 

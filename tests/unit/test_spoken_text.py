@@ -65,7 +65,7 @@ def test_the_default_config_respells_the_words_the_user_heard_wrong() -> None:
         ("dentro UNIVERSITA'. Aperta TESI", "dentro università. Aperta tesi"),
         ("la cartella PROGETTI sul Desktop", "la cartella progetti sul Desktop"),
         ("Aspetta un po' e vedrai.", "Aspetta un pò e vedrai."),
-        ("l'acqua e dell'orto", "l'acqua e dell'orto"),
+        ("l'acqua e dell'amico", "l'acqua e dell'amico"),
         ("Visita www.Sito.it", "Visita il link"),
     ],
 )

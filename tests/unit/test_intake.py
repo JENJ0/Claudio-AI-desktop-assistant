@@ -199,11 +199,11 @@ def test_a_short_phrase_with_the_name_is_a_request() -> None:
 
 
 # CLAUDIO's reply and what Whisper made of it in the microphone (logs of 26/10).
-CAPITANO = "Ciao, capitano. Sempre un piacere, anche quando ripeti la stessa cosa."
-UNIVERSO = "Ciao, amico. Eccomi, il video più bello della serata è in linea. Che vuoi fare?"
-MISTERO = "Ah, il grande mister: non dice niente. Strategia prudente, amico, quasi muta."
+CAPITANO = "Ciao, capitano. Sempre un piacere, anche se ci siamo sentiti poco fa."
+UNIVERSO = "Ciao, amico. Eccomi, il video sulla storia dell'universo è in linea. Che vuoi fare?"
+MISTER = "Ah, il grande mister: non dice niente. Strategia prudente, amico, quasi ferma."
 GIOCO = "Se vuoi altro, dimmelo chiaro: non ho capito se intendi di nuovo il gioco."
-BLOCCO = "Fatto, il blocco note è pulito. Un foglio bianco, come la neve fresca."
+BLOCCO = "Fatto, il blocco note è pulito. Un foglio bianco, come quello di prima."
 
 
 @pytest.mark.parametrize(
@@ -211,7 +211,7 @@ BLOCCO = "Fatto, il blocco note è pulito. Un foglio bianco, come la neve fresca
     [
         ("ciao capitore", CAPITANO),
         ("dell'università e lì.", UNIVERSO),
-        ("Ah, che grande vista.", MISTERO),
+        ("Ah, che grande vista.", MISTER),
         ("e come il video", UNIVERSO),
         ("Non capito se intendo.", GIOCO),
         ("di nuovo il gioco", GIOCO),
@@ -227,8 +227,8 @@ def test_the_reply_misheard_is_its_echo(heard: str, reply: str) -> None:
     [
         ("Claudio, che di blocco.", BLOCCO),  # the name: the user talking
         ("Claudio, chiudi il blocco note", BLOCCO),
-        ("aspetta, che ore sono?", MISTERO),
-        ("No, raccontala lo stesso", MISTERO),
+        ("aspetta, che ore sono?", MISTER),
+        ("No, raccontala lo stesso", MISTER),
         ("Basta, grazie.", CAPITANO),
         ("apri la cartella progetti", UNIVERSO),
     ],

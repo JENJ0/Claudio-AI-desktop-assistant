@@ -1192,7 +1192,7 @@ ASKED_01_11 = (
     "No, devi cercarmi tu e dirmi... non devi farmi vedere niente, devi cercarmi e rispondermi "
     "e dirmi dove la posso trovare."
 )
-SAID_01_11 = "Va bene, amico, lo cerco per te. Dai, un attimo di pazienza da parte tua. "
+SAID_01_11 = "Va bene, amico, lo cerco per te. Dai, un attimo di pazienza e arrivo. "
 REPLY_01_11 = SAID_01_11 + "[Claudio ran: web_search ok]"  # 23:32:42, and no tool was called
 
 
@@ -1205,7 +1205,7 @@ async def test_a_note_split_anywhere_reaches_neither_the_voice_nor_the_history(
     assert list(b._history) == [
         (
             f"{ASKED_01_11}",
-            "Va bene, amico, lo cerco per te. Dai, un attimo di pazienza da parte tua.",
+            "Va bene, amico, lo cerco per te. Dai, un attimo di pazienza e arrivo.",
         )
     ]
 
@@ -1224,7 +1224,7 @@ async def test_the_voice_says_only_the_sentences_around_a_note(pricing: Pricing)
     b = brain(pricing, FakeClient(list(REPLY_01_11)))
     assert [s async for s in split_stream(b.ask(ASKED_01_11))] == [
         "Va bene, amico, lo cerco per te.",
-        "Dai, un attimo di pazienza da parte tua.",
+        "Dai, un attimo di pazienza e arrivo.",
     ]
 
 

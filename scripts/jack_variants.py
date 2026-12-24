@@ -43,14 +43,14 @@ from claudio.tts.spoken_text import to_spoken_it  # noqa: E402
 from claudio.tts.stress_it import StressLexicon  # noqa: E402
 from claudio.tts.voice_check import pitch_stats, suspicious  # noqa: E402
 
-# Replies like Haiku's with Claudio's personality: commas, a question, numbers, an acronym.
+# Replies like Haiku's: commas, a question, numbers, an acronym.
 REPLIES = [
-    "Ah, eccoti, capo. Ho aperto Chrome, e la pagina è già pronta.",
+    "Ah, eccoti, capo. Ho aperto Chrome, e la pagina si sta caricando.",
     "Sono le 22 e 51, e domani alle 8 hai la riunione con il capo.",
     "Il PC è al 35% di batteria: attaccalo, se non vuoi perdere tutto.",
     "Ho trovato tre file nella cartella Download, vuoi che apra il più recente?",
-    "Non ci sono riuscito. Qualcuno ha rotto qualcosa, e adesso controllo che cosa manca.",
-    "Fuori ci sono 18 gradi e piove: meglio portare con sé un ombrello.",
+    "Non ci sono riuscito. La cartella non si apre, e credo che il disco non sia collegato.",
+    "Fuori ci sono 18 gradi e piove: perfetto per restare a casa a lavorare al caldo.",
 ]
 GAP_S = 0.12  # silence between the sentences of a reply in the WAV (like the player's)
 
@@ -305,7 +305,7 @@ SPELLINGS = {
     "blocco note": ["blocco note", "blòcco nòte", "blocco-note"],
 }
 SPELLING_SENTENCE = {
-    "amico": "Fatto, {}, ho trovato la cartella.",
+    "socio": "Il {} ha trovato la cartella.",
     "desktop": "La cartella è sul {}, dentro università.",
     "Claude": "È una cartella di sistema di {}, non la tua.",
     "blocco note": "Apro il {} e scrivo qualcosa.",

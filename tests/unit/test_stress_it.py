@@ -40,7 +40,7 @@ def test_syllables_after_the_stress(word: str, after: int) -> None:
 def test_the_written_accent_and_its_place() -> None:
     assert stress_index("accènditi") == 3
     assert stress_index("perché") == 5
-    assert stress_index("socio") is None
+    assert stress_index("amico") is None
     assert stress_index("àncóra") is None  # two accents: no single stress
     assert plain("Àbitano accènditi") == "Abitano accenditi"
     assert put_accent("Abitano", 0, "à") == "Àbitano"
@@ -81,7 +81,7 @@ def _lexicon() -> StressLexicon:
         ("dammi", None),
         ("dagli", None),
         ("aprile", None),  # a real word, not "apri" + "le"
-        ("socio", None),  # not in the lexicon: the voice already says it right
+        ("amico", None),  # not in the lexicon: the voice already says it right
         ("fermati", None),  # only where a clause starts
     ],
 )

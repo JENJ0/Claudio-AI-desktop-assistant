@@ -277,7 +277,7 @@ async def test_a_silent_command_stays_silent_after_the_yes(
 
 OFF_REPLY = "Mi spengo. Per riaccendermi di' Claudio, accenditi."
 ASKED_02_11 = (
-    "Spegnermi? Va bene, amico, ma il mondo perderà il suo assistente. Confermi che mi spengo?"
+    "Spegnermi? Va bene, amico, ma il PC resterà acceso così come è ora. Confermi che mi spengo?"
 )
 NOT_UNDERSTOOD_IT = "Non lo faccio."
 CLOSE_YOUTUBE = "Chiudo YouTube"

@@ -91,9 +91,9 @@ async def test_finish_gives_up_after_the_timeout() -> None:
 # H2 ter 13/11: the two answers about the Moon were long enough to be resumed (224 and 183
 # characters) but they were no stories: "riprendi" said their last sentence again.
 MOON_1 = (
-    "La luna è lontana, amico, molto più di quanto sembra guardandola la sera. Se invece volevi "
-    "sapere quanto dista, sono circa trecentoottantaquattromila chilometri, più o meno la "
-    "distanza tra la terra e la luna in chilometri."
+    "Si vede benissimo, amico, come tutto il cielo: la luna è già piena, finalmente. Se invece "
+    "volevi sapere quanto dista, sono circa trecentoottantaquattromila chilometri, più o meno la "
+    "strada di dieci giri intorno all'equatore."
 )
 LONG_STORY = (
     "C'era una volta un robot che viveva in una fabbrica abbandonata alla periferia della città. "

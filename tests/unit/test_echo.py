@@ -7,7 +7,7 @@ import pytest
 from claudio.echo import echo_around_name, is_echo, recent_reply, similarity, word_share
 
 REPLY = (
-    "Sono le 19 e 42. Il tempo passa anche per la storia dell'universo, che è in linea. "
+    "Sono le 19 e 42. Il corso comincia adesso con la storia dell'universo, che è in linea. "
     "Cos'altro ti serve, capitano?"
 )
 
@@ -65,14 +65,14 @@ def test_a_long_story_does_not_swallow_requests() -> None:
 
 
 # A story about CLAUDIO (H2 12/11): the name is in the reply too.
-HERO = [
-    "C'era una volta un pastore tranquillo di nome Claudio.",
-    "Era così bello che i vicini chiedevano una fotografia.",
-    "Trovò un amico che cercava da tre ore la porta che aveva davanti.",
+SHEPHERD = [
+    "C'era una volta un pastore giovanissimo di nome Claudio.",
+    "Era così paziente che gli agnelli lo seguivano.",
+    "Trovò un amico che cercava da tre ore la strada che aveva perso.",
     "Claudio lo salvò, naturalmente.",
 ]
-SAID = " ".join(HERO)  # all of it has played
-NOW = " ".join(HERO[-2:])  # what plays now
+SAID = " ".join(SHEPHERD)  # all of it has played
+NOW = " ".join(SHEPHERD[-2:])  # what plays now
 
 
 @pytest.mark.parametrize(
@@ -84,7 +84,7 @@ NOW = " ".join(HERO[-2:])  # what plays now
         "Claudio, volume su",
         "Claudio, pausa",
         "Claudio, no",  # "Claudio lo" in the story: one letter apart, other words
-        "Claudio, sei bellissimo",  # "bellissimo" is in the story, not next to the name
+        "Claudio, sei giovanissimo",  # "giovanissimo" is in the story, not next to the name
     ],
 )
 def test_the_user_says_other_words_around_the_name(heard: str) -> None:
@@ -99,7 +99,7 @@ def test_the_user_says_other_words_around_the_name(heard: str) -> None:
         "Claudio l'ha salvato naturalmente",  # misheard, 87
         "Claudio salvò naturalmente",  # Whisper dropped "lo"
         "Claudio, naturalmente",  # dropped two words, 73: just over the bar
-        "un pastore tranquillo di nome Claudio",  # the first sentence, heard late
+        "un pastore giovanissimo di nome Claudio",  # the first sentence, heard late
     ],
 )
 def test_the_echo_says_the_story_words_around_the_name(heard: str) -> None:
@@ -109,7 +109,7 @@ def test_the_echo_says_the_story_words_around_the_name(heard: str) -> None:
 @pytest.mark.parametrize("heard", ["Claudio?", "Ehi Claudio"])
 def test_a_lone_name_is_the_echo_only_when_what_plays_says_it(heard: str) -> None:
     assert echo_around_name(heard, SAID, NOW)
-    assert not echo_around_name(heard, SAID, " ".join(HERO[1:3]))
+    assert not echo_around_name(heard, SAID, " ".join(SHEPHERD[1:3]))
 
 
 def test_one_word_around_the_name_is_compared_with_what_plays_now() -> None:
@@ -122,7 +122,7 @@ def test_one_word_around_the_name_is_compared_with_what_plays_now() -> None:
 
 
 def test_a_name_not_said_yet_is_no_echo() -> None:
-    assert not echo_around_name("Claudio lo salvò naturalmente", HERO[1], HERO[1])
+    assert not echo_around_name("Claudio lo salvò naturalmente", SHEPHERD[1], SHEPHERD[1])
     assert not echo_around_name("lo salvò naturalmente", SAID, NOW)  # no name heard
 
 

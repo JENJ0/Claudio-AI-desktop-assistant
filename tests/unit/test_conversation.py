@@ -184,7 +184,7 @@ def brain() -> tuple[Callable[[str], AsyncGenerator[str, None]], list[str]]:
 
     async def fallback(text: str) -> AsyncGenerator[str, None]:
         asked.append(text)
-        yield "Resto in silenzio."
+        yield "Va bene, sto in silenzio."
 
     return fallback, asked
 
@@ -1295,7 +1295,7 @@ def test_a_misheard_echo_is_not_a_request(fake_vad, vad_settings, matcher) -> No
     assistant, _, _, _ = build(
         fake_vad, vad_settings, matcher, ["x"], speaker=speaker, barge_in=barge(vad_settings, [])
     )
-    speaker.played = ["Sono le 19 e 42.", "la storia dell'universo è in linea."]
+    speaker.played = ["Sono le 19 e 42.", "La storia dell'universo è in linea."]
     assistant._reply_parts = speaker.played[:]
     assert not assistant._is_talking_to_me("Se non le diciamo")
     assert not assistant._is_talking_to_me("dell'università e lì")

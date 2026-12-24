@@ -17,7 +17,7 @@ def test_foreign_spellings(word: str) -> None:
     "word",
     [
         "accenditi",
-        "socio",
+        "bacio",
         "atmosfera",
         "tecnico",
         "pneumatico",

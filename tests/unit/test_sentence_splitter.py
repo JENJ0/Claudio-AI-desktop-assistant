@@ -132,8 +132,7 @@ def test_a_cut_reply_said_again_has_no_fragment() -> None:
 
     parts = ["C'era una volta Marco. ", "Poi arrivò. Attra", CUT_SHORT, " Mi fermo qui."]
     assert joined_reply(parts) == "C'era una volta Marco. Poi arrivò. Mi fermo qui."
-    assert joined_reply(["Ciao,\n", "amico.  "]) == "Ciao,
-amico."  # untouched without a cut
+    assert joined_reply(["Ciao,\n", "amico.  "]) == "Ciao,\namico."  # untouched without a cut
 
 
 def test_drop_unfinished_keeps_what_the_cut_completes() -> None:
@@ -229,7 +228,7 @@ async def test_group_stream_a_sentence_still_being_written_is_no_pause() -> None
     # A long second sentence streams in for longer than the pause (16 words x 30 ms = 0.48 s
     # against 0.25 s), but every word is new text: one piece, as before.
     rest = (
-        "Accomodati, amico, che il racconto più lungo della serata sta per cominciare "
+        "Accomodati, amico, che il lettore più giovane della classe sta per cominciare "
         "la sua storia di oggi."
     )
     words = [(0.03, f" {word}") for word in rest.split()]
