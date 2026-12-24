@@ -6902,6 +6902,21 @@ async def test_a_network_path_never_reaches_the_disk(
 
 
 @pytest.mark.parametrize("end", ["source", "destination"])
+@pytest.mark.parametrize("raw", ["~~:", "~nobody"])
+async def test_the_folder_of_an_unknown_user_is_refused_before_the_question(
+    tools: PcTools, monkeypatch: pytest.MonkeyPatch, raw: str, end: str
+) -> None:
+    monkeypatch.setenv("USERNAME", "not-the-folder")  # else Python guesses a folder beside
+    fine = {"source": "~/Downloads/fattura.pdf", "destination": "~/Documents"}
+    first = ToolCall("first", "move_file", fine)
+    move = call("move_file", **{**fine, end: raw})
+    for reply in ([move], [first, move]):
+        refused = await tools.prepare(reply)
+        assert list(refused) == [move.id] and "use an absolute path" in refused[move.id]
+        assert (await tools.question(reply)).endswith("Confermi?")
+
+
+@pytest.mark.parametrize("end", ["source", "destination"])
 @pytest.mark.parametrize("raw", NETWORK_PATHS)
 async def test_the_question_never_asks_the_disk_for_a_network_path(
     tools: PcTools, monkeypatch: pytest.MonkeyPatch, raw: str, end: str

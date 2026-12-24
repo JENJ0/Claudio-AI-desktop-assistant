@@ -89,11 +89,16 @@ class PathPolicy:
         self.roots = [self.expand(r) for r in roots if r != ANYWHERE]
 
     def expand(self, raw: str) -> Path:
-        """ "~\\Downloads" -> C:\\Users\\utente\\Downloads; forward slashes accepted."""
+        """ "~\\Downloads" -> C:\\Users\\utente\\Downloads; forward slashes accepted. The folder of
+        a user Python does not find ("~name") stays as written: not an absolute path."""
         text = raw.strip().strip('"').strip()
         if text == "~" or text.startswith(("~/", "~\\")):
             text = str(self.home) + text[1:]
-        return Path(os.path.expandvars(text)).expanduser()
+        path = Path(os.path.expandvars(text))
+        try:
+            return path.expanduser()
+        except RuntimeError:
+            return path
 
     def expand_local(self, raw: str) -> Path:
         """`expand`, or PathRefused, without asking the disk: only asking Windows whether

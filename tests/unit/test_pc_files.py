@@ -39,6 +39,20 @@ def test_refused_paths(policy: PathPolicy, bad: str) -> None:
         policy.check(bad)
 
 
+@pytest.mark.parametrize("bad", ["~~:", "~nobody", r"~nobody\x"])
+def test_the_folder_of_an_unknown_user_is_refused(
+    policy: PathPolicy, home: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    """Python cannot say where it is: that error is not the caller's."""
+    monkeypatch.setenv("USERNAME", "not-the-folder")  # else it guesses a folder beside
+    for refused in (
+        lambda: policy.check(bad),
+        lambda: files.move_target(home / "Downloads" / "setup.exe", bad, policy),
+    ):
+        with pytest.raises(PathRefused, match="use an absolute path or one starting with ~"):
+            refused()
+
+
 NETWORK, NOT_ABSOLUTE = "network paths are not allowed", "use an absolute path"
 # As Claude may write them -> why they are refused. %SHARE% is set by `watch_network`.
 NETWORK_PATHS = {
