@@ -282,7 +282,8 @@ class TtsSettings(BaseModel):
     # (measured 30/10). 0 = the first piece is never held back.
     jack_first_retries: int = Field(default=1, ge=0, le=2)
     # The local voice's usual register, the reference of "too high". Another checkpoint
-    # may need its own: scripts/jack_takes.py prints the Hz of each take.
+    # may need its own: scripts/jack_takes.py prints the Hz of the take it keeps for each
+    # reply, and the median of the good takes.
     jack_usual_hz: float = Field(default=132.0, gt=50, lt=400)
     # The first piece of a reply may end at a comma once it is this long: the voice starts
     # before the whole first sentence has arrived from Claude (0 = whole sentences only).
