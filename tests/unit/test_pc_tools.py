@@ -69,6 +69,7 @@ from tests.unit.test_claude_brain import (
     settled,
 )
 from tests.unit.test_cost import PRICES, tracker
+from tests.unit.test_pc_files import NETWORK_PATHS, watch_network
 from tests.unit.test_safety import NOT_A_YES
 
 
@@ -6877,6 +6878,45 @@ async def test_a_move_that_cannot_be_done_is_refused_unasked(
     move = use("move_file", source="~/Downloads/non-c-e.pdf", destination="~/Documents")
     b = acting_brain(pricing, ScriptedClient(([], "tool_use", [move]), NOTHING_DONE), tools)
     assert await ask(b, "sposta il pdf") == "Non l'ho fatto."
+
+
+@pytest.mark.parametrize(("raw", "why"), NETWORK_PATHS.items())
+async def test_a_network_path_never_reaches_the_disk(
+    tools: PcTools, desk: FakeDesktop, monkeypatch: pytest.MonkeyPatch, raw: str, why: str
+) -> None:
+    """Not to open it, nor to move from or to it, first or after another move."""
+    fine = {"source": "~/Downloads/fattura.pdf", "destination": "~/Documents"}
+    first = ToolCall("first", "move_file", fine)
+    touched = watch_network(monkeypatch)
+    out = await tools.run(call("open_path", path=raw))
+    assert (touched, out.error) == ([], True) and why in out.text
+    for given in ({"source": raw}, {"destination": raw}):
+        move = call("move_file", **{**fine, **given})
+        for reply in ([move], [first, move]):
+            refused = await tools.prepare(reply)
+            assert touched == []
+            assert list(refused) == [move.id] and why in refused[move.id]
+        out = await tools.run(move)
+        assert (touched, out.error) == ([], True) and why in out.text
+    assert not any(done[0] == "open" for done in desk.done)
+
+
+@pytest.mark.parametrize("end", ["source", "destination"])
+@pytest.mark.parametrize("raw", NETWORK_PATHS)
+async def test_the_question_never_asks_the_disk_for_a_network_path(
+    tools: PcTools, monkeypatch: pytest.MonkeyPatch, raw: str, end: str
+) -> None:
+    """Neither for the move it says, nor for a refused one that comes before it."""
+    fine = {"source": "~/Downloads/fattura.pdf", "destination": "~/Documents"}
+    first = ToolCall("first", "move_file", fine)
+    move = call("move_file", **{**fine, end: raw})
+    touched = watch_network(monkeypatch)
+    for reply in ([move], [first, move], [move, first]):
+        assert (await tools.question(reply)).endswith("Confermi?")
+        assert touched == []
+    assert list(await tools.prepare([move, first])) == [move.id]
+    asked = await tools.question([first])
+    assert (asked, touched) == ("Sposto fattura.pdf in Documenti. Confermi?", [])
 
 
 async def test_a_text_for_the_named_window_whose_tab_was_changed_says_there(

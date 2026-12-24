@@ -94,15 +94,22 @@ class PathPolicy:
             text = str(self.home) + text[1:]
         return Path(os.path.expandvars(text)).expanduser()
 
-    def check(self, raw: str, *, must_exist: bool = True) -> Path:
-        """The resolved path, if Claudio may use it. Raises PathRefused."""
+    def expand_local(self, raw: str) -> Path:
+        """`expand`, or PathRefused, without asking the disk: only asking Windows whether
+        \\\\server\\x exists already reaches that server. Expanded first: quotes and variables can
+        hide the two slashes."""
         if not raw or not raw.strip():
             raise PathRefused("empty path")
-        if raw.strip().startswith(("\\\\", "//")):
-            raise PathRefused("network paths are not allowed")
         path = self.expand(raw)
+        if str(path).replace("/", "\\").startswith("\\\\"):
+            raise PathRefused("network paths are not allowed")
         if not path.is_absolute():
             raise PathRefused("use an absolute path or one starting with ~")
+        return path
+
+    def check(self, raw: str, *, must_exist: bool = True) -> Path:
+        """The resolved path, if Claudio may use it. Raises PathRefused."""
+        path = self.expand_local(raw)
         try:
             path = path.resolve(strict=must_exist)
         except (OSError, RuntimeError) as exc:
@@ -484,7 +491,7 @@ def move_target(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
     name. Raises PathRefused, also when something is already there."""
     if src in policy.roots or src == policy.home or src.parent == src:
         raise PathRefused("that folder cannot be moved")
-    dst = policy.expand(dst_raw)
+    dst = policy.expand_local(dst_raw)
     if dst.is_dir():
         dst = dst / src.name
     parent = policy.check(str(dst.parent))

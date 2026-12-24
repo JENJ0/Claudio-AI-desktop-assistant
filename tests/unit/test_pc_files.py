@@ -39,6 +39,56 @@ def test_refused_paths(policy: PathPolicy, bad: str) -> None:
         policy.check(bad)
 
 
+NETWORK, NOT_ABSOLUTE = "network paths are not allowed", "use an absolute path"
+# As Claude may write them -> why they are refused. %SHARE% is set by `watch_network`.
+NETWORK_PATHS = {
+    r"\\h\x": NETWORK,
+    "//h/x": NETWORK,
+    r'"\\h\x"': NETWORK,
+    r"\/h/x": NETWORK,
+    "%SHARE%": NETWORK,
+    r"\??\UNC\h\x": NOT_ABSOLUTE,
+}
+
+
+def watch_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The network paths whose disk is asked for, from now on: none is really touched. A list,
+    not an error: the code under test could swallow an error."""
+    touched: list[str] = []
+    monkeypatch.setenv("SHARE", r"\\h\x")
+
+    def guard(name: str) -> None:
+        real = getattr(Path, name)
+
+        def guarded(self: Path, *args: object, **kwargs: object) -> object:
+            if str(self).replace("/", "\\").startswith(("\\\\", "\\??\\")):
+                touched.append(f"{name} {self}")
+                raise OSError("a test never touches the network")
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, name, guarded)
+
+    for name in ("exists", "is_dir", "is_file", "iterdir", "resolve", "stat"):
+        guard(name)
+    return touched
+
+
+@pytest.mark.parametrize(("raw", "why"), NETWORK_PATHS.items())
+def test_a_network_path_is_refused_before_the_disk_is_asked(
+    policy: PathPolicy, home: Path, monkeypatch: pytest.MonkeyPatch, raw: str, why: str
+) -> None:
+    """Asking Windows whether it exists would already reach the server it names."""
+    touched = watch_network(monkeypatch)
+    for refused in (
+        lambda: policy.check(raw),
+        lambda: files.move_target(home / "Downloads" / "setup.exe", raw, policy),
+    ):
+        with pytest.raises((PathRefused, OSError)) as caught:
+            refused()
+        assert touched == []
+        assert why in str(caught.value)
+
+
 def test_outside_home_is_refused(policy: PathPolicy, home: Path) -> None:
     with pytest.raises(PathRefused, match="outside"):
         policy.check(str(home.parent / "outside.txt"))

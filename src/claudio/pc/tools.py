@@ -1074,9 +1074,12 @@ class PcTools:
                 except Exception as exc:
                     log.exception("Elenco finestre fallito prima della domanda")
                     refused[call.id] = f"failed: {type(exc).__name__}"
-            elif call.name == "move_file" and not any(c.name in FILES_CHANGE for c in calls[:i]):
+            elif call.name == "move_file":
                 try:
-                    await self._call(self._describable_move, call)
+                    for end in ("source", "destination"):
+                        self.policy.expand_local(str(call.args.get(end, "")))
+                    if not any(c.name in FILES_CHANGE for c in calls[:i]):
+                        await self._call(self._describable_move, call)
                 except PathRefused as exc:
                     refused[call.id] = str(exc)
             if call.name != "type_text":
@@ -1385,7 +1388,10 @@ class PcTools:
         for earlier in itertools.takewhile(lambda c: c is not call, reply):
             if earlier.name == "move_file":  # into the folder that this reply moves there
                 name = Path(str(earlier.args.get("source", ""))).name
-                there = self.policy.expand(str(earlier.args.get("destination", "")))
+                try:
+                    there = self.policy.expand_local(str(earlier.args.get("destination", "")))
+                except PathRefused:
+                    continue  # it will not move
                 if there.is_dir():
                     there = there / name
                 if there == self.policy.expand(destination):
@@ -1395,8 +1401,9 @@ class PcTools:
             target = files.move_target(src, destination, self.policy)
         except PathRefused:  # it waits for a call before it, or it will be refused
             src, target = Path(source), self.policy.expand(destination)
-            if target.is_dir():
-                target = target / src.name
+            with contextlib.suppress(PathRefused):  # refused: said as written, no disk asked
+                if self.policy.expand_local(destination).is_dir():
+                    target = target / src.name
         folder, inside = target.parent, ""
         if folder == self.policy.home:
             where = _SAY["home"]
