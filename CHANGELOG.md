@@ -282,7 +282,8 @@
   runs it only once the page has said that it is written and, after that, the panel has been seen in
   its place, with the screen on and no other window over it. One always on top hides it only if
   nothing of the panel is left in sight.
-- The conversation is kept ready away from the screen (about 300 MB), and is there as soon as the
+- The conversation is kept ready and hidden while CLAUDIO is on (140 MB of RAM, 324 MB of committed
+  memory, measured on 24/12), and is there as soon as the
   bar is wide. CLAUDIO's messages have an outline of their own.
 - At rest the bar does not go away: it is small, dark and still, and its keys can be clicked. "+"
   goes one step at a time: the normal bar, a minute, with the last sentence said, then the
