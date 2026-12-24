@@ -85,7 +85,7 @@ non si scrive niente. `[wakeword] name_anywhere = false` lo toglie.
 | "abbassa il volume" | volume giù |
 | "muto", "togli l'audio" | muto / riattiva |
 | "che ore sono", "che giorno è oggi" | risponde a voce |
-| "spegniti" | spento: niente beep né risposte, niente Claude; ascolta solo la wake word, più severa (`[wakeword] off_threshold`), per "Claudio, accenditi"; dopo 30 s Whisper lascia la scheda video (circa 4 GB liberi). Di quello che dici da spento resta su disco solo la riaccensione e l'audio, senza le parole, di una frase con il nome che non ha acceso niente (`logs/audio/rejected/`, `off_name`); se Whisper aveva lasciato la scheda, tutte e due le registrazioni cominciano 2,5 s prima della chiamata. Limite noto: così fino a circa 2,5 s di quello che è stato detto prima del nome, da chiunque sia vicino al microfono, entrano nel file audio della riaccensione, che resta sul PC; si corregge dopo la v0.5.0 |
+| "spegniti" | spento: niente beep né risposte, niente Claude; ascolta solo la wake word, più severa (`[wakeword] off_threshold`), per "Claudio, accenditi"; dopo 30 s Whisper lascia la scheda video (circa 4 GB liberi). Di quello che dici da spento resta su disco solo la riaccensione e l'audio, senza le parole, di una frase con il nome che non ha acceso niente (`logs/audio/rejected/`, `off_name`); tutte e due le registrazioni possono cominciare fino a 2,5 s prima della chiamata. Limite noto: così fino a circa 2,5 s di quello che è stato detto prima del nome, da chiunque sia vicino al microfono, entrano nel file audio della riaccensione, che resta sul PC; si corregge dopo la v0.5.0 |
 | "accenditi" | si riaccende; se Whisper ha lasciato la scheda servono circa 3 s dal nome, e quello che dici intanto viene sentito. «Accendi» dalla tray lo richiama subito |
 | "chiuditi" | chiude CLAUDIO |
 | "quanto ho speso oggi" | la spesa di oggi per Claude e la quota del budget giornaliero |
@@ -462,11 +462,13 @@ punteggio massimo raggiunto: `benchmark_latency.py --log` li elenca per capire q
 la soglia.
 
 Un tentativo mancato ha anche una seconda possibilità (`wakeword.second_chance`): Whisper ascolta
-l'ultimo secondo e mezzo, circa 130 ms sulla GPU con turbo (di più con large-v3) e solo in quei
+gli ultimi 2,5 s, circa 130 ms sulla GPU con turbo (di più con large-v3) e solo in quei
 momenti, e se sente il nome CLAUDIO si attiva lo stesso, e la riga dice cosa ha sentito
 (`second_chance`). Se non lo sente, il log e la riga tengono il modello, il punteggio e il motivo
-(`rejected`), mai le parole: quello che si dice a riposo senza il nome sta solo in
-`logs/a-riposo.jsonl`, per 7 giorni.
+(`rejected`), mai le parole: quelle di un mancato risveglio stanno solo in `logs/a-riposo.jsonl`,
+per 7 giorni. Il suo audio (2,5 s) resta in `logs/audio/rejected/` quanto gli altri log. Una frase
+che ha aperto l'ascolto ed è stata scartata dopo (un falso risveglio) tiene le parole nei log
+generali.
 
 ```powershell
 uv run python scripts/benchmark_latency.py --log                      # dal vivo

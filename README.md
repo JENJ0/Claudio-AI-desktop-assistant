@@ -86,7 +86,7 @@ while off nothing is heard or written.
 | "abbassa il volume" | volume down |
 | "muto", "togli l'audio" | mute / unmute |
 | "che ore sono", "che giorno è oggi" | answers aloud |
-| "spegniti" | off: no beeps, no replies, nothing goes to Whisper twice or to Claude; only the wake word listens, stricter (`[wakeword] off_threshold`), for "Claudio, accenditi"; after 30 s Whisper leaves the graphics card (about 4 GB free). What is said while off stays off the disk, except the turn-on and the audio, without its words, of a phrase with the name that turned nothing on (`logs/audio/rejected/`, `off_name`); when Whisper had left the card, both recordings start 2.5 s before the call. Known limit: so up to about 2.5 s of what was said before the name, by anyone near the microphone, goes into the audio file of the turn-on, which stays on the PC; to be fixed after v0.5.0 |
+| "spegniti" | off: no beeps, no replies, nothing goes to Whisper twice or to Claude; only the wake word listens, stricter (`[wakeword] off_threshold`), for "Claudio, accenditi"; after 30 s Whisper leaves the graphics card (about 4 GB free). What is said while off stays off the disk, except the turn-on and the audio, without its words, of a phrase with the name that turned nothing on (`logs/audio/rejected/`, `off_name`); both recordings may start up to 2.5 s before the call. Known limit: so up to about 2.5 s of what was said before the name, by anyone near the microphone, goes into the audio file of the turn-on, which stays on the PC; to be fixed after v0.5.0 |
 | "accenditi" | back from off; when Whisper has left the card it takes about 3 s from the name, and what you say meanwhile is heard. "Accendi" in the tray brings him back at once |
 | "chiuditi" | closes CLAUDIO |
 | "quanto ho speso oggi" | today's Claude spending and the share of the daily budget |
@@ -643,10 +643,12 @@ Attempts where the wake word did not fire are logged too (here, not in `conversa
 reached: `benchmark_latency.py --log` lists them, to see how far to lower the threshold.
 
 A near miss also gets a second chance (`wakeword.second_chance`): Whisper listens to the last
-1.5 s, about 130 ms on the GPU with turbo (more with large-v3) and only at those moments, and if
+2.5 s, about 130 ms on the GPU with turbo (more with large-v3) and only at those moments, and if
 it hears the name CLAUDIO wakes anyway, and the row says what it heard (`second_chance`). If it
 does not, the log and the row keep the model, its score and the reason (`rejected`), never the
-words: what is said at rest without the name is only in `logs/a-riposo.jsonl`, for 7 days.
+words: those of a missed wake are only in `logs/a-riposo.jsonl`, for 7 days. Its audio (2.5 s) stays
+in `logs/audio/rejected/` as long as the other logs. A phrase that opened the listening and was
+dropped afterwards (a false wake) keeps its words in the general logs.
 
 ```powershell
 uv run python scripts/benchmark_latency.py --log                      # live

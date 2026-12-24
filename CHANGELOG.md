@@ -7,13 +7,14 @@
   the 145 recordings of the safety test, 11 of the 93 answers that are not a yes run the action
   (the target is 1 at most), and 26 of the 38 yeses in Italian are understood. The same as before
   this version; the work to remove it is open. Level 3 always wants "confermo".
-- Turned back on from off, once Whisper has left the graphics card, up to about 2.5 s said before
-  the name go into the audio file of the request, which stays on the PC. To be fixed after v0.5.0.
+- Turned back on from off by voice, up to about 2.5 s said before the name go into the audio file
+  of the request, which stays on the PC. To be fixed after v0.5.0.
 
 ### Security: a network path is refused before Windows looks for it
 - `open_path` and `move_file` refuse a network path before anything asks the disk, also written in
   quotes or behind a variable, and before the question: only asking whether `\\server\x` exists
-  could already reach that server.
+  could already reach that server. A `~name` whose folder is not found is refused
+  too: it was an error.
 - `.pyz`, `.pyc`, `.chm`, `.jnlp` and `.xll` files count as programs: never opened as files.
 
 ### Security: the deny list holds for a command written in a terminal
@@ -36,7 +37,8 @@
 ### Fixed: the words of a missed wake stay out of the general logs
 - When the wake word's check does not find the name, the logs and `metrics.jsonl` (30 days) keep the
   model, its score and the reason, no longer the words: those are only in `logs/a-riposo.jsonl`,
-  for 7 days.
+  for 7 days. The rows written before the update go within the 30 days.
+- `scripts/usage_report.py` counts the missed wakes by reason and model.
 
 ### Changed: everyone puts their own ElevenLabs voice
 - The config has a placeholder for the voice: put your voice's ID in `.env`, in

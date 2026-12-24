@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from claudio.audio.devices import microphone_key
 from claudio.config import (
     DEFAULT_CONFIG,
+    PROJECT_ROOT,
     AudioSettings,
     ClaudeSettings,
     ConfigError,
@@ -427,6 +428,18 @@ def test_the_voice_id_in_dotenv_wins_over_the_shipped_placeholder(
     assert load_settings(DEFAULT_CONFIG).tts.eleven_voice_id == "YourVoiceIdHere"
     env.write_text("CLAUDIO_TTS__ELEVEN_VOICE_ID=abc123\n", encoding="utf-8")
     assert load_settings(DEFAULT_CONFIG).tts.eleven_voice_id == "abc123"
+
+
+def test_the_voice_line_of_the_env_example_can_be_uncommented_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDIO_TTS__ELEVEN_VOICE_ID", raising=False)
+    lines = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    (line,) = [x for x in lines if x.startswith("# CLAUDIO_TTS__ELEVEN_VOICE_ID=")]
+    env = tmp_path / ".env"
+    env.write_text(line.removeprefix("# "), encoding="utf-8")
+    monkeypatch.setitem(Settings.model_config, "env_file", env)
+    assert load_settings(DEFAULT_CONFIG).tts.eleven_voice_id == "YourVoiceIdHere"
 
 
 def test_a_voice_id_outside_letters_and_digits_is_refused() -> None:
