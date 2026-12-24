@@ -69,7 +69,7 @@ def texts(store: MemoryStore) -> list[str]:
 # --- the store ----------------------------------------------------------------------------
 
 
-OLD_USER = "owner"  # how files made up to v0.4 name the user
+OLD_USER = "owner"  # any word but "claude": files up to v0.4 had another one for the user
 OLD_SCHEMA = f"""
 CREATE TABLE memories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
