@@ -15,7 +15,8 @@
   quotes or behind a variable, and before the question: only asking whether `\\server\x` exists
   could already reach that server. A `~name` whose folder is not found is refused
   too: it was an error.
-- `.pyz`, `.pyc`, `.chm`, `.jnlp` and `.xll` files count as programs: never opened as files.
+- `.pyz`, `.pyzw`, `.pyc`, `.pyo`, `.sh`, `.chm`, `.jnlp` and `.xll` files count as programs: never
+  opened as files.
 
 ### Security: the deny list holds for a command written in a terminal
 - A line typed in a terminal or in the Run box goes through the same deny list as `run_command`,

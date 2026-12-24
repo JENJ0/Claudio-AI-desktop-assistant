@@ -31,7 +31,7 @@ RUNNABLE = frozenset(
     | {".wsf", ".wsh", ".msi", ".msp", ".mst", ".scr", ".hta", ".cpl", ".lnk", ".url", ".reg"}
     | {".jar", ".pif", ".appref-ms", ".application", ".msc", ".inf", ".scf", ".gadget"}
     | {".settingcontent-ms", ".appx", ".msix", ".appinstaller", ".dll", ".sys", ".py", ".pyw"}
-    | {".pyz", ".pyc", ".chm", ".jnlp", ".xll"}
+    | {".pyz", ".pyzw", ".pyc", ".pyo", ".sh", ".chm", ".jnlp", ".xll"}
 )
 # Asked for a file with no extension, Windows may start one of these beside it. A folder is
 # opened as itself (pc/shell.py), whatever is beside it.

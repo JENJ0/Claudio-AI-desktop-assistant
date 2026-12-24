@@ -161,8 +161,10 @@ def test_a_file_that_is_only_an_extension_is_a_program(
         files.check_openable(policy.check(f"~/{name}"))
 
 
-@pytest.mark.parametrize("suffix", [".pyz", ".pyc", ".chm", ".jnlp", ".XLL"])
-def test_archives_and_add_ins_that_run_code_are_programs(
+@pytest.mark.parametrize(
+    "suffix", [".pyz", ".pyzw", ".pyc", ".pyo", ".sh", ".chm", ".jnlp", ".XLL"]
+)
+def test_archives_scripts_and_add_ins_that_run_code_are_programs(
     policy: PathPolicy, home: Path, suffix: str
 ) -> None:
     (home / f"fattura{suffix}").write_text("x")
