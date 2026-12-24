@@ -318,7 +318,9 @@ at start and Kokoro speaks; `engine = "kokoro"` skips the attempt.
 
 1. The voice model is not in the repo. Put your own under `models/voices/jack/`: the Qwen3
    checkpoint (`ft/1.7B-calmo/checkpoint-epoch-7`), Applio 3.7.0 with the RVC model
-   (`rvc/Applio/logs/jack/jack_100e_2800s.pth`); other paths: `jack_*` keys in `[tts]`.
+   (`rvc/Applio/logs/jack/jack_100e_2800s.pth`); other paths: `jack_*` keys in `[tts]`. The checkpoint's speaker must be
+   called `jack`, and `jack_usual_hz` must be your voice's usual pitch: takes far above it are thrown
+   away (`scripts/jack_takes.py` prints the Hz of each one).
 2. Build the worker venv once: `powershell -File scripts\setup_jack_worker.ps1`.
 3. Try it alone: `models\voices\jack\worker\env\Scripts\python.exe scripts\try_jack.py --play`.
 4. To make it the main voice: `engine = "jack"` in `config/claudio.toml`.

@@ -198,7 +198,8 @@ def test_a_short_phrase_with_the_name_is_a_request() -> None:
     assert decide("ma dai", f=f, wake_word=CONVERSATION).kind is Kind.NOT_REQUEST
 
 
-# CLAUDIO's reply and what Whisper made of it in the microphone (logs of 26/10).
+# CLAUDIO's reply and what Whisper made of it in the microphone (adapted from the logs
+# of 26/10).
 CAPITANO = "Ciao, capitano. Sempre un piacere, anche se ci siamo sentiti poco fa."
 UNIVERSO = "Ciao, amico. Eccomi, il video sulla storia dell'universo è in linea. Che vuoi fare?"
 MISTER = "Ah, il grande mister: non dice niente. Strategia prudente, amico, quasi ferma."

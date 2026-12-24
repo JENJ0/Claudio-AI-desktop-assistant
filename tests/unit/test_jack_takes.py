@@ -14,7 +14,7 @@ from claudio.tts.takes import TakeStore
 from claudio.tts.voice_check import TakeJudge, TakeVerdict
 
 # Same protocol as jack_worker.py. A take is a 120 Hz tone (Qwen3-TTS's usual register) or, for
-# the seeds in argv[1], a 300 Hz one (the high one); 3 chunks of 0.67 s, with
+# the seeds in argv[1], a 300 Hz one (too high); 3 chunks of 0.67 s, with
 # argv[3] seconds between them. Every speak request is logged to argv[2].
 FAKE_WORKER = textwrap.dedent(
     """

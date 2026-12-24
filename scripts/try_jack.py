@@ -3,7 +3,7 @@
   models\\voices\\jack\\worker\\env\\Scripts\\python.exe scripts\\try_jack.py [--play]
 
 Runs with the worker venv (numpy and soundfile are there); Claudio's venv is not needed.
-The model is not included."""
+The WAVs go to logs/jack-try/, which is not committed."""
 
 from __future__ import annotations
 

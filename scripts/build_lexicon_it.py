@@ -484,7 +484,7 @@ def build(collector: Collector) -> Lexicon:
         if guess is None or out.words.get(key) == guess:
             continue
         # "Fermati!" or "si sono fermati": only the imperatives Qwen3-TTS says; "copiati", "salvati"
-        # open Claudio's reports as participles ("Copiati." in the 30/10 session).
+        # open Claudio's reports as participles ("Copiati.").
         if key in _IMPERATIVES_SAID:
             out.at_start[key] = guess
             out.words.pop(key, None)

@@ -210,7 +210,7 @@ async def test_group_stream_first_piece_waits_for_first_chars_or_the_end() -> No
 async def test_group_stream_first_piece_leaves_when_claude_pauses_for_a_tool() -> None:
     from claudio.tts.sentence_splitter import group_stream
 
-    # 30/10 14:07: "Ci guardo, amico." then three tool calls; the next text 2.1 s later.
+    # As on 30/10 14:07: "Ci guardo, amico." then three tool calls; the next text 2.1 s later.
     pieces = group_stream(
         _timed((0, "Ci guardo, amico."), (1.0, "Trovata sul desktop, la apro.")),
         220,
@@ -225,7 +225,7 @@ async def test_group_stream_first_piece_leaves_when_claude_pauses_for_a_tool() -
 async def test_group_stream_a_sentence_still_being_written_is_no_pause() -> None:
     from claudio.tts.sentence_splitter import group_stream
 
-    # A long second sentence streams in for longer than the pause (16 words x 30 ms = 0.48 s
+    # A long second sentence streams in for longer than the pause (17 words x 30 ms = 0.51 s
     # against 0.25 s), but every word is new text: one piece, as before.
     rest = (
         "Accomodati, amico, che il lettore più giovane della classe sta per cominciare "
