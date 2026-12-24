@@ -22,10 +22,9 @@ from typing import Any
 import httpx2
 from dotenv import dotenv_values
 
-from claudio.config import PROJECT_ROOT
+from claudio.config import PROJECT_ROOT, load_settings
 
 API = "https://api.elevenlabs.io"
-VOICE_ID = "YourVoiceIdHere"  # a placeholder
 MODELS = ("eleven_flash_v2_5", "eleven_v4_turbo", "eleven_v4")
 ENDPOINTS = ("tts", "dialogue")
 SENTENCE = "Ciao, sono Claudio. Questa è una prova della mia nuova voce: dimmi come suona."
@@ -155,7 +154,7 @@ def show_attempt(attempt: Attempt, spent: int | None, chars: int) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--voice", default=VOICE_ID)
+    parser.add_argument("--voice", default=load_settings().tts.eleven_voice_id)
     parser.add_argument("--models", nargs="+", default=list(MODELS))
     parser.add_argument("--endpoints", nargs="+", choices=ENDPOINTS, default=list(ENDPOINTS))
     parser.add_argument("--timeout", type=float, default=20.0, help="seconds to read")

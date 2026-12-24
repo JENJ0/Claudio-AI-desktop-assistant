@@ -418,6 +418,17 @@ def test_tts_accepts_the_elevenlabs_engine_and_its_fields() -> None:
     assert default.eleven_timeout_s == 3.0 and default.eleven_group_chars == 0
 
 
+def test_the_voice_id_in_dotenv_wins_over_the_shipped_placeholder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDIO_TTS__ELEVEN_VOICE_ID", raising=False)
+    env = tmp_path / ".env"
+    monkeypatch.setitem(Settings.model_config, "env_file", env)
+    assert load_settings(DEFAULT_CONFIG).tts.eleven_voice_id == "YourVoiceIdHere"
+    env.write_text("CLAUDIO_TTS__ELEVEN_VOICE_ID=abc123\n", encoding="utf-8")
+    assert load_settings(DEFAULT_CONFIG).tts.eleven_voice_id == "abc123"
+
+
 def test_a_voice_id_outside_letters_and_digits_is_refused() -> None:
     from claudio.config import TtsSettings
 

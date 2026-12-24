@@ -292,8 +292,9 @@ saying "confermo". `commands = false` in `[pc]` removes the tool.
 ## The online voice (default engine)
 
 The shipped config has `engine = "elevenlabs"` in `[tts]`: put the key in `.env`
-(`ELEVENLABS_API_KEY`) and choose a voice with `eleven_voice_id`. The one in the config is a
-placeholder: put your own from the ElevenLabs library. What Claudio says goes to
+(`ELEVENLABS_API_KEY`) with the ID of a voice of your own
+(`CLAUDIO_TTS__ELEVEN_VOICE_ID=<voice ID>`): the config has only a placeholder, and until you
+replace it the local voice speaks. What Claudio says goes to
 ElevenLabs. Each request's credits are kept in `data/spend.db`; at 80 % of the month's credits
 Claudio says so once, and when they are over the local voice speaks until they are back.
 

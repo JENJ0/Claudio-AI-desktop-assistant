@@ -320,8 +320,9 @@ Lingua: Whisper trascrive sempre in italiano: non c'è riconoscimento della ling
 trascrizione in un'altra lingua. Il suo prompt, le frasi che legge come le parole dette un attimo
 prima, è `[stt] initial_prompt`; mentre una domanda aspetta un sì o un no, `answer_prompt`.
 
-La voce è online, ElevenLabs: la chiave va in `.env` (`ELEVENLABS_API_KEY`) e la voce si sceglie con
-`eleven_voice_id` (quella nella configurazione è un segnaposto: metti la tua).
+La voce è online, ElevenLabs: in `.env` vanno la chiave (`ELEVENLABS_API_KEY`) e l'ID di una voce tua
+(`CLAUDIO_TTS__ELEVEN_VOICE_ID=<ID della voce>`): nella configurazione c'è solo un segnaposto, e
+finché non lo sostituisci parla la voce locale.
 Quello che Claudio dice va a ElevenLabs. All'80 % dei crediti del mese lo dice una volta; quando
 finiscono parla la voce locale fino al rinnovo. Se la rete o la chiave non vanno parla Qwen3-TTS
 (in un processo separato sulla GPU, caricato solo allora). Il suo modello addestrato non

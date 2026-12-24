@@ -517,6 +517,48 @@ def test_build_synth_probes_the_online_voice_and_keeps_it_on_failure(
     assert "sk_test_SECRET123" not in caplog.text
 
 
+@pytest.mark.parametrize(("status", "error"), [(400, "invalid_uid"), (404, "voice_not_found")])
+def test_the_shipped_placeholder_voice_leaves_the_reply_to_the_local_one(
+    monkeypatch, tmp_path, caplog, status: int, error: str
+) -> None:
+    """A key and no voice chosen: the account answers, so the start finds no problem, and each
+    reply is refused before any audio. The local voice says it, asked online once a reply."""
+    from claudio import __main__ as entry
+    from claudio.config import DEFAULT_CONFIG, Settings, load_settings
+    from claudio.tts import jack as jack_module
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/v1/user/subscription":
+            return httpx2.Response(200, json={"character_count": 0, "character_limit": 40000})
+        return httpx2.Response(status, json={"detail": {"status": error}})
+
+    def refuse(self) -> None:
+        raise jack_module.WorkerError("no worker")
+
+    server, base, client = Server(respond), FakeFallback(), httpx2.Client
+    offline = httpx2.MockTransport(server)
+    monkeypatch.setattr(httpx2, "Client", lambda **kw: client(**{**kw, "transport": offline}))
+    monkeypatch.setattr(entry, "build_base_synth", lambda settings: (base, "Kokoro im_nicola"))
+    monkeypatch.setattr(jack_module.JackSynth, "start", refuse)
+    monkeypatch.delenv("CLAUDIO_TTS__ELEVEN_VOICE_ID", raising=False)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    shipped = load_settings(DEFAULT_CONFIG).tts.eleven_voice_id
+    settings = _settings(tmp_path)
+    assert settings.tts.eleven_voice_id == shipped == "YourVoiceIdHere"
+
+    synth, _ = entry.build_synth(settings)
+    assert isinstance(synth, ElevenLabsSynth) and entry.online_voice_ok(synth)
+    refused = f"/v1/text-to-speech/{shipped}/stream"
+    for replies in (1, 2):
+        synth.begin_reply()
+        assert listen(synth)[0] == [7] * 10  # with the word times, as Claudio asks
+        assert play(synth, "e poi").tolist() == [7] * 10
+        paths = [r.url.path for r in server.requests if "text-to-speech" in r.url.path]
+        assert paths == [f"{refused}/with-timestamps", refused] * replies
+    assert base.calls == 4
+    assert error in caplog.text and "voce di ripiego" in caplog.text
+
+
 def test_build_speaker_groups_by_the_voice_on_top(monkeypatch, tmp_path) -> None:
     import sys
     import types

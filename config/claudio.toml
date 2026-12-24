@@ -171,7 +171,7 @@ jack_pitch_fix = false     # true = RVC pitch cleaned (octave errors, jitter): a
 # Compare settings by ear: uv run python scripts/jack_variants.py (WAVs + WER in logs/jack-variants/)
 first_clause_chars = 25    # the first piece of a reply may end at a comma once this long (0 = off)
 # engine = "elevenlabs": the online voice; the key is ELEVENLABS_API_KEY in .env. Qwen3-TTS, then Kokoro/Piper, speak when it fails.
-eleven_voice_id = "YourVoiceIdHere"  # the voice, from the ElevenLabs library (letters and digits only)
+eleven_voice_id = "YourVoiceIdHere"       # a placeholder: put your own in .env, CLAUDIO_TTS__ELEVEN_VOICE_ID (letters and digits only); until then the local voice speaks
 eleven_model = "eleven_v4_turbo"          # the ElevenLabs model
 # eleven_stability = 0.5                    # 0-1; unset = the voice's own saved settings
 # eleven_similarity = 0.75                  # 0-1; unset = the voice's own saved settings

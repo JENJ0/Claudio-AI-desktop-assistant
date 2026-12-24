@@ -290,6 +290,7 @@ class TtsSettings(BaseModel):
     first_clause_chars: int = Field(default=25, ge=0, le=200)
     # Engine "elevenlabs": the online voice; Qwen3-TTS, then Kokoro/Piper, take over when it fails.
     # The key is ELEVENLABS_API_KEY in .env (Settings.elevenlabs_api_key).
+    # The voice is a placeholder: everyone puts their own in .env (CLAUDIO_TTS__ELEVEN_VOICE_ID).
     eleven_voice_id: str = Field(default="YourVoiceIdHere", pattern=r"^[A-Za-z0-9]{1,64}$")
     eleven_model: str = Field(default="eleven_v4_turbo", min_length=1)
     # None = the voice's own saved settings; a value is sent as voice_settings.
