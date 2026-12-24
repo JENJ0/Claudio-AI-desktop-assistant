@@ -70,8 +70,9 @@ Il nome vale anche in mezzo o in fondo ("che ore sono, Claudio?", "domani piove.
 volume"): a riposo Whisper scrive ogni frase detta vicino al microfono, solo con la scheda video, e la
 parola esatta "claudio" ne fa una richiesta. In quel caso non c'è bip: arriva subito la risposta. Delle
 frasi senza il nome resta solo il testo in `logs/a-riposo.jsonl` per 7 giorni (`[logging] rest_days`):
-niente audio (solo "segna errore" tiene quello dell'ultima), niente a Claude; da spento non si sente e
-non si scrive niente. `[wakeword] name_anywhere = false` lo toglie.
+niente audio (solo "segna errore" tiene quello dell'ultima), niente a Claude; un mancato risveglio e
+un falso risveglio lasciano di più (vedi più sotto, `logs/audio/rejected/`). Da spento non si sente e non
+si scrive niente, tranne quello che elenca la riga "spegniti" qui sotto. `[wakeword] name_anywhere = false` lo toglie.
 
 | Comando (esempi) | Cosa fa |
 |---|---|

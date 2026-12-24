@@ -71,7 +71,8 @@ alza il volume"): at rest Whisper writes every phrase said near the microphone, 
 only, and the exact word "claudio" makes it a request. There is no beep then: the reply comes next.
 What does not say the name leaves its text alone in `logs/a-riposo.jsonl` for 7 days
 (`[logging] rest_days`), no audio ("segna errore" alone keeps the last one's), nothing to Claude;
-while off nothing is heard or written.
+a missed wake and a false one leave more (see "Latency"). While off nothing is heard or written, but
+for what the "spegniti" row below lists.
 `[wakeword] name_anywhere = false` turns it off.
 
 | Command (examples) | What it does |

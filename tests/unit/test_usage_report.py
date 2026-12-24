@@ -151,7 +151,7 @@ def test_the_whole_report_reads_a_folder_and_writes_nothing(tmp_path: Path, caps
     (tmp_path / "logs").mkdir()
     (tmp_path / "data").mkdir()
     said = row("10:01:02", outcome="noise", text="Chiudi la finestra.", reply=None)
-    miss = row("10:02:00", outcome="near_miss", wake_word="claudio", wake_score=0.3, reply=None)
+    miss = row("10:02:00", outcome="near_miss", wake_word="hey_claudio", wake_score=0.3, reply=None)
     lines = [json.dumps(r) + "\n" for r in (said, {**miss, "rejected": "no_name"})]
     (tmp_path / "logs" / "metrics.jsonl").write_text("".join(lines), encoding="utf-8")
     rest = {"ts": at("11:00:00"), "text": "Che ore sono?"}
@@ -167,5 +167,5 @@ def test_the_whole_report_reads_a_folder_and_writes_nothing(tmp_path: Path, caps
     out = capsys.readouterr().out
     assert "10:01:02" in out and "Chiudi la finestra." in out
     assert "11:00:00" in out and "0,250 $" in out
-    assert "mancati risvegli (1)" in out and "no_name, claudio: 1" in out
+    assert "solo l'audio (1)" in out and "no_name, hey_claudio: 1" in out
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before

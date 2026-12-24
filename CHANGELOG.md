@@ -39,7 +39,8 @@
 - When the wake word's check does not find the name, the logs and `metrics.jsonl` (30 days) keep the
   model, its score and the reason, no longer the words: those are only in `logs/a-riposo.jsonl`,
   for 7 days. The rows written before the update go within the 30 days.
-- `scripts/usage_report.py` counts the missed wakes by reason and model.
+- `scripts/usage_report.py` counts the missed wakes by reason and model, but for those of
+  a `confirm = true` model ("claudio"), which leave only their audio.
 
 ### Changed: everyone puts their own ElevenLabs voice
 - The config has a placeholder for the voice: put your voice's ID in `.env`, in

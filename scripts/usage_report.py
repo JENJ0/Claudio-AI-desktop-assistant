@@ -234,7 +234,11 @@ def report(root: Path, day: date) -> str:
             out += [f"  {moment(t.ts):%H:%M:%S}  {t.what}" for t in mine]
     if missed := missed_wakes(rows):
         count = sum(r.get("outcome") == "near_miss" and not _heard(r) for r in rows)
-        out += ["", f"mancati risvegli ({count})", *(f"  {line}" for line in missed)]
+        out += [
+            "",
+            f"mancati risvegli, senza i modelli che lasciano solo l'audio ({count})",
+            *(f"  {line}" for line in missed),
+        ]
     if nameless := [(r, m) for r in rest if (m := matcher.match(r["text"]))]:
         out += ["", f"comandi detti a riposo senza il nome: è voluto ({len(nameless)})"]
         out += [f"  {moment(r['ts']):%H:%M:%S}  {r['text']} = {m.command.id}" for r, m in nameless]
