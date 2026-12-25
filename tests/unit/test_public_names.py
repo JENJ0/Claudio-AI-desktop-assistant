@@ -1,29 +1,20 @@
 """The repository is public: nothing Git tracks has the words that are only the user's own. The
-words are not here either: they are in data/private_words.txt, out of Git, a regular expression
-a line ("#" starts a note). Without that file, as in CI, the check of the files is skipped."""
+words are not here either: they are in data/private_words.txt of the main folder, out of Git, a
+regular expression a line ("#" starts a note). Without that file, as in CI, the check of the files
+is skipped. What a push sends is checked by tools/private_words.py."""
 
 from __future__ import annotations
 
-import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).parents[2]
-PRIVATE_WORDS = ROOT / "data" / "private_words.txt"
+sys.path.insert(0, str(ROOT / "tools"))
 
-
-def read_rules(path: Path) -> list[re.Pattern[str]]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [re.compile(line) for line in lines if line.strip() and not line.startswith("#")]
-
-
-def found_in(text: str, rules: list[re.Pattern[str]]) -> list[int]:
-    """The numbers of the lines where a rule begins: a phrase may go on in the next line, and a
-    "\\n" written in a string is a space."""
-    text = text.replace("\\n", "  ")
-    return sorted({text.count("\n", 0, m.start()) + 1 for r in rules for m in r.finditer(text)})
+from private_words import found_in, read_rules, words_file  # noqa: E402
 
 
 def tracked() -> list[str]:
@@ -43,9 +34,10 @@ def test_a_phrase_is_found_across_lines_and_written_line_ends(tmp_path: Path) ->
 
 
 def test_no_tracked_file_has_a_private_word() -> None:
-    if not PRIVATE_WORDS.exists():
-        pytest.skip(f"{PRIVATE_WORDS.name} is only on the user's PC")
-    rules, files = read_rules(PRIVATE_WORDS), tracked()
+    words = words_file(ROOT)
+    if not words.exists():
+        pytest.skip(f"{words.name} is only on the user's PC")
+    rules, files = read_rules(words), tracked()
     assert rules and files
     found = [f"{name}: file name" for name in files if found_in(name, rules)]
     for name in files:
