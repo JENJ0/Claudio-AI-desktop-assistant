@@ -41,6 +41,7 @@ SHAPES = [
     *("if ($true) {} elseif ($true) {} §", "while (§) {}", "while ($false) { § }"),
     *("while ($false) {} §", "for (§;;) {}", "for (;§;) {}", "for (;;§) {}", "for (;;) {} §"),
     *("foreach ($x in §) {}", "foreach ($x in 1) { § }", "foreach ($x in 1) {} §"),
+    *("foreach ($script:x in §) {}", "foreach ($a:b in §) {}", "foreach (${a b} in §) {}"),
     *("do { § } while ($false)", "do {} while (§)", "do {} while ($false) §"),
     *("do {} until ($true) §", "switch (§) { 1 {} }", "switch (1) { 1 { § } }"),
     *("switch (1) { default { § } }", "switch (1) { 1 {} } §", "switch (1) { {§} {} }"),

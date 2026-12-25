@@ -43,13 +43,13 @@ MAX_COMMAND_CHARS = 1000  # a voice request never needs a longer script
 # (a comment too), after a word that takes a value, after the closing bracket of `param (...)`
 # and of `do {} while (...)`. Its own parser is asked in tests/unit/test_pc_terminal_positions.py.
 _STATEMENT = (
-    r"(?:^|[;|({}&=]\s*|#>\s*|\b(?:return|throw|exit)\s+|\$\w+\s+in\s+"
+    r"(?:^|[;|({}&=]\s*|#>\s*|\b(?:return|throw|exit)\s+|\$(?:[\w:]+|\{[^}]*\})\s+in\s+"
     r"|\b(?:param|while|until)\b.*\)\s*)"
 )
 # Where the name of a command can stand. An alias is also an Italian word ("relazione del
 # progetto") or the end of a switch ("/sc"): it counts only at the start of a statement, there
-# after `.` or `&` too, or anywhere after another shell.
-_START = rf"(?:{_STATEMENT}(?:[.&]\s+)?|\b(?:cmd|powershell|pwsh|wsl|bash)\b.*\s)"
+# after a `.` too, or anywhere after another shell.
+_START = rf"(?:{_STATEMENT}(?:\.\s+)?|\b(?:cmd|powershell|pwsh|wsl|bash)\b.*\s)"
 
 
 def _alias(names: str) -> str:
@@ -90,7 +90,7 @@ _PROTECTED = (
     # "Here" (*, ., .\*, a listing with switches and no place, the current folder by one of its
     # names): a command starts in the user folder.
     rf"|(?<![^\s,])[.*?]{_ALL}{_END}|{_LISTING}"
-    rf"|\$(pwd|env:cd){_ALL}{_END}|get-location|{_alias('pwd|gl')}"
+    rf"|\$(pwd|env:cd)(?:\.(?:provider)?path)?{_ALL}{_END}|get-location|{_alias('pwd|gl')}"
     r"|currentlocation|currentdirectory"
     # ".." as a whole segment: the path leaves the folder it seems to be in.
     rf"|(?<![^\s\\/,(])\.\.(?:(?=[\\/])|{_END})"

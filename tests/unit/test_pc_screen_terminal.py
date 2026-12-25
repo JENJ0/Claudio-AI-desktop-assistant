@@ -203,7 +203,9 @@ HERE = [
     *("gci -r -Exclude *.txt, *.doc | ri -fo", "gci -r -Attributes Directory | ri -fo"),
     *("gci -r 2>$null | ri -fo", "gci -r -ErrorVariable e -OutVariable o | ri"),
     *("(gci -r) | ri -fo", "(gci -r).FullName | ri -fo", "rm -r -fo (gci)"),
-    "foreach ($f in gci) { ri -r -fo $f }",
+    *("foreach ($f in gci) { ri -r -fo $f }", "gci -Exclude vecchio | ri -r -fo"),
+    *("Remove-Item -Recurse $pwd.Path", "ri -r $pwd.ProviderPath\\*"),
+    "gci C:\\ -r | % { $_ | ri}",  # the alias right before the brace
 ]
 # Segments of only dots and stars add nothing to a protected place, and ".." leaves the folder
 # the path seems to be in.
