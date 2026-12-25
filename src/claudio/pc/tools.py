@@ -2219,7 +2219,7 @@ class PcTools:
             self._said_yes = False  # the next try asks
         elif agreed and window is not None:
             self._yes_window = window.handle
-        if lost or (free and not self._free_now(window)):
+        if lost or (free and not self._free_now(window, named=bool(query))):
             raise ToolFailed(
                 "Not typed: that window needs the user's yes. "
                 "Call type_text again naming the window."
@@ -2240,12 +2240,13 @@ class PcTools:
             raise ToolFailed(done)  # an error stops the keys after it: they would send it
         return done
 
-    def _free_now(self, window: Window | None) -> bool:
-        """A text nobody was asked about may go into `window`: a free program, and not while
-        another app started in this request may still take the front and get the keys."""
+    def _free_now(self, window: Window | None, named: bool) -> bool:
+        """A text nobody was asked about may go into `window`: a free program. With no window
+        `named`, not while another app started in this request may still take the front and get
+        the keys: the refusal asks for the name."""
         if window is None or not self._names_free(window.process):
             return False
-        if self._started is None:
+        if named or self._started is None:
             return True
         started = self._titled(self._started.name, by_process=True)
         return started is not None and started.handle == window.handle

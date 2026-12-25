@@ -1990,6 +1990,38 @@ async def test_a_window_named_by_a_text_after_a_launch_gets_the_next_text(
     assert _front(desk) == "YouTube - Google Chrome"
 
 
+@pytest.mark.parametrize("opened", [["spotify"], ["blocco note", "chrome"]], ids="-".join)
+@pytest.mark.parametrize("shows", [True, False], ids=["a-window", "no-window"])
+async def test_a_text_that_names_notepad_after_another_app_is_written(
+    desk: FakeDesktop, home: Path, ticker: Ticker, opened: list[str], shows: bool
+) -> None:
+    """ "Apri Spotify e scrivi ciao nel Blocco note", in two replies: level 1, nobody is asked,
+    and it was refused at every try (review of 25/12)."""
+    desk.opens_windows = shows
+    t = ticking_tools(desk, home, ticker)
+    for name in opened:
+        await t.run(call("open_app", name=name))
+    write = call("type_text", text="ciao a tutti quanti", window="blocco note")
+    assert await t.prepare([write]) == {} and t.level(write) == 1
+    out = await t.run(write)
+    t.close()
+    assert not out.error, out.text
+    assert _front(desk) == "Senza nome - Blocco note" and desk.typed == "ciao a tutti quanti"
+
+
+async def test_an_app_started_in_another_request_stops_no_text(
+    desk: FakeDesktop, home: Path, ticker: Ticker
+) -> None:
+    t = ticking_tools(desk, home, ticker)
+    await t.run(call("open_app", name="spotify"))
+    t.begin_request()
+    write = call("type_text", text="ciao a tutti quanti")  # Notepad is in front: free
+    assert await t.prepare([write]) == {} and t.level(write) == 1
+    out = await t.run(write)
+    t.close()
+    assert not out.error, out.text
+
+
 async def test_a_new_request_does_not_target_the_launched_app(
     desk: FakeDesktop, home: Path, ticker: Ticker
 ) -> None:
