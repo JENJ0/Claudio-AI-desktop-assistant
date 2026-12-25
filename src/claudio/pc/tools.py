@@ -836,7 +836,10 @@ class PcTools:
         self.sleep = sleep
         self._front_moved_at = -float("inf")  # the last time Claudio moved the front window
         self._opened_at = -float("inf")  # the last time Claudio opened a program or a file
-        self._launched: App | None = None  # the last app started in this request
+        # The last app started in this request: where keys with no window go, until a window
+        # is named or brought in front.
+        self._launched: App | None = None
+        self._started: App | None = None  # the same, kept: it may still take the front
         self._launch_failed = False  # the last open_app of this request did not start
         self._free: set[str] = set()  # type_text calls `prepare` expects in a free_typing window
         # The user said yes before Claude chose the calls ("ho detto scrivi..."): it covers the
@@ -919,7 +922,8 @@ class PcTools:
         )
         self._yes_window = next(asked, None) if confirmed else None
         self._said = said
-        self._launched = None  # the answer to "Confermi?" is not a new request: it keeps it
+        # The answer to "Confermi?" is not a new request: it keeps them.
+        self._launched = self._started = None
         self._launch_failed = False
         self._named.clear()
         self._ran_into.clear()
@@ -1664,6 +1668,7 @@ class PcTools:
                 self._said_yes = False  # the text that follows is asked about: which one is it?
             if not self._brought_to_front(window):
                 raise ToolFailed(f'"{self._shown(window)}" did not come to the front.')
+            self._launched = None  # the keys after it are for this window, as `_expected` says
             return f'"{self._shown(window)}" is now in front.'
         if call.name == "press_keys":
             combos = keys.parse_combos(list(a.get("keys") or []))
@@ -1775,7 +1780,7 @@ class PcTools:
         self.desktop.launch(app)
         self._opened_at = self._front_moved_at = self.clock()
         self._launch_failed = False
-        self._launched = app
+        self._launched = self._started = app
         return self._seen_opening(f"Started {app.name}", app.name, by_process=True)
 
     def _seen_opening(self, did: str, query: str, by_process: bool = False) -> str:
@@ -2191,7 +2196,7 @@ class PcTools:
             self._said_yes = False  # the next try asks
         elif agreed and window is not None:
             self._yes_window = window.handle
-        if lost or (free and (window is None or not self._names_free(window.process))):
+        if lost or (free and not self._free_now(window)):
             raise ToolFailed(
                 "Not typed: that window needs the user's yes. "
                 "Call type_text again naming the window."
@@ -2211,6 +2216,16 @@ class PcTools:
         if seen.startswith(READ_BACK_MISSING) and any(map(_sends_or_runs, later)):
             raise ToolFailed(done)  # an error stops the keys after it: they would send it
         return done
+
+    def _free_now(self, window: Window | None) -> bool:
+        """A text nobody was asked about may go into `window`: a free program, and not while
+        another app started in this request may still take the front and get the keys."""
+        if window is None or not self._names_free(window.process):
+            return False
+        if self._started is None:
+            return True
+        started = self._titled(self._started.name, by_process=True)
+        return started is not None and started.handle == window.handle
 
     def _check_named(self, call_id: str, window: Window | None) -> None:
         """The yes was for the window the question named: nothing goes to another one, to no
@@ -2341,6 +2356,8 @@ class PcTools:
         self._check_named(call_id, window)  # before it comes in front for nothing
         if not self._brought_to_front(window):
             raise ToolFailed("Not typed: the window did not come to the front.")
+        if query:
+            self._launched = None  # a text with no window after this one goes on here
         return window
 
     def _brought_to_front(self, window: Window) -> bool:

@@ -1954,6 +1954,42 @@ async def test_a_confirmed_type_text_still_goes_to_the_launched_app(
     )
 
 
+def _front(desk: FakeDesktop) -> str:
+    return next(w.title for w in desk.open_windows if w.active)
+
+
+@pytest.mark.parametrize("rounds", [1, 2], ids=["one-reply", "the-next-reply"])
+async def test_a_window_brought_in_front_after_a_launch_gets_the_text(
+    desk: FakeDesktop, home: Path, ticker: Ticker, rounds: int
+) -> None:
+    """The question names the window of the last focus_window: the keys go there too, not to the
+    app opened before it (ultra review, 24/12)."""
+    t = ticking_tools(desk, home, ticker)
+    opens = call("open_app", name="spotify")
+    rest = [call("focus_window", window="Chrome"), call("type_text", text="ciao a tutti quanti")]
+    replies = [[opens, *rest]] if rounds == 1 else [[opens], rest]
+    for reply in replies:
+        assert await t.prepare(reply) == {}
+        if rest[1] in reply:
+            assert "YouTube" in await t.question(reply)
+        outs = [await t.run(one) for one in reply]
+    t.close()
+    assert not outs[-1].error, outs[-1].text
+    assert _front(desk) == "YouTube - Google Chrome" and desk.typed == "ciao a tutti quanti"
+
+
+async def test_a_window_named_by_a_text_after_a_launch_gets_the_next_text(
+    desk: FakeDesktop, home: Path, ticker: Ticker
+) -> None:
+    t = ticking_tools(desk, home, ticker)
+    await t.run(call("open_app", name="spotify"))
+    assert not (await t.run(call("type_text", text="ciao a tutti ", window="Chrome"))).error
+    out = await t.run(call("type_text", text="e buona giornata"))
+    t.close()
+    assert not out.error and ("focus", "Spotify (aperta)") not in desk.done
+    assert _front(desk) == "YouTube - Google Chrome"
+
+
 async def test_a_new_request_does_not_target_the_launched_app(
     desk: FakeDesktop, home: Path, ticker: Ticker
 ) -> None:
