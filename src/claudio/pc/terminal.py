@@ -58,7 +58,8 @@ def _alias(names: str) -> str:
 
 # Words that delete, recursive flags, and the places a recursive delete must never touch.
 _END = r"(?=[\s;|),}]|$)"  # the path ends here (quotes are spaces after `normalise`)
-_ALL = r"[\\/]*[.*?]*"  # nothing more of the path but "\", "\*", "\*.*", "\."
+# Nothing more of the path but segments of dots and stars: "\", "\*", "\*.*", "\.\*", "\*\".
+_ALL = r"[.*?]*(?:[\\/]+[.*?]*)*"
 _DELETE = (
     rf"(?:\bremove-item\b|{_alias('ri|rm|del|erase|rd|rmdir')}"
     r"|(?:%|\bforeach(?:-object)?)\s+(?:-m\w*\s+)?delete\b)"  # the method, by its name alone
@@ -73,8 +74,14 @@ _PROTECTED = (
     rf"|[\\/]users([\\/]+[^\\/\s;|),]+)?{_ALL}{_END}"  # C:\Users and each user's own folder
     rf"|(?<![\w\\/])~{_ALL}{_END}|\$home{_ALL}{_END}"  # the user folder itself
     rf"|(?<!\S)[\\/]+[.*?]*{_END}"  # the root of the current drive
-    # "Here" (*, ., .\*, a listing with no place): a command starts in the user folder.
-    rf"|(?<![^\s,])[.*?]+([\\/]+[.*?]*)?{_END}|\b(get-childitem|gci|dir|ls)\s*(?=\|)"
+    # "Here" (*, ., .\*, a listing with switches and no place, the current folder by one of its
+    # names): a command starts in the user folder.
+    rf"|(?<![^\s,])[.*?]+(?:[\\/]+[.*?]*)*{_END}"
+    r"|\b(get-childitem|gci|dir|ls)(?:\s+-\w+(?::\S+)?(?:\s+\d+)?)*\s*(?=\|)"
+    rf"|\$(pwd|env:cd){_ALL}{_END}|get-location|{_alias('pwd|gl')}"
+    r"|currentlocation|currentdirectory"
+    # ".." as a whole segment: the path leaves the folder it seems to be in.
+    rf"|(?<![^\s\\/,(])\.\.(?:(?=[\\/])|{_END})"
     r"|getfolderpath"
     rf"|\\\\[^\\/\s]+[\\/]+[a-z]\$|/mnt/[a-z]{_ALL}{_END})"  # a drive, seen from outside
 )

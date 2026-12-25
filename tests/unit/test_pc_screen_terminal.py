@@ -145,6 +145,50 @@ def test_ordinary_commands_pass(cmd: str) -> None:
     terminal.check(cmd)
 
 
+# A command starts in the user folder: "here" is that folder, however it is written (ultra
+# review, 24/12).
+HERE = [
+    *("gci -r | ri -r", "Get-ChildItem -Recurse | Remove-Item -Force", "dir -File -Recurse | del"),
+    *("gci -Force | ri -r -fo", "ls -r -fo | rm -fo", "gci -Recurse:$true -Depth 9 | ri -r"),
+    *("Remove-Item -Recurse $pwd", "rm -r $PWD\\*", "rm -r (Get-Location)", "rm -r (pwd)"),
+    *("rm -r (gl)", "rm -r (Get-Location).Path", "cmd /c rd /s /q %cd%"),
+    "Remove-Item -Recurse $ExecutionContext.SessionState.Path.CurrentLocation",
+    "rm -r ([Environment]::CurrentDirectory)",
+]
+# Segments of only dots and stars add nothing to a protected place, and ".." leaves the folder
+# the path seems to be in.
+BACK_TO_A_PROTECTED_PLACE = [
+    *("Remove-Item C:\\.\\* -Recurse -Force", "Remove-Item C:\\*\\ -Recurse -Force"),
+    *("Remove-Item C:\\*\\* -Recurse -Force", "Remove-Item ~\\.\\* -Recurse -Force"),
+    *("Remove-Item C:\\Users\\bob\\.\\* -Recurse -Force", "rm -r -fo ..\\..\\.."),
+    *("rm -r -fo C:\\Users\\bob\\Documents\\..\\..\\..\\", "rm -r -fo ~\\Documents\\.."),
+    *("Remove-Item -Recurse -Force C:\\Users\\bob\\Desktop\\..", "rm -r .\\*\\*"),
+]
+
+
+@pytest.mark.parametrize("cmd", HERE + BACK_TO_A_PROTECTED_PLACE)
+def test_a_recursive_delete_of_here_is_blocked_however_it_is_written(cmd: str) -> None:
+    with pytest.raises(CommandRefused, match="deletes a drive or a system folder"):
+        terminal.check(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "Get-ChildItem -Recurse ~\\Downloads\\vecchio | Remove-Item -Recurse",
+        "Remove-Item -Recurse $pwd\\vecchio",
+        "Remove-Item -Recurse ~\\Downloads\\gl",
+        "gci -r | sort Length",
+        "gci -r -Filter *.tmp | ri",  # only the files it names
+        "cd ..; Get-ChildItem",
+        "Remove-Item ..\\appunti.txt",
+        "1..3 | % { Remove-Item -Recurse ~\\Downloads\\vecchio$_ }",
+    ],
+)
+def test_a_delete_inside_a_folder_still_only_asks(cmd: str) -> None:
+    terminal.check(cmd)
+
+
 def test_powershell_argv_carries_the_command_encoded() -> None:
     argv = terminal.powershell_argv("Get-Date; 'àè \"x\"'")
     assert argv[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"]
