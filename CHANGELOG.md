@@ -10,6 +10,31 @@
 - What is already sent is asked to the remote itself, not to the local refs.
 - One file, in the main folder, serves every working folder.
 
+### Security: what the deny list did not see
+- A delete alias (`rm`, `del`...) counts wherever PowerShell starts a command: `exit rm -r C:\`,
+  `throw`, `foreach ($x in ...)`, after a closing brace, a block comment or a dot. A test asks
+  PowerShell's own parser which places those are.
+- A recursive delete of the current folder is blocked however it is written: `gci -r | ri -r`,
+  `$pwd`, `Get-Location`, `%cd%`, `C:\.\*`, and paths that go back up with `..`.
+- In a terminal or in the Run box, no Enter after a key that may write on an empty line (a paste,
+  Tab, End, the shell's search). An arrow alone still recalls the command of before, with
+  "confermo". A command written half in one request and half in the next is read whole.
+- `.msu`, `.diagcab`, `.psc1`, `.wsb`, `.theme`, `.themepack`, `.deskthemepack`, `.website`,
+  `.library-ms` and `.searchConnector-ms` files are never opened as documents.
+- Known limit: a new name given to a delete command in the same line (`sal x rm; x -r C:\`) is not
+  seen. It still wants "confermo", announced as an unknown command.
+
+### Fixed: the window an action is about
+- "Hai detto: chiudi la finestra?" and a yes close only the window that was in front at the
+  question. With another one in front nothing is closed, and CLAUDIO says so.
+- "Chiudo ... Confermi?" names the program also when the title has a long dash or a bar (Firefox):
+  the title of the page is no longer read out.
+- After "apri X", a text with no window goes to the window brought in front later, the one the
+  question names. It was refused after the yes.
+- A move to another drive is refused before the question. It failed after the yes, with the wrong
+  reason.
+- A minimised Chrome window is not read again at every screenshot to know if it is incognito.
+
 ## [0.5.0] - 2026-12-24 - echo of the PC's audio, CLAUDIO on the screen
 
 ### Known limits
