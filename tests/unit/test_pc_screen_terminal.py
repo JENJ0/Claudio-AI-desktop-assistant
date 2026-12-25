@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import base64
 import io
+import os
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -136,6 +138,47 @@ def test_a_command_that_would_not_look_like_what_it_does_is_refused(cmd: str) ->
         terminal.check(cmd)
 
 
+# Run apart, with a time limit: a pattern that tries every way to split a text cannot be stopped,
+# and holds every other thread of its process (25/12: 24 backslashes, 0.7 s, twice as much at each
+# one more).
+_TIMED = """
+import time
+from claudio.pc import terminal
+
+UNITS = [*"\\\\/.*?-;|&(){}[]=,:$%~@#<>+! ax1", "\\\\.", "*\\\\", "..\\\\", "a\\\\..\\\\"]
+UNITS += ["x ", ". ", "& ", "{} ", "(x) ", "() ", "x, ", "$x in ", "$x.y ", "::", "| ri ", " 2>x"]
+UNITS += ["return ", "while (", "param() ", "cmd ", "gci ", "pwd ", "delete ", " -r", " -a:b"]
+UNITS += [" -a 1", " -ea 1", " -ea:1", " -exclude x", " -exclude x,y", " -exclude x , y"]
+HEADS = ["", "rm -r C:", "rm -r ", "gci", "del /s \\\\users"]
+TAILS = ["", "x", "| ri -r x"]
+worst = (0.0, "")
+for unit in UNITS:
+    for head in HEADS:
+        for tail in TAILS:
+            body = unit * terminal.MAX_COMMAND_CHARS
+            command = (head + body)[: terminal.MAX_COMMAND_CHARS - len(tail)] + tail
+            start = time.perf_counter()
+            try:
+                terminal.check(command)
+            except terminal.CommandRefused:
+                pass
+            terminal.notice(command)
+            worst = max(worst, (time.perf_counter() - start, head + unit))
+print(f"{worst[0]:.4f} {worst[1]!r}")
+"""
+
+
+def test_no_command_keeps_the_deny_list_busy() -> None:
+    """At most 1000 characters, whatever they are: an answer at once, never a stopped Claudio."""
+    env = os.environ | {"PYTHONPATH": os.pathsep.join(sys.path)}
+    out = subprocess.run(
+        [sys.executable, "-c", _TIMED], env=env, capture_output=True, text=True, timeout=30
+    )
+    assert out.returncode == 0, out.stderr
+    seconds, what = out.stdout.split(maxsplit=1)
+    assert float(seconds) < 0.25, what
+
+
 def test_a_script_of_more_lines_passes() -> None:
     terminal.check("$a = 'è già qui'\r\n\r\nif ($a) {\n\tGet-Date\n}\n\n\n")  # nothing after them
 
@@ -154,6 +197,13 @@ HERE = [
     *("rm -r (gl)", "rm -r (Get-Location).Path", "cmd /c rd /s /q %cd%"),
     "Remove-Item -Recurse $ExecutionContext.SessionState.Path.CurrentLocation",
     "rm -r ([Environment]::CurrentDirectory)",
+    # Switches with a value that names no place, and a listing closed by a bracket (25/12).
+    "Get-ChildItem -Recurse -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force",
+    *("gci -r -ea SilentlyContinue | ri -fo", "gci -ea:Ignore -r -wa 0 | ri", "gci -r -dep 9 | ri"),
+    *("gci -r -Exclude *.txt, *.doc | ri -fo", "gci -r -Attributes Directory | ri -fo"),
+    *("gci -r 2>$null | ri -fo", "gci -r -ErrorVariable e -OutVariable o | ri"),
+    *("(gci -r) | ri -fo", "(gci -r).FullName | ri -fo", "rm -r -fo (gci)"),
+    "foreach ($f in gci) { ri -r -fo $f }",
 ]
 # Segments of only dots and stars add nothing to a protected place, and ".." leaves the folder
 # the path seems to be in.
@@ -180,6 +230,9 @@ def test_a_recursive_delete_of_here_is_blocked_however_it_is_written(cmd: str) -
         "Remove-Item -Recurse ~\\Downloads\\gl",
         "gci -r | sort Length",
         "gci -r -Filter *.tmp | ri",  # only the files it names
+        "gci -r -ea Ignore ~\\Downloads\\vecchio | ri -r",
+        "gci -ErrorAction SilentlyContinue -Path ~\\Downloads\\vecchio -Recurse | ri -r",
+        "gci -Recurse vecchio | ri -r",  # a switch takes no value: that is a folder
         "cd ..; Get-ChildItem",
         "Remove-Item ..\\appunti.txt",
         "1..3 | % { Remove-Item -Recurse ~\\Downloads\\vecchio$_ }",

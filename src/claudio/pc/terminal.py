@@ -59,7 +59,20 @@ def _alias(names: str) -> str:
 # Words that delete, recursive flags, and the places a recursive delete must never touch.
 _END = r"(?=[\s;|),}]|$)"  # the path ends here (quotes are spaces after `normalise`)
 # Nothing more of the path but segments of dots and stars: "\", "\*", "\*.*", "\.\*", "\*\".
-_ALL = r"[.*?]*(?:[\\/]+[.*?]*)*"
+# One flat repetition: one inside another tries every way to split "\\\\\\\\".
+_ALL = r"[.*?\\/]*"
+# A listing that names no place, up to its pipe or bracket: switches, those whose value is not a
+# place (or only leaves something out), and what goes to a file. Each word can be read in one way
+# only: with two, the time doubles at every word.
+_VALUED = (
+    r"(?:e(?:a|v|x\w*|rror\w+)|w(?:a|v|arning\w+)|i(?:nfa|v|nformation\w+)|o(?:v|b|ut\w+)|pv"
+    r"|pipelinevariable|dep\w*|at\w+)"
+)
+_VALUE = r"[^\s;|),]+(?:\s?,\s?[^\s;|),]+)*"
+_LISTING = (
+    r"\b(?:get-childitem|gci|dir|ls)"
+    rf"(?:\s-(?:{_VALUED}(?::\s?|\s){_VALUE}|(?!{_VALUED}\b)\w+(?::\S+)?)|\s\d?>\s?\S+)*\s?(?=[|)])"
+)
 _DELETE = (
     rf"(?:\bremove-item\b|{_alias('ri|rm|del|erase|rd|rmdir')}"
     r"|(?:%|\bforeach(?:-object)?)\s+(?:-m\w*\s+)?delete\b)"  # the method, by its name alone
@@ -76,8 +89,7 @@ _PROTECTED = (
     rf"|(?<!\S)[\\/]+[.*?]*{_END}"  # the root of the current drive
     # "Here" (*, ., .\*, a listing with switches and no place, the current folder by one of its
     # names): a command starts in the user folder.
-    rf"|(?<![^\s,])[.*?]+(?:[\\/]+[.*?]*)*{_END}"
-    r"|\b(get-childitem|gci|dir|ls)(?:\s+-\w+(?::\S+)?(?:\s+\d+)?)*\s*(?=\|)"
+    rf"|(?<![^\s,])[.*?]{_ALL}{_END}|{_LISTING}"
     rf"|\$(pwd|env:cd){_ALL}{_END}|get-location|{_alias('pwd|gl')}"
     r"|currentlocation|currentdirectory"
     # ".." as a whole segment: the path leaves the folder it seems to be in.
