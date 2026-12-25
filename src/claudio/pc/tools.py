@@ -166,8 +166,8 @@ LINE_CHANGED = (
     "run. Let the user press Enter, or use run_command."
 )
 WRITTEN_BEFORE = (
-    "It was read together with what was written there before, which may have run already: an Enter "
-    "there clears it, then write this again."
+    "It was read together with what was written there before. Ask the user if that has run: if "
+    "it has, an Enter there clears it, then write this again; if not, an Enter RUNS it."
 )
 # Explorer's address bar, Run and the Start menu: an Enter there runs what is written.
 START_MENU = frozenset(
@@ -654,7 +654,7 @@ def _after_keys(line: Line, combos: Sequence[str], run_box: bool) -> tuple[Line,
                 return line, why
             # With Shift, Ctrl or Alt some terminals run the line and others keep it: Ctrl+M too,
             # which does nothing in PowerShell (PSReadLine, Windows mode).
-            kept = line.pieces and combo != "enter"
+            kept = (line.pieces or line.recalled) and combo != "enter"
             line = replace(line, known=False) if kept else Line()
         elif len(letter) == 1 and (letter == combo or letter.isalpha()):
             line = replace(line, pieces=(*line.pieces, letter))

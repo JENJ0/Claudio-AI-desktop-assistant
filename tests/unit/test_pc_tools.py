@@ -5088,6 +5088,33 @@ async def test_a_recall_does_not_lock_the_terminal(tools: PcTools, desk: FakeDes
 
 
 @pytest.mark.parametrize(
+    "other", ["alt+enter", "shift+enter", "ctrl+enter", "ctrl+shift+enter", "ctrl+m", "ctrl+j"]
+)
+async def test_another_enter_may_keep_the_recalled_command_on_the_line(
+    tools: PcTools, desk: FakeDesktop, other: str
+) -> None:
+    """Alt+Enter only makes Windows Terminal full screen: the command of before is still there,
+    and a text would go after it (review of the second round, 25/12)."""
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    assert await _goes(tools, ["up"]) and await _goes(tools, [other])
+    assert await _goes(tools, r"\..\..")
+    assert not await _goes(tools, ["enter"])
+
+
+async def test_the_way_out_of_a_refusal_says_that_an_enter_runs_a_line_not_run_yet(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Nobody pressed Enter on the first line: "an Enter there clears it" would run a deletion
+    when the user had asked for something else (review of the second round, 25/12)."""
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    assert await _goes(tools, "Remove-Item -Recurse build")
+    tools.begin_request()
+    one = _writes_or_presses(0, "cd ..")
+    why = (await tools.prepare([one]))[one.id]
+    assert "Ask the user" in why and "an Enter RUNS it" in why
+
+
+@pytest.mark.parametrize(
     "key",
     [
         *("escape", "backspace", "left", "home", "ctrl+c", "space", "up", "down", "ctrl+p"),
