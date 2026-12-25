@@ -567,8 +567,21 @@ def _runs_lines(program: str) -> bool:
     return _is_terminal(program) or _opens_things(program)
 
 
-# The pieces of a line, as they were written; None: keys changed it and nobody knows how.
-Line = tuple[str, ...] | None
+@dataclass(frozen=True)
+class Line:
+    """A line where only commands go: the pieces written since the last Enter, and whether that is
+    all there is on it (`known`), or keys changed it and nobody knows how."""
+
+    pieces: tuple[str, ...] = ()
+    known: bool = True
+
+
+# On an empty line they leave it empty, or the question says what they bring: a command of before.
+# Any other key may write there without a letter: a paste, a Tab, the shell's own suggestion.
+KEEPS_AN_EMPTY_LINE = frozenset(
+    {"escape", "backspace", "delete", "left", "home", "space", "shift+space", "ctrl+c", "ctrl+l"}
+    | {"ctrl+plus", "ctrl+minus", "ctrl+0", "up", "down", "ctrl+p"}
+)
 
 
 def _is_run_box(program: str, title: str) -> bool:
@@ -595,10 +608,10 @@ def _why_forbidden(line: str) -> str | None:
     return None
 
 
-def _why_forbidden_after(pieces: Line, text: str = "") -> str | None:
-    """Why the line is refused with `text` after its `pieces`. A program may have taken the first
+def _why_forbidden_after(line: Line, text: str = "") -> str | None:
+    """Why the line is refused with `text` after its pieces. A program may have taken the first
     ones, as the pager of "git log" takes a "q": the line may start at any of them."""
-    written = [*(pieces or ()), text]
+    written = [*line.pieces, text]
     return next(
         filter(None, (_why_forbidden("".join(written[i:])) for i in range(len(written)))), None
     )
@@ -606,29 +619,30 @@ def _why_forbidden_after(pieces: Line, text: str = "") -> str | None:
 
 def _after_text(line: Line, text: str, run_box: bool) -> tuple[Line, str | None]:
     """The line with `text` after it, and why it is refused, None when it may be written."""
-    if line is None and run_box and " " in text:
+    if not line.known and run_box and " " in text:
         return line, LINE_CHANGED  # a Tab may have led to the OK button, which a space presses
-    return None if line is None else (*line, text), _why_forbidden_after(line, text)
+    return replace(line, pieces=(*line.pieces, text)), _why_forbidden_after(line, text)
 
 
 def _after_keys(line: Line, combos: Sequence[str], run_box: bool) -> tuple[Line, str | None]:
     """The line after `combos`, and why their Enter is refused, None when it may be pressed."""
     for combo in combos:
         letter = combo.removeprefix("shift+")
-        if letter == "space" and line:
-            line = (*line, " ")
+        if letter == "space" and line.known and line.pieces:
+            line = replace(line, pieces=(*line.pieces, " "))
         elif keys.enters_a_line(combo) or (
-            run_box and line is None and keys.opens_or_runs(combo)  # a space on the OK button
+            run_box and not line.known and keys.opens_or_runs(combo)  # a space on the OK button
         ):
-            if why := LINE_CHANGED if line is None else _why_forbidden_after(line):
+            if why := _why_forbidden_after(line) if line.known else LINE_CHANGED:
                 return line, why
             # With Shift, Ctrl or Alt some terminals run the line and others keep it: Ctrl+M too,
             # which does nothing in PowerShell (PSReadLine, Windows mode).
-            line = None if line and combo != "enter" else ()
-        elif line is not None and len(letter) == 1 and (letter == combo or letter.isalpha()):
-            line = (*line, letter)
-        elif line or len(letter) == 1:  # Shift+6 writes a sign, which one depends on the keyboard
-            line = None
+            kept = line.pieces and combo != "enter"
+            line = replace(line, known=False) if kept else Line()
+        elif len(letter) == 1 and (letter == combo or letter.isalpha()):
+            line = replace(line, pieces=(*line.pieces, letter))
+        elif line.pieces or not (combo in KEEPS_AN_EMPTY_LINE or keys.leaves_window(combo)):
+            line = replace(line, known=False)  # Shift+6 too: which sign depends on the keyboard
     return line, None
 
 
@@ -929,9 +943,10 @@ class PcTools:
         self._ran_into.clear()
         self._told = self._telling = None
         self._unsaid.clear()
-        # `_line` stays: what was written is still on the line, and the rest of a forbidden
-        # command may come with the next request. A line the user changed since can only make
-        # the list refuse more.
+        # What was written stays on the line: the rest of a forbidden command may come with this
+        # request. What keys did to it is forgotten, or the terminal would take no Enter for ever:
+        # the user may have pressed it by hand.
+        self._line = {handle: replace(line, known=True) for handle, line in self._line.items()}
         self._in_question.clear()
 
     def refusal(self, call: ToolCall, calls: Sequence[ToolCall]) -> str | None:
@@ -1130,7 +1145,7 @@ class PcTools:
                 title = there.window.title if there.window is not None else ""
                 if _only_commands(name, title):
                     handle = there.window.handle if there.window else 0
-                    line = lines_there.get(handle, ())
+                    line = lines_there.get(handle, Line())
                     run_box = _is_run_box(name, title)
                     if writes:
                         line, why = _after_text(line, str(call.args.get("text", "")), run_box)
@@ -1682,12 +1697,13 @@ class PcTools:
             handle = front.handle if front is not None else 0
             commands = front is not None and _only_commands(front.process, front.title)
             run_box = front is not None and _is_run_box(front.process, front.title)
-            line, why = _after_keys(self._line.get(handle, ()), combos, run_box)
+            before = self._line.get(handle, Line())
+            line, why = _after_keys(before, combos, run_box)
             if commands and why:
                 raise ToolFailed(why)
             mine = self._keep_unsaid(call, combos, handle)
             if commands:
-                self._line[handle] = None  # if Windows fails halfway
+                self._line[handle] = replace(before, known=False)  # if Windows fails halfway
             self.desktop.send_keys("".join(keys.to_send_keys(c) for c in combos))
             if commands:
                 self._line[handle] = line
@@ -2177,9 +2193,9 @@ class PcTools:
         if window is not None and len(text) > SENT_TEXT_CHARS and _runs_lines(window.process):
             raise ToolFailed(LINE_TOO_LONG)
         commands = window is not None and _only_commands(window.process, window.title)
-        line: Line = ()
+        line = Line()
         if window is not None and commands:
-            before = self._line.get(window.handle, ())
+            before = self._line.get(window.handle, Line())
             line, why = _after_text(before, text, _is_run_box(window.process, window.title))
             if why:
                 raise ToolFailed(why)
@@ -2202,7 +2218,7 @@ class PcTools:
                 "Call type_text again naming the window."
             )
         if window is not None and commands:
-            self._line[window.handle] = None  # if Windows fails halfway
+            self._line[window.handle] = replace(line, known=False)  # if Windows fails halfway
         self._enter(text)
         if window is not None and commands:
             self._line[window.handle] = line

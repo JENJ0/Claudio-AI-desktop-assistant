@@ -4710,7 +4710,7 @@ async def test_two_commands_in_one_call_are_refused_only_in_a_terminal(
     twice = call("press_keys", keys=["enter", "up", "enter"])
     desk.open_windows = [SHELL_FRONT]
     assert twice.id in await tools.prepare([twice])
-    for keys in (["up", "ctrl+v", "enter"], ["enter", "down"]):  # one command
+    for keys in (["up", "ctrl+plus", "enter"], ["enter", "down"]):  # one command
         assert not await tools.prepare([call("press_keys", keys=keys)])
     desk.open_windows = [CHROME_FRONT[1]]
     assert not await tools.prepare([twice])
@@ -4946,6 +4946,74 @@ async def test_the_enter_of_a_line_nobody_touched_runs(tools: PcTools, desk: Fak
         one = _writes_or_presses(0, step)
         assert await tools.prepare([one]) == {}, step
         assert not (await tools.run(one)).error, step
+
+
+async def _goes(tools: PcTools, step: str | list[str]) -> bool:
+    """The text is written, or the keys are pressed: neither refused before nor at the run."""
+    one = _writes_or_presses(0, step)
+    return one.id not in await tools.prepare([one]) and not (await tools.run(one)).error
+
+
+async def test_a_line_that_keys_changed_does_not_lock_the_terminal(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """Nobody knows what is on it: no Enter in this request, but the next one starts again. The
+    user may have pressed it by hand, and Claudio would never know."""
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    assert await _goes(tools, "dirr") and await _goes(tools, ["backspace"])
+    assert not await _goes(tools, ["enter"])
+    tools.begin_request()
+    assert await _goes(tools, "git status") and await _goes(tools, ["enter"])
+
+
+@pytest.mark.parametrize("key", ["left", "end", "backspace", "ctrl+v"])
+async def test_a_key_and_a_new_request_do_not_hide_the_first_half(
+    tools: PcTools, desk: FakeDesktop, key: str
+) -> None:
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    assert await _goes(tools, "Remove-Item -Recurse ") and await _goes(tools, [key])
+    tools.begin_request()
+    assert not await _goes(tools, r"C:\Users")
+
+
+@pytest.mark.parametrize("where", [TERMINAL, RUN_BOX], ids=["terminal", "run"])
+@pytest.mark.parametrize("together", [False, True], ids=["two-calls", "one-call"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        *("ctrl+v", "ctrl+shift+v", "shift+insert"),  # what was copied
+        *("tab", "right", "end", "ctrl+r", "f7", "f8", "page_up", "ctrl+y"),  # what the shell adds
+    ],
+)
+async def test_no_enter_after_a_key_that_writes_on_an_empty_line(
+    tools: PcTools, desk: FakeDesktop, key: str, together: bool, where: Window
+) -> None:
+    """The list would read an empty line, and the shell would run another (ultra review, 24/12)."""
+    desk.open_windows = [replace(where, active=True)]
+    if together:
+        assert not await _goes(tools, [key, "enter"])
+    else:
+        assert await _goes(tools, [key]) and not await _goes(tools, ["enter"])
+
+
+@pytest.mark.parametrize("key", ["ctrl+v", "tab"])
+async def test_what_is_added_to_a_recalled_command_leaves_no_enter(
+    tools: PcTools, desk: FakeDesktop, key: str
+) -> None:
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    assert not await _goes(tools, ["up", key, "enter"])
+
+
+@pytest.mark.parametrize(
+    "key", ["escape", "backspace", "left", "home", "ctrl+c", "space", "up", "down", "ctrl+p"]
+)
+async def test_a_key_that_adds_nothing_or_is_said_leaves_the_enter(
+    tools: PcTools, desk: FakeDesktop, key: str
+) -> None:
+    """ "Rifallo" recalls the command of before, and the question says so."""
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    assert await tools.prepare([one := _writes_or_presses(0, [key, "enter"])]) == {}
+    assert not (await tools.run(one)).error
 
 
 async def test_a_terminal_found_only_at_the_typing_gets_no_forbidden_command(
@@ -6238,7 +6306,7 @@ async def rounds(
 
 
 @pytest.mark.parametrize(
-    "free", [["up"], ["up", "tab"], ["escape", "up", "ctrl+plus"]], ids="-".join
+    "free", [["up"], ["up", "down"], ["escape", "up", "ctrl+plus"]], ids="-".join
 )
 async def test_an_arrow_of_the_reply_before_is_said_before_the_enter(
     pricing: Pricing, tools: PcTools, desk: FakeDesktop, free: list[str]
