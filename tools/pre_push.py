@@ -70,7 +70,7 @@ def run(steps: list[Step], runner: Callable[[list[str]], int]) -> int:
 def main() -> int:
     # In CI it is too late, and the words are not there. Git's arguments and input go to it.
     print("== parole private", flush=True)
-    if private_words.main(sys.argv[1:], PROJECT_ROOT, sys.stdin) != 0:
+    if private_words.main(sys.argv[1:], PROJECT_ROOT, sys.stdin.buffer) != 0:
         return 1
     return run(STEPS, lambda command: subprocess.call(command, cwd=PROJECT_ROOT))
 

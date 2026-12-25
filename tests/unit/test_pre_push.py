@@ -2,6 +2,7 @@
 
 import dataclasses
 import sys
+import types
 from pathlib import Path
 
 from claudio.config import PROJECT_ROOT
@@ -105,3 +106,19 @@ def test_private_words_that_fail_start_no_other_step(monkeypatch) -> None:
 
     assert pre_push.main() == 1
     assert calls == []
+
+
+def test_the_check_of_the_words_gets_what_git_gives_the_hook(monkeypatch) -> None:
+    given: list[tuple] = []
+    codes = iter([1, 0])
+    monkeypatch.setattr(sys, "argv", ["pre_push.py", "origin", "url"])
+    stdin = types.SimpleNamespace(buffer=object())
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(
+        pre_push.private_words, "main", lambda *args: given.append(args) or next(codes)
+    )
+    monkeypatch.setattr(pre_push, "run", lambda steps, runner: 7)
+
+    assert pre_push.main() == 1
+    assert pre_push.main() == 7
+    assert given[0] == (["origin", "url"], pre_push.PROJECT_ROOT, stdin.buffer)

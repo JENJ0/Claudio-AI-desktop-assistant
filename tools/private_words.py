@@ -3,27 +3,34 @@
 The repository is public: a word in a commit that a later one corrects, in a message, in an
 author or in a tag leaves the PC all the same. The words are in data/private_words.txt of the
 main folder, out of Git, a regular expression a line ("#" starts a note). Run by
-tools/pre_push.py with the arguments and the input lines Git gives to the pre-push hook.
+tools/pre_push.py with the arguments and the input lines Git gives to the pre-push hook; by
+hand, with a ref as the only argument, it checks the whole history of that ref.
 When in doubt the push is blocked, and the output says where a word is, never which one.
+
+Known limits, not found:
+- a word written with escape sequences (a tab or a letter given by its code);
+- a word written with decomposed accents;
+- a rule that goes across a folder and a file name, when the content is already on the remote.
 """
 
 from __future__ import annotations
 
+import io
 import re
 import subprocess
 import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import TextIO
+from typing import BinaryIO
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-NOT_CHECKED = "uv.lock"
 
 
 def read_rules(path: Path) -> list[re.Pattern[str]]:
     # utf-8-sig: a byte order mark would be part of the first rule, which would never match.
     lines = path.read_text(encoding="utf-8-sig").splitlines()
-    return [re.compile(line) for line in lines if line.strip() and not line.startswith("#")]
+    rules = [line.strip() for line in lines]
+    return [re.compile(rule) for rule in rules if rule and not rule.startswith("#")]
 
 
 def found_in(text: str, rules: list[re.Pattern[str]]) -> list[int]:
@@ -46,13 +53,25 @@ def words_file(cwd: Path) -> Path:
 
 
 def _is_deletion(line: str) -> bool:
-    return set(line.split()[1]) == {"0"}
+    return set(_fields(line)[1]) == {"0"}
 
 
-def _pushed_oids(cwd: Path, lines: list[str]) -> list[str]:
-    if not lines:  # run by hand
-        return [_git(cwd, "rev-parse", "HEAD").decode("ascii").strip()]
-    return [line.split()[1] for line in lines if not _is_deletion(line)]
+def _fields(line: str) -> list[str]:
+    """Local ref, local oid, remote ref, remote oid. From the right: the local one may have
+    spaces, and a ref may have characters that str.split() takes for spaces."""
+    return line.rsplit(" ", 3)
+
+
+def _oid_lines(oids: list[str]) -> bytes:
+    return "".join(f"{oid}\n" for oid in oids).encode("ascii")
+
+
+def _on_remote(cwd: Path, url: str) -> list[str]:
+    """What the remote really has (not what the local refs remember), among the objects here."""
+    listed = _git(cwd, "ls-remote", url).decode("utf-8").splitlines()
+    oids = list(dict.fromkeys(line.split("\t")[0] for line in listed))
+    known = _git(cwd, "cat-file", "--batch-check", stdin=_oid_lines(oids))
+    return [line.split()[0] for line in known.decode("ascii").splitlines() if "missing" not in line]
 
 
 def _named_refs(lines: list[str], rules: list[re.Pattern[str]]) -> list[str]:
@@ -60,13 +79,13 @@ def _named_refs(lines: list[str], rules: list[re.Pattern[str]]) -> list[str]:
     return [
         f"riga {number} dell'ingresso: nome del riferimento"
         for number, line in enumerate(lines, 1)
-        if not _is_deletion(line) and found_in(line.split()[2], rules)
+        if not _is_deletion(line) and found_in(_fields(line)[2], rules)
     ]
 
 
 def _read_objects(cwd: Path, oids: list[str]) -> Iterator[tuple[str, str, bytes]]:
     """(oid, type, raw content) of every object, read by one `git cat-file` process."""
-    out = _git(cwd, "cat-file", "--batch", stdin="".join(f"{o}\n" for o in oids).encode("ascii"))
+    out = _git(cwd, "cat-file", "--batch", stdin=_oid_lines(oids))
     start = 0
     for _ in oids:
         end = out.index(b"\n", start)
@@ -75,23 +94,35 @@ def _read_objects(cwd: Path, oids: list[str]) -> Iterator[tuple[str, str, bytes]
         yield oid, kind, out[end + 1 : start - 1]
 
 
-def _tree_entries(raw: bytes, oid_bytes: int) -> Iterator[tuple[str, str, str]]:
+def _tree_entries(raw: bytes, oid_bytes: int) -> Iterator[tuple[str, str, bytes]]:
     """(oid, type, name) of the entries of a raw tree: "<mode> <name>\\0<binary oid>" each."""
     start = 0
     while start < len(raw):
         space = raw.index(b" ", start)
         nul = raw.index(b"\0", space)
         kind = "tree" if raw[start:space] == b"40000" else "blob"
-        name = raw[space + 1 : nul].decode("utf-8", errors="replace")
+        name = raw[space + 1 : nul]
         start = nul + 1 + oid_bytes
         yield raw[nul + 1 : start].hex(), kind, name
 
 
-def _findings(
-    cwd: Path, pushed: list[str], not_sent: list[str], rules: list[re.Pattern[str]]
-) -> list[tuple[str, str]]:
-    """(oid, where) for every place with a private word among the objects the push sends."""
-    listed = _git(cwd, "rev-list", "--objects", *pushed, *not_sent)
+def _readable(raw: bytes) -> str | None:
+    """The text of a content, or None if the rules cannot be trusted on it (UTF-16, another
+    code page, compressed data)."""
+    # shortcut: every binary file is refused; the first one wanted in the repository (an image)
+    # needs an explicit list of exceptions.
+    if b"\0" in raw:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _findings(cwd: Path, revisions: bytes, rules: list[re.Pattern[str]]) -> list[tuple[str, str]]:
+    """(oid, where) for every place with a private word, or that cannot be read, among the
+    objects the push sends."""
+    listed = _git(cwd, "rev-list", "--objects", "--stdin", stdin=revisions)
     paths: dict[str, str] = {}
     for line in listed.decode("utf-8", errors="replace").split("\n"):
         if line:
@@ -101,31 +132,36 @@ def _findings(
     for oid, kind, raw in _read_objects(cwd, list(paths)):
         if kind == "tree":
             # rev-list names a blob once: a second name of the same content is only here.
-            for child, child_kind, name in _tree_entries(raw, len(oid) // 2):
-                if found_in(name, rules):
+            for child, child_kind, raw_name in _tree_entries(raw, len(oid) // 2):
+                name = _readable(raw_name)
+                if name is None:
+                    found.append((child, f"{child_kind}: nome non leggibile"))
+                elif found_in(name, rules):
                     found.append((child, f"{child_kind}: nome (non mostrato)"))
             continue
         path = paths[oid] if kind == "blob" else ""
-        if path == NOT_CHECKED:
-            continue
         shown = f" {path}" if path else ""
-        if found_in(path, rules):
+        if found_in(path, rules) or "\ufffd" in path:
             shown = " (percorso non mostrato)"
-            found.append((oid, f"{kind}: nome (non mostrato)"))
-        text = raw.decode("utf-8", errors="replace")
+        text = _readable(raw)
+        if text is None:
+            found.append((oid, f"{kind}{shown}: non leggibile"))
+            continue
         found += [(oid, f"{kind}{shown}:{number}") for number in found_in(text, rules)]
     return found
 
 
-def _first_commit(cwd: Path, oid: str, pushed: list[str], not_sent: list[str]) -> str:
+def _first_commit(cwd: Path, oid: str, revisions: bytes) -> str:
     """The oldest commit of the push that brings in this file or folder."""
     options = ["-m", "-t", "--reverse", "--format=%h", "--no-patch", f"--find-object={oid}"]
-    commits = _git(cwd, "log", *options, *pushed, *not_sent).decode("ascii").split()
+    commits = _git(cwd, "log", *options, "--stdin", stdin=revisions).decode("ascii").split()
     return commits[0] if commits else ""
 
 
-def main(argv: Sequence[str], cwd: Path, stdin: TextIO) -> int:
+def main(argv: Sequence[str], cwd: Path, stdin: BinaryIO) -> int:
     """0 if nothing the push sends has a private word, 1 if it has or if it cannot be told."""
+    if isinstance(sys.stdout, io.TextIOWrapper):  # a path the console cannot write still shows
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     where = "data/private_words.txt nella cartella principale"
     try:
         path = words_file(cwd)
@@ -135,20 +171,32 @@ def main(argv: Sequence[str], cwd: Path, stdin: TextIO) -> int:
             problem = "nessuna regola in" if path.is_file() else "manca il file"
             print(f"parole private: {problem} {path}, push bloccato")
             return 1
-        lines = [] if stdin.isatty() else [line for line in stdin if line.strip()]
-        pushed = _pushed_oids(cwd, lines)
+        lines: list[str] = []
+        excluded: list[str] = []
+        if len(argv) == 1:  # by hand: the whole history of a ref
+            ref = _git(cwd, "rev-parse", "--verify", "--end-of-options", argv[0])
+            pushed = [ref.decode("ascii").strip()]
+        else:
+            text = "" if stdin.isatty() else stdin.read().decode("utf-8")
+            lines = [line for line in text.split("\n") if line.strip()]
+            pushed = [_fields(line)[1] for line in lines if not _is_deletion(line)]
+            if pushed:
+                excluded = _on_remote(cwd, argv[1])
         if not pushed:
+            print("parole private: niente da mandare")
             return 0
-        not_sent = ["--not", f"--remotes={argv[0]}" if argv else "--remotes"]
-        found = _findings(cwd, pushed, not_sent, rules)
+        revisions = _oid_lines(pushed + [f"^{oid}" for oid in excluded])
         refs = _named_refs(lines, rules)
         for place in refs:
             print(place)
-        found = list(dict.fromkeys(found))
+        found = list(dict.fromkeys(_findings(cwd, revisions, rules)))
+        commits: dict[str, str] = {}
         for oid, place in found:
             commit = ""
             if place.startswith(("blob", "tree")):
-                commit = _first_commit(cwd, oid, pushed, not_sent)
+                if oid not in commits:
+                    commits[oid] = _first_commit(cwd, oid, revisions)
+                commit = commits[oid]
             print(f"{oid[:7]} {place}" + (f" (commit {commit})" if commit else ""))
     except (OSError, ValueError, IndexError, re.error, subprocess.CalledProcessError) as error:
         # Only the type: the message of an error can quote a rule or the content of an object.
@@ -162,4 +210,4 @@ def main(argv: Sequence[str], cwd: Path, stdin: TextIO) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:], PROJECT_ROOT, sys.stdin))
+    sys.exit(main(sys.argv[1:], PROJECT_ROOT, sys.stdin.buffer))
