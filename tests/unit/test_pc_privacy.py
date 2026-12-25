@@ -386,13 +386,33 @@ def chrome_desktop(
 
 
 def is_incognito(desktop: Any) -> bool:
-    return bool(desktop._is_incognito(5, 50, "chrome.exe", set()))
+    return bool(desktop._is_incognito(5, 50, "chrome.exe"))
 
 
 def test_a_complete_no_is_cached(monkeypatch: pytest.MonkeyPatch, clock: Time) -> None:
     desktop, walks = chrome_desktop(monkeypatch, ["plain"] * 30, clock)
     assert not is_incognito(desktop) and not is_incognito(desktop)
     assert walks.walks == 1
+
+
+@pytest.mark.parametrize("names", [["plain"] * 30, ["Chrome (Incognito)"]], ids=["no", "yes"])
+@pytest.mark.parametrize("listing", ["windows", "layers"])
+def test_an_answer_outlives_a_list_the_window_is_not_in(
+    monkeypatch: pytest.MonkeyPatch, clock: Time, names: list[str], listing: str
+) -> None:
+    """A minimised Chrome is not among the layers, a popup of its is not in Alt+Tab: each list
+    threw away what the other had read (ultra review, 24/12)."""
+    desktop, walks = chrome_desktop(monkeypatch, names, clock)
+    monkeypatch.setattr("win32gui.EnumWindows", lambda visit, extra: None)
+    alive = {5}
+    monkeypatch.setattr("win32gui.IsWindow", lambda hwnd: hwnd in alive)
+    first = is_incognito(desktop)
+    assert getattr(desktop, listing)() == []
+    assert is_incognito(desktop) == first and walks.walks == 1
+    alive.clear()  # closed: Windows may give its handle to another window
+    getattr(desktop, listing)()
+    is_incognito(desktop)
+    assert walks.walks == 2
 
 
 def test_a_short_no_is_read_again(monkeypatch: pytest.MonkeyPatch, clock: Time) -> None:

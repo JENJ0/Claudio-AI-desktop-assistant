@@ -214,18 +214,17 @@ class WindowsDesktop:
 
         active = _foreground()
         found: list[Window] = []
-        seen: set[tuple[int, int]] = set()
 
         def visit(hwnd: int, _: Any) -> bool:
             if not _alt_tab_window(hwnd):
                 return True
             title = win32gui.GetWindowText(hwnd)
             if title:
-                found.append(self._window_of(hwnd, title, active, seen))
+                found.append(self._window_of(hwnd, title, active))
             return True
 
         win32gui.EnumWindows(visit, None)
-        self._forget_gone(seen)
+        self._forget_gone()
         return found  # front to back (Z order)
 
     def layers(self) -> list[Layer]:
@@ -235,7 +234,6 @@ class WindowsDesktop:
 
         active = _foreground()
         found: list[Layer] = []
-        seen: set[tuple[int, int]] = set()
 
         def visit(hwnd: int, _: Any) -> bool:
             if not win32gui.IsWindowVisible(hwnd) or _cloaked(hwnd):
@@ -245,16 +243,16 @@ class WindowsDesktop:
             box = _window_box(hwnd)
             if box is None:
                 return True
-            window = self._window_of(hwnd, win32gui.GetWindowText(hwnd), active, seen)
+            window = self._window_of(hwnd, win32gui.GetWindowText(hwnd), active)
             see_through = _click_through(win32gui.GetWindowLong(hwnd, GWL_EXSTYLE))
             found.append(Layer(window, box, see_through))
             return True
 
         win32gui.EnumWindows(visit, None)
-        self._forget_gone(seen)
+        self._forget_gone()
         return found
 
-    def _window_of(self, hwnd: int, title: str, active: int, seen: set[tuple[int, int]]) -> Window:
+    def _window_of(self, hwnd: int, title: str, active: int) -> Window:
         import psutil
         import win32process
 
@@ -264,14 +262,13 @@ class WindowsDesktop:
             name = psutil.Process(pid).name()
         except Exception:
             name = "?"
-        incognito = self._is_incognito(hwnd, pid, name, seen)
+        incognito = self._is_incognito(hwnd, pid, name)
         return Window(hwnd, title, name, hwnd == active, incognito)
 
-    def _is_incognito(self, hwnd: int, pid: int, process: str, seen: set[tuple[int, int]]) -> bool:
+    def _is_incognito(self, hwnd: int, pid: int, process: str) -> bool:
         if process.casefold() not in privacy.INCOGNITO_PROCESSES:
             return False
         key = (hwnd, pid)
-        seen.add(key)
         if key in self._not_incognito:
             return False
         if self._incognito_until.get(key, -float("inf")) > self._clock():
@@ -299,9 +296,15 @@ class WindowsDesktop:
             self._not_incognito.add(key)
         return incognito
 
-    def _forget_gone(self, seen: set[tuple[int, int]]) -> None:
-        self._not_incognito &= seen
-        self._incognito_until = {k: t for k, t in self._incognito_until.items() if k in seen}
+    def _forget_gone(self) -> None:
+        """Only the closed ones: `windows` and `layers` do not list the same windows, and each
+        would throw away what the other has read."""
+        import win32gui
+
+        self._not_incognito = {k for k in self._not_incognito if win32gui.IsWindow(k[0])}
+        self._incognito_until = {
+            k: t for k, t in self._incognito_until.items() if win32gui.IsWindow(k[0])
+        }
 
     def read_window(self, window: Window, max_chars: int, timeout_s: float) -> str:
         from pywinauto.uia_element_info import UIAElementInfo
