@@ -5,6 +5,7 @@ launching anything."""
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -39,6 +40,10 @@ NO_WINDOW = "Non vedo una finestra da chiudere."
 GONE = "La finestra non c'è più."
 # Desktop and taskbar are not windows to close (Progman answers WM_CLOSE with the shutdown dialog).
 SHELL_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
+# What stands between the page and the program in a title: Firefox writes a long dash, others
+# a bar. The same signs as `_short` in pc/tools.py, which this module must not load.
+TITLE_SEPARATOR = re.compile(r"\s[-\u2013\u2014|]\s")
+NOT_A_NAME = " -\u2013\u2014|"
 APPS: dict[str, list[str]] = {
     # "start" resolves Chrome through its App Paths registration.
     "chrome": ["cmd", "/c", "start", "", "chrome"],
@@ -127,8 +132,8 @@ def _front_window() -> Target | None:
     from claudio.pc.windows import _ours  # here: the scripts that listen must not load claudio.pc
 
     target = Target(handle, title, ours=_ours(handle))
-    # a title of only `*`, spaces or `-` has no name to say
-    return target if target.name.strip(" -") else None
+    # a title of only `*`, spaces or separators has no name to say
+    return target if target.name.strip(NOT_A_NAME) else None
 
 
 def _close_handle(handle: int) -> bool:
@@ -155,10 +160,10 @@ class Target:
 
     @property
     def name(self) -> str:
-        """The app part of the title: no leading `*`, nothing before the last " - ".
-        A title ending in " - " has no app part: the whole title is the name."""
+        """The app part of the title: no leading `*`, nothing before the last separator.
+        A title ending in one has no app part: the whole title is the name."""
         title = self.title.lstrip("* ")
-        return title.rsplit(" - ", 1)[-1].strip() or title.strip(" -")
+        return TITLE_SEPARATOR.split(title)[-1].strip() or title.strip(NOT_A_NAME)
 
 
 @dataclass

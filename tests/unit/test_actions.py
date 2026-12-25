@@ -426,6 +426,14 @@ def test_runner_without_context_refuses_closing(matcher) -> None:
         ("a.py - Claudio - Visual Studio Code", "Visual Studio Code"),
         ("Documento - ", "Documento"),
         ("*Appunti", "Appunti"),
+        # Not every program puts " - " before its name (ultra review, 24/12): with the whole
+        # title the question would read the page out, to the online voice too.
+        ("Estratto conto \u2014 Mozilla Firefox", "Mozilla Firefox"),
+        ("Pagina - con trattino \u2014 Mozilla Firefox", "Mozilla Firefox"),
+        ("Referto \u2013 Visualizzatore", "Visualizzatore"),
+        ("Chat | Riunione | Microsoft Teams", "Microsoft Teams"),
+        ("Documento \u2014 ", "Documento"),
+        ("a|b-c", "a|b-c"),
     ],
 )
 def test_target_name(title: str, name: str) -> None:
