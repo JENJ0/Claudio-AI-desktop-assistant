@@ -25,8 +25,8 @@
 - `.msu`, `.diagcab`, `.psc1`, `.wsb`, `.theme`, `.themepack`, `.deskthemepack`, `.website`,
   `.library-ms` and `.searchConnector-ms` files are never opened as documents.
 - Known limits: a new name given to a delete command (`sal x rm; x -r C:\`), a listing kept in a
-  variable (`$f = gci; $f | ri -r`) and an `-Exclude` with quotes or a list (`@('a','b')`) are not
-  seen. They still want "confermo". A line changed with keys in one request and run in the next is
+  variable (`$f = gci; $f | ri -r`) and an `-Exclude` with a space in the name or a list
+  (`@('a','b')`) are not seen. They still want "confermo". A line changed with keys in one request and run in the next is
   read as it was written.
 
 ### Fixed: the window an action is about
