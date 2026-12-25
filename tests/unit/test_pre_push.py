@@ -96,7 +96,9 @@ def test_the_hook_cannot_rewrite_the_lock_file() -> None:
 
 def test_the_hook_passes_the_arguments_of_git() -> None:
     hook = (PROJECT_ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
-    assert 'tools/pre_push.py "$@"' in hook
+    commands = [line for line in hook.splitlines() if line and not line.startswith("#")]
+    # The whole line: no "|| true" and no "</dev/null" after it.
+    assert commands == ['exec uv run --locked python tools/pre_push.py "$@"']
 
 
 def test_private_words_that_fail_start_no_other_step(monkeypatch) -> None:
@@ -122,3 +124,14 @@ def test_the_check_of_the_words_gets_what_git_gives_the_hook(monkeypatch) -> Non
     assert pre_push.main() == 1
     assert pre_push.main() == 7
     assert given[0] == (["origin", "url"], pre_push.PROJECT_ROOT, stdin.buffer)
+
+
+def test_by_hand_without_arguments_no_step_starts(monkeypatch, capsys) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(sys, "argv", ["pre_push.py"])
+    monkeypatch.setattr(pre_push.subprocess, "call", lambda command, **kw: calls.append(command))
+    monkeypatch.setattr(pre_push, "run", lambda steps, runner: calls.append(["run"]) or 0)
+
+    assert pre_push.main() == 1
+    assert calls == []
+    assert "<riferimento>" in capsys.readouterr().out
