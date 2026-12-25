@@ -15,17 +15,19 @@
   `throw`, `foreach ($x in ...)`, after a closing brace, a block comment or a dot. A test asks
   PowerShell's own parser which places those are.
 - A recursive delete of the current folder is blocked in the shapes in use: `gci -r | ri -r`, also
-  with `-ErrorAction SilentlyContinue`, `-Exclude` or `2>$null` and between brackets, `$pwd`,
-  `Get-Location`, `%cd%`, `C:\.\*`, and paths that go back up with `..`.
+  with `-ErrorAction SilentlyContinue`, `-Exclude` and a plain name, or `2>$null`, and between
+  brackets, `$pwd`, `Get-Location`, `%cd%`, `C:\.\*`, and paths that go back up with `..`.
 - In a terminal or in the Run box, no Enter after a key that may write on an empty line (a paste,
-  Tab, End, the shell's search), nor after a recalled command that was changed. An arrow alone
-  still recalls the command of before, with "confermo". A command written half in one request and
-  half in the next is read whole; when the first half has run already, the refusal says how to go
-  on.
+  Tab, End, the shell's search), nor, in the same request, after a recalled command that was
+  changed. An arrow alone still recalls the command of before, with "confermo". A command written
+  half in one request and half in the next is read whole; the refusal says how to go on, and that
+  an Enter runs a first half that is still on the line.
 - `.msu`, `.diagcab`, `.psc1`, `.wsb`, `.theme`, `.themepack`, `.deskthemepack`, `.website`,
   `.library-ms` and `.searchConnector-ms` files are never opened as documents.
-- Known limits: a new name given to a delete command (`sal x rm; x -r C:\`) and a listing kept in a
-  variable (`$f = gci; $f | ri -r`) are not seen. They still want "confermo".
+- Known limits: a new name given to a delete command (`sal x rm; x -r C:\`), a listing kept in a
+  variable (`$f = gci; $f | ri -r`) and an `-Exclude` with quotes or a list (`@('a','b')`) are not
+  seen. They still want "confermo". A line changed with keys in one request and run in the next is
+  read as it was written.
 
 ### Fixed: the window an action is about
 - "Hai detto: chiudi la finestra?" and a yes close only the window that was in front at the
