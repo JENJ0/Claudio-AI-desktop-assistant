@@ -574,14 +574,16 @@ class Line:
 
     pieces: tuple[str, ...] = ()
     known: bool = True
+    recalled: bool = False  # an arrow brought a command of before: only its Enter may follow
 
 
 # On an empty line they leave it empty, or the question says what they bring: a command of before.
 # Any other key may write there without a letter: a paste, a Tab, the shell's own suggestion.
-KEEPS_AN_EMPTY_LINE = frozenset(
-    {"escape", "backspace", "delete", "left", "home", "space", "shift+space", "ctrl+c", "ctrl+l"}
-    | {"ctrl+plus", "ctrl+minus", "ctrl+0", "up", "down", "ctrl+p"}
-)
+RECALLS = frozenset({"up", "down", "ctrl+p"})
+KEEPS_A_RECALLED_LINE = RECALLS | {"ctrl+plus", "ctrl+minus", "ctrl+0"}
+KEEPS_AN_EMPTY_LINE = KEEPS_A_RECALLED_LINE | {
+    *("escape", "backspace", "delete", "left", "home", "space", "shift+space", "ctrl+c", "ctrl+l")
+}
 
 
 def _is_run_box(program: str, title: str) -> bool:
@@ -621,13 +623,18 @@ def _after_text(line: Line, text: str, run_box: bool) -> tuple[Line, str | None]
     """The line with `text` after it, and why it is refused, None when it may be written."""
     if not line.known and run_box and " " in text:
         return line, LINE_CHANGED  # a Tab may have led to the OK button, which a space presses
-    return replace(line, pieces=(*line.pieces, text)), _why_forbidden_after(line, text)
+    after = Line((*line.pieces, text), line.known and not line.recalled)
+    return after, _why_forbidden_after(line, text)
 
 
 def _after_keys(line: Line, combos: Sequence[str], run_box: bool) -> tuple[Line, str | None]:
     """The line after `combos`, and why their Enter is refused, None when it may be pressed."""
     for combo in combos:
         letter = combo.removeprefix("shift+")
+        if line.recalled and not (keys.enters_a_line(combo) or combo in KEEPS_A_RECALLED_LINE):
+            line = Line(known=False)  # it is not the command of before any more
+        elif combo in RECALLS and not line.pieces:
+            line = replace(line, recalled=True)
         if letter == "space" and line.known and line.pieces:
             line = replace(line, pieces=(*line.pieces, " "))
         elif keys.enters_a_line(combo) or (
@@ -946,7 +953,7 @@ class PcTools:
         # What was written stays on the line: the rest of a forbidden command may come with this
         # request. What keys did to it is forgotten, or the terminal would take no Enter for ever:
         # the user may have pressed it by hand.
-        self._line = {handle: replace(line, known=True) for handle, line in self._line.items()}
+        self._line = {handle: Line(line.pieces) for handle, line in self._line.items()}
         self._in_question.clear()
 
     def refusal(self, call: ToolCall, calls: Sequence[ToolCall]) -> str | None:

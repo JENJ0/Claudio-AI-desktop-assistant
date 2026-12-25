@@ -4996,12 +4996,37 @@ async def test_no_enter_after_a_key_that_writes_on_an_empty_line(
         assert await _goes(tools, [key]) and not await _goes(tools, ["enter"])
 
 
-@pytest.mark.parametrize("key", ["ctrl+v", "tab"])
-async def test_what_is_added_to_a_recalled_command_leaves_no_enter(
-    tools: PcTools, desk: FakeDesktop, key: str
+@pytest.mark.parametrize("together", [False, True], ids=["many-replies", "one-reply"])
+@pytest.mark.parametrize("recall", ["up", "down", "ctrl+p"])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        *([["ctrl+v"]], [["tab"]], [["escape"]], [["backspace"]], [["space"]], [["x"]]),
+        [["home", "delete", "delete", "delete"], "rm -r -fo"],  # "dir C:\\Users" -> "rm -r -fo ..."
+        *([["backspace"], r"C:\Users"], [" -Recurse"], [["left"], "x"]),
+    ],
+    ids=str,
+)
+async def test_a_recalled_command_that_is_changed_gets_no_enter(
+    tools: PcTools, desk: FakeDesktop, recall: str, changes: list[Any], together: bool
 ) -> None:
+    """The question says "the command of before": nobody can read what it has become (25/12)."""
     desk.open_windows = [replace(TERMINAL, active=True)]
-    assert not await _goes(tools, ["up", key, "enter"])
+    steps = [[recall], *changes, ["enter"]]
+    calls = [_writes_or_presses(i, step) for i, step in enumerate(steps)]
+    for reply in [calls] if together else [[c] for c in calls]:
+        refused = await tools.prepare(reply)
+        for one in reply:
+            failed = one.id in refused or (await tools.run(one)).error
+    assert failed  # the last one: the Enter
+
+
+async def test_a_recall_does_not_lock_the_terminal(tools: PcTools, desk: FakeDesktop) -> None:
+    """The user may have run the recalled command by hand: the next request starts again."""
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    assert await _goes(tools, ["up"])
+    tools.begin_request()
+    assert await _goes(tools, "git status") and await _goes(tools, ["enter"])
 
 
 @pytest.mark.parametrize(
