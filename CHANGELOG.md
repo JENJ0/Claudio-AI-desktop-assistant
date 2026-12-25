@@ -4,7 +4,7 @@
 
 ### Fixed: the check of the private words before a push
 - It now looks at everything the push sends (every new commit, message, author, tag, file and
-  file name, of every branch pushed) instead of the files on disk, and blocks the push when the
+  file name, and the names of the branches and tags pushed) instead of the files on disk, and blocks the push when the
   file of the words is missing. One file, in the main folder, serves every working folder.
 
 ## [0.5.0] - 2026-12-24 - echo of the PC's audio, CLAUDIO on the screen

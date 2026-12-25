@@ -45,11 +45,23 @@ def words_file(cwd: Path) -> Path:
     return Path(common.decode("utf-8").strip()).parent / "data" / "private_words.txt"
 
 
+def _is_deletion(line: str) -> bool:
+    return set(line.split()[1]) == {"0"}
+
+
 def _pushed_oids(cwd: Path, lines: list[str]) -> list[str]:
     if not lines:  # run by hand
         return [_git(cwd, "rev-parse", "HEAD").decode("ascii").strip()]
-    oids = [line.split()[1] for line in lines]
-    return [oid for oid in oids if set(oid) != {"0"}]  # all zeros: a deletion
+    return [line.split()[1] for line in lines if not _is_deletion(line)]
+
+
+def _named_refs(lines: list[str], rules: list[re.Pattern[str]]) -> list[str]:
+    """Where a pushed branch or tag is published under a name with a private word."""
+    return [
+        f"riga {number} dell'ingresso: nome del riferimento"
+        for number, line in enumerate(lines, 1)
+        if not _is_deletion(line) and found_in(line.split()[2], rules)
+    ]
 
 
 def _read_objects(cwd: Path, oids: list[str]) -> Iterator[tuple[str, str, bytes]]:
@@ -129,7 +141,11 @@ def main(argv: Sequence[str], cwd: Path, stdin: TextIO) -> int:
             return 0
         not_sent = ["--not", f"--remotes={argv[0]}" if argv else "--remotes"]
         found = _findings(cwd, pushed, not_sent, rules)
-        for oid, place in dict.fromkeys(found):
+        refs = _named_refs(lines, rules)
+        for place in refs:
+            print(place)
+        found = list(dict.fromkeys(found))
+        for oid, place in found:
             commit = ""
             if place.startswith(("blob", "tree")):
                 commit = _first_commit(cwd, oid, pushed, not_sent)
@@ -139,8 +155,8 @@ def main(argv: Sequence[str], cwd: Path, stdin: TextIO) -> int:
         print(f"parole private: controllo non riuscito ({type(error).__name__}), push bloccato")
         print(f"Il file delle parole deve stare in {where}")
         return 1
-    if found:
-        print(f"parole private: trovate in {len(dict.fromkeys(found))} punti, push bloccato")
+    if found or refs:
+        print(f"parole private: trovate in {len(found) + len(refs)} punti, push bloccato")
         return 1
     return 0
 

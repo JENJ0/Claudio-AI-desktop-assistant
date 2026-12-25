@@ -181,3 +181,29 @@ def test_the_output_never_has_the_word(repo: Path, monkeypatch, capsys) -> None:
 
     assert check(repo, git(repo, "rev-parse", "v1"), "refs/tags/v1") == 1
     assert "kite" not in capsys.readouterr().out.lower()
+
+
+def one_word_rule(repo: Path) -> None:
+    # A ref name has no spaces: the two words of the other tests cannot be in one.
+    (repo / "data" / "private_words.txt").write_text("(?i)kite\n", encoding="utf-8")
+
+
+def test_a_word_in_a_branch_name_is_found(repo: Path, capsys) -> None:
+    one_word_rule(repo)
+    commit(repo, "a.txt", "a\n")
+
+    assert check(repo, ref="refs/heads/kite-work") == 1
+    assert "riga 1 dell'ingresso: nome del riferimento" in capsys.readouterr().out
+
+
+def test_a_word_in_a_lightweight_tag_name_is_found(repo: Path) -> None:
+    one_word_rule(repo)
+
+    assert check(repo, ref="refs/tags/kite") == 1
+
+
+def test_the_output_never_has_the_ref_name(repo: Path, capsys) -> None:
+    one_word_rule(repo)
+
+    assert check(repo, ref="refs/heads/kite-work") == 1
+    assert "kite" not in capsys.readouterr().out.lower()
