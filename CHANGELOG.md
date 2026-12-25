@@ -14,15 +14,18 @@
 - A delete alias (`rm`, `del`...) counts wherever PowerShell starts a command: `exit rm -r C:\`,
   `throw`, `foreach ($x in ...)`, after a closing brace, a block comment or a dot. A test asks
   PowerShell's own parser which places those are.
-- A recursive delete of the current folder is blocked however it is written: `gci -r | ri -r`,
-  `$pwd`, `Get-Location`, `%cd%`, `C:\.\*`, and paths that go back up with `..`.
+- A recursive delete of the current folder is blocked in the shapes in use: `gci -r | ri -r`, also
+  with `-ErrorAction SilentlyContinue`, `-Exclude` or `2>$null` and between brackets, `$pwd`,
+  `Get-Location`, `%cd%`, `C:\.\*`, and paths that go back up with `..`.
 - In a terminal or in the Run box, no Enter after a key that may write on an empty line (a paste,
-  Tab, End, the shell's search). An arrow alone still recalls the command of before, with
-  "confermo". A command written half in one request and half in the next is read whole.
+  Tab, End, the shell's search), nor after a recalled command that was changed. An arrow alone
+  still recalls the command of before, with "confermo". A command written half in one request and
+  half in the next is read whole; when the first half has run already, the refusal says how to go
+  on.
 - `.msu`, `.diagcab`, `.psc1`, `.wsb`, `.theme`, `.themepack`, `.deskthemepack`, `.website`,
   `.library-ms` and `.searchConnector-ms` files are never opened as documents.
-- Known limit: a new name given to a delete command in the same line (`sal x rm; x -r C:\`) is not
-  seen. It still wants "confermo", announced as an unknown command.
+- Known limits: a new name given to a delete command (`sal x rm; x -r C:\`) and a listing kept in a
+  variable (`$f = gci; $f | ri -r`) are not seen. They still want "confermo".
 
 ### Fixed: the window an action is about
 - "Hai detto: chiudi la finestra?" and a yes close only the window that was in front at the
