@@ -5,7 +5,9 @@
 ### Fixed: the check of the private words before a push
 - It now looks at everything the push sends (every new commit, message, author, tag, file and
   file name, and the names of the branches and tags pushed) instead of the files on disk, and blocks the push when the
-  file of the words is missing. One file, in the main folder, serves every working folder.
+  file of the words is missing or a content cannot be read as UTF-8 text (UTF-16, another code
+  page, compressed data). What is already sent is asked to the remote itself, not to the local
+  refs. One file, in the main folder, serves every working folder.
 
 ## [0.5.0] - 2026-12-24 - echo of the PC's audio, CLAUDIO on the screen
 

@@ -88,7 +88,7 @@ Ordine e perimetro: `piani/roadmap.md`, «Lavori, in ordine»; dove un piano dic
 - Windows, Python da 3.11 a 3.13 (`requires-python`), ambiente virtuale gestito con uv, VS Code con Claude Code.
 - Dipendenze in `pyproject.toml`, versioni fissate in `uv.lock`; `requirements.txt` si genera con `uv export`.
 - Codice con type hints, ruff per lo stile, struttura modulare in `src/claudio/`.
-- Hook `pre-push`: `git config core.hooksPath .githooks` lo attiva; prima cerca le parole private (`data/private_words.txt` della cartella principale) in tutto ciò che il push manda, e blocca anche se il file manca; poi lancia ruff, mypy e banco di prova (bloccanti) e le vulnerabilità (solo avviso); la suite intera gira solo in CI.
+- Hook `pre-push`: `git config core.hooksPath .githooks` lo attiva; prima cerca le parole private (`data/private_words.txt` della cartella principale) in tutto ciò che il push manda, e blocca anche se il file manca o un contenuto non si legge come testo UTF-8; poi lancia ruff, mypy e banco di prova (bloccanti) e le vulnerabilità (solo avviso); la suite intera gira solo in CI.
 
 ## Uso dei token
 
