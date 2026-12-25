@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.1] - 2026-12-25 - what the deny list did not see, the check before a push
 
 ### Fixed: the check of the private words before a push
 - It now looks at everything the push sends (every new commit, message, author, tag, file and

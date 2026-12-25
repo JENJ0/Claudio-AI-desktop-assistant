@@ -13,7 +13,7 @@ Microfono ─► openWakeWord ("Hey Claudio", "Claudio") ─► bip
          └─► Silero VAD (fine frase) ─► faster-whisper (GPU) ─► router locale o Claude ─► voce (ElevenLabs; se non va, sul PC Qwen3-TTS e poi Kokoro)
 ```
 
-Stato: **v0.5.0** (24/12/2026). Di nuovo rispetto alla v0.4.1 (vedi il
+Stato: **v0.5.1** (25/12/2026). Di nuovo rispetto alla v0.4.1 (vedi il
 [changelog](CHANGELOG.md), in inglese): il suono del PC tolto dal microfono, una sessione d'ascolto di 60 secondi,
 il nome capito in qualsiasi punto della frase, cervello e barra sullo schermo. Mancano ancora il
 ricordo delle conversazioni recenti e gli aggiornamenti automatici. Le wake word sono le

@@ -12,7 +12,7 @@ Microphone ─► openWakeWord ("Hey Claudio", "Claudio") ─► beep
            └─► Silero VAD (end of speech) ─► faster-whisper (GPU) ─► local router or Claude ─► voice (ElevenLabs; Qwen3-TTS, then Kokoro, on the PC if it fails)
 ```
 
-Status: **v0.5.0** (24/12/2026). New since v0.4.1 (see the
+Status: **v0.5.1** (25/12/2026). New since v0.4.1 (see the
 [changelog](CHANGELOG.md)): the PC's own sound taken
 out of the microphone, a listening session of 60 seconds, the name understood anywhere in a phrase,
 brain and bar on the screen. Not there yet: recent conversations remembered,
