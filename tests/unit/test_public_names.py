@@ -20,7 +20,7 @@ from private_words import found_in, read_rules, words_file  # noqa: E402
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True)
     names = out.stdout.decode("utf-8").split("\0")
-    return [n for n in names if n and n != "uv.lock" and (ROOT / n).is_file()]
+    return [n for n in names if n and (ROOT / n).is_file()]
 
 
 def test_a_phrase_is_found_across_lines_and_written_line_ends(tmp_path: Path) -> None:
