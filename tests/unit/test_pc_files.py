@@ -172,6 +172,22 @@ def test_archives_scripts_and_add_ins_that_run_code_are_programs(
         files.check_openable(policy.check(f"~/fattura{suffix}"))
 
 
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        *(".msu", ".diagcab", ".psc1", ".wsb"),  # install, repair, a console, a sandbox
+        *(".theme", ".themepack", ".deskthemepack"),  # applied at once, pictures from the network
+        *(".website", ".library-ms", ".searchConnector-ms"),  # they lead to another computer
+    ],
+)
+def test_what_installs_or_leads_elsewhere_is_not_opened(
+    policy: PathPolicy, home: Path, suffix: str
+) -> None:
+    (home / f"fattura{suffix}").write_text("x")
+    with pytest.raises(PathRefused, match="program"):
+        files.check_openable(policy.check(f"~/fattura{suffix}"))
+
+
 def test_a_file_named_like_an_extension_is_not_a_program(policy: PathPolicy, home: Path) -> None:
     (home / "PY").write_text("x")  # no dot: for Windows it has no extension at all
     files.check_openable(policy.check("~/PY"))

@@ -32,6 +32,9 @@ RUNNABLE = frozenset(
     | {".jar", ".pif", ".appref-ms", ".application", ".msc", ".inf", ".scf", ".gadget"}
     | {".settingcontent-ms", ".appx", ".msix", ".appinstaller", ".dll", ".sys", ".py", ".pyw"}
     | {".pyz", ".pyzw", ".pyc", ".pyo", ".sh", ".chm", ".jnlp", ".xll"}
+    | {".msu", ".diagcab", ".psc1", ".wsb", ".theme", ".themepack", ".deskthemepack"}
+    # These lead to another computer: opening one goes round the refusal of network paths.
+    | {".website", ".library-ms", ".searchconnector-ms"}
 )
 # Asked for a file with no extension, Windows may start one of these beside it. A folder is
 # opened as itself (pc/shell.py), whatever is beside it.
