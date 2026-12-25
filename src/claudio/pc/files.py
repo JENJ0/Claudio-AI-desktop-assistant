@@ -509,6 +509,8 @@ def move_target(src: Path, dst_raw: str, policy: PathPolicy) -> Path:
     target = parent / dst.name
     if not policy.allowed(target):
         raise PathRefused(f"outside the allowed folders: {dst_raw}")
+    if src.drive.casefold() != parent.drive.casefold():  # `move` is a rename: it cannot
+        raise PathRefused("that is another drive: files only move inside the same one")
     if ":" in dst.name:  # a hidden stream of a file, not a name: what is written there is lost
         raise PathRefused(f"not a file name: {dst.name}")
     if target.exists():

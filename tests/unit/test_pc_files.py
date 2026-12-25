@@ -250,6 +250,14 @@ def test_a_colon_in_the_new_name_loses_nothing(policy: PathPolicy, home: Path, n
     assert src.read_text() == "x" and not list((home / "Documents").iterdir())
 
 
+def test_a_move_to_another_drive_is_refused_before_the_question(
+    policy: PathPolicy, home: Path
+) -> None:
+    """A rename never crosses drives: it failed after the yes, "open in a program"."""
+    with pytest.raises(PathRefused, match="another drive"):
+        files.move_target(Path("Q:\\foto.jpg"), "~/Documents", policy)
+
+
 def test_a_move_that_fails_leaves_everything_where_it_was(
     policy: PathPolicy, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
