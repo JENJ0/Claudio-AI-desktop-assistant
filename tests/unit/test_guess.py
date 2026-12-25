@@ -30,7 +30,7 @@ from claudio.intake import (
 from claudio.metrics import Interaction
 from claudio.router.actions import MEDIA_KEYS, ActionRunner, Target
 from claudio.router.matcher import Command, CommandMatcher, Near, load_commands
-from claudio.router.responder import LocalResponder
+from claudio.router.responder import ANOTHER_WINDOW, LocalResponder
 from claudio.wakeword.verifier import after_clipped_name
 from tests.conftest import COMMANDS_FILE
 from tests.unit.test_actions import Recorder
@@ -500,12 +500,29 @@ async def test_unsure_guess_asks_and_a_yes_needs_no_second_question(
     assert rec.closed == [7]
 
 
-async def test_a_confirmed_guess_reads_the_window_when_it_runs(matcher: CommandMatcher) -> None:
+async def test_a_confirmed_guess_closes_only_the_window_it_was_asked_about(
+    matcher: CommandMatcher,
+) -> None:
+    """ "Hai detto: chiudi la finestra?" names no window: the yes is for the one in front then,
+    not for one that came in front since (the user's choice, 25/12)."""
     r, _, rec = responder(matcher, Guess("chiudi la finestra", 0.6, "close_window"))
     await r.guess(Doubt("Chiudi la fenestra.", "not_a_request"))
     rec.front = Target(9, "Nuova scheda - Google Chrome")
-    assert await say(r, "sì, grazie") == "Fatto."
-    assert rec.closed == [9]
+    assert await say(r, "sì, grazie") == ANOTHER_WINDOW
+    assert rec.closed == [] and r.last_route["route"] == "guess_window_changed"
+    assert await say(r, "sì") != "Fatto." and rec.closed == []  # the question is over
+
+
+async def test_a_guess_asked_with_no_window_closes_none_that_opens_later(
+    matcher: CommandMatcher,
+) -> None:
+    rec = Recorder()
+    rec.front = None
+    r, _, _ = responder(matcher, None, rec)
+    r.propose("chiudi la finestra")
+    rec.front = Target(9, "Nuova scheda - Google Chrome")
+    assert await say(r, "sì") == ANOTHER_WINDOW
+    assert rec.closed == []
 
 
 async def test_a_yes_with_more_words_after_it_answers_the_guess(matcher: CommandMatcher) -> None:

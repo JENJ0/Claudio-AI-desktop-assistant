@@ -91,6 +91,7 @@ GuessCall = Callable[[Doubt, Sequence[Near]], Awaitable[Guess | None]]
 # Claude guessed the request without being sure: Claudio asks before answering it.
 DID_YOU_SAY = "Hai detto: {text}?"
 NOT_THAT = "Va bene, lascio stare."
+ANOTHER_WINDOW = "Ora davanti c'è un'altra finestra: non chiudo niente."
 MEMORY_ERROR = "Non riesco a usare la memoria in questo momento."
 
 
@@ -100,6 +101,7 @@ class Proposal:
 
     text: str
     question: str  # as said: its echo is not an answer
+    target: Target | None = None  # the window in front then: the yes is for that one
 
 
 @dataclass(frozen=True)
@@ -494,9 +496,11 @@ class LocalResponder:
         command; "no, abbassa il volume" is a new request."""
         question = DID_YOU_SAY.format(text=quoted(text))
         self.claude_replied = False  # a reply of its own, which never goes through respond()
-        self._proposal = Proposal(text, question)
-        if (match := self.matcher.match(text)) is not None:
-            self._note_asked(match, self.actions.target(match))
+        match = self.matcher.match(text)
+        target = self.actions.target(match) if match is not None else None
+        self._proposal = Proposal(text, question, target)
+        if match is not None:
+            self._note_asked(match, target)
         self._name_needed = False  # just asked: an earlier silence is not about it
         self.last_route = {"route": "guess", "guess": text}
         log.info("Chiedo conferma della richiesta dedotta: %r", text, extra={"route": "guess"})
@@ -810,6 +814,15 @@ class LocalResponder:
         async for chunk in self._execute(match):
             yield chunk
 
+    def _front_changed(self, proposal: Proposal) -> bool:
+        """The guess is about the window in front and its question named none: another one is in
+        front now, which the yes was never about."""
+        match = self.matcher.match(proposal.text)
+        if match is None or match.command.action != "close_window":
+            return False
+        now, then = self.actions.target(match), proposal.target
+        return (now and now.handle) != (then and then.handle)
+
     async def _answer_proposal(self, text: str) -> AsyncIterator[str]:
         """The answer to "Hai detto: ...?". A yes (also "sì, grazie") answers the guessed
         request; "no" alone drops it; a phrase that is neither ("no, abbassa il volume", "apri
@@ -825,6 +838,11 @@ class LocalResponder:
             # The question's own echo ("...detto spegniti"), never a yes: the user says "sì".
             self.last_route = {"route": "guess_echo", "guess": proposal.text}
             log.info("La mia domanda nel microfono, non è una risposta: %r", text)
+            return
+        if answer is Answer.YES and self._front_changed(proposal):
+            self.last_route = {"route": "guess_window_changed", "guess": proposal.text}
+            log.info("Sì a %r, ma davanti c'è un'altra finestra: non chiudo", proposal.text)
+            yield ANOTHER_WINDOW
             return
         if answer is Answer.YES:
             log.info("Sì: rispondo a %r", proposal.text, extra={"route": "guess"})
