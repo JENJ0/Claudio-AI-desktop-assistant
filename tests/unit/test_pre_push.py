@@ -25,11 +25,10 @@ def test_steps_in_order() -> None:
         "ruff check",
         "ruff format",
         "mypy",
-        "parole private",
         "banco di prova",
         "vulnerabilità",
     ]
-    assert [step.blocking for step in pre_push.STEPS] == [True] * 5 + [False]
+    assert [step.blocking for step in pre_push.STEPS] == [True] * 4 + [False]
 
 
 def test_blocking_failure_stops_push() -> None:
@@ -92,3 +91,17 @@ def test_a_failure_without_a_hint_prints_no_extra_line(capsys) -> None:
 def test_the_hook_cannot_rewrite_the_lock_file() -> None:
     hook = (PROJECT_ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
     assert "uv run --locked " in hook
+
+
+def test_the_hook_passes_the_arguments_of_git() -> None:
+    hook = (PROJECT_ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
+    assert 'tools/pre_push.py "$@"' in hook
+
+
+def test_private_words_that_fail_start_no_other_step(monkeypatch) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(pre_push.private_words, "main", lambda *args: 1)
+    monkeypatch.setattr(pre_push.subprocess, "call", lambda command, **kw: calls.append(command))
+
+    assert pre_push.main() == 1
+    assert calls == []

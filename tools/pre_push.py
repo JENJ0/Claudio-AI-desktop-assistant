@@ -1,5 +1,6 @@
 """Quick checks run by the Git pre-push hook (.githooks/pre-push).
 
+First the private words (tools/private_words.py): if they are found nothing else starts.
 Blocking steps stop the push when they fail. The vulnerability step only warns.
 The full test suite is not run here: CI runs it on every push.
 """
@@ -10,9 +11,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import private_words
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPLAY_MANIFEST = PROJECT_ROOT / "samples" / "gate" / "manifest.jsonl"
-PRIVATE_WORDS = PROJECT_ROOT / "data" / "private_words.txt"
 
 
 @dataclass(frozen=True)
@@ -31,12 +33,6 @@ STEPS: list[Step] = [
     Step("ruff check", [sys.executable, "-m", "ruff", "check", "."], True),
     Step("ruff format", [sys.executable, "-m", "ruff", "format", "--check", "."], True),
     Step("mypy", [sys.executable, "-m", "mypy", "src"], True),
-    Step(  # in CI it is too late, and the words are not there
-        "parole private",
-        [sys.executable, "-m", "pytest", "-q", "tests/unit/test_public_names.py"],
-        True,
-        requires=PRIVATE_WORDS,
-    ),
     Step(
         "banco di prova",
         [sys.executable, "scripts/replay_gate.py", "--report"],
@@ -72,6 +68,10 @@ def run(steps: list[Step], runner: Callable[[list[str]], int]) -> int:
 
 
 def main() -> int:
+    # In CI it is too late, and the words are not there. Git's arguments and input go to it.
+    print("== parole private", flush=True)
+    if private_words.main(sys.argv[1:], PROJECT_ROOT, sys.stdin) != 0:
+        return 1
     return run(STEPS, lambda command: subprocess.call(command, cwd=PROJECT_ROOT))
 
 
