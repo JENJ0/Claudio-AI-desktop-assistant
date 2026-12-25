@@ -525,6 +525,16 @@ def test_front_window_without_a_title_is_no_window(
     assert actions._front_window() is None
 
 
+@pytest.mark.parametrize("title", ["*", " - ", "\u2014", "* \u2013 ", "|"])
+def test_front_window_with_only_a_separator_has_no_name_to_say(
+    monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    monkeypatch.setattr(win32gui, "GetForegroundWindow", lambda: 5)
+    monkeypatch.setattr(win32gui, "GetWindowText", lambda h: title)
+    monkeypatch.setattr(win32gui, "GetClassName", lambda h: "Notepad")
+    assert actions._front_window() is None
+
+
 def test_front_window_reads_handle_and_title(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(win32gui, "GetForegroundWindow", lambda: 5)
     monkeypatch.setattr(win32gui, "GetWindowText", lambda h: "*x - Blocco note")

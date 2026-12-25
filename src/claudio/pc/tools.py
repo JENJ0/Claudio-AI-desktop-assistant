@@ -165,6 +165,10 @@ LINE_CHANGED = (
     "Not done: other keys changed the line after it was written, so nobody can check what would "
     "run. Let the user press Enter, or use run_command."
 )
+WRITTEN_BEFORE = (
+    "It was read together with what was written there before, which may have run already: an Enter "
+    "there clears it, then write this again."
+)
 # Explorer's address bar, Run and the Start menu: an Enter there runs what is written.
 START_MENU = frozenset(
     {
@@ -580,7 +584,10 @@ class Line:
 # On an empty line they leave it empty, or the question says what they bring: a command of before.
 # Any other key may write there without a letter: a paste, a Tab, the shell's own suggestion.
 RECALLS = frozenset({"up", "down", "ctrl+p"})
-KEEPS_A_RECALLED_LINE = RECALLS | {"ctrl+plus", "ctrl+minus", "ctrl+0"}
+NOT_ON_THE_LINE = frozenset(  # the zoom, the size of the window, a copy
+    {"ctrl+plus", "ctrl+minus", "ctrl+0", "f11", "win+up", "ctrl+shift+c"}
+)
+KEEPS_A_RECALLED_LINE = RECALLS | NOT_ON_THE_LINE
 KEEPS_AN_EMPTY_LINE = KEEPS_A_RECALLED_LINE | {
     *("escape", "backspace", "delete", "left", "home", "space", "shift+space", "ctrl+c", "ctrl+l")
 }
@@ -614,9 +621,12 @@ def _why_forbidden_after(line: Line, text: str = "") -> str | None:
     """Why the line is refused with `text` after its pieces. A program may have taken the first
     ones, as the pager of "git log" takes a "q": the line may start at any of them."""
     written = [*line.pieces, text]
-    return next(
+    why = next(
         filter(None, (_why_forbidden("".join(written[i:])) for i in range(len(written)))), None
     )
+    if why and text and not _why_forbidden(text):
+        return f"{why}. {WRITTEN_BEFORE}"
+    return why
 
 
 def _after_text(line: Line, text: str, run_box: bool) -> tuple[Line, str | None]:
@@ -882,10 +892,10 @@ class PcTools:
         # The harmless keys that ran and no question said, by the window they went to (0: nobody
         # knows which): they decide what the next one does.
         self._unsaid: dict[int, list[str]] = {}
-        # What this request wrote where only commands go, by window, until an Enter: a forbidden
-        # command in two pieces is still one.
-        # shortcut: not from one request to the next, where the user may have pressed Enter; read
-        # the line from the window if pieces dictated one at a time ever matter.
+        # What was written where only commands go, by window, until an Enter: a forbidden command in
+        # two pieces is still one, in two requests too.
+        # shortcut: an Enter of the user's own is not seen, and what he ran is read again with the
+        # next text (WRITTEN_BEFORE says the way out). Read the line from the window if it matters.
         self._line: dict[int, Line] = {}
         self._adrift = False  # a key of this reply changed window: Windows moves the front later
         self._in_question: set[str] = set()  # the calls of keys or text that a question said

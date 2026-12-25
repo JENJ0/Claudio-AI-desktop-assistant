@@ -35,6 +35,7 @@ from claudio.brain.prompts import NOT_RUN_CUT, SOMETHING_FAILED, SYSTEM_PROMPT_T
 from claudio.config import DEFAULT_CONFIG, ClaudeSettings, PcSettings, load_settings
 from claudio.cost.pricing import Pricing, load_pricing
 from claudio.intake import Hearing
+from claudio.pc import tools as tools_module
 from claudio.pc.files import Found
 from claudio.pc.keys import canonical, parse_combos, to_send_keys
 from claudio.pc.privacy import Layer
@@ -5008,6 +5009,31 @@ async def test_a_key_and_a_new_request_do_not_hide_the_first_half(
     assert not await _goes(tools, r"C:\Users")
 
 
+async def test_a_letter_on_a_line_nobody_can_read_is_remembered(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    for step in (FORBIDDEN[:-1], ["left"], ["end"], ["s"]):
+        assert await _goes(tools, step)
+    tools.begin_request()
+    assert not await _goes(tools, ["enter"])
+
+
+async def test_a_refusal_for_what_was_written_before_says_how_to_go_on(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The user pressed Enter by hand, and Claudio cannot know: the reason was false, and nothing
+    told Claude the way out (review of 25/12)."""
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    assert await _goes(tools, r"Remove-Item -Recurse ~\a\b")
+    tools.begin_request()
+    one = _writes_or_presses(0, " ; cd ~")
+    assert tools_module.WRITTEN_BEFORE in (await tools.prepare([one]))[one.id]
+    alone = _writes_or_presses(0, FORBIDDEN)
+    assert tools_module.WRITTEN_BEFORE not in (await tools.prepare([alone]))[alone.id]
+    assert await _goes(tools, ["enter"]) and await _goes(tools, "cd ~")
+
+
 @pytest.mark.parametrize("where", [TERMINAL, RUN_BOX], ids=["terminal", "run"])
 @pytest.mark.parametrize("together", [False, True], ids=["two-calls", "one-call"])
 @pytest.mark.parametrize(
@@ -5062,7 +5088,11 @@ async def test_a_recall_does_not_lock_the_terminal(tools: PcTools, desk: FakeDes
 
 
 @pytest.mark.parametrize(
-    "key", ["escape", "backspace", "left", "home", "ctrl+c", "space", "up", "down", "ctrl+p"]
+    "key",
+    [
+        *("escape", "backspace", "left", "home", "ctrl+c", "space", "up", "down", "ctrl+p"),
+        *("f11", "win+up", "ctrl+shift+c"),  # the size of the window, a copy
+    ],
 )
 async def test_a_key_that_adds_nothing_or_is_said_leaves_the_enter(
     tools: PcTools, desk: FakeDesktop, key: str
