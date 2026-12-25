@@ -10,7 +10,8 @@ When in doubt the push is blocked, and the output says where a word is, never wh
 Known limits, not found:
 - a word written with escape sequences (a tab or a letter given by its code);
 - a word written with decomposed accents;
-- a rule that goes across a folder and a file name, when the content is already on the remote.
+- a rule that goes across a folder and a file name, only when the content is not listed under
+  that path: it is already on the remote, or the same push has it in another file too.
 """
 
 from __future__ import annotations
@@ -143,6 +144,7 @@ def _findings(cwd: Path, revisions: bytes, rules: list[re.Pattern[str]]) -> list
         shown = f" {path}" if path else ""
         if found_in(path, rules) or "\ufffd" in path:
             shown = " (percorso non mostrato)"
+            found.append((oid, f"{kind}: nome (non mostrato)"))
         text = _readable(raw)
         if text is None:
             found.append((oid, f"{kind}{shown}: non leggibile"))
@@ -162,6 +164,9 @@ def main(argv: Sequence[str], cwd: Path, stdin: BinaryIO) -> int:
     """0 if nothing the push sends has a private word, 1 if it has or if it cannot be told."""
     if isinstance(sys.stdout, io.TextIOWrapper):  # a path the console cannot write still shows
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    if not argv:  # Git always gives the remote and its URL: this is a run by hand
+        print("parole private: a mano serve un riferimento: tools/private_words.py <riferimento>")
+        return 1
     where = "data/private_words.txt nella cartella principale"
     try:
         path = words_file(cwd)

@@ -306,8 +306,9 @@ def test_a_clean_branch_name_with_an_accent_passes(repo: Path) -> None:
         "a clean line\n".encode("utf-16"),  # what `>` of PowerShell 5.1 writes
         "città\n".encode("cp1252"),
         gzip.compress(b"a clean line\n", mtime=0),
+        "a clean line\n".encode("utf-16-le"),  # no byte order mark: valid UTF-8, with NULs
     ],
-    ids=["utf-16", "cp1252", "gzip"],
+    ids=["utf-16", "cp1252", "gzip", "utf-16-le"],
 )
 def test_a_file_that_cannot_be_read_blocks(repo: Path, content: bytes, capsys) -> None:
     (repo / "data.bin").write_bytes(content)
@@ -428,3 +429,75 @@ def test_a_real_deletion_of_a_branch_with_the_word_is_allowed(repo: Path) -> Non
     git(repo, "push", "origin", ":kite-work", "main:other")
 
     assert remote_branches(repo) == {"main", "other"}
+
+
+def test_a_rule_across_folder_and_file_blocks(repo: Path, capsys) -> None:
+    (repo / "data" / "private_words.txt").write_text("red/kite\n", encoding="utf-8")
+    (repo / "red").mkdir()
+    dirty = commit(repo, "red/kite", "a clean line\n")
+
+    assert check(repo) == 1
+    out = capsys.readouterr().out
+    assert_found(out, f"blob: nome (non mostrato) (commit {dirty[:7]})")
+    assert "kite" not in out
+
+
+def test_a_rule_across_folder_and_file_lets_a_clean_push_through(repo: Path) -> None:
+    (repo / "data" / "private_words.txt").write_text("red/kite\n", encoding="utf-8")
+    (repo / "red").mkdir()
+    commit(repo, "red/hawk", "a clean line\n")
+
+    assert check(repo) == 0
+
+
+def test_a_word_in_a_file_name_is_one_finding(repo: Path, capsys) -> None:
+    one_word_rule(repo)
+    commit(repo, "kite.txt", "a clean line\n")
+
+    assert check(repo) == 1
+    out = capsys.readouterr().out
+    assert out.count("blob: nome (non mostrato)") == 1
+    assert_found(out, "trovate in 1 punti")
+
+
+def test_by_hand_without_arguments_it_says_how_to_use_it(repo: Path, capsys) -> None:
+    commit(repo, "notes.txt", f"{WORD}\n")
+
+    assert private_words.main([], repo, io.BytesIO()) == 1
+    assert "private_words.py <riferimento>" in capsys.readouterr().out
+
+
+def test_the_name_on_the_remote_is_checked_not_the_local_one(repo: Path, capsys) -> None:
+    one_word_rule(repo)
+    oid = git(repo, "rev-parse", "HEAD")
+
+    assert run_check(repo, f"refs/heads/main {oid} refs/heads/kite {ZEROS}\n") == 1
+    assert_found(capsys.readouterr().out, "riga 1 dell'ingresso: nome del riferimento")
+
+
+def test_every_pushed_name_is_checked(repo: Path, capsys) -> None:
+    one_word_rule(repo)
+    oid = git(repo, "rev-parse", "HEAD")
+    lines = "".join(
+        f"refs/heads/{name} {oid} refs/heads/{name} {ZEROS}\n" for name in ("clean", "kite")
+    )
+
+    assert run_check(repo, lines) == 1
+    assert_found(capsys.readouterr().out, "riga 2 dell'ingresso: nome del riferimento")
+
+
+def test_the_script_of_the_hook_exits_with_the_code_of_the_check(repo: Path) -> None:
+    # Copies in the temporary repository: a broken script must not start the real checks.
+    (repo / "tools").mkdir()
+    for name in ("pre_push.py", "private_words.py"):
+        shutil.copy(PROJECT_ROOT / "tools" / name, repo / "tools")
+    (repo / "data" / "private_words.txt").unlink()
+
+    done = subprocess.run(
+        [sys.executable, "tools/pre_push.py", "origin", "url"],
+        cwd=repo,
+        input=b"",
+        capture_output=True,
+    )
+
+    assert done.returncode == 1
