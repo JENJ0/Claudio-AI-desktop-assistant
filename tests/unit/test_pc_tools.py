@@ -4790,6 +4790,26 @@ async def test_a_forbidden_command_written_in_pieces_is_refused(
     assert await tools.prepare([rest]) == {}  # a line of its own
 
 
+async def test_a_forbidden_command_written_in_two_requests_is_refused(
+    tools: PcTools, desk: FakeDesktop
+) -> None:
+    """The half written in one request is still on the line at the next (ultra review, 24/12)."""
+    desk.open_windows = [replace(TERMINAL, active=True)]
+    first = ToolCall("a", "type_text", {"text": "Remove-Item -Recurse "})
+    await tools.prepare([first])
+    assert not (await tools.run(first)).error
+    tools.begin_request()
+    rest = ToolCall("b", "type_text", {"text": r"C:\Users"})
+    assert "blocked for safety" in (await tools.prepare([rest]))["b"]
+    out = await tools.run(rest)
+    assert out.error and "blocked for safety" in out.text
+    enter = call("press_keys", keys=["enter"])
+    await tools.prepare([enter])
+    await tools.run(enter)
+    tools.begin_request()
+    assert await tools.prepare([rest]) == {}  # after the Enter, a line of its own
+
+
 def _writes_or_presses(i: int, step: str | list[str]) -> ToolCall:
     if isinstance(step, str):
         return ToolCall(f"c{i}", "type_text", {"text": step})

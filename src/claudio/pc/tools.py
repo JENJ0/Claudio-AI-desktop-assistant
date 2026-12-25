@@ -925,7 +925,9 @@ class PcTools:
         self._ran_into.clear()
         self._told = self._telling = None
         self._unsaid.clear()
-        self._line.clear()
+        # `_line` stays: what was written is still on the line, and the rest of a forbidden
+        # command may come with the next request. A line the user changed since can only make
+        # the list refuse more.
         self._in_question.clear()
 
     def refusal(self, call: ToolCall, calls: Sequence[ToolCall]) -> str | None:
