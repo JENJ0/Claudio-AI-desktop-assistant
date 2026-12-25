@@ -39,17 +39,25 @@ _DRAWS_NOTHING = re.compile(
 _EMPTY_LINES = re.compile(r"\n[^\S\n]*\n[^\S\n]*\n")
 MAX_COMMAND_CHARS = 1000  # a voice request never needs a longer script
 
+# Where PowerShell starts a statement: the first place, after a sign that opens or closes one
+# (a comment too), after a word that takes a value, after the closing bracket of `param (...)`
+# and of `do {} while (...)`. Its own parser is asked in tests/unit/test_pc_terminal_positions.py.
+_STATEMENT = (
+    r"(?:^|[;|({}&=]\s*|#>\s*|\b(?:return|throw|exit)\s+|\$\w+\s+in\s+"
+    r"|\b(?:param|while|until)\b.*\)\s*)"
+)
 # Where the name of a command can stand. An alias is also an Italian word ("relazione del
-# progetto") or the end of a switch ("/sc"): it counts only here, or anywhere after another shell.
-_START = r"(?:^|[;|({&=]\s*|\breturn\s+|\b(?:cmd|powershell|pwsh|wsl|bash)\b.*\s)"
+# progetto") or the end of a switch ("/sc"): it counts only at the start of a statement, there
+# after `.` or `&` too, or anywhere after another shell.
+_START = rf"(?:{_STATEMENT}(?:[.&]\s+)?|\b(?:cmd|powershell|pwsh|wsl|bash)\b.*\s)"
 
 
 def _alias(names: str) -> str:
-    return rf"{_START}(?:{names})(?=[\s;|)]|$)"
+    return rf"{_START}(?:{names})(?=[\s;|)}}]|$)"
 
 
 # Words that delete, recursive flags, and the places a recursive delete must never touch.
-_END = r"(?=[\s;|),]|$)"  # the path ends here (quotes are spaces after `normalise`)
+_END = r"(?=[\s;|),}]|$)"  # the path ends here (quotes are spaces after `normalise`)
 _ALL = r"[\\/]*[.*?]*"  # nothing more of the path but "\", "\*", "\*.*", "\."
 _DELETE = (
     rf"(?:\bremove-item\b|{_alias('ri|rm|del|erase|rd|rmdir')}"
@@ -111,7 +119,7 @@ DENY: list[tuple[re.Pattern[str], str]] = [
         # The name of the command or of the method is computed: no list of names can see it.
         # `& "$env:ProgramFiles\..."` is a plain path; `?a=$x&b=$y` is part of an address.
         (r"(?<![\w&>])&\s*(?!\$env:\w+[\\/])[^\s;|&]*[$(]", "hides which command it runs"),
-        (r"(?:^|[;|({=]\s*|\breturn\s+)\.\s*[($]", "hides which command it runs"),
+        (rf"{_STATEMENT}\.\s*[($]", "hides which command it runs"),
         (r"::\s*[$(]|[\w)\]]\.\(|\.\s*\$\w+\s*\(", "hides which command it runs"),
         (
             r"\[(scriptblock|powershell)\]\s*::\s*create|\.invoke\w*\(|invoke-command",
